@@ -56,7 +56,12 @@ const IGNORED_MODAL_CLASSES = [
   'modal-content', 'modal-body', 'modal-header', 'modal-footer', 'modal-dialog',
   'close-modal', 'modal-close', 'cyber-modal-window', 'cyber-modal-close',
   'nex-ext-modal-window', 'channels-modal-card', 'nextgen-modal-card',
-  'nextgen-modal-header', 'nextgen-modal-close', 'status-studio-card'
+  'nextgen-modal-header', 'nextgen-modal-close', 'status-studio-card',
+  'vc-modal-card', 'vc-modal-header', 'vc-modal-title', 'vc-modal-body',
+  'nex-bc-modal', 'nex-bc-modal-header', 'nex-bc-modal-body',
+  'nex-cr-modal-window', 'nex-cr-modal-header', 'nex-cr-modal-close', 'nex-cr-modal-body',
+  'nex-mood-composer-shell', 'nex-mood-player-shell',
+  'nex-gv-picker-card', 'nex-gv-picker-header'
 ];
 
 const IGNORED_MODAL_IDS = new Set([
@@ -349,7 +354,10 @@ class NexMobileAuditRuntimeController {
     if (!matchesKnown && el.getAttribute('aria-modal') !== 'true') return false;
 
     // Exclude decorative/non-overlay sub-elements inside another modal
-    const parentModal = el.parentElement?.closest('.modal, .cyber-hub-modal, .nextgen-modal-overlay, .nex-ext-modal-backdrop, .channels-modal-overlay');
+    const parentModal = el.parentElement?.closest(
+      '.modal, .cyber-hub-modal, .nextgen-modal-overlay, .nex-ext-modal-backdrop, .channels-modal-overlay, ' +
+      '.vc-modal-backdrop, .nex-bc-modal-backdrop, .nex-cr-modal-backdrop, .nex-mood-modal-backdrop, .nex-gv-picker-backdrop'
+    );
     if (parentModal && parentModal !== el && el.id !== 'statusMusicPickerModal') {
       return false;
     }

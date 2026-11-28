@@ -230,6 +230,11 @@ import {
 } from "./src/js/link-device.js";
 import { openWallpaperModal, applyActiveWallpaper, WALLPAPER_PRESETS } from "./src/js/wallpaper-presets.js";
 import { initChatExperienceStudio } from "./src/js/chat-experience-studio.js";
+import "./src/js/vibe-clash-engine.js";
+import "./src/js/beatbox-chain-engine.js";
+import "./src/js/caption-roulette-engine.js";
+import "./src/js/mood-ripple-status.js";
+import "./src/js/group-vibe-sync.js";
 import {
   sendSupabaseMessage,
 subscribeToSupabaseRoom,
@@ -4542,6 +4547,7 @@ timeout = setTimeout(() => func.apply(this, args), wait);
   };
 }
 function showChatListView() {
+  try { window.NexGroupVibeSync?.unmount?.(); } catch(e) {}
   try { GroupChat.close(); } catch(e) {}
   // Requirement 7 & 10: Blur active inputs to close keyboard and clear telemetry
   try {
@@ -7342,6 +7348,180 @@ if (window.cyberStreaksEngine) {
 if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
 };
 // =============================================================================
+// Universal Rich Attachment Dispatcher for Leapfrog Features (Vibe Clash, Beatbox Chain, Caption Roulette)
+function sanitizeAttachmentForFirestore(raw) {
+  try {
+    return JSON.parse(JSON.stringify(raw || {}));
+  } catch (_) {
+    return raw || {};
+  }
+}
+function isRichLeapfrogAttachment(att) {
+  if (!att || typeof att !== 'object') return false;
+  return Boolean(
+    att.isVibeClash || att.fileType === 'vibe_clash' || att.clashData ||
+    att.isBeatChain || att.fileType === 'beat_chain' || att.chainData ||
+    att.isCaptionRoulette || att.fileType === 'caption_roulette' || att.roundData
+  );
+}
+let _groupRichHydrationTimer = null;
+let _groupRichObserver = null;
+let _groupStoreRichSub = null;
+function hydrateGroupRichAttachments() {
+  if (typeof document === 'undefined' || currentChatType !== 'group') return;
+  const messagesDiv = document.getElementById('messages-area');
+  if (!messagesDiv) return;
+  const store = typeof groupStore !== 'undefined' ? groupStore : (typeof GroupChat !== 'undefined' && GroupChat.getStore ? GroupChat.getStore() : null);
+  const storeMsgs = store && typeof store.getState === 'function' ? (store.getState().messages || []) : [];
+  if (!storeMsgs.length) return;
+  const byId = new Map();
+  for (let i = 0; i < storeMsgs.length; i++) {
+    const m = storeMsgs[i];
+    if (m && m.attachment && (isRichLeapfrogAttachment(m.attachment) || m.attachment.isTokenRain || m.attachment.isPredictionPoll || m.attachment.isScratchCard)) {
+      if (m.id) byId.set(String(m.id), m);
+      if (m.docId) byId.set(String(m.docId), m);
+      if (m.clientMsgId) byId.set(String(m.clientMsgId), m);
+    }
+  }
+  if (!byId.size) return;
+  const msgNodes = messagesDiv.querySelectorAll('[id^="msg-"], [data-message-id]');
+  for (let i = 0; i < msgNodes.length; i++) {
+    const node = msgNodes[i];
+    const mid = node.dataset?.messageId || String(node.id || '').replace(/^msg-/, '');
+    const msg = byId.get(mid);
+    if (!msg || !msg.attachment) continue;
+    const attWrap = node.querySelector('.nex-msg-attachment');
+    if (!attWrap || attWrap.dataset.richHydrated === '1') continue;
+    const isOwn = node.classList.contains('sent');
+    const rendered = renderMessageAttachment(msg.attachment, msg, isOwn);
+    if (rendered) {
+      attWrap.innerHTML = '';
+      attWrap.appendChild(rendered);
+      attWrap.dataset.richHydrated = '1';
+      const bubbleEl = node.querySelector('.nex-msg-bubble');
+      if (bubbleEl && isRichLeapfrogAttachment(msg.attachment)) {
+        bubbleEl.classList.add('is-leapfrog-bubble');
+      }
+    }
+  }
+}
+function scheduleHydrateGroupRichAttachments() {
+  if (_groupRichHydrationTimer) clearTimeout(_groupRichHydrationTimer);
+  _groupRichHydrationTimer = setTimeout(() => {
+    _groupRichHydrationTimer = null;
+    hydrateGroupRichAttachments();
+  }, 30);
+}
+function ensureGroupRichAttachmentObserver() {
+  const messagesDiv = document.getElementById('messages-area');
+  if (messagesDiv && !_groupRichObserver && typeof MutationObserver !== 'undefined') {
+    _groupRichObserver = new MutationObserver(() => {
+      if (currentChatType === 'group') scheduleHydrateGroupRichAttachments();
+    });
+    _groupRichObserver.observe(messagesDiv, { childList: true, subtree: true });
+  }
+  if (!_groupStoreRichSub && typeof groupStore !== 'undefined' && typeof groupStore.subscribe === 'function') {
+    _groupStoreRichSub = groupStore.subscribe('messages', () => {
+      if (currentChatType === 'group') scheduleHydrateGroupRichAttachments();
+    });
+  }
+}
+window.dispatchRichAttachment = async function(rawAttachment) {
+  if (!rawAttachment || typeof rawAttachment !== 'object') return null;
+  const targetUser = currentChatUser || window.currentChatUser || window.currentChatUserId || window.currentGroupId;
+  const senderId = myUID || window.myUID || auth?.currentUser?.uid;
+  if (!targetUser) {
+    if (typeof showNotif === 'function') showNotif("Please select a conversation first", "error");
+    return null;
+  }
+  if (!senderId) {
+    if (typeof showNotif === 'function') showNotif("Please log in first", "error");
+    return null;
+  }
+  if (!currentChatUser) currentChatUser = targetUser;
+  if (!myUID) myUID = senderId;
+
+  const inferredType = rawAttachment.fileType || (
+    (rawAttachment.isVibeClash || rawAttachment.clashData) ? 'vibe_clash' :
+    (rawAttachment.isBeatChain || rawAttachment.chainData) ? 'beat_chain' :
+    (rawAttachment.isCaptionRoulette || rawAttachment.roundData) ? 'caption_roulette' :
+    'rich_attachment'
+  );
+  const attachment = sanitizeAttachmentForFirestore({
+    ...rawAttachment,
+    fileType: inferredType
+  });
+
+  if (currentChatType === 'group' || (window.currentGroupId && window.currentGroupId === targetUser)) {
+    ensureGroupRichAttachmentObserver();
+    try {
+      if (typeof sendGroupMessage === 'function') {
+        await sendGroupMessage(targetUser, '', attachment);
+      }
+      scheduleHydrateGroupRichAttachments();
+      if (window.cyberStreaksEngine) {
+        window.cyberStreaksEngine.recordInteraction(targetUser);
+      }
+      if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
+      return { chatId: targetUser, chatType: 'group', fileType: inferredType };
+    } catch (grpErr) {
+      console.warn("[dispatchRichAttachment] Group dispatch notice:", grpErr?.message || grpErr);
+      return null;
+    }
+  }
+
+  const clientMsgId = `rich_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  if (typeof appendLocalSentMessage === 'function') {
+    appendLocalSentMessage("", attachment, false, 'sending', clientMsgId, null);
+  }
+  if (typeof sendSupabaseMessage === 'function') {
+    sendSupabaseMessage({
+      from: myUID,
+      to: currentChatUser,
+      text: "",
+      attachment: attachment,
+      clientMsgId: clientMsgId,
+      chatType: currentChatType || 'direct'
+    }).then(() => {
+      if (typeof updateLocalSentMessageStatus === 'function') {
+        updateLocalSentMessageStatus(clientMsgId, 'sent');
+      }
+    }).catch(console.warn);
+  }
+  try {
+    const messageData = {
+      from: myUID,
+      to: currentChatUser,
+      text: "",
+      attachment: attachment,
+      time: serverTimestamp(),
+      read: false,
+      status: "sent",
+      type: inferredType,
+      clientMsgId: clientMsgId
+    };
+    if (typeof getCachedDirectChatMessages === 'function' && typeof cacheDirectChatMessages === 'function' && currentChatUser) {
+      const currentCached = getCachedDirectChatMessages(myUID, currentChatUser, 600000) || [];
+      cacheDirectChatMessages(myUID, currentChatUser, [...currentCached, {
+        ...messageData,
+        id: clientMsgId,
+        docId: clientMsgId,
+        time: { toDate: () => new Date(), toMillis: () => Date.now() }
+      }]);
+    }
+    await addDoc(collection(db, "messages"), messageData);
+    if (typeof updateLocalSentMessageStatus === 'function') {
+      updateLocalSentMessageStatus(clientMsgId, 'sent');
+    }
+  } catch (err) {
+    console.warn("[dispatchRichAttachment] Firestore sync note:", err?.message || err);
+  }
+  if (window.cyberStreaksEngine) {
+    window.cyberStreaksEngine.recordInteraction(currentChatUserId || currentChatUser);
+  }
+  if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
+  return { clientMsgId, chatId: currentChatUser, chatType: currentChatType || 'direct', fileType: inferredType };
+};
 // DIRECT BACKGROUND DISPATCH WITHOUT COMPOSER INTERFERENCE
 // Used by Quantum Scheduled Message Engine to deliver due timers in the background
 // =============================================================================
@@ -7420,7 +7600,10 @@ att.isRpsDuel || att.duelData ||
 att.isAiDebate || att.debateData || att.isGeofenceBeacon || att.beaconData ||
 att.isKanbanMission || att.kanbanData ||
 att.isSecurityAudit || att.auditData || att.isMissionTab || att.tabData ||
-att.isCamshotReel || att.reelData
+att.isCamshotReel || att.reelData ||
+att.isVibeClash || att.clashData ||
+att.isBeatChain || att.chainData ||
+att.isCaptionRoulette || att.roundData
   );
 }
 /* =============================================================================
@@ -8031,6 +8214,39 @@ if (attachment.isTimeCapsule && attachment.capsuleData) {
       const capsuleEl = window.CyberFeatures.capsule.renderCapsuleCard(attachment.capsuleData);
 container.appendChild(capsuleEl);
 return container;
+    }
+  }
+// Vibe Clash — Live Voice-Duet Sticker Battles
+if (attachment.isVibeClash || attachment.fileType === 'vibe_clash' || attachment.clashData) {
+    if (window.NexVibeClash && typeof window.NexVibeClash.renderBubble === 'function') {
+      const clashEl = window.NexVibeClash.renderBubble(attachment.clashData || attachment);
+      if (clashEl) {
+        container.style.cssText = "margin-bottom: 6px; border-radius: 16px; overflow: visible; max-width: 100%; width: 100%;";
+        container.appendChild(clashEl);
+        return container;
+      }
+    }
+  }
+// Beatbox Loop Chain — Pass The Beat
+if (attachment.isBeatChain || attachment.fileType === 'beat_chain' || attachment.chainData) {
+    if (window.NexBeatChain && typeof window.NexBeatChain.renderBubble === 'function') {
+      const beatEl = window.NexBeatChain.renderBubble(attachment.chainData || attachment);
+      if (beatEl) {
+        container.style.cssText = "margin-bottom: 6px; border-radius: 16px; overflow: visible; max-width: 100%; width: 100%;";
+        container.appendChild(beatEl);
+        return container;
+      }
+    }
+  }
+// Caption Roulette — Co-Op Meme Factory
+if (attachment.isCaptionRoulette || attachment.fileType === 'caption_roulette' || attachment.roundData) {
+    if (window.NexCaptionRoulette && typeof window.NexCaptionRoulette.renderBubble === 'function') {
+      const memeEl = window.NexCaptionRoulette.renderBubble(attachment.roundData || attachment);
+      if (memeEl) {
+        container.style.cssText = "margin-bottom: 6px; border-radius: 16px; overflow: visible; max-width: 100%; width: 100%;";
+        container.appendChild(memeEl);
+        return container;
+      }
     }
   }
 const fileType = (attachment.fileType || '').toLowerCase();
@@ -8682,9 +8898,9 @@ wrapper.dataset.clientMsgId = id;
 wrapper.style.cssText = "display:flex; justify-content:flex-end; margin:8px 0; padding:0; flex-direction: column; align-items: flex-end; overflow:visible;";
 const isStk = (extraMeta && extraMeta.type === 'sticker') || (attachment && (attachment.isSticker || attachment.isVideoSticker || attachment.fileType === 'sticker'));
   const isCirc = attachment && (attachment.isCircularVideo || attachment.fileType === 'video_note');
-  const isDrop = attachment && (attachment.isTokenRain || attachment.fileType === 'token_rain' || attachment.dropData || attachment.isPredictionPoll || attachment.fileType === 'prediction_poll' || attachment.pollData || attachment.isScratchCard || attachment.fileType === 'scratch_card' || attachment.scratchData || attachment.isBountyContract || attachment.fileType === 'escrow_bounty' || attachment.bountyData || attachment.isSteganoCloak);
+  const isDrop = isRichLeapfrogAttachment(attachment) || (attachment && (attachment.isTokenRain || attachment.fileType === 'token_rain' || attachment.dropData || attachment.isPredictionPoll || attachment.fileType === 'prediction_poll' || attachment.pollData || attachment.isScratchCard || attachment.fileType === 'scratch_card' || attachment.scratchData || attachment.isBountyContract || attachment.fileType === 'escrow_bounty' || attachment.bountyData || attachment.isSteganoCloak));
   const bubble = document.createElement("div");
-bubble.className = isStk ? "message-bubble sent is-sticker-message" : (isCirc ? "message-bubble sent is-clip-message" : (isDrop ? "message-bubble sent is-drop-message" : "message-bubble sent"));
+bubble.className = isStk ? "message-bubble sent is-sticker-message" : (isCirc ? "message-bubble sent is-clip-message" : (isDrop ? `message-bubble sent is-drop-message${isRichLeapfrogAttachment(attachment) ? ' is-leapfrog-bubble' : ''}` : "message-bubble sent"));
 bubble.style.cssText = isStk ? "background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; width: 160px !important;" : ((isCirc || isDrop) ? "background: transparent; border: none; box-shadow: none; padding: 2px;" : "background: linear-gradient(135deg, #005c4b 0%, #059669 100%); border: none; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); color: #ffffff; display:flex; flex-direction:column; padding:7px 11px 6px 11px; border-radius:16px; max-width:calc(75% - 8px); margin-left:auto; margin-right:8px; min-width:88px; overflow:visible; word-break:break-word; overflow-wrap:anywhere; position:relative; box-sizing:border-box;");
 const stickerUrl = extraMeta?.imageUrl || attachment?.imageUrl || attachment?.downloadURL || attachment?.url || (isStk ? text : null);
 if (isStk && stickerUrl) {
@@ -10159,7 +10375,8 @@ const isStk = m.type === 'sticker' || m.isSticker || (m.attachment && (m.attachm
       const isCirc = m.attachment && (m.attachment.isCircularVideo || m.attachment.fileType === 'video_note');
       const stickerOrImgUrl = m.imageUrl || m.stickerUrl || m.attachment?.imageUrl || m.attachment?.downloadURL || m.attachment?.url || (isStk ? m.text : null);
 const bubble = document.createElement("div");
-bubble.className = `message-bubble ${isOwn ? "sent" : "received"} ${isStk ? "is-sticker-message" : (isCirc ? "is-clip-message" : "")}`;
+const isLeapfrogMsg = isRichLeapfrogAttachment(m.attachment);
+bubble.className = `message-bubble ${isOwn ? "sent" : "received"} ${isStk ? "is-sticker-message" : (isCirc ? "is-clip-message" : (isLeapfrogMsg ? "is-drop-message is-leapfrog-bubble" : ""))}`;
 if (m.docId) {
         bubble.dataset.docId = m.docId;
       }
@@ -11183,6 +11400,11 @@ if (window.scheduledMessageEngine) {
 // --- TACTICAL PINBOARD MATRIX MOUNT HOOK ---
 if (window.NexPinboardMatrix) {
     window.NexPinboardMatrix.loadPinsForChat(uid, chatType);
+    window.NexGroupVibeSync?.onChatOpened?.(uid, chatType);
+    if (chatType === 'group') {
+      ensureGroupRichAttachmentObserver();
+      scheduleHydrateGroupRichAttachments();
+    }
   }
 const chatDetailView = document.getElementById('chatDetailView');
   const chatDetailHeader = document.querySelector('.chat-detail-header');
@@ -24019,6 +24241,15 @@ window.renderCachedDirectChatHistory = renderCachedDirectChatHistory;
 window.applyActiveWallpaper = applyActiveWallpaper;
 window.uploadMediaBlob = uploadMediaBlob;
 window.uploadAnyMedia = uploadAnyMedia;
+window.getAudioContext = getAudioContext;
+window.renderMessageAttachment = renderMessageAttachment;
+if (!window.NexTokenRain) {
+  window.NexTokenRain = {
+    trigger: () => {
+      try { window.tokenRainEngine?.spawnCoinBurst?.(); } catch (_) {}
+    }
+  };
+}
 console.log("? Functions exposed to global window");
 async function loadGroups() {
   const groupsList = document.getElementById("groupsList");
@@ -26801,7 +27032,32 @@ hubActionP2pMesh: () => {
         window.NextGenSuite.p2pMesh.openModal();
       }
     },
-hubActionSpatialLounge: () => {
+hubActionVibeClash: () => {
+      if (window.NexVibeClash && typeof window.NexVibeClash.openCreator === 'function') {
+        window.NexVibeClash.openCreator();
+      }
+    },
+    hubActionBeatChain: () => {
+      if (window.NexBeatChain && typeof window.NexBeatChain.openStartModal === 'function') {
+        window.NexBeatChain.openStartModal();
+      }
+    },
+    hubActionCaptionRoulette: () => {
+      if (window.NexCaptionRoulette && typeof window.NexCaptionRoulette.openStartModal === 'function') {
+        window.NexCaptionRoulette.openStartModal();
+      }
+    },
+    hubActionMoodRipple: () => {
+      if (window.NexMoodRipple && typeof window.NexMoodRipple.openComposer === 'function') {
+        window.NexMoodRipple.openComposer();
+      }
+    },
+    hubActionGroupVibe: () => {
+      if (window.NexGroupVibeSync && typeof window.NexGroupVibeSync.openPicker === 'function') {
+        window.NexGroupVibeSync.openPicker();
+      }
+    },
+    hubActionSpatialLounge: () => {
       if (window.NextGenSuite && window.NextGenSuite.spatialLounge) {
         window.NextGenSuite.spatialLounge.openModal();
       }

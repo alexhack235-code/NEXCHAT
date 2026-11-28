@@ -98,9 +98,102 @@
     // =========================================================================
     // 1. VOICE STATUS RECORDING STUDIO (2-Minute Ephemeral Capture)
     // =========================================================================
+    injectMoodRipplePillStyles() {
+      if (document.getElementById('nexAudioStudioMoodPillStyles')) return;
+      const style = document.createElement('style');
+      style.id = 'nexAudioStudioMoodPillStyles';
+      style.textContent = `
+        .nex-audio-mood-launch-row {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px solid rgba(255, 255, 255, 0.08);
+          width: 100%;
+          box-sizing: border-box;
+        }
+        .nex-mood-ripple-pill {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          min-height: 40px;
+          padding: 7px 16px;
+          border-radius: 999px;
+          border: 1px solid rgba(0, 242, 254, 0.55);
+          background: linear-gradient(135deg, rgba(0, 242, 254, 0.16), rgba(168, 85, 247, 0.2));
+          color: #f8fafc;
+          font-size: 12.5px;
+          font-weight: 800;
+          letter-spacing: 0.3px;
+          cursor: pointer;
+          white-space: nowrap;
+          box-shadow: 0 6px 20px rgba(0, 242, 254, 0.18);
+          transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        }
+        .nex-mood-ripple-pill:hover {
+          transform: translateY(-1px);
+          border-color: #00f2fe;
+          box-shadow: 0 8px 24px rgba(0, 242, 254, 0.32);
+        }
+        .nex-mood-ripple-pill i {
+          color: #00f2fe;
+        }
+        .nex-mood-pill-tag {
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: rgba(0, 255, 136, 0.18);
+          border: 1px solid rgba(0, 255, 136, 0.45);
+          color: #00ff88;
+          font-size: 10px;
+          font-weight: 800;
+          letter-spacing: 0.6px;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    ensureMoodRippleLoaded() {
+      if (window.NexMoodRipple) return Promise.resolve(window.NexMoodRipple);
+      return new Promise((resolve) => {
+        const existing = document.querySelector('script[data-nex-mood-ripple="1"]');
+        if (existing) {
+          if (window.NexMoodRipple) return resolve(window.NexMoodRipple);
+          existing.addEventListener('load', () => resolve(window.NexMoodRipple || null), { once: true });
+          existing.addEventListener('error', () => resolve(null), { once: true });
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = './src/js/mood-ripple-status.js';
+        script.async = true;
+        script.dataset.nexMoodRipple = '1';
+        script.onload = () => resolve(window.NexMoodRipple || null);
+        script.onerror = () => resolve(null);
+        document.head.appendChild(script);
+      });
+    }
+
+    async openMoodRippleComposer() {
+      if (this.recordingState === 'recording') {
+        this.stopRecording();
+      }
+      if (this.previewAudioEl && !this.previewAudioEl.paused) {
+        try { this.previewAudioEl.pause(); } catch (_) {}
+      }
+      const engine = await this.ensureMoodRippleLoaded();
+      if (engine && typeof engine.openComposer === 'function') {
+        engine.openComposer();
+      } else if (window.showNotif) {
+        window.showNotif('Mood Ripple engine is still loading, please try again.', 'info');
+      }
+    }
+
     bindRecordingStudio(containerEl = null) {
       const container = containerEl || document.getElementById('statusTabAudioPane');
       if (!container) return;
+
+      this.injectMoodRipplePillStyles();
 
       // Inject elite recording studio DOM if not already present
       if (!document.getElementById('nexStatusAudioStudioWrap')) {
@@ -143,6 +236,14 @@
               <div id="nexAudioStudioHint" class="studio-hint-text">
                 Tap microphone to begin 2-minute tactical voice broadcast
               </div>
+
+              <div class="nex-audio-mood-launch-row">
+                <button type="button" id="nexAudioStudioMoodRipplePill" class="nex-mood-ripple-pill" title="Launch Voice-Driven Mood Ripple Aura">
+                  <i class="fa-solid fa-water"></i>
+                  <span>Mood Ripple</span>
+                  <span class="nex-mood-pill-tag">AURA</span>
+                </button>
+              </div>
             </div>
           </div>
         `;
@@ -154,6 +255,22 @@
         } else {
           container.insertAdjacentHTML('afterbegin', studioHtml);
         }
+      } else if (!document.getElementById('nexAudioStudioMoodRipplePill')) {
+        const card = document.querySelector('#nexStatusAudioStudioWrap .nex-audio-studio-card');
+        if (card) {
+          card.insertAdjacentHTML(
+            'beforeend',
+            `
+              <div class="nex-audio-mood-launch-row">
+                <button type="button" id="nexAudioStudioMoodRipplePill" class="nex-mood-ripple-pill" title="Launch Voice-Driven Mood Ripple Aura">
+                  <i class="fa-solid fa-water"></i>
+                  <span>Mood Ripple</span>
+                  <span class="nex-mood-pill-tag">AURA</span>
+                </button>
+              </div>
+            `
+          );
+        }
       }
 
       this.recordCanvas = document.getElementById('nexStatusRecordCanvas');
@@ -162,6 +279,16 @@
       const masterBtn = document.getElementById('nexAudioStudioMasterBtn');
       const discardBtn = document.getElementById('nexAudioStudioDiscardBtn');
       const previewBtn = document.getElementById('nexAudioStudioPreviewBtn');
+      const moodRipplePill = document.getElementById('nexAudioStudioMoodRipplePill');
+
+      if (moodRipplePill && moodRipplePill.dataset.moodBound !== 'true') {
+        moodRipplePill.dataset.moodBound = 'true';
+        moodRipplePill.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openMoodRippleComposer();
+        });
+      }
 
       if (masterBtn && masterBtn.dataset.studioBound !== 'true') {
         masterBtn.dataset.studioBound = 'true';

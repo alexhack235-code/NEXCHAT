@@ -40,6 +40,9 @@
       } catch (_) {}
 
       this.preloadCache = new Set();
+      this.activeMoodCard = null;
+      this.activeMoodMountToken = 0;
+      this.moodPauseObserver = null;
     }
 
     init() {
@@ -47,7 +50,327 @@
       this.bindViewersDrawer();
       this.bindVoiceStoryCreator();
       this.bindCodeSnippetCreator();
+      this.bindMoodRippleIntegration();
       console.log('[STATUS ELITE SUITE] Initialized. Stealth mode active:', this.isStealth);
+    }
+
+    // -------------------------------------------------------------------------
+    // 0. MOOD RIPPLE STATUS INTEGRATION (Status Studio / Updates / Viewer)
+    // -------------------------------------------------------------------------
+    injectMoodRippleIntegrationStyles() {
+      if (document.getElementById('nexStatusEliteMoodPillStyles')) return;
+      const style = document.createElement('style');
+      style.id = 'nexStatusEliteMoodPillStyles';
+      style.textContent = `
+        .nex-status-studio-mood-pill {
+          border-color: rgba(0, 242, 254, 0.45) !important;
+          background: linear-gradient(135deg, rgba(0, 242, 254, 0.12), rgba(168, 85, 247, 0.16)) !important;
+          color: #e0f2fe !important;
+        }
+        .nex-status-studio-mood-pill i {
+          color: #00f2fe !important;
+        }
+        .nex-status-studio-mood-pill:hover {
+          border-color: #00f2fe !important;
+          background: linear-gradient(135deg, rgba(0, 242, 254, 0.22), rgba(168, 85, 247, 0.28)) !important;
+          color: #ffffff !important;
+        }
+        .nex-updates-mood-pill {
+          margin-left: auto;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          min-height: 32px;
+          padding: 5px 12px;
+          border-radius: 999px;
+          border: 1px solid rgba(0, 242, 254, 0.5);
+          background: linear-gradient(135deg, rgba(0, 242, 254, 0.16), rgba(168, 85, 247, 0.22));
+          color: #f8fafc;
+          font-size: 11.5px;
+          font-weight: 800;
+          letter-spacing: 0.25px;
+          cursor: pointer;
+          white-space: nowrap;
+          box-shadow: 0 4px 14px rgba(0, 242, 254, 0.18);
+          transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        }
+        .nex-updates-mood-pill i {
+          color: #00f2fe;
+        }
+        .nex-updates-mood-pill:hover {
+          transform: translateY(-1px);
+          border-color: #00f2fe;
+          box-shadow: 0 6px 20px rgba(0, 242, 254, 0.34);
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    ensureMoodRippleLoaded() {
+      if (window.NexMoodRipple) return Promise.resolve(window.NexMoodRipple);
+      return new Promise((resolve) => {
+        const existing = document.querySelector('script[data-nex-mood-ripple="1"]');
+        if (existing) {
+          if (window.NexMoodRipple) return resolve(window.NexMoodRipple);
+          existing.addEventListener('load', () => resolve(window.NexMoodRipple || null), { once: true });
+          existing.addEventListener('error', () => resolve(null), { once: true });
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = './src/js/mood-ripple-status.js';
+        script.async = true;
+        script.dataset.nexMoodRipple = '1';
+        script.onload = () => resolve(window.NexMoodRipple || null);
+        script.onerror = () => resolve(null);
+        document.head.appendChild(script);
+      });
+    }
+
+    async openMoodRippleComposer() {
+      const engine = await this.ensureMoodRippleLoaded();
+      if (engine && typeof engine.openComposer === 'function') {
+        engine.openComposer();
+      } else if (window.showNotif) {
+        window.showNotif('Mood Ripple module unavailable.', 'error');
+      }
+    }
+
+    bindMoodRippleIntegration() {
+      this.injectMoodRippleIntegrationStyles();
+
+      // 1. Status Studio Tab Pill (#createStatusModal .status-studio-tabs)
+      const studioTabs = document.querySelector('#createStatusModal .status-studio-tabs');
+      if (studioTabs && !document.getElementById('statusTabMoodRippleBtn')) {
+        const tabPill = document.createElement('button');
+        tabPill.type = 'button';
+        tabPill.id = 'statusTabMoodRippleBtn';
+        tabPill.className = 'terminal-tab-btn status-studio-tab-btn nex-status-studio-mood-pill';
+        tabPill.title = 'Voice-Driven Mood Ripple Aura Status';
+        tabPill.innerHTML = '<i class="fa-solid fa-water"></i> <span>Mood Ripple</span>';
+        tabPill.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openMoodRippleComposer();
+        });
+        studioTabs.appendChild(tabPill);
+      }
+
+      // 2. Updates Header Pill (#statusContainer .updates-status-section .updates-section-header-row)
+      const updatesSection = document.querySelector('#statusContainer .updates-status-section');
+      const updatesHeaderRow = updatesSection?.querySelector('.updates-section-header-row');
+      if (updatesHeaderRow && !document.getElementById('updatesMoodRippleBtn')) {
+        updatesHeaderRow.style.display = 'flex';
+        updatesHeaderRow.style.alignItems = 'center';
+        updatesHeaderRow.style.justifyContent = 'space-between';
+        updatesHeaderRow.style.gap = '10px';
+
+        const updatesPill = document.createElement('button');
+        updatesPill.type = 'button';
+        updatesPill.id = 'updatesMoodRippleBtn';
+        updatesPill.className = 'nex-updates-mood-pill';
+        updatesPill.title = 'Record a Voice-Driven Mood Ripple Status';
+        updatesPill.innerHTML = '<i class="fa-solid fa-water"></i> <span>Mood Ripple</span>';
+        updatesPill.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openMoodRippleComposer();
+        });
+        updatesHeaderRow.appendChild(updatesPill);
+      }
+
+      // 3. Updates Mood Ripple Aura Strip
+      if (updatesSection) {
+        let strip = document.getElementById('nexMoodRippleFeedStrip');
+        if (!strip) {
+          strip = document.createElement('div');
+          strip.id = 'nexMoodRippleFeedStrip';
+          strip.className = 'nex-mood-updates-strip';
+          strip.style.display = 'none';
+          const horizList = document.getElementById('statusHorizontalList');
+          if (horizList && horizList.parentNode === updatesSection) {
+            horizList.insertAdjacentElement('afterend', strip);
+          } else {
+            updatesSection.appendChild(strip);
+          }
+        }
+        this.refreshMoodRippleStrip();
+      }
+
+      if (!window._nexMoodRippleStripBound) {
+        window._nexMoodRippleStripBound = true;
+        window.addEventListener('nex:mood-ripple-updated', () => {
+          this.refreshMoodRippleStrip();
+        });
+      }
+    }
+
+    async refreshMoodRippleStrip() {
+      const strip = document.getElementById('nexMoodRippleFeedStrip');
+      if (!strip) return;
+      if (!window.NexMoodRipple) {
+        try {
+          const cached = JSON.parse(localStorage.getItem('nex_status_moods_v1') || '[]');
+          if (Array.isArray(cached) && cached.length > 0) {
+            await this.ensureMoodRippleLoaded();
+          }
+        } catch (_) {}
+      }
+      if (window.NexMoodRipple) {
+        await window.NexMoodRipple.fetchMoodStatuses?.().catch(() => {});
+        window.NexMoodRipple.renderUpdatesStrip?.(strip);
+      }
+    }
+
+    async mountViewerMoodRippleCard(slide, audioUrl, onEndCallback) {
+      this.unmountViewerMoodRippleCard();
+      const audioStage = document.getElementById('statusViewerAudioStage');
+      if (!audioStage) return;
+
+      const token = ++this.activeMoodMountToken;
+      const defaultCard = audioStage.querySelector('.status-audio-visualizer-card');
+      if (defaultCard) defaultCard.style.display = 'none';
+      audioStage.classList.add('nex-mood-stage-active');
+      audioStage.style.display = 'flex';
+
+      let mount = document.getElementById('statusViewerMoodRippleMount');
+      if (!mount) {
+        mount = document.createElement('div');
+        mount.id = 'statusViewerMoodRippleMount';
+        audioStage.appendChild(mount);
+      }
+      mount.innerHTML = '';
+
+      const engine = await this.ensureMoodRippleLoaded();
+      if (!engine || token !== this.activeMoodMountToken || !audioStage.isConnected) return;
+
+      const moodId = slide.threadId || slide.id;
+      let palette = 'chill';
+      let particleStyle = 'aurora';
+      if (typeof slide.fontFamily === 'string' && slide.fontFamily.startsWith('mood:')) {
+        const parts = slide.fontFamily.split(':');
+        if (parts[1]) palette = parts[1];
+        if (parts[2]) particleStyle = parts[2];
+      }
+
+      let moodData = {
+        statusId: moodId,
+        id: moodId,
+        userId: slide.userId,
+        username: slide.userName || slide.username || 'Operative',
+        profilePic: slide.avatarUrl || slide.profilePic || '',
+        audioUrl: audioUrl || slide.mediaUrl || '',
+        durationSec: slide.duration || 15,
+        palette,
+        particleStyle,
+        caption: slide.caption || '',
+        moodTimeline: [],
+        vibeReplies: [],
+        createdAtMs: slide.timestamp || Date.now()
+      };
+
+      const renderCard = (dataObj, shouldAutoplay) => {
+        if (token !== this.activeMoodMountToken) return;
+        if (this.activeMoodCard && typeof this.activeMoodCard.destroy === 'function') {
+          try { this.activeMoodCard.destroy(); } catch (_) {}
+        }
+        const card = engine.renderStatusCard(dataObj, {
+          container: mount,
+          inStatusViewer: true,
+          autoplay: shouldAutoplay,
+          onEnded: onEndCallback
+        });
+        this.activeMoodCard = card;
+
+        const cardAudio = card?._nexMoodAudio;
+        if (cardAudio) {
+          if (!window.NexStatusAudioStudio || !window.NexStatusAudioStudio.persistentAudioEl) {
+            this.persistentAudioEl = cardAudio;
+          }
+          // Keep active segment progress bar synced with Mood Ripple playback
+          const fills = Array.from(document.querySelectorAll('#statusViewerProgressBars .status-progress-fill'));
+          const activeFill = fills.find((f) => {
+            const tr = f.style.transform || '';
+            return !tr.includes('scaleX(1)') || tr === 'scaleX(0)';
+          }) || fills[0];
+          if (activeFill) {
+            cardAudio.addEventListener('timeupdate', () => {
+              if (cardAudio.duration && isFinite(cardAudio.duration) && cardAudio.duration > 0) {
+                const ratio = Math.max(0, Math.min(1, cardAudio.currentTime / cardAudio.duration));
+                activeFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+              }
+            });
+          }
+        }
+
+        // Sync top-bar Pause/Play button with Mood Ripple audio
+        const pauseBtn = document.getElementById('statusViewerPauseBtn');
+        if (pauseBtn && typeof MutationObserver !== 'undefined') {
+          if (this.moodPauseObserver) this.moodPauseObserver.disconnect();
+          this.moodPauseObserver = new MutationObserver(() => {
+            const audio = this.activeMoodCard?._nexMoodAudio;
+            if (!audio) return;
+            const isPausedUI = pauseBtn.innerHTML.includes('fa-play');
+            if (isPausedUI && !audio.paused) {
+              audio.pause();
+            } else if (!isPausedUI && audio.paused && audio.src) {
+              audio.play().catch(() => {});
+            }
+          });
+          this.moodPauseObserver.observe(pauseBtn, { childList: true, subtree: true });
+        }
+      };
+
+      renderCard(moodData, true);
+
+      try {
+        const fetched = await engine.fetchMoodStatus?.(moodId);
+        if (fetched && token === this.activeMoodMountToken && mount.isConnected) {
+          const merged = {
+            ...moodData,
+            ...fetched,
+            audioUrl: fetched.audioUrl || moodData.audioUrl
+          };
+          const hasExtra =
+            (Array.isArray(merged.vibeReplies) && merged.vibeReplies.length > 0) ||
+            (Array.isArray(merged.moodTimeline) && merged.moodTimeline.length > 0);
+          if (hasExtra) {
+            const curTime = this.activeMoodCard?._nexMoodAudio?.currentTime || 0;
+            const wasPlaying = this.activeMoodCard?._nexMoodAudio && !this.activeMoodCard._nexMoodAudio.paused;
+            renderCard(merged, false);
+            if (this.activeMoodCard?._nexMoodAudio) {
+              try {
+                if (curTime > 0) this.activeMoodCard._nexMoodAudio.currentTime = curTime;
+                if (wasPlaying) this.activeMoodCard._nexMoodAudio.play().catch(() => {});
+              } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    unmountViewerMoodRippleCard() {
+      this.activeMoodMountToken++;
+      if (this.moodPauseObserver) {
+        try { this.moodPauseObserver.disconnect(); } catch (_) {}
+        this.moodPauseObserver = null;
+      }
+      if (this.activeMoodCard) {
+        if (this.persistentAudioEl === this.activeMoodCard._nexMoodAudio) {
+          this.persistentAudioEl = null;
+        }
+        if (typeof this.activeMoodCard.destroy === 'function') {
+          try { this.activeMoodCard.destroy(); } catch (_) {}
+        }
+        this.activeMoodCard = null;
+      }
+      const mount = document.getElementById('statusViewerMoodRippleMount');
+      if (mount) mount.remove();
+      const audioStage = document.getElementById('statusViewerAudioStage');
+      if (audioStage) {
+        audioStage.classList.remove('nex-mood-stage-active');
+        const defaultCard = audioStage.querySelector('.status-audio-visualizer-card');
+        if (defaultCard) defaultCard.style.display = '';
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -96,6 +419,22 @@
     // 2. AUDIO VOICE STORIES (Playback & Live Spectrum Visualization)
     // -------------------------------------------------------------------------
     playVoiceSlide(audioUrl, canvasEl, timerEl, onEndCallback) {
+      const slide = typeof window !== 'undefined' ? window.currentStatusSlide : null;
+      const isMoodSlide = Boolean(
+        slide &&
+          (slide.mode === 'MOOD_RIPPLE' ||
+            (typeof slide.fontFamily === 'string' && slide.fontFamily.startsWith('mood:')))
+      );
+      if (isMoodSlide) {
+        if (window.NexStatusAudioStudio) {
+          window.NexStatusAudioStudio.stopPlayback();
+        }
+        this.mountViewerMoodRippleCard(slide, audioUrl, onEndCallback);
+        return;
+      }
+
+      this.unmountViewerMoodRippleCard();
+
       if (window.NexStatusAudioStudio) {
         window.NexStatusAudioStudio.playVoiceSlide(audioUrl, canvasEl, timerEl, onEndCallback);
         return;
@@ -199,6 +538,7 @@
     }
 
     stopVoiceSlide() {
+      this.unmountViewerMoodRippleCard();
       if (window.NexStatusAudioStudio) {
         window.NexStatusAudioStudio.stopPlayback();
       }

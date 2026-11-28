@@ -91,6 +91,51 @@ service cloud.firestore {
     // Collection: reels & reels_waitlist
     // Document ID: {reelId} / {docId}
     // Fields: authorId, caption, videoUrl, thumbnailUrl, sound, country, C2PA provenance manifest.
+    //
+    // Collection: vibe_clashes
+    // Document ID: {clashId} (Auto-generated)
+    // Fields:
+    //   - clashId, chatId, chatType, stickerId: strings (required, immutable)
+    //   - stickerName, stickerUrl, stickerSvg, isVideoSticker, topic: sticker & topic metadata
+    //   - left: map { uid, name, avatar, audioUrl, duration, peaks } (required, left.uid == request.auth.uid on create, immutable)
+    //   - right: null on create, or map { uid, name, avatar, audioUrl, duration, peaks } (claim-once, immutable once set)
+    //   - votes: map { left: int, right: int, voters: map<uid, 'left'|'right'> }
+    //   - status: string ('waiting_opponent' | 'active' | 'finished')
+    //   - winner: null | 'left' | 'right' | 'tie'; winnerRewarded: bool; winVoteThreshold: int
+    //   - createdAt, expiresAt, updatedAt: timestamp or epoch-ms number
+    //
+    // Collection: beat_chains
+    // Document ID: {chainId} (Auto-generated)
+    // Fields:
+    //   - chainId, chatId, chatType, title, bpm, durationSec, drumPreset, maxLayers, creatorUid, creatorName, createdAt (immutable)
+    //   - layers: list of { index, uid, name, avatar, audioUrl, waveform, drumPreset?, createdAt } (append-only, max 20)
+    //   - mixedAudioUrl, mixedWaveform: current mixed loop audio & waveform peaks
+    //   - currentTurn, currentTurnName: next participant UID/name (or null when locked)
+    //   - status: 'open' | 'locked' (immutable once 'locked')
+    //   - updatedAt, serverUpdatedAt: timestamp or epoch-ms number
+    //
+    // Collection: meme_rounds
+    // Document ID: {roundId} (Auto-generated)
+    // Fields:
+    //   - roundId, chatId, chatType, templateIndex, templateId, templateTitle, topicHint, hostUid, hostName, durationSec, voteDurationSec, createdAt (immutable)
+    //   - state: 'open' | 'reveal' | 'done'
+    //   - captions: map keyed by participant UID -> { uid, key, name, text, submittedAt } (max 100 entries)
+    //   - votes: map keyed by voter UID -> target entry key string (max 500 entries)
+    //   - expiresAt, voteExpiresAt, winnerUid, winnerName, winningCaption, updatedAt
+    //
+    // Collection: status_moods
+    // Document ID: {statusId} (Auto-generated)
+    // Fields:
+    //   - statusId, id, userId (owner UID == request.auth.uid, immutable), username, profilePic, audioUrl, durationSec
+    //   - palette, particleStyle, caption, moodTimeline, avgF0, peakRms, createdAtMs, expiresAtMs, createdAt, updatedAt
+    //   - vibeReplies: list of { id, userId, username, profilePic, audioUrl, palette, durationSec, createdAtMs } (append-only, max 100)
+    //
+    // Collection: group_vibes
+    // Document ID: {chatId} (Group ID or Chat ID)
+    // Fields:
+    //   - chatId, groupId, chatType: string (optional, matches document ID, immutable once set)
+    //   - votes: map keyed by member UID -> { uid, name, mood, timestamp } (required, max 100 entries)
+    //   - updatedAtMs, updatedAt, createdAt: timestamp or epoch-ms number
     // ===============================================================
 
     // ===============================================================
@@ -356,6 +401,92 @@ service cloud.firestore {
 
     function resourceExists() {
       return resource != null;
+    }
+
+    // Strict Audio URL validator (http(s), relative path, blob fallback, or data:audio/* up to 950KB)
+    function isValidAudioUrl(url) {
+      return url is string &&
+             (
+               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*") || url.matches("^blob:.*"))) ||
+               (url.size() <= 950000 && url.matches("^data:audio/.*"))
+             );
+    }
+
+    function isValidOptionalAudioUrl(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             request.resource.data[field] == "" ||
+             isValidAudioUrl(request.resource.data[field]);
+    }
+
+    // Strict Sticker URL validator (http(s), relative path, blob, empty, or data:image/* up to 150KB)
+    function isValidStickerUrl(url) {
+      return url is string &&
+             (
+               url == "" ||
+               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*") || url.matches("^blob:.*"))) ||
+               (url.size() <= 150000 && url.matches("^data:image/.*"))
+             );
+    }
+
+    // Strict Image/Video Media URL validator (http(s), relative path, or data:image/*|data:video/* up to 950KB)
+    function isValidMediaImageUrl(url) {
+      return url is string &&
+             (
+               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*"))) ||
+               (url.size() <= 950000 && (url.matches("^data:image/.*") || url.matches("^data:video/.*")))
+             );
+    }
+
+    function isValidOptionalMediaImageUrl(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             request.resource.data[field] == "" ||
+             isValidMediaImageUrl(request.resource.data[field]);
+    }
+
+    // Checks whether a timestamp or epoch-ms (> year 2001) deadline has elapsed
+    function isTimeExpired(val) {
+      return (val is timestamp && val <= request.time) ||
+             (val is number && val > 1000000000000 && val <= request.time.toMillis());
+    }
+
+    // Enforces that a map field only adds/updates/removes the authenticated caller's own UID key
+    function isOnlyOwnMapKeyModified(prevData, nextData, field, maxEntries) {
+      return field in nextData &&
+             nextData[field] is map &&
+             nextData[field].size() <= maxEntries &&
+             (
+               (
+                 field in prevData &&
+                 prevData[field] is map &&
+                 nextData[field].diff(prevData[field]).affectedKeys().hasOnly([request.auth.uid])
+               ) ||
+               (
+                 (!(field in prevData) || prevData[field] == null) &&
+                 nextData[field].keys().hasOnly([request.auth.uid])
+               )
+             );
+    }
+
+    // Group/chat membership check for group_vibes/{chatId}:
+    // Enforces membership when a backing /groups/{chatId} or /chats/{chatId} doc exists;
+    // permits signed-in users when chatId has no backing room document.
+    function isGroupOrChatMemberOrOpen(chatId) {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        isGroupMember(chatId) ||
+        isChatParticipant(chatId) ||
+        (
+          chatId.matches('^group_.+') &&
+          isGroupMember(chatId.replace('^group_', ''))
+        ) ||
+        (
+          !exists(/databases/$(database)/documents/groups/$(chatId)) &&
+          !exists(/databases/$(database)/documents/chats/$(chatId)) &&
+          !(chatId.matches('^group_.+') && exists(/databases/$(database)/documents/groups/$(chatId.replace('^group_', ''))))
+        )
+      );
     }
 
     // ===============================================================
@@ -1056,6 +1187,274 @@ service cloud.firestore {
              ) &&
              isValidOptionalString('targetId', 0, 128) &&
              isValidOptionalString('targetType', 0, 50);
+    }
+
+    // 22. Vibe Clash Validators (/vibe_clashes/{clashId})
+    function isValidVibeClashFighter(fighter) {
+      return fighter is map &&
+             fighter.size() <= 8 &&
+             fighter.keys().hasOnly(['uid', 'name', 'avatar', 'audioUrl', 'duration', 'peaks']) &&
+             'uid' in fighter &&
+             fighter.uid is string &&
+             fighter.uid.size() >= 1 &&
+             fighter.uid.size() <= 128 &&
+             isOptionalMapStr(fighter, 'name', 100) &&
+             (!('avatar' in fighter) || isValidStatusAvatar(fighter.avatar)) &&
+             'audioUrl' in fighter &&
+             (fighter.audioUrl == '' || isValidAudioUrl(fighter.audioUrl)) &&
+             isOptionalMapNum(fighter, 'duration', 300) &&
+             (!('peaks' in fighter) || fighter.peaks == null || isValidList(fighter.peaks, 200));
+    }
+
+    function isValidVibeClashVotesMap(votes) {
+      return votes is map &&
+             votes.keys().hasOnly(['left', 'right', 'voters']) &&
+             'left' in votes && votes.left is int && votes.left >= 0 && votes.left <= 500 &&
+             'right' in votes && votes.right is int && votes.right >= 0 && votes.right <= 500 &&
+             'voters' in votes && votes.voters is map && votes.voters.size() <= 500;
+    }
+
+    function isValidVibeClash(data) {
+      return data.keys().hasOnly([
+        'clashId', 'chatId', 'chatType', 'stickerId', 'stickerName',
+        'stickerUrl', 'stickerSvg', 'isVideoSticker', 'topic',
+        'left', 'right', 'votes', 'status', 'winner', 'winnerRewarded',
+        'winVoteThreshold', 'createdAt', 'expiresAt', 'updatedAt'
+      ]) &&
+      validStringLength('clashId', 1, 128) &&
+      validStringLength('chatId', 1, 128) &&
+      isValidOptionalString('chatType', 0, 32) &&
+      validStringLength('stickerId', 1, 128) &&
+      isValidOptionalString('stickerName', 0, 128) &&
+      (!('stickerUrl' in data) || data.stickerUrl == null || isValidStickerUrl(data.stickerUrl)) &&
+      isValidOptionalString('stickerSvg', 0, 25000) &&
+      (!('isVideoSticker' in data) || data.isVideoSticker == null || data.isVideoSticker is bool) &&
+      isValidOptionalString('topic', 0, 300) &&
+      'left' in data &&
+      isValidVibeClashFighter(data.left) &&
+      (!('right' in data) || data.right == null || isValidVibeClashFighter(data.right)) &&
+      'votes' in data &&
+      isValidVibeClashVotesMap(data.votes) &&
+      'status' in data &&
+      data.status is string &&
+      data.status in ['waiting_opponent', 'active', 'finished'] &&
+      (!('winner' in data) || data.winner == null || (data.winner is string && data.winner in ['left', 'right', 'tie'])) &&
+      (!('winnerRewarded' in data) || data.winnerRewarded == null || data.winnerRewarded is bool) &&
+      (!('winVoteThreshold' in data) || data.winVoteThreshold == null || (data.winVoteThreshold is int && data.winVoteThreshold >= 1 && data.winVoteThreshold <= 1000)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // 23. Beat Chain Validators (/beat_chains/{chainId})
+    function isValidBeatLayer(layer) {
+      return layer is map &&
+             layer.size() <= 10 &&
+             layer.keys().hasOnly([
+               'index', 'uid', 'name', 'avatar', 'audioUrl', 'waveform', 'drumPreset', 'createdAt'
+             ]) &&
+             (!('index' in layer) || (layer.index is int && layer.index >= 0 && layer.index <= 20)) &&
+             'uid' in layer &&
+             layer.uid == request.auth.uid &&
+             isOptionalMapStr(layer, 'name', 100) &&
+             (!('avatar' in layer) || isValidStatusAvatar(layer.avatar)) &&
+             (!('audioUrl' in layer) || layer.audioUrl == null || layer.audioUrl == '' || isValidAudioUrl(layer.audioUrl)) &&
+             (!('waveform' in layer) || layer.waveform == null || isValidList(layer.waveform, 500)) &&
+             isOptionalMapStr(layer, 'drumPreset', 64) &&
+             (!('createdAt' in layer) || isValidTimestampOrNumber(layer.createdAt));
+    }
+
+    function isBeatChainLocked(data) {
+      return 'status' in data && data.status == 'locked';
+    }
+
+    function isValidBeatChain(data) {
+      return data.keys().hasOnly([
+        'chainId', 'chatId', 'chatType', 'title', 'bpm', 'durationSec', 'drumPreset',
+        'maxLayers', 'layers', 'mixedAudioUrl', 'mixedWaveform',
+        'currentTurn', 'currentTurnName', 'status', 'creatorUid', 'creatorName',
+        'createdAt', 'updatedAt', 'serverUpdatedAt'
+      ]) &&
+      validStringLength('chainId', 1, 128) &&
+      validStringLength('chatId', 1, 128) &&
+      isValidOptionalString('chatType', 0, 32) &&
+      isValidOptionalString('title', 0, 200) &&
+      (!('bpm' in data) || data.bpm == null || (data.bpm is number && data.bpm >= 20 && data.bpm <= 300)) &&
+      (!('durationSec' in data) || data.durationSec == null || (data.durationSec is number && data.durationSec > 0 && data.durationSec <= 60)) &&
+      isValidOptionalString('drumPreset', 0, 64) &&
+      'maxLayers' in data &&
+      data.maxLayers is int &&
+      data.maxLayers >= 2 &&
+      data.maxLayers <= 20 &&
+      'layers' in data &&
+      data.layers is list &&
+      data.layers.size() >= 1 &&
+      data.layers.size() <= data.maxLayers &&
+      isValidOptionalAudioUrl('mixedAudioUrl') &&
+      isValidOptionalList('mixedWaveform', 500) &&
+      isValidOptionalString('currentTurn', 0, 128) &&
+      isValidOptionalString('currentTurnName', 0, 100) &&
+      'status' in data &&
+      data.status is string &&
+      data.status in ['open', 'locked'] &&
+      validStringLength('creatorUid', 1, 128) &&
+      isValidOptionalString('creatorName', 0, 100) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+      (!('serverUpdatedAt' in data) || isValidTimestampOrNumber(data.serverUpdatedAt));
+    }
+
+    // 24. Meme Round Validators (/meme_rounds/{roundId})
+    function isValidMemeCaptionEntry(entry) {
+      return entry is map &&
+             entry.size() <= 6 &&
+             entry.keys().hasOnly(['uid', 'key', 'name', 'text', 'submittedAt']) &&
+             'uid' in entry &&
+             entry.uid == request.auth.uid &&
+             (!('key' in entry) || entry.key == request.auth.uid) &&
+             isOptionalMapStr(entry, 'name', 100) &&
+             'text' in entry &&
+             entry.text is string &&
+             entry.text.size() >= 1 &&
+             entry.text.size() <= 300 &&
+             (!('submittedAt' in entry) || isValidTimestampOrNumber(entry.submittedAt));
+    }
+
+    function isValidMemeVoteValue(v) {
+      return v is string && v.size() >= 1 && v.size() <= 128;
+    }
+
+    function isValidMemeRound(data) {
+      return data.keys().hasOnly([
+        'roundId', 'chatId', 'chatType', 'templateIndex', 'templateId', 'templateTitle',
+        'topicHint', 'hostUid', 'hostName', 'captions', 'votes', 'state',
+        'durationSec', 'voteDurationSec', 'createdAt', 'expiresAt', 'voteExpiresAt',
+        'winnerUid', 'winnerName', 'winningCaption', 'updatedAt'
+      ]) &&
+      validStringLength('roundId', 1, 128) &&
+      validStringLength('chatId', 1, 128) &&
+      isValidOptionalString('chatType', 0, 32) &&
+      (!('templateIndex' in data) || (data.templateIndex is int && data.templateIndex >= 0 && data.templateIndex <= 100)) &&
+      isValidOptionalString('templateId', 0, 128) &&
+      isValidOptionalString('templateTitle', 0, 200) &&
+      isValidOptionalString('topicHint', 0, 300) &&
+      validStringLength('hostUid', 1, 128) &&
+      isValidOptionalString('hostName', 0, 100) &&
+      'captions' in data &&
+      data.captions is map &&
+      data.captions.size() <= 100 &&
+      'votes' in data &&
+      data.votes is map &&
+      data.votes.size() <= 500 &&
+      'state' in data &&
+      data.state is string &&
+      data.state in ['open', 'reveal', 'done'] &&
+      (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 10 && data.durationSec <= 600)) &&
+      (!('voteDurationSec' in data) || (data.voteDurationSec is int && data.voteDurationSec >= 5 && data.voteDurationSec <= 300)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt)) &&
+      (!('voteExpiresAt' in data) || isValidTimestampOrNumber(data.voteExpiresAt)) &&
+      isValidOptionalString('winnerUid', 0, 128) &&
+      isValidOptionalString('winnerName', 0, 100) &&
+      isValidOptionalString('winningCaption', 0, 300) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // 25. Status Mood Validators (/status_moods/{statusId})
+    function isValidVibeReplyMapItem(entry) {
+      return entry is map &&
+             entry.size() <= 10 &&
+             entry.keys().hasOnly([
+               'id', 'userId', 'username', 'profilePic', 'audioUrl',
+               'palette', 'durationSec', 'createdAtMs'
+             ]) &&
+             'userId' in entry &&
+             entry.userId == request.auth.uid &&
+             isOptionalMapStr(entry, 'id', 128) &&
+             isOptionalMapStr(entry, 'username', 100) &&
+             (!('profilePic' in entry) || isValidStatusAvatar(entry.profilePic)) &&
+             (!('audioUrl' in entry) || entry.audioUrl == null || entry.audioUrl == '' || isValidAudioUrl(entry.audioUrl)) &&
+             isOptionalMapStr(entry, 'palette', 64) &&
+             isOptionalMapNum(entry, 'durationSec', 300) &&
+             (!('createdAtMs' in entry) || entry.createdAtMs == null || (entry.createdAtMs is number && entry.createdAtMs >= 0));
+    }
+
+    function isValidStatusMoodVibeReplyUpdate() {
+      let nextReplies = request.resource.data.vibeReplies;
+      return 'vibeReplies' in request.resource.data &&
+             nextReplies is list &&
+             nextReplies.size() >= 1 &&
+             nextReplies.size() <= 100 &&
+             (
+               (
+                 'vibeReplies' in resource.data &&
+                 resource.data.vibeReplies is list &&
+                 nextReplies.size() == resource.data.vibeReplies.size() + 1 &&
+                 (resource.data.vibeReplies.size() == 0 || nextReplies[0:resource.data.vibeReplies.size()] == resource.data.vibeReplies)
+               ) ||
+               (
+                 (!('vibeReplies' in resource.data) || resource.data.vibeReplies == null) &&
+                 nextReplies.size() == 1
+               )
+             ) &&
+             isValidVibeReplyMapItem(nextReplies[nextReplies.size() - 1]);
+    }
+
+    function isValidStatusMood(data) {
+      return data.keys().hasOnly([
+        'statusId', 'id', 'userId', 'username', 'profilePic',
+        'audioUrl', 'durationSec', 'palette', 'particleStyle', 'caption',
+        'moodTimeline', 'vibeReplies', 'avgF0', 'peakRms',
+        'createdAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidOptionalString('statusId', 0, 128) &&
+      isValidOptionalString('id', 0, 128) &&
+      validStringLength('userId', 1, 128) &&
+      isValidOptionalString('username', 0, 100) &&
+      (!('profilePic' in data) || isValidStatusAvatar(data.profilePic)) &&
+      isValidOptionalAudioUrl('audioUrl') &&
+      isOptionalMapNum(data, 'durationSec', 300) &&
+      isValidOptionalString('palette', 0, 64) &&
+      isValidOptionalString('particleStyle', 0, 64) &&
+      isValidOptionalString('caption', 0, 1000) &&
+      isValidOptionalList('moodTimeline', 120) &&
+      isValidOptionalList('vibeReplies', 100) &&
+      isOptionalMapNum(data, 'avgF0', 5000) &&
+      isOptionalMapNum(data, 'peakRms', 10) &&
+      (!('createdAtMs' in data) || data.createdAtMs == null || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
+      (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is number && data.expiresAtMs >= 0)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // 26. Group Vibes Validators (/group_vibes/{chatId})
+    function isValidGroupVibeVoteEntry(entry) {
+      return entry is map &&
+             entry.size() <= 6 &&
+             entry.keys().hasOnly(['uid', 'name', 'mood', 'timestamp']) &&
+             'uid' in entry &&
+             entry.uid == request.auth.uid &&
+             isOptionalMapStr(entry, 'name', 100) &&
+             'mood' in entry &&
+             entry.mood is string &&
+             entry.mood.size() >= 1 &&
+             entry.mood.size() <= 64 &&
+             (!('timestamp' in entry) || isValidTimestampOrNumber(entry.timestamp));
+    }
+
+    function isValidGroupVibes(data, chatId) {
+      return chatId is string && chatId.size() >= 1 && chatId.size() <= 128 &&
+             data.keys().hasOnly(['chatId', 'groupId', 'chatType', 'votes', 'updatedAtMs', 'updatedAt', 'createdAt']) &&
+             (!('chatId' in data) || data.chatId == null || (data.chatId is string && data.chatId == chatId && data.chatId.size() <= 128)) &&
+             isValidOptionalString('groupId', 0, 128) &&
+             isValidOptionalString('chatType', 0, 32) &&
+             'votes' in data &&
+             data.votes is map &&
+             data.votes.size() <= 100 &&
+             (!(request.auth.uid in data.votes) || isValidGroupVibeVoteEntry(data.votes[request.auth.uid])) &&
+             (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+             (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
     }
 
     // ===============================================================
@@ -2979,7 +3378,331 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // 22. ZERO-TRUST DEFAULT DENY BARRIER
+    // 22. INTERACTIVE CHAT & STATUS VIBES (Clashes, Beat Chains, Meme Rounds, Moods)
+    // ===============================================================
+    match /vibe_clashes/{clashId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidVibeClash(request.resource.data) &&
+                       request.resource.data.left.uid == request.auth.uid &&
+                       (!('right' in request.resource.data) || request.resource.data.right == null) &&
+                       request.resource.data.votes.left == 0 &&
+                       request.resource.data.votes.right == 0 &&
+                       request.resource.data.votes.voters.size() == 0 &&
+                       request.resource.data.status == 'waiting_opponent' &&
+                       (!('winner' in request.resource.data) || request.resource.data.winner == null);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidVibeClash(request.resource.data) && (
+                         (
+                           areImmutableFieldsUnchanged([
+                             'clashId', 'chatId', 'chatType', 'stickerId', 'stickerName',
+                             'stickerUrl', 'stickerSvg', 'isVideoSticker', 'topic',
+                             'left', 'winVoteThreshold', 'createdAt', 'expiresAt'
+                           ]) &&
+                           (
+                             (
+                               resource.data.status == 'waiting_opponent' &&
+                               (!('right' in resource.data) || resource.data.right == null) &&
+                               (!('winner' in resource.data) || resource.data.winner == null) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['right', 'status', 'updatedAt']) &&
+                               'right' in request.resource.data &&
+                               request.resource.data.right is map &&
+                               request.resource.data.right.uid == request.auth.uid &&
+                               request.resource.data.status == 'active'
+                             ) ||
+                             (
+                               resource.data.status != 'finished' &&
+                               (!('winner' in resource.data) || resource.data.winner == null) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'winner', 'status', 'updatedAt']) &&
+                               'votes' in request.resource.data &&
+                               request.resource.data.votes.voters.diff(resource.data.votes.voters).affectedKeys().hasOnly([request.auth.uid]) &&
+                               request.auth.uid in request.resource.data.votes.voters &&
+                               request.resource.data.votes.voters[request.auth.uid] in ['left', 'right'] &&
+                               (
+                                 (
+                                   !(request.auth.uid in resource.data.votes.voters) &&
+                                   (
+                                     (request.resource.data.votes.voters[request.auth.uid] == 'left' &&
+                                      request.resource.data.votes.left == resource.data.votes.left + 1 &&
+                                      request.resource.data.votes.right == resource.data.votes.right) ||
+                                     (request.resource.data.votes.voters[request.auth.uid] == 'right' &&
+                                      request.resource.data.votes.right == resource.data.votes.right + 1 &&
+                                      request.resource.data.votes.left == resource.data.votes.left)
+                                   )
+                                 ) ||
+                                 (
+                                   request.auth.uid in resource.data.votes.voters &&
+                                   (
+                                     (resource.data.votes.voters[request.auth.uid] == 'left' &&
+                                      request.resource.data.votes.voters[request.auth.uid] == 'right' &&
+                                      request.resource.data.votes.left == resource.data.votes.left - 1 &&
+                                      request.resource.data.votes.right == resource.data.votes.right + 1) ||
+                                     (resource.data.votes.voters[request.auth.uid] == 'right' &&
+                                      request.resource.data.votes.voters[request.auth.uid] == 'left' &&
+                                      request.resource.data.votes.left == resource.data.votes.left + 1 &&
+                                      request.resource.data.votes.right == resource.data.votes.right - 1) ||
+                                     (request.resource.data.votes.voters[request.auth.uid] == resource.data.votes.voters[request.auth.uid] &&
+                                      request.resource.data.votes.left == resource.data.votes.left &&
+                                      request.resource.data.votes.right == resource.data.votes.right)
+                                   )
+                                 )
+                               ) &&
+                               (
+                                 !request.resource.data.diff(resource.data).affectedKeys().hasAny(['winner', 'status']) ||
+                                 (
+                                   request.resource.data.winner in ['left', 'right', 'tie'] &&
+                                   request.resource.data.status == 'finished' &&
+                                   (
+                                     ('winVoteThreshold' in resource.data && resource.data.winVoteThreshold is int &&
+                                      (request.resource.data.votes.left + request.resource.data.votes.right) >= resource.data.winVoteThreshold) ||
+                                     ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt))
+                                   )
+                                 )
+                               )
+                             ) ||
+                             (
+                               resource.data.status != 'finished' &&
+                               (!('winner' in resource.data) || resource.data.winner == null) &&
+                               (resource.data.votes.left + resource.data.votes.right) > 0 &&
+                               (
+                                 resource.data.left.uid == request.auth.uid ||
+                                 ('right' in resource.data && resource.data.right is map && resource.data.right.uid == request.auth.uid) ||
+                                 ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt)) ||
+                                 ('winVoteThreshold' in resource.data && resource.data.winVoteThreshold is int &&
+                                  (resource.data.votes.left + resource.data.votes.right) >= resource.data.winVoteThreshold)
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['winner', 'status', 'updatedAt']) &&
+                               request.resource.data.winner in ['left', 'right', 'tie'] &&
+                               request.resource.data.status == 'finished'
+                             )
+                           )
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['clashId', 'chatId', 'stickerId', 'left', 'createdAt'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.left.uid == request.auth.uid || isSuperAdmin());
+    }
+
+    match /beat_chains/{chainId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidBeatChain(request.resource.data) &&
+                       request.resource.data.creatorUid == request.auth.uid &&
+                       request.resource.data.status == 'open' &&
+                       request.resource.data.layers.size() == 1 &&
+                       isValidBeatLayer(request.resource.data.layers[0]);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidBeatChain(request.resource.data) && (
+                         (
+                           !isBeatChainLocked(resource.data) &&
+                           areImmutableFieldsUnchanged([
+                             'chainId', 'chatId', 'chatType', 'title', 'bpm',
+                             'durationSec', 'drumPreset', 'maxLayers', 'creatorUid', 'creatorName', 'createdAt'
+                           ]) &&
+                           (
+                             (
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'layers', 'mixedAudioUrl', 'mixedWaveform',
+                                 'currentTurn', 'currentTurnName', 'status', 'updatedAt', 'serverUpdatedAt'
+                               ]) &&
+                               request.resource.data.layers.size() == resource.data.layers.size() + 1 &&
+                               request.resource.data.layers[0:resource.data.layers.size()] == resource.data.layers &&
+                               isValidBeatLayer(request.resource.data.layers[request.resource.data.layers.size() - 1]) &&
+                               (
+                                 !isBeatChainLocked(request.resource.data) ||
+                                 resource.data.creatorUid == request.auth.uid ||
+                                 request.resource.data.layers.size() >= resource.data.maxLayers
+                               )
+                             ) ||
+                             (
+                               (
+                                 resource.data.creatorUid == request.auth.uid ||
+                                 ('currentTurn' in resource.data && resource.data.currentTurn == request.auth.uid)
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'currentTurn', 'currentTurnName', 'updatedAt', 'serverUpdatedAt'
+                               ])
+                             ) ||
+                             (
+                               (
+                                 resource.data.creatorUid == request.auth.uid ||
+                                 resource.data.layers.size() >= resource.data.maxLayers
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'status', 'currentTurn', 'currentTurnName', 'updatedAt', 'serverUpdatedAt'
+                               ]) &&
+                               isBeatChainLocked(request.resource.data)
+                             )
+                           )
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['chainId', 'creatorUid', 'createdAt'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.creatorUid == request.auth.uid || isSuperAdmin());
+    }
+
+    match /meme_rounds/{roundId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidMemeRound(request.resource.data) &&
+                       request.resource.data.hostUid == request.auth.uid &&
+                       request.resource.data.state == 'open' &&
+                       request.resource.data.captions.size() == 0 &&
+                       request.resource.data.votes.size() == 0 &&
+                       (!('winnerUid' in request.resource.data) || request.resource.data.winnerUid == null) &&
+                       (!('winnerName' in request.resource.data) || request.resource.data.winnerName == null) &&
+                       (!('winningCaption' in request.resource.data) || request.resource.data.winningCaption == null);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidMemeRound(request.resource.data) && (
+                         (
+                           areImmutableFieldsUnchanged([
+                             'roundId', 'chatId', 'chatType', 'templateIndex', 'templateId',
+                             'templateTitle', 'topicHint', 'hostUid', 'hostName',
+                             'durationSec', 'voteDurationSec', 'createdAt', 'expiresAt'
+                           ]) &&
+                           (
+                             (
+                               resource.data.state == 'open' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['captions', 'updatedAt']) &&
+                               isOnlyOwnMapKeyModified(resource.data, request.resource.data, 'captions', 100) &&
+                               request.auth.uid in request.resource.data.captions &&
+                               isValidMemeCaptionEntry(request.resource.data.captions[request.auth.uid])
+                             ) ||
+                             (
+                               resource.data.state == 'reveal' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'updatedAt']) &&
+                               isOnlyOwnMapKeyModified(resource.data, request.resource.data, 'votes', 500) &&
+                               request.auth.uid in request.resource.data.votes &&
+                               isValidMemeVoteValue(request.resource.data.votes[request.auth.uid])
+                             ) ||
+                             (
+                               resource.data.state == 'open' &&
+                               request.resource.data.state == 'reveal' &&
+                               (
+                                 resource.data.hostUid == request.auth.uid ||
+                                 ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt))
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'voteExpiresAt', 'updatedAt']) &&
+                               'voteExpiresAt' in request.resource.data &&
+                               request.resource.data.voteExpiresAt != null &&
+                               isValidTimestampOrNumber(request.resource.data.voteExpiresAt)
+                             ) ||
+                             (
+                               resource.data.state == 'open' &&
+                               request.resource.data.state == 'done' &&
+                               resource.data.captions.size() == 0 &&
+                               (
+                                 resource.data.hostUid == request.auth.uid ||
+                                 ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt))
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'state', 'winnerUid', 'winnerName', 'winningCaption', 'updatedAt'
+                               ]) &&
+                               (!('winnerUid' in request.resource.data) || request.resource.data.winnerUid == null)
+                             ) ||
+                             (
+                               resource.data.state == 'reveal' &&
+                               request.resource.data.state == 'done' &&
+                               (
+                                 resource.data.hostUid == request.auth.uid ||
+                                 ('voteExpiresAt' in resource.data && isTimeExpired(resource.data.voteExpiresAt))
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'state', 'winnerUid', 'winnerName', 'winningCaption', 'updatedAt'
+                               ])
+                             )
+                           )
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['roundId', 'hostUid', 'createdAt'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.hostUid == request.auth.uid || isSuperAdmin());
+    }
+
+    match /status_moods/{statusId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidStatusMood(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid &&
+                       (!('vibeReplies' in request.resource.data) || request.resource.data.vibeReplies == null || request.resource.data.vibeReplies.size() == 0);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidStatusMood(request.resource.data) && (
+                         (
+                           resource.data.userId == request.auth.uid &&
+                           areImmutableFieldsUnchanged(['userId', 'statusId', 'id', 'createdAt', 'createdAtMs', 'vibeReplies'])
+                         ) ||
+                         (
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vibeReplies', 'updatedAt']) &&
+                           isValidStatusMoodVibeReplyUpdate()
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['userId', 'createdAt', 'createdAtMs'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    match /group_vibes/{chatId} {
+      allow read: if isGroupOrChatMemberOrOpen(chatId);
+
+      allow create: if isGroupOrChatMemberOrOpen(chatId) &&
+                       isValidGroupVibes(request.resource.data, chatId) &&
+                       request.resource.data.votes.keys().hasOnly([request.auth.uid]);
+
+      allow update: if isGroupOrChatMemberOrOpen(chatId) &&
+                       resource != null &&
+                       isValidGroupVibes(request.resource.data, chatId) && (
+                         (
+                           (!('chatId' in resource.data) || !('chatId' in request.resource.data) || request.resource.data.chatId == resource.data.chatId) &&
+                           (!('groupId' in resource.data) || !('groupId' in request.resource.data) || request.resource.data.groupId == resource.data.groupId) &&
+                           (!('chatType' in resource.data) || !('chatType' in request.resource.data) || request.resource.data.chatType == resource.data.chatType) &&
+                           areImmutableFieldsUnchanged(['createdAt']) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'votes', 'updatedAtMs', 'updatedAt', 'chatId', 'groupId', 'chatType'
+                           ]) &&
+                           isOnlyOwnMapKeyModified(resource.data, request.resource.data, 'votes', 100)
+                         ) ||
+                         isSuperAdmin()
+                       );
+
+      allow delete: if isGroupAdmin(chatId) ||
+                       (chatId.matches('^group_.+') && isGroupAdmin(chatId.replace('^group_', ''))) ||
+                       isSuperAdmin();
+    }
+
+    // ===============================================================
+    // 23. ZERO-TRUST DEFAULT DENY BARRIER
     // ===============================================================
     match /{document=**} {
       allow read, write: if false;

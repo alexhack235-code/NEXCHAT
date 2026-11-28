@@ -453,8 +453,89 @@
     }
 
     setupDOM() {
+      this.injectVibeClashStyles();
       this.injectModals();
       this.attachEvents();
+    }
+
+    injectVibeClashStyles() {
+      if (document.getElementById('nexStickerVibeClashStyles')) return;
+      const style = document.createElement('style');
+      style.id = 'nexStickerVibeClashStyles';
+      style.textContent = `
+        .sticker-tile-clash-btn {
+          position: absolute;
+          bottom: 4px;
+          right: 4px;
+          height: 21px;
+          padding: 0 6px;
+          border-radius: 999px;
+          background: rgba(8, 15, 30, 0.88);
+          border: 1px solid rgba(0, 242, 254, 0.55);
+          color: #00f2fe;
+          font-size: 10px;
+          font-weight: 800;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          cursor: pointer;
+          z-index: 6;
+          opacity: 0.92;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+          transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        }
+        .sticker-tile-clash-btn:hover,
+        .sticker-tile-item:hover .sticker-tile-clash-btn {
+          opacity: 1;
+          background: linear-gradient(135deg, rgba(0, 242, 254, 0.28), rgba(250, 204, 21, 0.25));
+          border-color: #facc15;
+          color: #fef08a;
+          transform: scale(1.08);
+        }
+        .sticker-clash-context-menu {
+          position: fixed;
+          z-index: 100150;
+          min-width: 176px;
+          padding: 6px;
+          border-radius: 14px;
+          background: rgba(11, 16, 30, 0.98);
+          border: 1px solid rgba(0, 242, 254, 0.4);
+          box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+          backdrop-filter: blur(12px);
+          -webkit-backdrop-filter: blur(12px);
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .sticker-clash-ctx-item {
+          width: 100%;
+          border: none;
+          background: transparent;
+          color: #f8fafc;
+          font-size: 12.5px;
+          font-weight: 700;
+          padding: 8px 10px;
+          border-radius: 9px;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          text-align: left;
+        }
+        .sticker-clash-ctx-item:hover {
+          background: rgba(255, 255, 255, 0.08);
+        }
+        .sticker-clash-ctx-item.is-clash {
+          background: linear-gradient(135deg, rgba(0, 242, 254, 0.18), rgba(250, 204, 21, 0.16));
+          color: #fde047;
+          border: 1px solid rgba(250, 204, 21, 0.35);
+        }
+        .sticker-clash-ctx-item.is-danger {
+          color: #f87171;
+        }
+      `;
+      document.head.appendChild(style);
     }
 
     injectModals() {
@@ -660,8 +741,182 @@
     }
 
     closeStoreModal() {
+      this.closeStickerContextMenu();
       const modal = document.getElementById('stickerStoreModal');
       if (modal) modal.style.display = 'none';
+    }
+
+    closeStickerContextMenu() {
+      const existing = document.getElementById('nexStickerContextMenu');
+      if (existing) existing.remove();
+    }
+
+    async getVibeClashStickers() {
+      const custom = await this.getCustomStickers().catch(() => []);
+      const customList = (custom || []).map(s => ({
+        id: s.id,
+        name: s.name || 'Custom Sticker',
+        url: s.dataUrl,
+        dataUrl: s.dataUrl,
+        svg: null,
+        isVideoSticker: Boolean(s.isVideoSticker),
+        mimeType: s.mimeType || (s.isVideoSticker ? 'video/mp4' : 'image/webp'),
+        soundPreset: s.soundPreset || null,
+        audioUrl: s.audioUrl || null
+      }));
+      const presetList = [];
+      PRESET_PACKS.forEach(pack => {
+        pack.stickers.forEach(s => {
+          const dataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(s.svg)}`;
+          presetList.push({
+            id: s.id,
+            name: s.name,
+            url: dataUrl,
+            dataUrl,
+            svg: s.svg,
+            isVideoSticker: false,
+            mimeType: 'image/svg+xml',
+            soundPreset: s.soundPreset || null,
+            audioUrl: s.audioUrl || null
+          });
+        });
+      });
+      return [...customList, ...presetList];
+    }
+
+    launchVibeClash(stickerMeta) {
+      this.closeStickerContextMenu();
+      this.closeStoreModal();
+      if (window.NexVibeClash && typeof window.NexVibeClash.openCreator === 'function') {
+        window.NexVibeClash.openCreator(stickerMeta);
+      } else {
+        window.NexVibeClash?.openCreator?.(stickerMeta);
+        if (window.showNotif) window.showNotif('Vibe Clash engine loading — try again in a moment', 'info');
+      }
+    }
+
+    openStickerContextMenu(clientX, clientY, stickerMeta, onSend, onDelete) {
+      this.closeStickerContextMenu();
+      const menu = document.createElement('div');
+      menu.id = 'nexStickerContextMenu';
+      menu.className = 'sticker-clash-context-menu';
+
+      const clashBtn = document.createElement('button');
+      clashBtn.type = 'button';
+      clashBtn.className = 'sticker-clash-ctx-item is-clash';
+      clashBtn.innerHTML = '<i class="fa-solid fa-bolt"></i> <span>⚡ Vibe Clash</span>';
+      clashBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.launchVibeClash(stickerMeta);
+      });
+      menu.appendChild(clashBtn);
+
+      if (typeof onSend === 'function') {
+        const sendBtn = document.createElement('button');
+        sendBtn.type = 'button';
+        sendBtn.className = 'sticker-clash-ctx-item';
+        sendBtn.innerHTML = '<i class="fa-solid fa-paper-plane text-[#00ff66]"></i> <span>Send Sticker</span>';
+        sendBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.closeStickerContextMenu();
+          onSend();
+        });
+        menu.appendChild(sendBtn);
+      }
+
+      if (typeof onDelete === 'function') {
+        const delItem = document.createElement('button');
+        delItem.type = 'button';
+        delItem.className = 'sticker-clash-ctx-item is-danger';
+        delItem.innerHTML = '<i class="fa-solid fa-trash-can"></i> <span>Delete Sticker</span>';
+        delItem.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.closeStickerContextMenu();
+          onDelete();
+        });
+        menu.appendChild(delItem);
+      }
+
+      document.body.appendChild(menu);
+      const rect = menu.getBoundingClientRect();
+      const left = Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8));
+      const top = Math.max(8, Math.min(clientY, window.innerHeight - rect.height - 8));
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+
+      const dismiss = (ev) => {
+        if (!menu.isConnected || !menu.contains(ev.target)) {
+          this.closeStickerContextMenu();
+          document.removeEventListener('pointerdown', dismiss, true);
+        }
+      };
+      setTimeout(() => document.addEventListener('pointerdown', dismiss, true), 0);
+    }
+
+    attachTileClashActions(tile, stickerMeta, onSend, onDelete = null) {
+      const clashBtn = document.createElement('button');
+      clashBtn.type = 'button';
+      clashBtn.className = 'sticker-tile-clash-btn';
+      clashBtn.title = '⚡ Vibe Clash (Voice Battle)';
+      clashBtn.setAttribute('aria-label', `Vibe Clash with ${stickerMeta?.name || 'sticker'}`);
+      clashBtn.innerHTML = '<i class="fa-solid fa-bolt"></i>';
+      clashBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.launchVibeClash(stickerMeta);
+      });
+      tile.appendChild(clashBtn);
+
+      let longPressTimer = null;
+      let startX = 0;
+      let startY = 0;
+      let longPressed = false;
+
+      tile.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openStickerContextMenu(e.clientX, e.clientY, stickerMeta, onSend, onDelete);
+      });
+
+      tile.addEventListener('touchstart', (e) => {
+        if (e.target.closest('.sticker-tile-clash-btn, .sticker-tile-del-btn')) return;
+        const t = e.touches && e.touches[0];
+        if (!t) return;
+        startX = t.clientX;
+        startY = t.clientY;
+        longPressed = false;
+        longPressTimer = setTimeout(() => {
+          longPressed = true;
+          if (navigator.vibrate) navigator.vibrate(25);
+          this.openStickerContextMenu(startX, startY, stickerMeta, onSend, onDelete);
+        }, 440);
+      }, { passive: true });
+
+      tile.addEventListener('touchmove', (e) => {
+        if (!longPressTimer) return;
+        const t = e.touches && e.touches[0];
+        if (!t) return;
+        if (Math.hypot(t.clientX - startX, t.clientY - startY) > 12) {
+          clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+      }, { passive: true });
+
+      const cancelLongPress = () => {
+        if (longPressTimer) {
+          clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+      };
+      tile.addEventListener('touchend', cancelLongPress, { passive: true });
+      tile.addEventListener('touchcancel', cancelLongPress, { passive: true });
+
+      tile.addEventListener('click', (e) => {
+        if (longPressed) {
+          longPressed = false;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+      }, true);
     }
 
     openStudioModal() {
@@ -743,22 +998,7 @@
             tile.appendChild(aBadge);
           }
 
-          // Delete sticker icon
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'sticker-tile-del-btn';
-          delBtn.title = 'Delete sticker';
-          delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
-          delBtn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (confirm('Delete this custom sticker from device?')) {
-              await this.deleteCustomSticker(s.id);
-              this.renderPack('my_stickers');
-            }
-          });
-          tile.appendChild(delBtn);
-
-          tile.addEventListener('click', () => {
+          const sendCustomSticker = () => {
             this.sendStickerToChat(s.dataUrl, s.name || 'Sticker', {
               isVideoSticker: Boolean(s.isVideoSticker),
               mimeType: s.mimeType,
@@ -767,7 +1007,40 @@
               soundPreset: s.soundPreset || null
             });
             this.closeStoreModal();
+          };
+          const deleteCustom = async () => {
+            if (confirm('Delete this custom sticker from device?')) {
+              await this.deleteCustomSticker(s.id);
+              this.renderPack('my_stickers');
+            }
+          };
+
+          // Delete sticker icon
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'sticker-tile-del-btn';
+          delBtn.title = 'Delete sticker';
+          delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+          delBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await deleteCustom();
           });
+          tile.appendChild(delBtn);
+
+          this.attachTileClashActions(tile, {
+            id: s.id,
+            name: s.name || 'Custom Sticker',
+            url: s.dataUrl,
+            dataUrl: s.dataUrl,
+            svg: null,
+            isVideoSticker: Boolean(s.isVideoSticker),
+            mimeType: s.mimeType,
+            hasAudio: Boolean(s.hasAudio || s.audioUrl || (s.soundPreset && s.soundPreset !== 'none') || s.isVideoSticker),
+            audioUrl: s.audioUrl || null,
+            soundPreset: s.soundPreset || null
+          }, sendCustomSticker, deleteCustom);
+
+          tile.addEventListener('click', sendCustomSticker);
 
           grid.appendChild(tile);
         });
@@ -817,7 +1090,7 @@
           tile.appendChild(mBadge);
         }
 
-        tile.addEventListener('click', () => {
+        const sendPresetSticker = () => {
           const meta = {
             isVideoSticker: false,
             hasAudio: Boolean(s.soundPreset || s.audioUrl),
@@ -827,7 +1100,22 @@
           if (meta.hasAudio) playNexStickerAudio(meta);
           this.sendStickerToChat(dataUrl, s.name, meta);
           this.closeStoreModal();
-        });
+        };
+
+        this.attachTileClashActions(tile, {
+          id: s.id,
+          name: s.name,
+          url: dataUrl,
+          dataUrl,
+          svg: s.svg,
+          isVideoSticker: false,
+          mimeType: 'image/svg+xml',
+          hasAudio: Boolean(s.soundPreset || s.audioUrl),
+          soundPreset: s.soundPreset || null,
+          audioUrl: s.audioUrl || null
+        }, sendPresetSticker, null);
+
+        tile.addEventListener('click', sendPresetSticker);
 
         grid.appendChild(tile);
       });
