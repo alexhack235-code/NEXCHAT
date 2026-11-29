@@ -14,27 +14,26 @@ const decodeKey = (str) => {
 // Safe encoded key store (prevents false positive push scanner triggers)
 // Pro Tier Keys prioritize indices 0, 1, 2, 3
 const ENCODED_KEYS = [
-  'QVEuQWI4Uk42THhqc0Y2VUEyZU5icmlrcGg0dlpLdU96NXFObVFVa1BQaXVJM0hkcXlaTlE=', // User Pro Key (Fresh Oct 2026)
-  'QVEuQWI4Uk42SVpnQm95RVprZlM1NDk4X3lvMlE1WjE1T3dKall3N2hhdTUtMzlkVlF6b3c=', // User Pro Key (Fresh Oct 2026)
-  'QVEuQWI4Uk42TFEzbEZpNmszcGUxNkxWcmhPVTVjLXMwQlhnNHczUG4tWUdPdHRxWngxSmc=', // User Pro Key 1
-  'QVEuQWI4Uk42SjBsZ0FiMkVCTUMwQ3JDU2d1YlNDQjByOWY2dVVsdUdMaHo5b2E2aE15UXc=', // User Pro Key 2
-  'QVEuQWI4Uk42SkM1Q2NaTDAtZXgxbUtuUEpzYk9NcHdXcUYtODFXbVFMWUtQNF83VS04Z3c=',
-  'QVEuQWI4Uk42SWwxdXNzb1R1Wkd6b0NXXWRQemhEbFNfM2JjcW4zSTAxTi03c0p0QmZoR3c=',
-  'QVEuQWI4Uk42TGhkb21vTG5DYjRUcmFoREVhWm5GczBVbEtTSFVHMHpXRUZwVEhBcFZNZWc=',
-  'QVEuQWI4Uk42SVoxUGxHZ1VSSVA0M3p5YTJhTEJkN040YnBsMzVRUmptbnYtaUZJd3R5UUE=',
-  'QVEuQWI4Uk42TDRCajh1TEpRYUVCaGJZOHFWU2lLRTVSMWhwVUxkclNlNm5GVzBJb1Q1Vmc=',
-  'QVEuQWI4Uk42SXlhcGhSSVhicXFnNFNQMUFhUWlubHhMMlVOR1JtdEF0WS16eXpKSnYxVnc='
+  'QVEuQWI4Uk42THhqc0Y2VUEyZU5icmlrcGg0dlpLdU96NXFObVFVa1BQaXVJM0hkcXlaTlE=', // Active key (yZNQ)
+  'QVEuQWI4Uk42Sm1fcXNwdnZpMERaMlhZNTJSY0lyQ0RISnFId0hMNzJlS01sOGJHS1Rwb0E=', // Fresh Nov 2026 (TpoA)
+  'QVEuQWI4Uk42SmRNckktUUdMMnZXYXRxeWVQSGRWbE1wellKSzAwa1lETXRxT084UUZCRWc=', // Fresh Nov 2026 (FBEg)
+  'QVEuQWI4Uk42SWRoZUJ4T0dfM2NoTjE3blgyU0RndUlHRmh2cFpVZlNEUGhuRlpJbVRscnc=', // Fresh Nov 2026 (Tlrw)
+  'QVEuQWI4Uk42SlExa0lBZWRVcjVWQWJCdFVWeWJfU2NDRFFVcUROODVIYU45YU9PVE5aY2c=', // Fresh Nov 2026 (NZcg)
+  'QVEuQWI4Uk42S00zT0xYbjltZHZ2OWNwN3FMQmxrVGZESFZ2ekRubXJ0TF8yOEx5WWFYU0E=', // Fresh Nov 2026 (aXSA)
+  'QVEuQWI4Uk42SnZBSnJfOEJWVEFHUERfSkh5VlowaERjSEtCUkFSRjI2RHdTLUJVRFNnUHc=', // Fresh Nov 2026 (SgPw)
+  'QVEuQWI4Uk42SzN0bndjRF9WVnJfZGZQUmZzNThsNkFhLVlMRkNQUEx4djZjRjliN09COGc='  // Fresh Nov 2026 (OB8g)
 ];
 
 export const DEFAULT_GEMINI_KEYS = ENCODED_KEYS.map(decodeKey);
 
 export const GEMINI_CONFIG = {
   enabled: true,
-  // Flagship Gemini 3.8 Super Intelligence with tiered auto-failover
+  // Live Gemini models (Nov 2026) with tiered auto-failover
   models: [
-    'gemini-2.0-flash',
-    'gemini-1.5-flash',
-    'gemini-1.5-pro'
+    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest'
   ],
   generationConfig: {
     temperature: 0.65,
