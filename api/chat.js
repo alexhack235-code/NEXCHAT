@@ -1,4 +1,4 @@
-import { getNextKey, markKeyDead, markKeyHealthy, callGroqAI, callGeminiAI, getGroqKeyPool, getGeminiKeyPool } from '../lib/translator.js';
+import { getNextKey, markKeyDead, markKeyHealthy, recordKeyLatency, callGroqAI, callGeminiAI, getGroqKeyPool, getGeminiKeyPool, getOrcaRouteTelemetry } from '../lib/translator.js';
 import { enforceRateLimit, applySecurityHeaders, handleCors, verifyFirebaseIdToken, constantTimeSafeEqual } from './_security.js';
 import handleTtsRequest from './_tts.js';
 
@@ -116,11 +116,13 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'GET') {
+    const orca = getOrcaRouteTelemetry();
     return res.status(200).json({
       status: 'online',
       service: 'ChronEX AI Serverless Gateway',
-      version: '2.5.0-ultra-fast',
-      provider: 'Groq 10-Key Rotating Cluster + Gemini Pro Backup'
+      version: '3.0.0-orca-route',
+      provider: `Orca LRU Round-Robin (${orca.healthyKeys}/${orca.totalKeys} healthy)`,
+      routing: orca
     });
   }
 
@@ -173,6 +175,7 @@ export default async function handler(req, res) {
     try {
       active = getNextKey();
       if (!active || !active.key) break;
+      const callStart = Date.now();
       if (active.provider === 'gemini') {
         const gem = await callGeminiAI(active.key, activeSystemPrompt, cleanMessage, {
           temperature: isSummarize ? 0.2 : 0.65,
@@ -189,6 +192,7 @@ export default async function handler(req, res) {
       }
 
       if (replyText && typeof replyText === 'string' && replyText.trim().length > 0) {
+        recordKeyLatency(active.key, Date.now() - callStart);
         markKeyHealthy(active.key);
         break;
       }
