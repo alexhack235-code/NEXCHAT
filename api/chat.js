@@ -1,4 +1,4 @@
-import { getNextKey, markKeyDead, markKeyHealthy, recordKeyLatency, callGroqAI, callGeminiAI, getGroqKeyPool, getGeminiKeyPool, getOrcaRouteTelemetry } from '../lib/translator.js';
+import { getNextKey, markKeyDead, markKeyHealthy, recordKeyLatency, callGroqAI, callGeminiAI, callOrcaAI, getGroqKeyPool, getGeminiKeyPool, getOrcaKeyPool, getOrcaRouteTelemetry } from '../lib/translator.js';
 import { enforceRateLimit, applySecurityHeaders, handleCors, verifyFirebaseIdToken, constantTimeSafeEqual } from './_security.js';
 import handleTtsRequest from './_tts.js';
 
@@ -167,7 +167,8 @@ export default async function handler(req, res) {
 
   const groqPool = getGroqKeyPool();
   const geminiPool = getGeminiKeyPool();
-  const maxRetries = Math.max(15, (groqPool.length + geminiPool.length) * 2);
+  const orcaPool = getOrcaKeyPool();
+  const maxRetries = Math.max(15, (orcaPool.length + groqPool.length + geminiPool.length) * 2);
   let replyText = null;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -176,7 +177,13 @@ export default async function handler(req, res) {
       active = getNextKey();
       if (!active || !active.key) break;
       const callStart = Date.now();
-      if (active.provider === 'gemini') {
+      if (active.provider === 'orca') {
+        const orca = await callOrcaAI(active.key, groqMessages, {
+          max_tokens: isSummarize ? 256 : 1024,
+          temperature: isSummarize ? 0.2 : 0.65
+        });
+        replyText = orca?.text;
+      } else if (active.provider === 'gemini') {
         const gem = await callGeminiAI(active.key, activeSystemPrompt, cleanMessage, {
           temperature: isSummarize ? 0.2 : 0.65,
           max_tokens: isSummarize ? 256 : 2048
