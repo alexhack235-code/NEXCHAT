@@ -420,6 +420,8 @@
             ? window.NexChronexxVoicePersonas.getActivePersona()
             : null;
           const voice = (persona && persona.edgeVoice) ? persona.edgeVoice : 'en-US-JennyNeural';
+          const voiceId = (persona && persona.elevenVoiceId) ? persona.elevenVoiceId : undefined;
+          const personaId = persona?.id;
 
           const res = await fetch('/api/tts', {
             method: 'POST',
@@ -427,6 +429,8 @@
             body: JSON.stringify({
               text: speechText,
               voice,
+              voiceId,
+              persona: personaId,
               rate: this.playbackRate
             })
           });

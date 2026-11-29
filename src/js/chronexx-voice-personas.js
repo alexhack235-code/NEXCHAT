@@ -20,6 +20,7 @@
       pitch: 1.0,
       rate: 1.0,
       edgeVoice: 'en-US-JennyNeural',
+      elevenVoiceId: 'EXAVITQu4vr4xnSDxMaL',
       dspFilter: 'none',
       description: 'Balanced, warm, articulate natural voice modeled after Gemini conversational voice AI.'
     },
@@ -29,6 +30,7 @@
       pitch: 0.85,
       rate: 1.0,
       edgeVoice: 'en-US-GuyNeural',
+      elevenVoiceId: 'IKne3meq5aSn9XLyUdCD',
       dspFilter: 'bandpass',
       description: 'Deep vocoder-resonant frequency with subtle cyber resonance.'
     },
@@ -38,6 +40,7 @@
       pitch: 1.15,
       rate: 1.08,
       edgeVoice: 'en-US-AriaNeural',
+      elevenVoiceId: 'FGY2WhTYpPnrIDTdsKH5',
       dspFilter: 'highpass',
       description: 'Crisp, crystal-clear futuristic algorithmic timbre.'
     },
@@ -47,6 +50,7 @@
       pitch: 0.92,
       rate: 1.02,
       edgeVoice: 'en-GB-SoniaNeural',
+      elevenVoiceId: 'JBFqnCBsd6RMkjVDRZzb',
       dspFilter: 'peaking',
       description: 'Authoritative, resonant delivery with sharp vocal attack.'
     },
@@ -56,6 +60,7 @@
       pitch: 0.95,
       rate: 0.92,
       edgeVoice: 'en-US-AndrewNeural',
+      elevenVoiceId: 'SAz9YHcvj6GT2YYXdXww',
       dspFilter: 'lowpass',
       description: 'Intimate, low-frequency filtered stealth lo-fi audio tone.'
     }
@@ -91,6 +96,8 @@
             body: JSON.stringify({
               text,
               voice: persona.edgeVoice || 'en-US-JennyNeural',
+              voiceId: persona.elevenVoiceId,
+              persona: persona.id,
               rate: persona.rate || 1.0
             })
           });

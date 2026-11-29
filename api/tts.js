@@ -5,10 +5,102 @@ import { spawn } from 'child_process';
 
 /**
  * NEXCHAT /api/tts
- * Pure-Node Vercel Serverless Neural Text-to-Speech via Edge Neural TTS.
- * Zero external npm/Python dependencies.
- * Accepts POST { text, voice, rate } -> returns audio/mpeg binary MP3.
+ * Pure-Node Vercel Serverless Neural Text-to-Speech.
+ * Uses ElevenLabs Neural TTS as primary engine when ELEVENLABS_API_KEY is configured,
+ * with pure-Node Edge Neural TTS WebSocket (+ Python edge_tts) fallback.
+ * Accepts POST { text, voice, voiceId, persona, rate } -> returns audio/mpeg binary MP3.
  */
+
+const ELEVENLABS_DEFAULT_VOICE = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - natural, expressive
+const ELEVENLABS_VOICE_MAP = {
+  gemini_natural: 'EXAVITQu4vr4xnSDxMaL',
+  'en-US-JennyNeural': 'EXAVITQu4vr4xnSDxMaL',
+  cyber_operative: 'IKne3meq5aSn9XLyUdCD', // Charlie - deep, confident
+  'en-US-GuyNeural': 'IKne3meq5aSn9XLyUdCD',
+  neural_synth: 'FGY2WhTYpPnrIDTdsKH5', // Laura - bright, crisp
+  'en-US-AriaNeural': 'FGY2WhTYpPnrIDTdsKH5',
+  tactical_commander: 'JBFqnCBsd6RMkjVDRZzb', // George - authoritative storyteller
+  'en-GB-SoniaNeural': 'JBFqnCBsd6RMkjVDRZzb',
+  subzero_whisper: 'SAz9YHcvj6GT2YYXdXww', // River - calm, relaxed
+  'en-US-AndrewNeural': 'SAz9YHcvj6GT2YYXdXww'
+};
+
+function resolveElevenLabsVoiceId(voice, voiceId, persona) {
+  const candidates = [voiceId, persona, voice];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== 'string') continue;
+    const clean = raw.trim();
+    if (!clean) continue;
+    if (ELEVENLABS_VOICE_MAP[clean]) return ELEVENLABS_VOICE_MAP[clean];
+    if (/^[A-Za-z0-9]{15,32}$/.test(clean)) return clean;
+  }
+  return ELEVENLABS_DEFAULT_VOICE;
+}
+
+function clampElevenRate(rate) {
+  const num = parseFloat(rate);
+  if (!Number.isFinite(num)) return 1.0;
+  return Math.max(0.7, Math.min(1.2, Number(num.toFixed(2))));
+}
+
+function synthesizeViaElevenLabs({ text, voice, voiceId, persona, rate, modelId }) {
+  return new Promise((resolve, reject) => {
+    const apiKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
+    if (!apiKey) {
+      return reject(new Error('ELEVENLABS_API_KEY not configured'));
+    }
+
+    const resolvedVoice = resolveElevenLabsVoiceId(voice, voiceId, persona);
+    const selectedModel = String(modelId || process.env.ELEVENLABS_MODEL_ID || 'eleven_flash_v2_5').trim();
+    const speed = clampElevenRate(rate);
+    const body = JSON.stringify({
+      text,
+      model_id: selectedModel,
+      voice_settings: {
+        stability: 0.45,
+        similarity_boost: 0.78,
+        style: 0.2,
+        use_speaker_boost: true,
+        speed
+      }
+    });
+
+    const req = https.request(
+      {
+        hostname: 'api.elevenlabs.io',
+        port: 443,
+        path: `/v1/text-to-speech/${encodeURIComponent(resolvedVoice)}?output_format=mp3_44100_128`,
+        method: 'POST',
+        timeout: 9000,
+        headers: {
+          'xi-api-key': apiKey,
+          'Content-Type': 'application/json',
+          'Accept': 'audio/mpeg',
+          'Content-Length': Buffer.byteLength(body)
+        }
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          if (res.statusCode >= 200 && res.statusCode < 300 && buf.length > 0) {
+            return resolve(buf);
+          }
+          const detail = buf.toString('utf8').slice(0, 220);
+          return reject(new Error(`ElevenLabs HTTP ${res.statusCode}: ${detail}`));
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('ElevenLabs synthesis timed out'));
+    });
+    req.on('error', (err) => reject(err));
+    req.write(body);
+    req.end();
+  });
+}
 
 const TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
 const CHROMIUM_FULL_VERSION = '143.0.3650.75';
@@ -428,7 +520,15 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { text = '', message = '', voice = 'en-US-JennyNeural', rate = 1.0 } = req.body || {};
+    const {
+      text = '',
+      message = '',
+      voice = 'en-US-JennyNeural',
+      voiceId = '',
+      persona = '',
+      rate = 1.0,
+      modelId = ''
+    } = req.body || {};
     const clean = cleanTextForSpeech(text || message || '');
 
     if (!clean) {
@@ -436,18 +536,41 @@ export default async function handler(req, res) {
     }
 
     let mp3Buffer = null;
-    try {
-      mp3Buffer = await synthesizeViaHttpsWs({ text: clean, voice, rate });
-    } catch (wsErr) {
-      mp3Buffer = await synthesizeViaEdgeEngine({ text: clean, voice, rate });
+    let provider = 'edge-ws';
+
+    if (String(process.env.ELEVENLABS_API_KEY || '').trim()) {
+      try {
+        mp3Buffer = await synthesizeViaElevenLabs({
+          text: clean,
+          voice,
+          voiceId,
+          persona,
+          rate: 1.0,
+          modelId
+        });
+        provider = 'elevenlabs';
+      } catch (elErr) {
+        console.warn('[API /api/tts] ElevenLabs fallback to Edge Neural:', elErr?.message || elErr);
+      }
     }
 
     if (!mp3Buffer || mp3Buffer.length === 0) {
-      return res.status(502).json({ error: 'Edge TTS synthesis returned empty audio' });
+      try {
+        mp3Buffer = await synthesizeViaHttpsWs({ text: clean, voice, rate });
+        provider = 'edge-ws';
+      } catch (wsErr) {
+        mp3Buffer = await synthesizeViaEdgeEngine({ text: clean, voice, rate });
+        provider = 'edge-python';
+      }
+    }
+
+    if (!mp3Buffer || mp3Buffer.length === 0) {
+      return res.status(502).json({ error: 'TTS synthesis returned empty audio' });
     }
 
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('Content-Length', mp3Buffer.length);
+    res.setHeader('X-TTS-Provider', provider);
     res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
     return res.status(200).send(mp3Buffer);
   } catch (err) {
