@@ -90,6 +90,19 @@
       // Prioritize natural neural speech API if running in an HTTP/HTTPS context
       if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
         try {
+          if (!this._personaAudio && typeof Audio === 'function') {
+            this._personaAudio = new Audio();
+          }
+          const reusableAudio = this._personaAudio;
+          if (reusableAudio) {
+            try {
+              reusableAudio.pause();
+              reusableAudio.muted = true;
+              reusableAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+              reusableAudio.play().catch(() => {});
+            } catch (_) {}
+          }
+
           const res = await fetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -104,10 +117,22 @@
           if (res.ok) {
             const blob = await res.blob();
             const blobUrl = URL.createObjectURL(blob);
-            const audio = new Audio(blobUrl);
+            if (this._personaBlobUrl) {
+              try { URL.revokeObjectURL(this._personaBlobUrl); } catch (_) {}
+            }
+            this._personaBlobUrl = blobUrl;
+            const audio = reusableAudio || new Audio();
+            this._personaAudio = audio;
+            audio.muted = false;
+            audio.src = blobUrl;
             audio.playbackRate = persona.rate || 1.0;
-            audio.onended = () => { URL.revokeObjectURL(blobUrl); };
-            audio.play();
+            audio.onended = () => {
+              if (this._personaBlobUrl === blobUrl) {
+                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                this._personaBlobUrl = null;
+              }
+            };
+            await audio.play();
             return;
           }
         } catch (_) {

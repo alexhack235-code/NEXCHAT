@@ -415,6 +415,19 @@
       // 4. Try fetching natural neural speech via /api/tts if in HTTP/HTTPS environment
       if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
         this.setPlayerPlayingState(playerBarEl, true);
+        // Unlock a reusable HTMLAudioElement synchronously within the click gesture so mobile autoplay permits delayed fetch playback
+        if (!this._sharedAudio && typeof Audio === 'function') {
+          this._sharedAudio = new Audio();
+        }
+        if (this._sharedAudio) {
+          try {
+            this._sharedAudio.pause();
+            this._sharedAudio.muted = true;
+            this._sharedAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+            this._sharedAudio.play().catch(() => {});
+          } catch (_) {}
+        }
+
         try {
           const persona = (window.NexChronexxVoicePersonas && window.NexChronexxVoicePersonas.getActivePersona)
             ? window.NexChronexxVoicePersonas.getActivePersona()
@@ -460,7 +473,10 @@
         try { this.audioElement.pause(); } catch (_) {}
       }
 
-      const audio = new Audio(blobUrl);
+      const audio = this._sharedAudio || new Audio();
+      this._sharedAudio = audio;
+      audio.muted = false;
+      audio.src = blobUrl;
       this.audioElement = audio;
       audio.playbackRate = this.playbackRate;
 

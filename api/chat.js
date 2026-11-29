@@ -1,5 +1,6 @@
 import { getNextKey, markKeyDead, markKeyHealthy, callGroqAI, callGeminiAI, getGroqKeyPool, getGeminiKeyPool } from '../lib/translator.js';
 import { enforceRateLimit, applySecurityHeaders, handleCors, verifyFirebaseIdToken, constantTimeSafeEqual } from './_security.js';
+import handleTtsRequest from './_tts.js';
 
 /**
  * NEXCHAT /api/chat & /api/ai Gateway
@@ -82,6 +83,11 @@ function sanitizeToTwoBullets(raw) {
 export default async function handler(req, res) {
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
+
+  const isTtsRequest = req.query?.mode === 'tts' || req.body?.mode === 'tts' || (req.url || '').split('?')[0] === '/api/tts';
+  if (isTtsRequest) {
+    return handleTtsRequest(req, res);
+  }
 
   // 1. Fast-Path App Signature Gate (< 0.01ms instant check)
   const appSecret = req.headers['x-nexchat-secret'] || '';

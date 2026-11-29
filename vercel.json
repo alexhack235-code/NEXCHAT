@@ -228,6 +228,10 @@
       "destination": "/api/chat?mode=summarize"
     },
     {
+      "source": "/api/tts",
+      "destination": "/api/chat?mode=tts"
+    },
+    {
       "source": "/api/ai",
       "destination": "/api/chat"
     },
