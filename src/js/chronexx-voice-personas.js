@@ -186,7 +186,10 @@
               <!-- Rendered via JS -->
             </div>
 
-            <div style="display:flex; justify-content:flex-end;">
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+              <button type="button" onclick="if(window.voiceAIEditor) { document.getElementById('chronexxPersonaModal').style.display='none'; window.voiceAIEditor.openEditor(); }" style="padding:8px 14px; background:rgba(168,85,247,0.15); border:1px solid rgba(168,85,247,0.3); color:#a855f7; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:4px;">
+                <i class="fa-solid fa-sliders"></i> Advanced Voice AI
+              </button>
               <button type="button" onclick="document.getElementById('chronexxPersonaModal').style.display='none'" style="padding:8px 18px; background:#00f3ff; border:none; color:#000; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">
                 Done
               </button>
