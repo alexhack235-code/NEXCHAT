@@ -2228,7 +2228,7 @@ class GlobalDropEngine {
                 <span class="x-thread-reply-time">${rTime}</span>
               </div>
               <div class="x-thread-reply-rep-badge">
-                Replying to <span style="color: var(--x-green);">@${safeHandle}</span>
+                Replying to <a href="javascript:void(0)" class="drop-mention" data-mention="${safeHandle}" style="color: var(--x-green); text-decoration: none;">@${safeHandle}</a>
               </div>
               <div class="x-thread-reply-text">${this.formatDropText(rep.content || '')}</div>
               <div class="x-thread-reply-actions">
@@ -2703,9 +2703,9 @@ class GlobalDropEngine {
     if (!text) return '';
     let escaped = this.escapeHtml(text);
     // Replace hashtags with links
-    escaped = escaped.replace(/(^|\s)(#[a-zA-Z0-9_]+)/g, '$1<a href="javascript:void(0)" class="drop-hashtag">$2</a>');
+    escaped = escaped.replace(/(^|\s)(#[a-zA-Z0-9_]+)/g, '$1<a href="javascript:void(0)" class="drop-hashtag" data-hashtag="$2">$2</a>');
     // Replace @mentions with links
-    escaped = escaped.replace(/(^|\s)(@[a-zA-Z0-9_]+)/g, '$1<a href="javascript:void(0)" class="drop-mention">$2</a>');
+    escaped = escaped.replace(/(^|\s)@([a-zA-Z0-9_.-]+)/g, '$1<a href="javascript:void(0)" class="drop-mention" data-mention="$2">@$2</a>');
     return escaped;
   }
 
@@ -2723,6 +2723,32 @@ class GlobalDropEngine {
     const backBtn = document.getElementById('globalDropProfileBackBtn');
     const shareBtn = document.getElementById('globalDropProfileShareBtn');
     const tabs = document.querySelectorAll('.x-profile-tab');
+
+    if (!this._mentionDelegatedBound) {
+      this._mentionDelegatedBound = true;
+      document.addEventListener('click', (ev) => {
+        const mentionEl = ev.target?.closest ? ev.target.closest('.drop-mention') : null;
+        if (mentionEl) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const rawHandle = mentionEl.dataset.mention || mentionEl.textContent || '';
+          this.openProfileByHandle(rawHandle);
+          return;
+        }
+        const hashEl = ev.target?.closest ? ev.target.closest('.drop-hashtag') : null;
+        if (hashEl) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const tag = (hashEl.dataset.hashtag || hashEl.textContent || '').trim();
+          if (tag && typeof this.filterByTopic === 'function') {
+            this.filterByTopic(tag);
+          } else if (tag) {
+            this.currentTopic = tag;
+            if (typeof this.renderDrops === 'function') this.renderDrops();
+          }
+        }
+      }, true);
+    }
 
     const closeModal = () => {
       if (modal) modal.style.display = 'none';
@@ -2823,6 +2849,62 @@ class GlobalDropEngine {
 
   formatJoinDateAndTenure(ms) {
     return this.calculateUserRankAndTenure(ms).tenureText;
+  }
+
+  async openProfileByHandle(rawHandle) {
+    const cleanHandle = String(rawHandle || '').replace(/^@/, '').trim();
+    if (!cleanHandle) return;
+    const lowerHandle = cleanHandle.toLowerCase();
+
+    // 1. Fast check in loaded feed drops
+    const pools = [
+      ...(Array.isArray(this.drops) ? this.drops : []),
+      ...(Array.isArray(this.allDrops) ? this.allDrops : []),
+      ...(Array.isArray(this.cachedProfileDrops) ? this.cachedProfileDrops : [])
+    ];
+    for (const d of pools) {
+      const dHandle = String(d?.authorHandle || '').replace(/^@/, '').trim().toLowerCase();
+      const dName = String(d?.authorName || '').trim().toLowerCase().replace(/\s+/g, '_');
+      const uid = d?.authorId || d?.userId;
+      if (uid && (dHandle === lowerHandle || dName === lowerHandle)) {
+        return this.openUserProfile(uid, {
+          name: d.authorName,
+          handle: d.authorHandle || cleanHandle,
+          photo: d.authorPhoto
+        });
+      }
+    }
+
+    // 2. Lookup in Firestore users collection & global_drops
+    if (db) {
+      try {
+        const tryQueries = [
+          query(collection(db, 'users'), where('username', '==', cleanHandle), limit(1)),
+          query(collection(db, 'users'), where('username', '==', lowerHandle), limit(1)),
+          query(collection(db, 'global_drops'), where('authorHandle', '==', cleanHandle), limit(1)),
+          query(collection(db, 'global_drops'), where('authorHandle', '==', lowerHandle), limit(1))
+        ];
+        for (const q of tryQueries) {
+          const snap = await getDocs(q).catch(() => null);
+          if (snap && !snap.empty) {
+            const docSnap = snap.docs[0];
+            const data = docSnap.data() || {};
+            const uid = data.uid || data.authorId || data.userId || docSnap.id;
+            return this.openUserProfile(uid, {
+              name: data.displayName || data.name || data.authorName || cleanHandle,
+              handle: data.username || data.authorHandle || cleanHandle,
+              photo: data.profilePicUrl || data.profilePic || data.photoURL || data.authorPhoto
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[GLOBAL DROP] Handle lookup error:', err);
+      }
+    }
+
+    if (typeof window.showNotif === 'function') {
+      window.showNotif(`User @${cleanHandle} profile not found`, 'info');
+    }
   }
 
   async openUserProfile(targetUid, authorData = {}) {
