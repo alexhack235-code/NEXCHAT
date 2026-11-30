@@ -429,22 +429,6 @@ service cloud.firestore {
              );
     }
 
-    // Strict Image/Video Media URL validator (http(s), relative path, or data:image/*|data:video/* up to 950KB)
-    function isValidMediaImageUrl(url) {
-      return url is string &&
-             (
-               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*"))) ||
-               (url.size() <= 950000 && (url.matches("^data:image/.*") || url.matches("^data:video/.*")))
-             );
-    }
-
-    function isValidOptionalMediaImageUrl(field) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             request.resource.data[field] == "" ||
-             isValidMediaImageUrl(request.resource.data[field]);
-    }
-
     // Checks whether a timestamp or epoch-ms (> year 2001) deadline has elapsed
     function isTimeExpired(val) {
       return (val is timestamp && val <= request.time) ||

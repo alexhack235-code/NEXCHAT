@@ -8663,15 +8663,15 @@ if (card) {
     card.style.display = (card.style.display === 'none') ? 'block' : 'none';
 return;
   }
-const isAudioMsg = m.attachment && (
+const isAudioMsg = (m && m.attachment && (
     m.attachment.fileType?.startsWith('audio') ||
-m.attachment.viewOnceType === 'audio' ||
-m.attachment.isNeuralVoiceNote ||
-m.attachment.fileName?.startsWith('voice_note_')
-  );
+    m.attachment.viewOnceType === 'audio' ||
+    m.attachment.isNeuralVoiceNote ||
+    m.attachment.fileName?.startsWith('voice_note_')
+  )) || !!bubble.querySelector('.nex-unified-voice-wrapper, .nex-voice-card-wrapper, .custom-audio-player');
 let rawText = '';
 if (isAudioMsg) {
-    rawText = (m.attachment.transcript || m.attachment.translatedText || bubble.querySelector('.nex-unified-voice-wrapper')?.dataset?.transcript || '').trim();
+    rawText = ((m && m.attachment && (m.attachment.transcript || m.attachment.translatedText)) || bubble.querySelector('.nex-unified-voice-wrapper')?.dataset?.transcript || bubble.querySelector('.voice-note-transcript-body, .transcript-text')?.textContent || '').trim();
 if (!rawText) {
       if (typeof showNotif === 'function') showNotif("Voice note has no transcription available to translate.", "info");
 return;
@@ -8734,7 +8734,7 @@ activeTargetLang = target;
     const labelEl = card.querySelector('.inline-trans-label');
 // AI Assistant Mode Gatekeeper
 if (typeof window.tryAIFeature === 'function') {
-      const targetChat = (typeof currentChatUser !== 'undefined' && currentChatUser) ? currentChatUser : (m.from || m.to || 'chat');
+      const targetChat = (typeof currentChatUser !== 'undefined' && currentChatUser) ? currentChatUser : ((m && (m.from || m.to)) || 'chat');
       const isAllowed = await window.tryAIFeature({
         featureName: 'Translate',
 chatId: targetChat,
