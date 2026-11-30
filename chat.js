@@ -8820,6 +8820,107 @@ doTranslate(pill.dataset.lang);
     });
   });
 }
+function renderDeveloperBadgeHtml(userData, compact = false) {
+  if (!userData || !userData.isDeveloper) return '';
+  const stats = userData.githubStats || {};
+  const stars = Number(stats.totalStars || 0);
+  const repos = Number(stats.publicRepos || 0);
+  const tier = escapeHtml(stats.tier || 'Developer');
+  const ghUser = escapeHtml(userData.githubUsername || stats.username || '');
+  const payload = encodeURIComponent(JSON.stringify({
+    name: userData.name || userData.username || ghUser || 'Developer',
+    githubUsername: userData.githubUsername || stats.username || '',
+    githubProfileUrl: userData.githubProfileUrl || stats.profileUrl || '',
+    githubStats: stats
+  }));
+  if (compact) {
+    return `<span class="nex-dev-badge nex-dev-badge-mini" data-dev-payload="${payload}" title="Verified GitHub ${tier} (@${ghUser}) · ${repos} repos · ★ ${stars}" style="display:inline-flex;align-items:center;gap:4px;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> DEV ★${stars}</span>`;
+  }
+  return `<span class="nex-dev-badge" data-dev-payload="${payload}" title="Click to view GitHub repositories & stars" style="display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> ${tier} · ★ ${stars} · ${repos} repos</span>`;
+}
+window.renderDeveloperBadgeHtml = renderDeveloperBadgeHtml;
+
+function openDeveloperStatsModal(userData) {
+  if (!userData) return;
+  const stats = userData.githubStats || {};
+  const ghUser = userData.githubUsername || stats.username || 'developer';
+  const profileUrl = userData.githubProfileUrl || stats.profileUrl || `https://github.com/${ghUser}`;
+  const reposList = Array.isArray(stats.repositories) ? stats.repositories : [];
+
+  const existing = document.getElementById('nexDevStatsModal');
+  if (existing) existing.remove();
+
+  const repoRowsHtml = reposList.length > 0
+    ? reposList.map(r => `
+      <a href="${escapeHtml(r.url || profileUrl)}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);text-decoration:none;color:#f1f5f9;">
+        <div style="min-width:0;">
+          <div style="font-size:12.5px;font-weight:600;color:#38bdf8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.name || 'repo')}</div>
+          ${r.language ? `<div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">${escapeHtml(r.language)}</div>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;font-size:12px;font-weight:700;color:#fbbf24;">
+          <span>★ ${Number(r.stars || 0)}</span>
+        </div>
+      </a>
+    `).join('')
+    : '<div style="font-size:12px;color:#94a3b8;padding:12px;text-align:center;">No public repositories cached yet.</div>';
+
+  const modal = document.createElement('div');
+  modal.id = 'nexDevStatsModal';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div style="width:100%;max-width:430px;max-height:85vh;display:flex;flex-direction:column;background:#0f172a;border:1px solid rgba(16,185,129,0.35);border-radius:14px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.6);color:#f8fafc;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(16,185,129,0.08);">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <i class="fa-brands fa-github" style="font-size:18px;color:#34d399;"></i>
+          <div>
+            <div style="font-size:14px;font-weight:700;">${escapeHtml(userData.name || ghUser)}</div>
+            <a href="${escapeHtml(profileUrl)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#34d399;text-decoration:none;">@${escapeHtml(ghUser)} · ${escapeHtml(stats.tier || 'Developer')}</a>
+          </div>
+        </div>
+        <button type="button" id="closeNexDevStatsModal" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;padding:4px 8px;">✕</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;text-align:center;">
+          <div style="font-size:16px;font-weight:800;color:#38bdf8;">${Number(stats.publicRepos || 0)}</div>
+          <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Repositories</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;text-align:center;">
+          <div style="font-size:16px;font-weight:800;color:#fbbf24;">★ ${Number(stats.totalStars || 0)}</div>
+          <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Total Stars</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;text-align:center;">
+          <div style="font-size:16px;font-weight:800;color:#34d399;">${Number(stats.totalContributions || 0)}</div>
+          <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Contributions</div>
+        </div>
+      </div>
+      <div style="padding:10px 16px 4px;font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;">Repositories &amp; Stars</div>
+      <div style="padding:6px 16px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+        ${repoRowsHtml}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.querySelector('#closeNexDevStatsModal')?.addEventListener('click', () => modal.remove());
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal) modal.remove();
+  });
+}
+window.openDeveloperStatsModal = openDeveloperStatsModal;
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (ev) => {
+    const devBadge = ev.target?.closest ? ev.target.closest('.nex-dev-badge') : null;
+    if (devBadge && devBadge.dataset.devPayload) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      try {
+        const parsed = JSON.parse(decodeURIComponent(devBadge.dataset.devPayload));
+        openDeveloperStatsModal(parsed);
+      } catch (_) {}
+    }
+  }, true);
+}
+
 window.handleInlineMessageTranslate = handleInlineMessageTranslate;
 function handleMessageReaction(docId, targetKey, bubbleElement, collectionName = null) {
   playLuxuryPopSound();
@@ -11644,15 +11745,16 @@ if (window.NexPresenceEngine && typeof window.NexPresenceEngine.syncActiveChatPa
             window.NexPresenceEngine.syncActiveChatPartner(uid, freshName);
           }
 const isVerifiedUser = Boolean(userData.isVerified || (userData.verificationBadge && userData.verificationBadge !== 'NONE'));
-if (isVerifiedUser) {
-            const badgeHtml = `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User" style="display: inline-flex; align-items: center; margin-left: 6px;"><i class="fa-solid fa-circle-check" style="color: #00ff66; font-size: 13px;"></i></span>`;
+const devBadgeHtml = renderDeveloperBadgeHtml(userData, false);
+if (isVerifiedUser || devBadgeHtml) {
+            const badgeHtml = isVerifiedUser ? `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User" style="display: inline-flex; align-items: center; margin-left: 6px;"><i class="fa-solid fa-circle-check" style="color: #00ff66; font-size: 13px;"></i></span>` : '';
             const activeChatName = document.getElementById("activeChatName");
 if (activeChatName) {
-              activeChatName.innerHTML = `${escapeHtml(freshName)} ${badgeHtml}`;
+              activeChatName.innerHTML = `${escapeHtml(freshName)} ${badgeHtml}${devBadgeHtml}`;
             }
 const chatNameEl = document.getElementById("chatName");
 if (chatNameEl) {
-              chatNameEl.innerHTML = `${escapeHtml(freshName)} ${badgeHtml}`;
+              chatNameEl.innerHTML = `${escapeHtml(freshName)} ${badgeHtml}${devBadgeHtml}`;
             }
           }
         } else {
@@ -24978,7 +25080,10 @@ const isUserVerified = Boolean(isVerified || (verificationBadge && verificationB
       let userVerifiedBadgeHtml = '';
 if (isUserVerified) {
         userAvatarBadgeHtml = `<span class="avatar-verified-tick" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
-userVerifiedBadgeHtml = `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
+        userVerifiedBadgeHtml = `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
+      }
+if (data.isDeveloper) {
+        userVerifiedBadgeHtml += renderDeveloperBadgeHtml(data, true);
       }
 const isContactOnline = isUserStrictlyOnline({ online, lastSeen });
 const isPicValid = pic && typeof pic === 'string' &&

@@ -9,6 +9,7 @@ import {
   getRedirectResult,
   signInWithCredential,
   GoogleAuthProvider,
+  GithubAuthProvider,
   setPersistence,
   indexedDBLocalPersistence,
   browserLocalPersistence,
@@ -1079,12 +1080,304 @@ async function handleGoogleSignIn() {
   }
 }
 
+async function fetchGitHubDeveloperStats(username, accessToken = '') {
+  const cleanUser = String(username || '').trim();
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  let profile = null;
+  if (cleanUser) {
+    const profileRes = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUser)}`, { headers });
+    if (profileRes.ok) {
+      profile = await profileRes.json();
+    }
+  } else if (accessToken) {
+    const meRes = await fetch('https://api.github.com/user', { headers });
+    if (meRes.ok) {
+      profile = await meRes.json();
+    }
+  }
+
+  const resolvedUsername = profile?.login || cleanUser;
+  if (!resolvedUsername) return null;
+
+  let allRepos = [];
+  for (let page = 1; page <= 2; page++) {
+    const reposRes = await fetch(
+      `https://api.github.com/users/${encodeURIComponent(resolvedUsername)}/repos?per_page=100&page=${page}&sort=updated`,
+      { headers }
+    );
+    if (!reposRes.ok) break;
+    const pageRepos = await reposRes.json();
+    if (!Array.isArray(pageRepos) || pageRepos.length === 0) break;
+    allRepos = allRepos.concat(pageRepos);
+    if (pageRepos.length < 100) break;
+  }
+
+  let totalStars = 0;
+  const repositories = allRepos
+    .map(repo => {
+      const stars = Number(repo.stargazers_count || 0);
+      totalStars += stars;
+      return {
+        name: repo.name || '',
+        stars,
+        forks: Number(repo.forks_count || 0),
+        language: repo.language || '',
+        url: repo.html_url || ''
+      };
+    })
+    .sort((a, b) => b.stars - a.stars)
+    .slice(0, 30);
+
+  let totalContributions = null;
+  if (accessToken) {
+    try {
+      const gqlRes = await fetch('https://api.github.com/graphql', {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          query: `query($login: String!) {
+            user(login: $login) {
+              contributionsCollection {
+                contributionCalendar {
+                  totalContributions
+                }
+              }
+            }
+          }`,
+          variables: { login: resolvedUsername }
+        })
+      });
+      if (gqlRes.ok) {
+        const gqlData = await gqlRes.json();
+        const count = gqlData?.data?.user?.contributionsCollection?.contributionCalendar?.totalContributions;
+        if (typeof count === 'number') {
+          totalContributions = count;
+        }
+      }
+    } catch (_) { }
+  }
+
+  if (totalContributions === null) {
+    try {
+      const evRes = await fetch(`https://api.github.com/users/${encodeURIComponent(resolvedUsername)}/events/public?per_page=100`, { headers });
+      if (evRes.ok) {
+        const events = await evRes.json();
+        if (Array.isArray(events)) {
+          totalContributions = events.length;
+        }
+      }
+    } catch (_) { }
+  }
+
+  const publicRepos = Number(profile?.public_repos ?? allRepos.length ?? 0);
+  const followers = Number(profile?.followers || 0);
+  let tier = 'Developer';
+  if (totalStars >= 500) tier = 'Legend';
+  else if (totalStars >= 50 || publicRepos >= 20) tier = 'Senior';
+  else if (totalStars >= 5 || publicRepos >= 5) tier = 'Builder';
+
+  return {
+    username: resolvedUsername,
+    profileUrl: profile?.html_url || `https://github.com/${resolvedUsername}`,
+    publicRepos,
+    totalStars,
+    totalContributions: totalContributions ?? 0,
+    followers,
+    tier,
+    repositories,
+    syncedAt: new Date().toISOString()
+  };
+}
+
+async function processGitHubUser(user, credentialResult) {
+  showLoginLoader('Detecting Developer Profile...', 'Fetching GitHub repositories, stars & contributions.');
+
+  const credential = GithubAuthProvider.credentialFromResult(credentialResult);
+  const accessToken = credential?.accessToken || '';
+  const ghScreenName =
+    credentialResult?.additionalUserInfo?.username ||
+    user?.reloadUserInfo?.screenName ||
+    '';
+
+  let githubStats = null;
+  try {
+    githubStats = await Promise.race([
+      fetchGitHubDeveloperStats(ghScreenName, accessToken),
+      new Promise(resolve => setTimeout(() => resolve(null), 5000))
+    ]);
+  } catch (ghErr) {
+    console.warn('[AUTH] GitHub stats fetch notice:', ghErr);
+  }
+
+  const resolvedGhUser = githubStats?.username || ghScreenName || (user.email ? user.email.split('@')[0] : 'dev');
+  const baseName = String(resolvedGhUser || user.displayName || 'Dev')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 16);
+  const username = baseName || `dev${Math.floor(100 + Math.random() * 900)}`;
+  const avatar = user.photoURL || getRandomSticker();
+
+  const devFields = {
+    isDeveloper: true,
+    authProvider: 'github',
+    githubUsername: resolvedGhUser,
+    githubProfileUrl: githubStats?.profileUrl || `https://github.com/${resolvedGhUser}`,
+    githubStats: githubStats || {
+      username: resolvedGhUser,
+      profileUrl: `https://github.com/${resolvedGhUser}`,
+      publicRepos: 0,
+      totalStars: 0,
+      totalContributions: 0,
+      followers: 0,
+      tier: 'Developer',
+      repositories: [],
+      syncedAt: new Date().toISOString()
+    }
+  };
+
+  const primaryUserData = {
+    uid: user.uid,
+    email: user.email || '',
+    name: user.displayName || resolvedGhUser || 'GitHub Developer',
+    username,
+    profilePic: avatar,
+    profilePicUrl: avatar,
+    tokens: 2000,
+    createdAt: new Date().toISOString(),
+    registrationTimestamp: new Date().toISOString(),
+    online: true,
+    lastLogin: new Date().toISOString(),
+    ...devFields
+  };
+
+  try {
+    localStorage.setItem('auth_uid', user.uid);
+    localStorage.setItem('auth_email', user.email || '');
+    localStorage.setItem('auth_name', primaryUserData.name);
+    localStorage.setItem('auth_username', username);
+    localStorage.setItem('auth_avatar', avatar);
+    localStorage.setItem('currentUser', JSON.stringify(primaryUserData));
+    rememberLoggedDeviceAccount(user, user.email || '');
+  } catch (storageErr) {
+    console.warn('[AUTH] Local storage session notice:', storageErr);
+  }
+
+  (async () => {
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      const userDoc = await getDoc(userRef).catch(() => null);
+
+      if (!userDoc || !userDoc.exists()) {
+        setDoc(userRef, primaryUserData, { merge: true }).catch(() => { });
+        try {
+          set(ref(rtdb, 'users/' + user.uid), primaryUserData).catch(() => { });
+        } catch (_) { }
+      } else {
+        setDoc(userRef, {
+          online: true,
+          lastLogin: new Date().toISOString(),
+          ...devFields
+        }, { merge: true }).catch(() => { });
+
+        try {
+          set(ref(rtdb, 'users/' + user.uid + '/online'), true).catch(() => { });
+          set(ref(rtdb, 'users/' + user.uid + '/lastLogin'), Date.now()).catch(() => { });
+          set(ref(rtdb, 'users/' + user.uid + '/isDeveloper'), true).catch(() => { });
+          set(ref(rtdb, 'users/' + user.uid + '/githubStats'), devFields.githubStats).catch(() => { });
+        } catch (_) { }
+      }
+    } catch (syncErr) {
+      console.warn('[AUTH] Background cloud sync note:', syncErr);
+    }
+  })();
+
+  const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ★ ${githubStats.totalStars})` : '';
+  showResult(`GitHub Developer verified${starsTxt}! Redirecting...`, false);
+  await clearCacheAndRedirectToChat('chat.html', true);
+}
+
+async function handleGitHubSignIn() {
+  showLoginLoader('Connecting with GitHub...');
+
+  try {
+    setPersistence(auth, indexedDBLocalPersistence).catch(() => { });
+
+    const provider = new GithubAuthProvider();
+    provider.addScope('read:user');
+
+    let result;
+    try {
+      result = await signInWithPopup(auth, provider);
+    } catch (popupErr) {
+      console.warn('[AUTH] GitHub popup attempt notice:', popupErr.code, popupErr.message);
+      const isCapacitorOrPartitioned = Boolean(
+        window.Capacitor?.isNativePlatform?.() ||
+        navigator.userAgent?.includes('; wv)') ||
+        popupErr.code === 'auth/popup-blocked'
+      );
+      if (popupErr.code === 'auth/popup-blocked') {
+        throw popupErr;
+      }
+      if (popupErr.code === 'auth/cancelled-popup-request' && !isCapacitorOrPartitioned) {
+        showLoginLoader('Redirecting to GitHub sign in...');
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      throw popupErr;
+    }
+
+    if (result && result.user) {
+      await processGitHubUser(result.user, result);
+    }
+  } catch (error) {
+    hideLoginLoader();
+    console.error("GitHub Sign-in Error:", error);
+    const errCode = error?.code || '';
+    let errorHtml = '';
+
+    if (errCode === 'auth/operation-not-allowed') {
+      errorHtml = `
+        <div class="auth-error-detail">
+          <strong><i class="fa-brands fa-github"></i> GitHub Sign-In Disabled</strong>
+          <p style="margin: 6px 0 8px; font-size: 12px;">
+            Enable GitHub in <b>Firebase Console &gt; Authentication &gt; Sign-in method &gt; GitHub</b> with your OAuth Client ID and Secret.
+          </p>
+        </div>
+      `;
+    } else if (errCode === 'auth/account-exists-with-different-credential') {
+      errorHtml = 'An account already exists with this email address using Google or Email/Password. Sign in with that method first.';
+    } else if (errCode === 'auth/popup-closed-by-user') {
+      errorHtml = 'GitHub sign-in popup was closed before completing.';
+    } else {
+      let rawMsg = error?.message || 'GitHub sign-in failed. Please try again.';
+      rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
+      errorHtml = `<div class="auth-error-detail"><strong>GitHub Auth (${errCode || 'Notice'})</strong><p style="margin: 4px 0 8px; font-size: 12px;">${rawMsg}</p></div>`;
+    }
+
+    showResult(errorHtml, true);
+  }
+}
+
 async function checkRedirectAuth() {
   try {
     const result = await getRedirectResult(auth);
     if (result && result.user) {
-      console.log('[AUTH] Google redirect auth successful for:', result.user.uid);
-      await processGoogleUser(result.user, result);
+      const isGithub = result.providerId === 'github.com' ||
+        Boolean(result.user.providerData?.some(p => p?.providerId === 'github.com')) &&
+        !Boolean(GoogleAuthProvider.credentialFromResult(result));
+      if (isGithub) {
+        console.log('[AUTH] GitHub redirect auth successful for:', result.user.uid);
+        await processGitHubUser(result.user, result);
+      } else {
+        console.log('[AUTH] Google redirect auth successful for:', result.user.uid);
+        await processGoogleUser(result.user, result);
+      }
     }
   } catch (err) {
     hideLoginLoader();
@@ -1134,6 +1427,11 @@ function initializeGoogleSignIn() {
 
   if (btn) {
     btn.addEventListener('click', handleGoogleSignIn);
+  }
+
+  const githubBtn = document.getElementById('githubLoginBtn');
+  if (githubBtn) {
+    githubBtn.addEventListener('click', handleGitHubSignIn);
   }
 
   const googleConnectLink = document.getElementById('googleConnectLink');
