@@ -23323,10 +23323,10 @@ if (messageInput) {
     let autoResizeRafId = 0;
     let lastTextLength = 0;
     let cachedLineHeight = 0;
-    let lastAssignedHeight = 48;
+    let lastAssignedHeight = 44;
     const isSingleLineInput = messageInput.tagName === 'INPUT';
     if (isSingleLineInput) {
-      messageInput.style.height = '48px';
+      messageInput.style.height = '44px';
     }
 const autoResize = () => {
       if (!messageInput || isSingleLineInput) return;
@@ -23337,9 +23337,9 @@ const autoResize = () => {
         const text = messageInput.value;
         const len = text.length;
         if (len === 0) {
-          if (lastAssignedHeight !== 48) {
-            messageInput.style.height = '48px';
-            lastAssignedHeight = 48;
+          if (lastAssignedHeight !== 44) {
+            messageInput.style.setProperty('height', '44px', 'important');
+            lastAssignedHeight = 44;
           }
           lastTextLength = 0;
           return;
@@ -23348,15 +23348,14 @@ const autoResize = () => {
           const computed = window.getComputedStyle(messageInput);
           cachedLineHeight = parseFloat(computed.lineHeight) || 20;
         }
-        if (len < lastTextLength && lastAssignedHeight > 38) {
-          messageInput.style.height = '38px';
+        if (len < lastTextLength && lastAssignedHeight > 44) {
+          messageInput.style.height = '44px';
         }
+        messageInput.style.setProperty('height', '44px', 'important');
         const scrollH = messageInput.scrollHeight;
-        const clampedHeight = Math.min(Math.max(scrollH, 38), 100);
-        if (clampedHeight !== lastAssignedHeight) {
-          messageInput.style.height = clampedHeight + 'px';
-          lastAssignedHeight = clampedHeight;
-        }
+        const clampedHeight = Math.min(Math.max(scrollH, 44), 120);
+        messageInput.style.setProperty('height', clampedHeight + 'px', 'important');
+        lastAssignedHeight = clampedHeight;
         lastTextLength = len;
       });
     };
@@ -25554,27 +25553,40 @@ showNotif("Failed to update mute status", "error");
   }
 });
 async function saveCallToHistory(callerId, receiverId, callType, duration, callStatus = 'completed') {
-  if (!myUID) {
+  const activeUid = myUID || window.myUID || (typeof auth !== 'undefined' && auth?.currentUser ? auth.currentUser.uid : null);
+  if (!activeUid) {
     console.warn('Cannot save call history: User not authenticated');
-return;
+    return;
   }
-const isOutgoingCall = callerId === myUID;
-try {
+  const safeCaller = callerId || activeUid;
+  const safeReceiver = receiverId || currentChatUserId || currentChatUser || window.currentChatUserId || window.currentChatUser;
+  if (!safeReceiver) {
+    console.warn('Cannot save call history: Missing receiverId');
+    return;
+  }
+  const isOutgoingCall = safeCaller === activeUid;
+  try {
     const callRecord = {
-      callerId: callerId,
-receiverId: receiverId,
-type: callType,
-duration: duration,
-timestamp: serverTimestamp(),
-status: callStatus,
-isOutgoing: isOutgoingCall
+      callerId: safeCaller,
+      receiverId: safeReceiver,
+      from: safeCaller,
+      to: safeReceiver,
+      type: callType || 'voice',
+      duration: Math.max(0, Number(duration) || 0),
+      timestamp: serverTimestamp(),
+      status: callStatus || 'completed',
+      isOutgoing: isOutgoingCall
     };
-const result = await addDoc(collection(db, 'callHistory'), callRecord);
-console.log('[CALL] Saved to history:', result.id);
-return result.id;
+    const result = await addDoc(collection(db, 'callHistory'), callRecord);
+    console.log('[CALL] Saved to history:', result.id);
+    const callsContainer = document.getElementById('callHistoryContainer');
+    if (callsContainer && callsContainer.style.display !== 'none' && typeof loadCallHistory === 'function') {
+      loadCallHistory();
+    }
+    return result.id;
   } catch (error) {
     console.error('[CALL] Error saving call to history:', error);
-throw error;
+    throw error;
   }
 }
 window.saveCallToHistory = saveCallToHistory;
@@ -26120,18 +26132,23 @@ if (!confirmed) return;
 try {
     if (typeof showNotif === 'function') showNotif('Clearing call history...', 'info');
 if (myUID && typeof db !== 'undefined') {
-      const callsQuery1 = query(collection(db, 'callHistory'), where('from', '==', myUID));
-      const callsQuery2 = query(collection(db, 'callHistory'), where('to', '==', myUID));
-const [snapshot1, snapshot2] = await Promise.all([
-        getDocs(callsQuery1).catch(() => ({ forEach: () => {} })),
-getDocs(callsQuery2).catch(() => ({ forEach: () => {} }))
-      ]);
-const deletePromises = [];
-snapshot1.forEach(docSnap => {
-        deletePromises.push(deleteDoc(doc(db, 'callHistory', docSnap.id)).catch(() => {}));
-      });
-snapshot2.forEach(docSnap => {
-        deletePromises.push(deleteDoc(doc(db, 'callHistory', docSnap.id)).catch(() => {}));
+      const activeUid = myUID || window.myUID;
+      const callsQueries = [
+        query(collection(db, 'callHistory'), where('from', '==', activeUid)),
+        query(collection(db, 'callHistory'), where('to', '==', activeUid)),
+        query(collection(db, 'callHistory'), where('callerId', '==', activeUid)),
+        query(collection(db, 'callHistory'), where('receiverId', '==', activeUid))
+      ];
+      const snapshots = await Promise.all(callsQueries.map(q => getDocs(q).catch(() => ({ forEach: () => {} }))));
+      const seenIds = new Set();
+      const deletePromises = [];
+      snapshots.forEach(snap => {
+        snap.forEach(docSnap => {
+          if (!seenIds.has(docSnap.id)) {
+            seenIds.add(docSnap.id);
+            deletePromises.push(deleteDoc(doc(db, 'callHistory', docSnap.id)).catch(() => {}));
+          }
+        });
       });
 await Promise.all(deletePromises);
     }

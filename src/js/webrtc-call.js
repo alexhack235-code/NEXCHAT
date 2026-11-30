@@ -56,6 +56,9 @@
       this.callTimerInterval = null;
       this.qualityInterval = null;
       this.callStartTime = 0;
+      this.callAcceptedTime = 0;
+      this.currentCallPeerId = null;
+      this._callRecordSaved = false;
 
       // Web Audio Synth for Ringing
       this.audioCtx = null;
@@ -646,6 +649,12 @@
 
       const inviteText = `[GOOGLE MEET VIDEO CALL]\nI have started a Google Meet video conference. Click below to join with crystal-clear audio, video, and screen sharing:\n\n[Join Google Meeting](https://meet.google.com/new)`;
 
+      this.currentCallPeerId = targetId;
+      this.isCaller = true;
+      this.callType = 'video';
+      this._callRecordSaved = false;
+      this.saveCallRecord(0, 'completed');
+
       const input = document.getElementById('message-input');
       if (input) {
         input.value = inviteText;
@@ -678,6 +687,10 @@
 
       this.isCaller = true;
       this.callType = isVideo ? 'video' : 'voice';
+      this.currentCallPeerId = targetUid;
+      this.callStartTime = 0;
+      this.callAcceptedTime = 0;
+      this._callRecordSaved = false;
       this.hasSetRemoteAnswer = false;
       this.localCandidateQueue = [];
       this.remoteCandidateQueue = [];
@@ -802,6 +815,7 @@
             }
 
             try {
+              this.callAcceptedTime = this.callAcceptedTime || Date.now();
               await this.peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
               this.flushRemoteCandidates();
               this.updateCallStatusUI('connected');
@@ -811,11 +825,13 @@
           } else if (data.status === 'rejected') {
             this.stopRinging();
             if (window.showNotif) window.showNotif('Call declined by user', 'info', 3000);
-            this.endCall(false);
+            this.saveCallRecord(0, 'rejected');
+            this.endCall(false, 'rejected');
           } else if (data.status === 'busy') {
             this.stopRinging();
             if (window.showNotif) window.showNotif('User is busy on another call', 'info', 3000);
-            this.endCall(false);
+            this.saveCallRecord(0, 'busy');
+            this.endCall(false, 'busy');
           } else if (data.status === 'ended') {
             this.stopRinging();
             if (window.showNotif) window.showNotif('Call ended', 'info', 2000);
@@ -893,6 +909,10 @@
 
       this.incomingCallId = callId;
       this.incomingCallData = callData;
+      this.currentCallPeerId = callData.callerId || null;
+      this.callType = callData.callType || 'voice';
+      this.isCaller = false;
+      this._callRecordSaved = false;
 
       const modal = document.getElementById('incomingCallModal');
       const nameEl = document.getElementById('incomingCallerName');
@@ -928,6 +948,7 @@
             this.incomingCallDocUnsubscribe = null;
           }
           if (status === 'ended' || status === 'no-answer') {
+            this.saveCallRecord(0, 'missed', callData.callerId);
             if (window.showNotif) window.showNotif(`Missed call from ${callerName}`, 'info', 3000);
           }
         }
@@ -963,13 +984,16 @@
 
     async declineWebRTCCall(callId) {
       try {
+        const callerUid = this.incomingCallData?.callerId || this.currentCallPeerId;
+        this.isCaller = false;
+        this._callRecordSaved = false;
         const { db, doc, updateDoc, serverTimestamp } = await this.getFirestoreOps();
         await updateDoc(doc(db, 'calls', callId), {
           status: 'rejected',
           rejectedAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
-        this.saveCallRecord(0, 'rejected');
+        this.saveCallRecord(0, 'rejected', callerUid);
       } catch (e) {
         console.warn('[WebRTC] Decline call error:', e);
       }
@@ -978,6 +1002,10 @@
     async acceptWebRTCCall(callId, callData) {
       this.isCaller = false;
       this.activeCallId = callId;
+      this.currentCallPeerId = callData.callerId || this.currentCallPeerId;
+      this.callStartTime = 0;
+      this.callAcceptedTime = Date.now();
+      this._callRecordSaved = false;
       this.callType = callData.callType || 'voice';
       const isVideo = this.callType === 'video';
       this.localCandidateQueue = [];
@@ -1546,41 +1574,57 @@
       }, 2000);
     }
 
-    async saveCallRecord(durationSec, status = 'completed') {
+    async saveCallRecord(durationSec, status = 'completed', peerUidOverride = null) {
+      if (this._callRecordSaved) return;
       try {
-        const myUid = window.myUID || (window.auth?.currentUser?.uid);
-        const targetUid = window.currentChatUserId || window.currentChatUser;
+        const myUid = window.myUID || (window.auth?.currentUser?.uid) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid');
+        const targetUid = peerUidOverride || this.currentCallPeerId || (this.isCaller ? null : this.incomingCallData?.callerId) || window.currentChatUserId || window.currentChatUser;
         if (!myUid || !targetUid) return;
+
+        this._callRecordSaved = true;
+        const callerUid = this.isCaller ? myUid : targetUid;
+        const receiverUid = this.isCaller ? targetUid : myUid;
 
         if (typeof window.saveCallToHistory === 'function') {
           await window.saveCallToHistory(
-            this.isCaller ? myUid : targetUid,
-            this.isCaller ? targetUid : myUid,
-            this.callType,
-            durationSec,
+            callerUid,
+            receiverUid,
+            this.callType || 'voice',
+            Math.max(0, Number(durationSec) || 0),
             status
           );
         } else {
           const { db, collection, addDoc, serverTimestamp } = await this.getFirestoreOps();
           await addDoc(collection(db, 'callHistory'), {
-            callerId: this.isCaller ? myUid : targetUid,
-            receiverId: this.isCaller ? targetUid : myUid,
-            from: this.isCaller ? myUid : targetUid,
-            to: this.isCaller ? targetUid : myUid,
-            type: this.callType,
-            duration: durationSec,
+            callerId: callerUid,
+            receiverId: receiverUid,
+            from: callerUid,
+            to: receiverUid,
+            type: this.callType || 'voice',
+            duration: Math.max(0, Number(durationSec) || 0),
             status: status,
             isOutgoing: this.isCaller,
             timestamp: serverTimestamp()
           });
         }
+        if (typeof window.loadCallHistory === 'function') {
+          const container = document.getElementById('callHistoryContainer');
+          if (container && container.style.display !== 'none') {
+            window.loadCallHistory();
+          }
+        }
       } catch (err) {
+        this._callRecordSaved = false;
         console.warn('[WebRTC] saveCallRecord warning:', err);
       }
     }
 
-    endCall(notifyRemote = true) {
-      const durationSec = this.callStartTime ? Math.floor((Date.now() - this.callStartTime) / 1000) : 0;
+    endCall(notifyRemote = true, explicitStatus = null) {
+      const effectiveStart = this.callStartTime || this.callAcceptedTime || 0;
+      const durationSec = effectiveStart ? Math.floor((Date.now() - effectiveStart) / 1000) : 0;
+      const wasActiveOrAttempted = !!(this.callActive || this.activeCallId || this.currentCallPeerId);
+      const wasConnected = !!(this.callStartTime || this.callAcceptedTime || this.hasSetRemoteAnswer || !this.isCaller);
+      const savedPeerId = this.currentCallPeerId;
       this.callActive = false;
       this.stopRinging();
 
@@ -1648,11 +1692,15 @@
         });
       }
 
-      // Save call record
-      if (durationSec > 0) {
-        this.saveCallRecord(durationSec, 'completed');
+      // Save call record regardless of whether duration reached 1s
+      if (wasActiveOrAttempted && !this._callRecordSaved) {
+        const recordStatus = explicitStatus || ((durationSec > 0 || wasConnected) ? 'completed' : 'missed');
+        this.saveCallRecord(durationSec, recordStatus, savedPeerId);
       }
 
+      this.callStartTime = 0;
+      this.callAcceptedTime = 0;
+      this.currentCallPeerId = null;
       this.activeCallId = null;
       this.hasSetRemoteAnswer = false;
       this.localCandidateQueue = [];

@@ -2204,8 +2204,10 @@ class GlobalDropEngine {
         }
 
         list.innerHTML = '';
+        this.currentThreadReplies = [];
         snapshot.forEach((docSnap, idx) => {
           const rep = docSnap.data();
+          this.currentThreadReplies.push(rep);
           const rTime = this.formatRelativeTime(rep.createdAtMs || Date.now());
           const rAuthor = this.escapeHtml(rep.authorName || 'Transmitter');
           const rHandle = this.escapeHtml(rep.authorHandle || 'node');
@@ -2854,19 +2856,31 @@ class GlobalDropEngine {
   async openProfileByHandle(rawHandle) {
     const cleanHandle = String(rawHandle || '').replace(/^@/, '').trim();
     if (!cleanHandle) return;
-    const lowerHandle = cleanHandle.toLowerCase();
+    const norm = (val) => String(val || '').replace(/^@/, '').trim().toLowerCase().replace(/\s+/g, '_');
+    const lowerTarget = norm(cleanHandle);
+    const rawLower = cleanHandle.toLowerCase();
 
-    // 1. Fast check in loaded feed drops
+    const matchesTarget = (...candidates) => {
+      for (const c of candidates) {
+        if (!c) continue;
+        const s = String(c).replace(/^@/, '').trim().toLowerCase();
+        if (s === rawLower || norm(s) === lowerTarget) return true;
+      }
+      return false;
+    };
+
+    // 1. Fast check in loaded drops, profile drops, active thread parent & replies
     const pools = [
+      ...(this.currentReplyDrop ? [this.currentReplyDrop] : []),
+      ...(Array.isArray(this.currentThreadReplies) ? this.currentThreadReplies : []),
+      ...(Array.isArray(this.cachedDrops) ? this.cachedDrops : []),
+      ...(Array.isArray(this.cachedProfileDrops) ? this.cachedProfileDrops : []),
       ...(Array.isArray(this.drops) ? this.drops : []),
-      ...(Array.isArray(this.allDrops) ? this.allDrops : []),
-      ...(Array.isArray(this.cachedProfileDrops) ? this.cachedProfileDrops : [])
+      ...(Array.isArray(this.allDrops) ? this.allDrops : [])
     ];
     for (const d of pools) {
-      const dHandle = String(d?.authorHandle || '').replace(/^@/, '').trim().toLowerCase();
-      const dName = String(d?.authorName || '').trim().toLowerCase().replace(/\s+/g, '_');
       const uid = d?.authorId || d?.userId;
-      if (uid && (dHandle === lowerHandle || dName === lowerHandle)) {
+      if (uid && matchesTarget(d.authorHandle, d.authorName, d.username, uid)) {
         return this.openUserProfile(uid, {
           name: d.authorName,
           handle: d.authorHandle || cleanHandle,
@@ -2875,30 +2889,110 @@ class GlobalDropEngine {
       }
     }
 
-    // 2. Lookup in Firestore users collection & global_drops
+    // 2. Check in-memory cached user/contact lists if available
+    if (Array.isArray(window.allUsers)) {
+      for (const u of window.allUsers) {
+        const uid = u?.uid || u?.id;
+        if (uid && matchesTarget(u.username, u.displayName, u.name, u.githubUsername, uid)) {
+          return this.openUserProfile(uid, {
+            name: u.displayName || u.name || u.username || cleanHandle,
+            handle: u.username || norm(u.displayName || u.name) || cleanHandle,
+            photo: u.profilePic || u.profilePicUrl || u.photoURL
+          });
+        }
+      }
+    }
+
+    // 3. Lookup in Firestore — users collection & global_drops & thread replies
     if (db) {
-      try {
-        const tryQueries = [
-          query(collection(db, 'users'), where('username', '==', cleanHandle), limit(1)),
-          query(collection(db, 'users'), where('username', '==', lowerHandle), limit(1)),
-          query(collection(db, 'global_drops'), where('authorHandle', '==', cleanHandle), limit(1)),
-          query(collection(db, 'global_drops'), where('authorHandle', '==', lowerHandle), limit(1))
-        ];
-        for (const q of tryQueries) {
-          const snap = await getDocs(q).catch(() => null);
+      // 3a. Exact index-free equality checks on users
+      const userQueries = [
+        query(collection(db, 'users'), where('username', '==', cleanHandle), limit(1)),
+        query(collection(db, 'users'), where('username', '==', lowerTarget), limit(1)),
+        query(collection(db, 'users'), where('displayName', '==', cleanHandle), limit(1))
+      ];
+      for (const q of userQueries) {
+        try {
+          const snap = await getDocs(q);
           if (snap && !snap.empty) {
             const docSnap = snap.docs[0];
             const data = docSnap.data() || {};
-            const uid = data.uid || data.authorId || data.userId || docSnap.id;
+            const uid = data.uid || docSnap.id;
             return this.openUserProfile(uid, {
-              name: data.displayName || data.name || data.authorName || cleanHandle,
-              handle: data.username || data.authorHandle || cleanHandle,
-              photo: data.profilePicUrl || data.profilePic || data.photoURL || data.authorPhoto
+              name: data.displayName || data.name || data.username || cleanHandle,
+              handle: data.username || norm(data.displayName || data.name) || cleanHandle,
+              photo: data.profilePic || data.profilePicUrl || data.photoURL
+            });
+          }
+        } catch (err) {
+          console.warn('[GLOBAL DROP] User query failed:', err?.message || err);
+        }
+      }
+
+      // 3b. Case-insensitive / underscore-normalized scan on users collection
+      try {
+        const usersSnap = await getDocs(query(collection(db, 'users'), limit(250)));
+        for (const uSnap of usersSnap.docs) {
+          const data = uSnap.data() || {};
+          const emailPrefix = typeof data.email === 'string' ? data.email.split('@')[0] : '';
+          if (matchesTarget(data.username, data.displayName, data.name, data.githubUsername, emailPrefix, uSnap.id)) {
+            const uid = data.uid || uSnap.id;
+            return this.openUserProfile(uid, {
+              name: data.displayName || data.name || data.username || cleanHandle,
+              handle: data.username || norm(data.displayName || data.name) || cleanHandle,
+              photo: data.profilePic || data.profilePicUrl || data.photoURL
             });
           }
         }
       } catch (err) {
-        console.warn('[GLOBAL DROP] Handle lookup error:', err);
+        console.warn('[GLOBAL DROP] Users directory scan failed:', err?.message || err);
+      }
+
+      // 3c. global_drops collection: equality queries + createdAtMs/unordered scan
+      const dropQueries = [
+        query(collection(db, 'global_drops'), where('authorHandle', '==', cleanHandle), limit(1)),
+        query(collection(db, 'global_drops'), where('authorHandle', '==', lowerTarget), limit(1)),
+        query(collection(db, 'global_drops'), where('authorHandle', '==', '@' + cleanHandle), limit(1))
+      ];
+      for (const q of dropQueries) {
+        try {
+          const snap = await getDocs(q);
+          if (snap && !snap.empty) {
+            const docSnap = snap.docs[0];
+            const data = docSnap.data() || {};
+            const uid = data.authorId || data.userId;
+            if (uid) {
+              return this.openUserProfile(uid, {
+                name: data.authorName || cleanHandle,
+                handle: data.authorHandle || cleanHandle,
+                photo: data.authorPhoto
+              });
+            }
+          }
+        } catch (err) {
+          console.warn('[GLOBAL DROP] Drop query failed:', err?.message || err);
+        }
+      }
+
+      try {
+        const allDropsSnap = await getDocs(query(
+          collection(db, 'global_drops'),
+          orderBy('createdAtMs', 'desc'),
+          limit(100)
+        )).catch(() => getDocs(query(collection(db, 'global_drops'), limit(100))));
+        for (const dSnap of allDropsSnap.docs) {
+          const data = dSnap.data() || {};
+          const uid = data.authorId || data.userId;
+          if (uid && matchesTarget(data.authorHandle, data.authorName)) {
+            return this.openUserProfile(uid, {
+              name: data.authorName,
+              handle: data.authorHandle || cleanHandle,
+              photo: data.authorPhoto
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[GLOBAL DROP] Fallback drops scan failed:', err?.message || err);
       }
     }
 
