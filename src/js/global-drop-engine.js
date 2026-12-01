@@ -181,9 +181,14 @@ class GlobalDropEngine {
     if (this._isInitialized) return;
     this._isInitialized = true;
     console.log('[GLOBAL DROP] Initializing Global Drop Microblogging Engine with Geo-Locator...');
+    this.searchQuery = '';
+    this._directoryUsersCache = null;
+    this._directoryUsersFetchedAt = 0;
     this.bindHeaderTabs();
+    this.bindSearchEngine();
     this.bindTopicChips();
     this.bindComposer();
+    this.bindMentionTagging();
     this.bindRepliesDrawer();
     this.bindMobileFab();
     this.bindAccountDrawer();
@@ -846,8 +851,11 @@ class GlobalDropEngine {
         detectedMediaType = 'code';
       }
 
-      // 3. Extract hashtags
+      // 3. Extract hashtags & @mentions
       const hashtags = (content.match(/#[a-zA-Z0-9_]+/g) || []).map(h => h.toLowerCase());
+      const mentions = Array.from(new Set(
+        Array.from(content.matchAll(/(?:^|[\s(\[\"'])@([a-zA-Z0-9_.-]+)/g), m => '@' + m[1].toLowerCase())
+      ));
       const selectedTopic = topicSelect?.value || 'general';
 
       // 4. Calculate TTL
@@ -886,6 +894,7 @@ class GlobalDropEngine {
         codeSnippet: this.codeSnippet,
         topic: selectedTopic,
         tags: hashtags,
+        mentions: mentions,
         ttl: this.selectedTtl,
         expiresAtMs: expiresAtMs,
         signalsCount: 0,
@@ -1084,6 +1093,21 @@ class GlobalDropEngine {
         const hasTopic = (d.topic && d.topic.toLowerCase() === this.currentTopic.toLowerCase());
         const hasTag = (Array.isArray(d.tags) && d.tags.some(t => t.toLowerCase() === topicTag));
         return hasTopic || hasTag;
+      });
+    }
+
+    // Filter by live username/content search query
+    if (this.searchQuery && this.searchQuery.trim()) {
+      const qLower = this.searchQuery.trim().toLowerCase();
+      const qNoAt = qLower.replace(/^@/, '');
+      list = list.filter(d => {
+        const name = String(d.authorName || '').toLowerCase();
+        const handle = String(d.authorHandle || '').toLowerCase().replace(/^@/, '');
+        const body = String(d.content || '').toLowerCase();
+        const topic = String(d.topic || '').toLowerCase();
+        const tagsStr = Array.isArray(d.tags) ? d.tags.join(' ').toLowerCase() : '';
+        const mentionsStr = Array.isArray(d.mentions) ? d.mentions.join(' ').toLowerCase() : '';
+        return name.includes(qNoAt) || handle.includes(qNoAt) || body.includes(qLower) || body.includes(qNoAt) || topic.includes(qNoAt) || tagsStr.includes(qLower) || mentionsStr.includes(qNoAt);
       });
     }
 
@@ -2733,7 +2757,7 @@ class GlobalDropEngine {
     // Replace hashtags with links
     escaped = escaped.replace(/(^|\s)(#[a-zA-Z0-9_]+)/g, '$1<a href="javascript:void(0)" class="drop-hashtag" data-hashtag="$2">$2</a>');
     // Replace @mentions with links
-    escaped = escaped.replace(/(^|\s)@([a-zA-Z0-9_.-]+)/g, '$1<a href="javascript:void(0)" class="drop-mention" data-mention="$2">@$2</a>');
+    escaped = escaped.replace(/(^|[\s(\[\"'.,!?])@([a-zA-Z0-9_.-]+)/g, '$1<a href="javascript:void(0)" class="drop-mention" data-mention="$2">@$2</a>');
     return escaped;
   }
 
@@ -2929,6 +2953,19 @@ class GlobalDropEngine {
           handle: d.authorHandle || cleanHandle,
           photo: d.authorPhoto
         });
+      }
+    }
+
+    // 1b. Check cached directory / friends list
+    if (Array.isArray(this._directoryUsersCache)) {
+      for (const u of this._directoryUsersCache) {
+        if (u?.uid && matchesTarget(u.handle, u.name, u.uid)) {
+          return this.openUserProfile(u.uid, {
+            name: u.name || cleanHandle,
+            handle: u.handle || cleanHandle,
+            photo: u.avatar
+          });
+        }
       }
     }
 
@@ -3373,6 +3410,409 @@ class GlobalDropEngine {
 
       this.hydrateDropVideos(card);
       stream.appendChild(card);
+    });
+  }
+
+  async _loadTaggableUsers(force = false) {
+    const now = Date.now();
+    if (!force && Array.isArray(this._directoryUsersCache) && (now - (this._directoryUsersFetchedAt || 0) < 45000)) {
+      return this._directoryUsersCache;
+    }
+    const myUid = this.getUID();
+    const map = new Map();
+    const friendUids = new Set();
+    const followingUids = new Set(Array.isArray(window.myFollowing) ? window.myFollowing : []);
+
+    const upsert = (uid, name, handle, avatar, flags = {}) => {
+      const cleanUid = String(uid || '').trim();
+      const rawName = String(name || handle || '').trim();
+      const normHandle = String(handle || rawName.toLowerCase().replace(/\s+/g, '_')).replace(/^@/, '').trim();
+      if (!cleanUid && !normHandle) return;
+      const key = cleanUid || ('handle:' + normHandle.toLowerCase());
+      const prev = map.get(key) || { uid: cleanUid, name: rawName || normHandle, handle: normHandle, avatar: avatar || 'logo.jpg', isFriend: false, isFollowing: false };
+      map.set(key, {
+        uid: cleanUid || prev.uid,
+        name: rawName || prev.name || normHandle,
+        handle: normHandle || prev.handle,
+        avatar: (avatar && avatar !== 'logo.jpg') ? avatar : (prev.avatar || 'logo.jpg'),
+        isFriend: Boolean(prev.isFriend || flags.isFriend || (cleanUid && friendUids.has(cleanUid))),
+        isFollowing: Boolean(prev.isFollowing || flags.isFollowing || (cleanUid && followingUids.has(cleanUid)))
+      });
+    };
+
+    // 1. In-memory chat contacts / users (actual friends)
+    if (Array.isArray(window.allUsers)) {
+      window.allUsers.forEach(u => {
+        const uid = u?.uid || u?.id;
+        if (uid) friendUids.add(uid);
+        upsert(uid, u?.displayName || u?.name || u?.username, u?.username || u?.handle, u?.profilePic || u?.profilePicUrl || u?.photoURL, { isFriend: true });
+      });
+    }
+    if (Array.isArray(window.contacts)) {
+      window.contacts.forEach(c => {
+        const uid = c?.uid || c?.id || c?.contactId;
+        if (uid) friendUids.add(uid);
+        upsert(uid, c?.displayName || c?.name || c?.nickname || c?.username, c?.username || c?.handle, c?.profilePic || c?.photoURL, { isFriend: true });
+      });
+    }
+
+    // 2. Firestore: own user contacts/approvedChatUsers/following + directory users
+    if (db) {
+      if (myUid && myUid !== 'guest') {
+        try {
+          const [mySnap, subContactsSnap] = await Promise.all([
+            getDoc(doc(db, 'users', myUid)).catch(() => null),
+            getDocs(query(collection(db, 'users', myUid, 'contacts'), limit(150))).catch(() => null)
+          ]);
+          if (mySnap && mySnap.exists()) {
+            const me = mySnap.data() || {};
+            (Array.isArray(me.contacts) ? me.contacts : []).forEach(id => id && friendUids.add(id));
+            (Array.isArray(me.approvedChatUsers) ? me.approvedChatUsers : []).forEach(id => id && friendUids.add(id));
+            (Array.isArray(me.following) ? me.following : []).forEach(id => { if (id) { followingUids.add(id); friendUids.add(id); } });
+            (Array.isArray(me.followers) ? me.followers : []).forEach(id => id && friendUids.add(id));
+          }
+          if (subContactsSnap) {
+            subContactsSnap.forEach(d => {
+              const c = d.data() || {};
+              const uid = c.uid || c.contactUid || d.id;
+              if (uid) friendUids.add(uid);
+              upsert(uid, c.displayName || c.name || c.nickname || c.username, c.username || c.handle, c.profilePic || c.photoURL, { isFriend: true });
+            });
+          }
+        } catch (_) {}
+      }
+      try {
+        const usersSnap = await getDocs(query(collection(db, 'users'), limit(300)));
+        usersSnap.forEach(d => {
+          const u = d.data() || {};
+          const uid = u.uid || d.id;
+          const emailPrefix = typeof u.email === 'string' ? u.email.split('@')[0] : '';
+          const name = u.displayName || u.name || u.username || emailPrefix || ('User ' + uid.slice(0, 5));
+          const handle = u.username || emailPrefix || name.toLowerCase().replace(/\s+/g, '_');
+          upsert(uid, name, handle, u.profilePic || u.profilePicUrl || u.photoURL);
+        });
+      } catch (err) {
+        console.warn('[GLOBAL DROP] Directory users load failed:', err?.message || err);
+      }
+    }
+
+    // 3. Merge Global Drop authors
+    if (Array.isArray(this.cachedDrops)) {
+      this.cachedDrops.forEach(d => {
+        const uid = d?.authorId || d?.userId;
+        if (uid || d?.authorHandle) {
+          upsert(uid, d.authorName, d.authorHandle, d.authorPhoto);
+        }
+      });
+    }
+
+    // Re-evaluate friend/following flags and sort Friends first, then Following, then Alphabetical
+    const list = Array.from(map.values()).map(u => ({
+      ...u,
+      isFriend: Boolean(u.isFriend || (u.uid && friendUids.has(u.uid))),
+      isFollowing: Boolean(u.isFollowing || (u.uid && followingUids.has(u.uid)))
+    })).filter(u => !myUid || u.uid !== myUid || u.handle);
+
+    list.sort((a, b) => {
+      if (a.isFriend !== b.isFriend) return a.isFriend ? -1 : 1;
+      if (a.isFollowing !== b.isFollowing) return a.isFollowing ? -1 : 1;
+      return String(a.name || a.handle).localeCompare(String(b.name || b.handle));
+    });
+
+    this._directoryUsersCache = list;
+    this._directoryUsersFetchedAt = now;
+    return list;
+  }
+
+  bindMentionTagging() {
+    const setupField = (textareaId, triggerBtnId, suggestBoxId) => {
+      const textarea = document.getElementById(textareaId);
+      const triggerBtn = document.getElementById(triggerBtnId);
+      const suggestBox = document.getElementById(suggestBoxId);
+      if (!textarea || !suggestBox) return;
+
+      let activeRange = null;
+      let activeIndex = 0;
+      let currentItems = [];
+
+      const hideBox = () => {
+        suggestBox.style.display = 'none';
+        suggestBox.innerHTML = '';
+        activeRange = null;
+        currentItems = [];
+      };
+
+      const insertMention = (handleRaw) => {
+        const clean = String(handleRaw || '').replace(/^@/, '').trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+        if (!clean) return hideBox();
+        const val = textarea.value || '';
+        const start = activeRange ? activeRange.start : (textarea.selectionStart ?? val.length);
+        const end = activeRange ? activeRange.end : (textarea.selectionEnd ?? val.length);
+        const prefixChar = (start > 0 && !/[\s(\[\"']/.test(val.charAt(start - 1))) ? ' ' : '';
+        const inserted = prefixChar + '@' + clean + ' ';
+        textarea.value = val.slice(0, start) + inserted + val.slice(end);
+        const nextCursor = start + inserted.length;
+        textarea.focus();
+        try { textarea.setSelectionRange(nextCursor, nextCursor); } catch (_) {}
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        hideBox();
+      };
+
+      const renderSuggestions = async (queryText, range) => {
+        activeRange = range;
+        const users = await this._loadTaggableUsers();
+        const q = String(queryText || '').trim().toLowerCase();
+        const qNoSpace = q.replace(/\s+/g, '_');
+        let matches = users.filter(u => {
+          if (!q) return true;
+          const n = String(u.name || '').toLowerCase();
+          const h = String(u.handle || '').toLowerCase();
+          return n.includes(q) || h.includes(q) || h.includes(qNoSpace);
+        }).slice(0, 8);
+
+        const items = [...matches];
+        if (q) {
+          const customHandle = q.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+          if (customHandle && !items.some(i => i.handle.toLowerCase() === customHandle.toLowerCase())) {
+            items.push({ uid: '', name: 'Tag friend @' + customHandle, handle: customHandle, avatar: 'logo.jpg', isCustom: true });
+          }
+        }
+
+        if (!items.length) {
+          suggestBox.innerHTML = '<div class="x-mention-empty">Type any friend username after @ to tag them</div>';
+          suggestBox.style.display = 'block';
+          currentItems = [];
+          return;
+        }
+
+        currentItems = items;
+        activeIndex = 0;
+        suggestBox.innerHTML = items.map((u, idx) => {
+          const badge = u.isCustom ? '<span class="x-mention-badge custom">Custom Tag</span>' : (u.isFriend ? '<span class="x-mention-badge friend">Friend</span>' : (u.isFollowing ? '<span class="x-mention-badge">Following</span>' : ''));
+          return `
+            <button type="button" class="x-mention-suggest-item ${idx === 0 ? 'active' : ''}" data-mention-handle="${this.escapeHtml(u.handle)}">
+              <img class="x-mention-avatar" src="${this.escapeHtml(u.avatar || 'logo.jpg')}" alt="" onerror="this.src='logo.jpg'" />
+              <div class="x-mention-meta">
+                <div class="x-mention-name-row">
+                  <span class="x-mention-name">${this.escapeHtml(u.name || u.handle)}</span>
+                  ${badge}
+                </div>
+                <span class="x-mention-handle">@${this.escapeHtml(u.handle)}</span>
+              </div>
+            </button>`;
+        }).join('');
+        suggestBox.style.display = 'block';
+
+        suggestBox.querySelectorAll('.x-mention-suggest-item').forEach(btn => {
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            insertMention(btn.getAttribute('data-mention-handle'));
+          });
+        });
+      };
+
+      const checkAtTrigger = () => {
+        const pos = textarea.selectionStart ?? (textarea.value || '').length;
+        const before = (textarea.value || '').slice(0, pos);
+        const match = before.match(/(?:^|[\s(\[\"'])@([a-zA-Z0-9_ .-]{0,32})$/);
+        if (!match) {
+          hideBox();
+          return;
+        }
+        const typed = match[1] || '';
+        if (typed.split(' ').length > 2) {
+          hideBox();
+          return;
+        }
+        const atIdx = before.lastIndexOf('@');
+        renderSuggestions(typed, { start: atIdx, end: pos });
+      };
+
+      textarea.addEventListener('input', checkAtTrigger);
+      textarea.addEventListener('click', checkAtTrigger);
+      textarea.addEventListener('keydown', (e) => {
+        if (suggestBox.style.display === 'none' || !currentItems.length) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          activeIndex = (activeIndex + 1) % currentItems.length;
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          activeIndex = (activeIndex - 1 + currentItems.length) % currentItems.length;
+        } else if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          const picked = currentItems[activeIndex];
+          if (picked) insertMention(picked.handle);
+          return;
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          hideBox();
+          return;
+        } else {
+          return;
+        }
+        suggestBox.querySelectorAll('.x-mention-suggest-item').forEach((el, i) => {
+          el.classList.toggle('active', i === activeIndex);
+        });
+      });
+
+      triggerBtn?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const pos = textarea.selectionStart ?? (textarea.value || '').length;
+        const val = textarea.value || '';
+        const before = val.slice(0, pos);
+        const existingMatch = before.match(/(?:^|[\s(\[\"'])@([a-zA-Z0-9_.-]{0,32})$/);
+        if (!existingMatch) {
+          const needSpace = pos > 0 && !/[\s(\[\"']/.test(val.charAt(pos - 1));
+          const addStr = (needSpace ? ' ' : '') + '@';
+          textarea.value = before + addStr + val.slice(pos);
+          const nextPos = pos + addStr.length;
+          textarea.focus();
+          try { textarea.setSelectionRange(nextPos, nextPos); } catch (_) {}
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          textarea.focus();
+          checkAtTrigger();
+        }
+      });
+
+      document.addEventListener('click', (ev) => {
+        if (!ev.target.closest('#' + suggestBoxId) && ev.target !== textarea && ev.target !== triggerBtn && !triggerBtn?.contains(ev.target)) {
+          hideBox();
+        }
+      });
+    };
+
+    setupField('globalDropTextarea', 'globalDropAddMentionBtn', 'globalDropMentionSuggest');
+    setupField('globalDropReplyInput', 'globalDropThreadAddMentionBtn', 'globalDropThreadMentionSuggest');
+  }
+
+  bindSearchEngine() {
+    const toggleBtn = document.getElementById('globalDropSearchToggleBtn');
+    const headerBar = document.getElementById('globalDropHeaderSearchBar');
+    const headerInput = document.getElementById('globalDropHeaderSearchInput');
+    const headerClear = document.getElementById('globalDropHeaderSearchClearBtn');
+    const headerResults = document.getElementById('globalDropSearchUserResults');
+    const desktopInput = document.getElementById('globalDropSearchInput');
+    const desktopClear = document.getElementById('globalDropDesktopSearchClearBtn');
+    const desktopResults = document.getElementById('globalDropDesktopSearchUserResults');
+
+    const renderUserMatches = async (rawQuery, resultsEl) => {
+      if (!resultsEl) return;
+      const q = String(rawQuery || '').trim().toLowerCase().replace(/^@/, '');
+      if (!q) {
+        resultsEl.style.display = 'none';
+        resultsEl.innerHTML = '';
+        return;
+      }
+      const users = await this._loadTaggableUsers();
+      const matches = users.filter(u => {
+        const n = String(u.name || '').toLowerCase();
+        const h = String(u.handle || '').toLowerCase();
+        return n.includes(q) || h.includes(q);
+      }).slice(0, 8);
+
+      if (!matches.length) {
+        resultsEl.innerHTML = `<div class="x-search-user-empty">No user matching "@${this.escapeHtml(q)}" — showing matching drops below</div>`;
+        resultsEl.style.display = 'block';
+        return;
+      }
+
+      const myUid = this.getUID();
+      const myFollowingSet = new Set(Array.isArray(window.myFollowing) ? window.myFollowing : []);
+      resultsEl.innerHTML = '';
+      const heading = document.createElement('div');
+      heading.className = 'x-search-results-heading';
+      heading.textContent = 'People & Friends';
+      resultsEl.appendChild(heading);
+
+      matches.forEach(u => {
+        const row = document.createElement('div');
+        row.className = 'x-search-user-row';
+        const isSelf = u.uid && u.uid === myUid;
+        let isFollowing = Boolean(u.uid && myFollowingSet.has(u.uid));
+        const badgeHtml = u.isFriend ? '<span class="x-mention-badge friend">Friend</span>' : '';
+        row.innerHTML = `
+          <img class="x-search-user-avatar" src="${this.escapeHtml(u.avatar || 'logo.jpg')}" alt="" onerror="this.src='logo.jpg'" />
+          <div class="x-search-user-info">
+            <div class="x-mention-name-row">
+              <strong class="x-search-user-name">${this.escapeHtml(u.name)}</strong>
+              ${badgeHtml}
+            </div>
+            <span class="x-search-user-handle">@${this.escapeHtml(u.handle)}</span>
+          </div>`;
+        row.addEventListener('click', (ev) => {
+          if (ev.target?.closest('.x-follow-action-btn')) return;
+          resultsEl.style.display = 'none';
+          if (u.uid) {
+            this.openUserProfile(u.uid, { name: u.name, handle: u.handle, photo: u.avatar });
+          } else {
+            this.openProfileByHandle(u.handle);
+          }
+        });
+        if (!isSelf && u.uid) {
+          const fBtn = document.createElement('button');
+          fBtn.type = 'button';
+          fBtn.className = `x-follow-action-btn ${isFollowing ? 'following' : ''}`;
+          fBtn.textContent = isFollowing ? 'Following' : 'Follow';
+          fBtn.addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            isFollowing = !isFollowing;
+            fBtn.className = `x-follow-action-btn ${isFollowing ? 'following' : ''}`;
+            fBtn.textContent = isFollowing ? 'Following' : 'Follow';
+            await this._applyFollowMutation(myUid, u.uid, isFollowing, u.handle).catch(() => {});
+          });
+          row.appendChild(fBtn);
+        }
+        resultsEl.appendChild(row);
+      });
+      resultsEl.style.display = 'block';
+    };
+
+    let searchTimer = null;
+    const applySearch = (val, source) => {
+      this.searchQuery = String(val || '');
+      if (source !== 'header' && headerInput && headerInput.value !== this.searchQuery) headerInput.value = this.searchQuery;
+      if (source !== 'desktop' && desktopInput && desktopInput.value !== this.searchQuery) desktopInput.value = this.searchQuery;
+      if (headerClear) headerClear.style.display = this.searchQuery ? 'inline-flex' : 'none';
+      if (desktopClear) desktopClear.style.display = this.searchQuery ? 'inline-flex' : 'none';
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        this.filterAndRenderCachedDrops();
+        if (headerBar && headerBar.style.display !== 'none') renderUserMatches(this.searchQuery, headerResults);
+        if (desktopInput && document.activeElement === desktopInput) renderUserMatches(this.searchQuery, desktopResults);
+        else if (!this.searchQuery && desktopResults) desktopResults.style.display = 'none';
+      }, 140);
+    };
+
+    toggleBtn?.addEventListener('click', () => {
+      if (!headerBar) return;
+      const willOpen = headerBar.style.display === 'none' || !headerBar.style.display;
+      headerBar.style.display = willOpen ? 'block' : 'none';
+      toggleBtn.classList.toggle('active', willOpen);
+      if (willOpen) {
+        this._loadTaggableUsers();
+        setTimeout(() => headerInput?.focus(), 40);
+      } else if (headerResults) {
+        headerResults.style.display = 'none';
+      }
+    });
+
+    headerInput?.addEventListener('input', (e) => applySearch(e.target.value, 'header'));
+    desktopInput?.addEventListener('input', (e) => applySearch(e.target.value, 'desktop'));
+    headerInput?.addEventListener('focus', () => { if (headerInput.value) renderUserMatches(headerInput.value, headerResults); });
+    desktopInput?.addEventListener('focus', () => { if (desktopInput.value) renderUserMatches(desktopInput.value, desktopResults); });
+
+    const clearAll = () => {
+      applySearch('', 'clear');
+      if (headerResults) headerResults.style.display = 'none';
+      if (desktopResults) desktopResults.style.display = 'none';
+    };
+    headerClear?.addEventListener('click', clearAll);
+    desktopClear?.addEventListener('click', clearAll);
+
+    document.addEventListener('click', (ev) => {
+      if (desktopResults && !ev.target.closest('.x-search-box-wrap')) desktopResults.style.display = 'none';
     });
   }
 

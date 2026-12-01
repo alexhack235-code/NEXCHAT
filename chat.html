@@ -620,9 +620,26 @@
               <div class="x-mobile-header-logo">
                 <i class="fa-solid fa-earth-americas"></i>
               </div>
-              <button type="button" class="x-header-icon-btn" id="globalDropRefreshBtn" title="Refresh Timeline">
-                <i class="fa-solid fa-arrows-rotate"></i>
-              </button>
+              <div class="x-header-actions-right">
+                <button type="button" class="x-header-icon-btn" id="globalDropSearchToggleBtn" title="Search Usernames &amp; Drops" aria-label="Search Usernames and Drops">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                </button>
+                <button type="button" class="x-header-icon-btn" id="globalDropRefreshBtn" title="Refresh Timeline" aria-label="Refresh Timeline">
+                  <i class="fa-solid fa-arrows-rotate"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Collapsible Search Bar for Searching Usernames, Friends & Drops (Mobile & Desktop) -->
+            <div class="x-header-search-bar" id="globalDropHeaderSearchBar" style="display: none;">
+              <div class="x-search-box x-header-search-input-wrap">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="globalDropHeaderSearchInput" placeholder="Search @username, friend name, or drops..." autocomplete="off" />
+                <button type="button" id="globalDropHeaderSearchClearBtn" class="x-search-clear-btn" title="Clear search" style="display: none;">
+                  <i class="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+              <div id="globalDropSearchUserResults" class="x-search-user-results" style="display: none;"></div>
             </div>
 
             <!-- Tabs: For you / Following / Near you -->
@@ -674,7 +691,8 @@
                 </div>
 
                 <!-- Auto-expanding borderless textarea -->
-                <textarea id="globalDropTextarea" class="x-composer-textarea" placeholder="What is happening?!" rows="2"></textarea>
+                <textarea id="globalDropTextarea" class="x-composer-textarea" placeholder="What is happening?! Type @ to tag friends or users" rows="2"></textarea>
+                <div id="globalDropMentionSuggest" class="x-mention-suggest-box" style="display: none;" role="listbox" aria-label="Tag Friend or User"></div>
 
                 <!-- Media Preview Thumbnails -->
                 <div class="x-composer-previews" id="globalDropMediaPreviews" style="display: none;"></div>
@@ -747,6 +765,9 @@
                     <button type="button" class="x-tool-icon-btn" id="globalDropAddLocationBtn" title="Tag Geo-Location Pin">
                       <i class="fa-solid fa-location-dot"></i>
                     </button>
+                    <button type="button" class="x-tool-icon-btn" id="globalDropAddMentionBtn" title="Tag @Friend or Username" aria-label="Tag friend or username">
+                      <i class="fa-solid fa-at"></i>
+                    </button>
 
                     <!-- Topic Selector -->
                     <select id="globalDropTopicSelect" class="x-tool-select" title="Target Topic Frequency">
@@ -795,9 +816,15 @@
         <aside class="x-sidebar-col">
           <div class="x-sidebar-inner">
             <!-- Search Box -->
-            <div class="x-search-box">
-              <i class="fa-solid fa-magnifying-glass"></i>
-              <input type="text" id="globalDropSearchInput" placeholder="Search Global Drop" autocomplete="off" />
+            <div class="x-search-box-wrap" style="position: relative;">
+              <div class="x-search-box">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="globalDropSearchInput" placeholder="Search @username, friend, or Drop" autocomplete="off" />
+                <button type="button" id="globalDropDesktopSearchClearBtn" class="x-search-clear-btn" title="Clear search" style="display: none;">
+                  <i class="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+              <div id="globalDropDesktopSearchUserResults" class="x-search-user-results" style="display: none;"></div>
             </div>
 
             <!-- Quantum Genesis Subscription Card -->
@@ -11061,7 +11088,8 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         <div class="x-thread-composer-row">
           <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="You" class="x-thread-composer-avatar" id="globalDropThreadComposerAvatar" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E'" />
           <div class="x-thread-composer-main">
-            <textarea id="globalDropReplyInput" class="x-thread-composer-textarea" placeholder="Post your reply" rows="1"></textarea>
+            <textarea id="globalDropReplyInput" class="x-thread-composer-textarea" placeholder="Post your reply (type @ to tag friends)" rows="1"></textarea>
+            <div id="globalDropThreadMentionSuggest" class="x-mention-suggest-box" style="display: none;" role="listbox" aria-label="Tag Friend or User"></div>
             <div class="x-thread-composer-toolbar">
               <div class="x-thread-composer-tools">
                 <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddMediaBtn" title="Media Attachment">
@@ -11072,6 +11100,9 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
                 </button>
                 <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddVoiceBtn" title="Audio Voice Drop">
                   <i class="fa-solid fa-microphone"></i>
+                </button>
+                <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddMentionBtn" title="Tag @Friend or Username" aria-label="Tag friend or username">
+                  <i class="fa-solid fa-at"></i>
                 </button>
               </div>
               <button type="button" id="globalDropReplySendBtn" class="x-thread-reply-btn" disabled>
