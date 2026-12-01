@@ -27,10 +27,6 @@
         "destination": "/reels.html"
       },
       {
-        "source": "/gaminghub",
-        "destination": "/gaminghub.html"
-      },
-      {
         "source": "/terminal",
         "destination": "/terminal.html"
       },

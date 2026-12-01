@@ -188,26 +188,6 @@
       "destination": "/terms.html"
     },
     {
-      "source": "/gaming",
-      "destination": "/gaminghub.html"
-    },
-    {
-      "source": "/games",
-      "destination": "/gaminghub.html"
-    },
-    {
-      "source": "/play",
-      "destination": "/game.html"
-    },
-    {
-      "source": "/unity",
-      "destination": "/unity_game.html"
-    },
-    {
-      "source": "/calgary",
-      "destination": "/game_module.html"
-    },
-    {
       "source": "/src/(.*)",
       "destination": "/src/$1"
     },

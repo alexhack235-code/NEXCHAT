@@ -34,21 +34,6 @@
       launchUrl: 'reels.html'
     },
     {
-      id: 'nex-metropolis',
-      name: 'NEX-METROPOLIS',
-      repoSlug: 'nex-ecosystem/metropolis-3d',
-      iconClass: 'metro',
-      iconFa: 'fa-solid fa-gamepad',
-      category: 'Official Extension • 3D Cyberverse',
-      description: '3D WebGL metaverse with soldier combat, cyber vehicles, physics engine, and proximity audio.',
-      scopes: [
-        { code: 'read:profile', label: 'Public Profile', desc: 'Sync soldier avatar and combat ranking.' },
-        { code: 'multiplayer:rtc', label: 'Peer Mesh RTC', desc: 'Proximity voice chat & position sync.' }
-      ],
-      status: 'connected',
-      launchUrl: 'game.html'
-    },
-    {
       id: 'nex-nexbot',
       name: 'NEXBOT STUDIO',
       repoSlug: 'nex-ecosystem/nexbot-ai',

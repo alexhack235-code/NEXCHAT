@@ -168,36 +168,48 @@ service cloud.firestore {
 
     // 4. Group Membership Verification
     function isGroupMember(groupId) {
-      return isAuthenticated() &&
-             exists(/databases/$(database)/documents/groups/$(groupId)) &&
-             (
-               ('members' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members) ||
-               ('creatorId' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId) ||
-               ('createdBy' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy) ||
-               ('creator' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creator) ||
-               isSuperAdmin()
-             );
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        (
+          groupId is string &&
+          groupId.size() > 0 &&
+          exists(/databases/$(database)/documents/groups/$(groupId)) &&
+          (
+            ('members' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             get(/databases/$(database)/documents/groups/$(groupId)).data.members is list &&
+             request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members) ||
+            ('creatorId' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId) ||
+            ('createdBy' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy) ||
+            ('creator' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creator)
+          )
+        )
+      );
     }
 
     // 5. Group Admin Verification
     function isGroupAdmin(groupId) {
-      return isAuthenticated() &&
-             exists(/databases/$(database)/documents/groups/$(groupId)) &&
-             (
-               ('admins' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.admins) ||
-               ('creatorId' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId) ||
-               ('createdBy' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy) ||
-               ('creator' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
-                request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creator) ||
-               isSuperAdmin()
-             );
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        (
+          groupId is string &&
+          groupId.size() > 0 &&
+          exists(/databases/$(database)/documents/groups/$(groupId)) &&
+          (
+            ('admins' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             get(/databases/$(database)/documents/groups/$(groupId)).data.admins is list &&
+             request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.admins) ||
+            ('creatorId' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId) ||
+            ('createdBy' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy) ||
+            ('creator' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creator)
+          )
+        )
+      );
     }
 
     // 5b. Creator / Owner Verification & Ownership Transfer Validators (Groups & Channels)
@@ -320,11 +332,16 @@ service cloud.firestore {
               request.resource.data[field].size() <= maxLen);
     }
 
-    // URL validation supporting standard web protocols, relative paths, and safe length bounds
+    // URL validation supporting standard web protocols, relative asset paths (e.g. logo.jpg, /assets/...), and safe length bounds
     function isValidUrl(url) {
       return url is string &&
              (
-               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*") || url == "")) ||
+               (url.size() <= 2048 && (
+                 url == "" ||
+                 url.matches("^https?://.*") ||
+                 url.matches("^/.*") ||
+                 (url.matches("^[a-zA-Z0-9_.-][a-zA-Z0-9_./-]*$") && !url.matches(".*\\.\\..*"))
+               )) ||
                (url.size() <= 1500000 && (url.matches("^data:.*") || url.matches("^blob:.*")))
              );
     }
@@ -557,12 +574,24 @@ service cloud.firestore {
              (!('role' in data) || data.role in ['user', 'member', 'client', 'guest', 'creator'] || isSuperAdmin()) &&
              (!('banned' in data) || data.banned == false || isSuperAdmin()) &&
              (!('tokens' in data) || (data.tokens is number && data.tokens >= 0 && data.tokens <= 2020) || isSuperAdmin()) &&
+             isValidOptionalString('name', 0, 100) &&
              isValidOptionalString('username', 0, 100) &&
              isValidOptionalString('displayName', 0, 100) &&
              isValidOptionalString('bio', 0, 1000) &&
+             isValidOptionalString('globalDropBio', 0, 1000) &&
+             isValidOptionalString('location', 0, 200) &&
+             isValidOptionalString('globalDropLocation', 0, 200) &&
              isValidOptionalString('email', 0, 255) &&
              isValidOptionalUrl('photoURL') &&
              isValidOptionalUrl('avatar') &&
+             isValidOptionalUrl('profilePic') &&
+             isValidOptionalUrl('profilePicUrl') &&
+             isValidOptionalUrl('globalDropAvatar') &&
+             isValidOptionalUrl('globalDropBanner') &&
+             isValidOptionalUrl('bannerUrl') &&
+             (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+             (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
              isValidOptionalList('blockedUsers', 500) &&
              isValidOptionalList('mutedUsers', 500) &&
              isValidOptionalList('archivedChats', 500) &&
@@ -588,12 +617,24 @@ service cloud.firestore {
              (!('tokens' in data) || (data.tokens is number && data.tokens >= 0 && (('tokens' in prev && (data.tokens <= prev.tokens || (prev.tokens <= 100 && data.tokens <= 2020))) || (!('tokens' in prev) && data.tokens <= 2020))) || isSuperAdmin()) &&
              (!('uid' in data) || ('uid' in prev && data.uid == prev.uid) || (!('uid' in prev) && data.uid == request.auth.uid) || isSuperAdmin()) &&
              (!('createdAt' in prev) || !('createdAt' in data) || data.createdAt == prev.createdAt || isSuperAdmin()) &&
+             isValidOptionalString('name', 0, 100) &&
              isValidOptionalString('username', 0, 100) &&
              isValidOptionalString('displayName', 0, 100) &&
              isValidOptionalString('bio', 0, 1000) &&
+             isValidOptionalString('globalDropBio', 0, 1000) &&
+             isValidOptionalString('location', 0, 200) &&
+             isValidOptionalString('globalDropLocation', 0, 200) &&
              isValidOptionalString('email', 0, 255) &&
              isValidOptionalUrl('photoURL') &&
              isValidOptionalUrl('avatar') &&
+             isValidOptionalUrl('profilePic') &&
+             isValidOptionalUrl('profilePicUrl') &&
+             isValidOptionalUrl('globalDropAvatar') &&
+             isValidOptionalUrl('globalDropBanner') &&
+             isValidOptionalUrl('bannerUrl') &&
+             (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+             (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
              isValidOptionalList('blockedUsers', 500) &&
              isValidOptionalList('mutedUsers', 500) &&
              isValidOptionalList('archivedChats', 500) &&
@@ -2071,12 +2112,39 @@ service cloud.firestore {
     }
 
     match /groupPolls/{pollId} {
-      allow read: if isAuthenticated() && (isGroupMember(resource.data.groupId) || isSuperAdmin());
-      allow create: if isAuthenticated() && isGroupMember(request.resource.data.groupId);
-      allow update, delete: if isAuthenticated() && (
-        request.auth.uid == resource.data.creatorId ||
-        isGroupAdmin(resource.data.groupId) ||
-        (isGroupMember(resource.data.groupId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'totalVotes'])) ||
+      allow read: if isAuthenticated() && (
+        ('groupId' in resource.data && isGroupMember(resource.data.groupId)) ||
+        isSuperAdmin()
+      );
+      allow create: if isAuthenticated() &&
+                       'groupId' in request.resource.data &&
+                       request.resource.data.groupId is string &&
+                       isGroupMember(request.resource.data.groupId) &&
+                       (
+                         ('creatorId' in request.resource.data && request.resource.data.creatorId == request.auth.uid) ||
+                         ('createdBy' in request.resource.data && request.resource.data.createdBy == request.auth.uid) ||
+                         isSuperAdmin()
+                       ) &&
+                       validStringLength('question', 1, 500) &&
+                       isValidOptionalList('options', 20);
+      allow update: if isAuthenticated() && (
+        ('creatorId' in resource.data && request.auth.uid == resource.data.creatorId) ||
+        ('createdBy' in resource.data && request.auth.uid == resource.data.createdBy) ||
+        ('groupId' in resource.data && isGroupAdmin(resource.data.groupId)) ||
+        (
+          'groupId' in resource.data &&
+          isGroupMember(resource.data.groupId) &&
+          (!('closed' in resource.data) || resource.data.closed == false) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['options', 'totalVotes', 'votes']) &&
+          isValidOptionalList('options', 20) &&
+          (!('totalVotes' in request.resource.data) || (request.resource.data.totalVotes is number && request.resource.data.totalVotes >= 0))
+        ) ||
+        isSuperAdmin()
+      );
+      allow delete: if isAuthenticated() && (
+        ('creatorId' in resource.data && request.auth.uid == resource.data.creatorId) ||
+        ('createdBy' in resource.data && request.auth.uid == resource.data.createdBy) ||
+        ('groupId' in resource.data && isGroupAdmin(resource.data.groupId)) ||
         isSuperAdmin()
       );
 
@@ -2304,7 +2372,7 @@ service cloud.firestore {
           ('userId' in resource.data && resource.data.userId is string && resource.data.userId.matches('^guest_.*'))
         )) ||
         isSuperAdmin() ||
-        (resource.data.expiresAtMs is int && resource.data.expiresAtMs <= request.time.toMillis())
+        ('expiresAtMs' in resource.data && resource.data.expiresAtMs is int && resource.data.expiresAtMs <= request.time.toMillis())
       );
 
       match /comments/{commentId} {
@@ -2803,7 +2871,7 @@ service cloud.firestore {
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']) &&
           request.resource.data.views is number &&
-          request.resource.data.views >= resource.data.views
+          (!('views' in resource.data) || request.resource.data.views >= resource.data.views)
         )
       );
 
@@ -3342,19 +3410,31 @@ service cloud.firestore {
     }
 
     match /rateLimits/{limitId} {
-      allow read, write: if isSuperAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
     }
 
     match /userSessions/{sessionId} {
-      allow read, write: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
     }
 
     match /deviceTokens/{tokenId} {
-      allow read, write: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
     }
 
     match /offlineMessageQueue/{queueId} {
-      allow read, write: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
     }
 
     // ===============================================================

@@ -50,7 +50,7 @@ for (const folder of folders) {
   }
 }
 
-// Copy root web files (e.g. gaminghub.js, sw.js, robots.txt, sitemap.xml) missed by Vite bundler
+// Copy root web files (e.g. sw.js, robots.txt, sitemap.xml) missed by Vite bundler
 const rootFileExtensions = ['.js', '.css', '.json', '.svg', '.ico', '.png', '.jpg', '.webp', '.html'];
 const sensitiveFiles = ['NEXCHAT_API_KEYS_FOR_DEVELOPER.txt', 'FIREBASE-SECURITY-RULES.txt', 'FIREBASE-STORAGE-RULES.txt', 'REALTIME-DATABASE-RULES.txt', 'AI_NEXT_TASKS.txt', 'NEXCHAT_BUG_HUNT_REPORT.txt', 'swarm-report.txt', 'tunnel_url.txt'];
 const allowedExtraFiles = ['robots.txt', 'sitemap.xml'];
@@ -62,7 +62,7 @@ const rootFiles = fs.readdirSync('.').filter(file => {
   return rootFileExtensions.includes(ext) && file !== 'vite.config.js';
 });
 
-const forceOverwriteRootFiles = ['province-', 'unity_game', 'game_module', 'dom.html', 'game.html', 'admin-dashboard.html'];
+const forceOverwriteRootFiles = ['dom.html', 'admin-dashboard.html'];
 for (const file of rootFiles) {
   const destPath = path.join(distDir, file);
   // Never overwrite any JS file that Vite already built into dist

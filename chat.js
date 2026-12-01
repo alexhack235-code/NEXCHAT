@@ -5178,15 +5178,6 @@ announcementsContainer.style.setProperty("display", "flex", "important");
       }
 if (typeof loadAnnouncements === "function") loadAnnouncements();
 break;
-case "games":
-case "gaming":
-console.log("[NEXCHAT] Opening Gaming Hub — Cyber Arcade Arena");
-window.location.href = "gaminghub.html";
-break;
-case "astroshift":
-console.log("[NEXCHAT] Launching Cyber Arcade Arena");
-window.location.href = "unity_game.html";
-break;
 case "marketplace":
 console.log("[NEXCHAT] Opening Marketplace");
 window.location.href = "advertisement.html";
@@ -18305,14 +18296,6 @@ const giftHistoryBtnEl = document.getElementById("giftHistoryBtn");
 if (giftHistoryBtnEl) {
   giftHistoryBtnEl.addEventListener("click", () => {
     showGiftHistory();
-  }, false);
-}
-const gamingBtnEl = document.getElementById("gaming-btn-header");
-if (gamingBtnEl) {
-  gamingBtnEl.addEventListener("click", (e) => {
-    e.preventDefault();
-e.stopPropagation();
-window.location.href = 'gaminghub.html';
   }, false);
 }
 const terminalBtnEl = document.getElementById("terminal-btn-header");
