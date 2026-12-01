@@ -381,6 +381,9 @@
             this.attachHoverDock(w);
             this.attachCodeReviewBtn(w);
           });
+          messagesArea.querySelectorAll('.message-wrapper:not([data-poll-ready="true"]), .nex-msg-wrapper:not([data-poll-ready="true"])').forEach(w => {
+            this.attachPollCard(w);
+          });
           this.updateWelcomeStageVisibility();
         });
       };
@@ -2116,20 +2119,41 @@ ${text}`;
         }
 
         const isAnon = document.getElementById('nexPollAnonymousCheck')?.checked;
+        const isMulti = document.getElementById('nexPollMultiCheck')?.checked;
         const pollPayload = {
           isNexPoll: true,
           pollId: 'poll_' + Date.now(),
           question: q,
           options: opts.map((opt, i) => ({ id: i, text: opt, votes: 0 })),
           isAnonymous: isAnon,
+          allowMultiple: !!isMulti,
           totalVotes: 0
         };
 
         const serialized = `[POLL_DATA]:${JSON.stringify(pollPayload)}`;
-        if (typeof window.appendLocalSentMessage === 'function') {
+        if (window.currentChatType === 'group' && window.currentChatUser && typeof window.sendGroupMessage === 'function') {
+          window.sendGroupMessage(window.currentChatUser, serialized, null).catch(() => {
+            if (typeof window.appendLocalSentMessage === 'function') {
+              window.appendLocalSentMessage(serialized);
+            }
+          });
+          this.showToast('Interactive poll dispatched');
+        } else if (window.currentChatType === 'group' && window.GroupChat && typeof window.GroupChat.send === 'function') {
+          window.GroupChat.send({ text: serialized }).catch(() => {
+            if (typeof window.appendLocalSentMessage === 'function') {
+              window.appendLocalSentMessage(serialized);
+            }
+          });
+          this.showToast('Interactive poll dispatched');
+        } else if (typeof window.dispatchChatTextMessage === 'function' && window.currentChatUser) {
+          window.dispatchChatTextMessage(serialized);
+          this.showToast('Interactive poll dispatched');
+        } else if (typeof window.appendLocalSentMessage === 'function') {
           window.appendLocalSentMessage(serialized);
           this.showToast('Interactive poll dispatched');
         }
+        const qInput = document.getElementById('nexPollQuestionInput');
+        if (qInput) qInput.value = '';
         close();
       });
     }
@@ -2140,17 +2164,20 @@ ${text}`;
     }
 
     attachPollCard(wrapper) {
-      if (wrapper.dataset.pollReady === 'true') return;
-      const textP = wrapper.querySelector('p');
+      if (!wrapper || wrapper.dataset.pollReady === 'true') return;
+      const textP = wrapper.querySelector('.message-text-content, .nex-msg-text, p');
       if (!textP || !textP.textContent || !textP.textContent.includes('[POLL_DATA]:')) return;
 
-      wrapper.dataset.pollReady = 'true';
-      const bubble = wrapper.querySelector('.message-bubble');
+      const bubble = wrapper.querySelector('.message-bubble, .nex-msg-bubble');
       if (!bubble) return;
 
       try {
-        const rawJson = textP.textContent.replace('[POLL_DATA]:', '').trim();
+        const markerIdx = textP.textContent.indexOf('[POLL_DATA]:');
+        const rawJson = textP.textContent.slice(markerIdx + '[POLL_DATA]:'.length).trim();
         const poll = JSON.parse(rawJson);
+        if (!poll || !Array.isArray(poll.options)) return;
+
+        wrapper.dataset.pollReady = 'true';
         textP.style.display = 'none';
 
         const pollCard = document.createElement('div');
@@ -2185,18 +2212,35 @@ ${text}`;
               e.stopPropagation();
               const optId = parseInt(row.dataset.optId, 10);
               const targetOpt = poll.options.find(o => o.id === optId);
-              if (targetOpt) {
-                targetOpt.votes = (targetOpt.votes || 0) + 1;
-                targetOpt.userVoted = true;
-                this.showToast(`Vote cast for "${targetOpt.text}"`);
-                renderCard();
+              if (!targetOpt) return;
+
+              if (!poll.allowMultiple) {
+                const wasVoted = !!targetOpt.userVoted;
+                poll.options.forEach(o => {
+                  if (o.userVoted) {
+                    o.votes = Math.max(0, (o.votes || 0) - 1);
+                    o.userVoted = false;
+                  }
+                });
+                if (!wasVoted) {
+                  targetOpt.votes = (targetOpt.votes || 0) + 1;
+                  targetOpt.userVoted = true;
+                  this.showToast(`Vote cast for "${targetOpt.text}"`);
+                } else {
+                  this.showToast(`Vote removed from "${targetOpt.text}"`);
+                }
+              } else {
+                targetOpt.userVoted = !targetOpt.userVoted;
+                targetOpt.votes = Math.max(0, (targetOpt.votes || 0) + (targetOpt.userVoted ? 1 : -1));
+                this.showToast(targetOpt.userVoted ? `Vote cast for "${targetOpt.text}"` : `Vote removed from "${targetOpt.text}"`);
               }
+              renderCard();
             });
           });
         };
 
         renderCard();
-        bubble.appendChild(pollCard);
+        textP.insertAdjacentElement('afterend', pollCard);
       } catch (_) {}
     }
 

@@ -1,4 +1,9 @@
 
+import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
+import { db, auth } from '../../../../firebase-config.js';
+import { getReactionSummary } from './message-reactions.js';
+import { renderPoll } from './poll-component.js';
+
 const reactionIconMap = {
   heart: '<i class="fa-solid fa-heart" style="color:#ef4444;font-size:11px;"></i>',
   thumbs_up: '<i class="fa-solid fa-thumbs-up" style="color:#3b82f6;font-size:11px;"></i>',
@@ -7,7 +12,241 @@ const reactionIconMap = {
   check: '<i class="fa-solid fa-circle-check" style="color:#22c55e;font-size:11px;"></i>',
   bolt: '<i class="fa-solid fa-bolt" style="color:#a855f7;font-size:11px;"></i>'
 };
-import { getReactionSummary } from './message-reactions.js';
+
+const _activePollSubscriptions = new Set();
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function isPollFallbackText(text) {
+  if (!text) return true;
+  return /^(?:\?\?\s*)?Poll\s*:/i.test(String(text).trim());
+}
+
+function normalizePollData(pollData, message = {}) {
+  const data = pollData && typeof pollData === 'object' ? pollData : {};
+  const rawOptions = Array.isArray(data.options) ? data.options : [];
+  const options = rawOptions.map((opt) => {
+    const voters = Array.isArray(opt?.voters) ? opt.voters : [];
+    const votes = typeof opt?.votes === 'number' ? opt.votes : voters.length;
+    return {
+      text: opt?.text || '',
+      voters,
+      votes
+    };
+  });
+  const computedTotal = options.reduce((sum, opt) => sum + opt.votes, 0);
+  const fallbackQuestion = String(message.text || '').replace(/^(?:\?\?\s*)?Poll\s*:\s*/i, '').trim();
+  return {
+    ...data,
+    question: data.question || fallbackQuestion || 'Poll',
+    options,
+    totalVotes: typeof data.totalVotes === 'number' ? data.totalVotes : computedTotal,
+    creatorId: data.creatorId || data.createdBy || message.from || message.senderId || '',
+    closed: !!data.closed
+  };
+}
+
+/**
+ * Unsubscribe and release any live poll listeners nested inside rootEl.
+ * @param {HTMLElement} rootEl
+ */
+export function cleanupPollListenersInElement(rootEl) {
+  if (!rootEl) return;
+  for (const entry of Array.from(_activePollSubscriptions)) {
+    if (entry.host === rootEl || rootEl.contains(entry.host)) {
+      try { entry.unsub(); } catch (_) {}
+      _activePollSubscriptions.delete(entry);
+    }
+  }
+}
+
+/**
+ * Unsubscribe poll listeners whose host elements have detached from the DOM.
+ */
+export function cleanupDisconnectedPollListeners() {
+  for (const entry of Array.from(_activePollSubscriptions)) {
+    if (entry.host.isConnected) {
+      entry.wasConnected = true;
+    } else if (entry.wasConnected) {
+      try { entry.unsub(); } catch (_) {}
+      _activePollSubscriptions.delete(entry);
+    }
+  }
+}
+
+/**
+ * Unsubscribe all active live poll listeners.
+ */
+export function cleanupAllPollListeners() {
+  for (const entry of Array.from(_activePollSubscriptions)) {
+    try { entry.unsub(); } catch (_) {}
+    _activePollSubscriptions.delete(entry);
+  }
+}
+
+/**
+ * Mount a live interactive poll widget into host and keep it synced with Firestore groupPolls.
+ * @param {HTMLElement} host
+ * @param {Object} message
+ * @param {string} [currentUid]
+ */
+export function mountLiveGroupPoll(host, message, currentUid) {
+  if (!host || !message) return;
+  cleanupPollListenersInElement(host);
+
+  const uid = currentUid || auth?.currentUser?.uid || (typeof window !== 'undefined' ? window.myUID : '') || '';
+  const pollId = message.pollId || message.poll?.pollId || message.poll?.id || '';
+  const fallbackQuestion = String(message.poll?.question || message.text || '').replace(/^(?:\?\?\s*)?Poll\s*:\s*/i, '').trim();
+
+  if (message.poll && typeof message.poll === 'object') {
+    const initialEl = renderPoll(pollId || message.id || 'inline_poll', normalizePollData(message.poll, message), uid, db);
+    host.replaceChildren(initialEl);
+  } else {
+    host.innerHTML = `
+      <div class="nex-poll nex-poll-loading">
+        <div class="nex-poll-header">
+          <i class="fa-solid fa-chart-bar"></i>
+          <span class="nex-poll-label">Poll</span>
+        </div>
+        <div class="nex-poll-question">${escapeHtml(fallbackQuestion || 'Loading poll...')}</div>
+      </div>
+    `;
+  }
+
+  if (!pollId || !db) return;
+
+  const entry = { host, unsub: null, wasConnected: !!host.isConnected };
+  const unsub = onSnapshot(
+    doc(db, 'groupPolls', pollId),
+    (snap) => {
+      if (host.isConnected) {
+        entry.wasConnected = true;
+      } else if (entry.wasConnected) {
+        try { unsub(); } catch (_) {}
+        _activePollSubscriptions.delete(entry);
+        return;
+      }
+
+      if (snap.exists()) {
+        const pollEl = renderPoll(pollId, normalizePollData(snap.data(), message), uid, db);
+        host.replaceChildren(pollEl);
+      } else if (!message.poll) {
+        host.innerHTML = `
+          <div class="nex-poll nex-poll-unavailable">
+            <div class="nex-poll-header">
+              <i class="fa-solid fa-chart-bar"></i>
+              <span class="nex-poll-label">Poll</span>
+            </div>
+            <div class="nex-poll-question">${escapeHtml(fallbackQuestion || 'Poll unavailable')}</div>
+          </div>
+        `;
+      }
+    },
+    (err) => {
+      console.warn('[Poll] Realtime listener warning:', err?.message || err);
+    }
+  );
+
+  entry.unsub = unsub;
+  host._pollUnsub = unsub;
+  _activePollSubscriptions.add(entry);
+}
+
+/**
+ * Upgrade a [POLL_DATA]:{...} text element into an interactive poll card immediately.
+ * @param {HTMLElement} wrapper
+ * @param {HTMLElement} textEl
+ * @param {HTMLElement} bubble
+ */
+export function upgradePollDataMessage(wrapper, textEl, bubble) {
+  if (!wrapper || !textEl || !textEl.textContent || !textEl.textContent.includes('[POLL_DATA]:')) return false;
+  if (typeof window !== 'undefined' && window.NexChatProfessionalSuite && typeof window.NexChatProfessionalSuite.attachPollCard === 'function') {
+    window.NexChatProfessionalSuite.attachPollCard(wrapper);
+    if (wrapper.dataset.pollReady === 'true') return true;
+  }
+
+  if (wrapper.dataset.pollReady === 'true') return true;
+  const targetBubble = bubble || wrapper.querySelector('.message-bubble, .nex-msg-bubble');
+  if (!targetBubble) return false;
+
+  try {
+    const markerIdx = textEl.textContent.indexOf('[POLL_DATA]:');
+    const rawJson = textEl.textContent.slice(markerIdx + '[POLL_DATA]:'.length).trim();
+    const poll = JSON.parse(rawJson);
+    if (!poll || !Array.isArray(poll.options)) return false;
+
+    wrapper.dataset.pollReady = 'true';
+    textEl.style.display = 'none';
+
+    const pollCard = document.createElement('div');
+    pollCard.className = 'nex-chat-poll-card';
+
+    const renderCard = () => {
+      const total = poll.options.reduce((sum, o) => sum + (o.votes || 0), 0);
+      pollCard.innerHTML = `
+        <div class="nex-poll-question">${escapeHtml(poll.question)}</div>
+        <div class="nex-poll-meta-badge">${poll.isAnonymous ? 'ANONYMOUS POLL' : 'PUBLIC POLL'} • ${total} VOTE${total === 1 ? '' : 'S'}</div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          ${poll.options.map(opt => {
+            const votes = opt.votes || 0;
+            const pct = total === 0 ? 0 : Math.round((votes / total) * 100);
+            return `
+              <div class="nex-poll-option-row ${opt.userVoted ? 'voted' : ''}" data-opt-id="${opt.id}">
+                <div class="nex-poll-bar-fill" style="width: ${pct}%;"></div>
+                <span class="nex-poll-option-text">${escapeHtml(opt.text)}</span>
+                <span class="nex-poll-option-pct">${pct}%</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="nex-poll-footer">
+          <span><i class="fa-solid fa-lock"></i> Zero-Knowledge Voting</span>
+          <span>Tap option to vote</span>
+        </div>
+      `;
+
+      pollCard.querySelectorAll('.nex-poll-option-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const optId = parseInt(row.dataset.optId, 10);
+          const targetOpt = poll.options.find(o => o.id === optId);
+          if (!targetOpt) return;
+          if (!poll.allowMultiple) {
+            const wasVoted = !!targetOpt.userVoted;
+            poll.options.forEach(o => {
+              if (o.userVoted) {
+                o.votes = Math.max(0, (o.votes || 0) - 1);
+                o.userVoted = false;
+              }
+            });
+            if (!wasVoted) {
+              targetOpt.votes = (targetOpt.votes || 0) + 1;
+              targetOpt.userVoted = true;
+            }
+          } else {
+            targetOpt.userVoted = !targetOpt.userVoted;
+            targetOpt.votes = Math.max(0, (targetOpt.votes || 0) + (targetOpt.userVoted ? 1 : -1));
+          }
+          renderCard();
+        });
+      });
+    };
+
+    renderCard();
+    textEl.insertAdjacentElement('afterend', pollCard);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 /**
  * @fileoverview MessageBubble - Renders a single chat message bubble
  * 
@@ -119,9 +358,19 @@ export function highlightMentions(text, mentionedUserIds, currentUid) {
 export function renderMessageBubble(message, container, options = {}) {
   try {
     if (!message) return;
+    const isPollMessage = !!(message.isPoll || message.pollId || message.poll);
     const hasText = !!((message.text && String(message.text).trim()) || (message.message && String(message.message).trim()));
-    const hasAttachment = !!(message.attachment && (message.attachment.url || message.attachment.downloadURL || message.attachment.fileType || message.attachment.fileName || message.attachment.isAudio || message.attachment.isSticker));
-    if (!hasText && !hasAttachment && !message.replyTo && !message.poll && !message.isDeleted && !message.deletedForEveryone) return;
+    const hasAttachment = !!(message.attachment && (
+      message.attachment.url ||
+      message.attachment.downloadURL ||
+      message.attachment.fileType ||
+      message.attachment.fileName ||
+      message.attachment.isAudio ||
+      message.attachment.isSticker ||
+      message.attachment.isPredictionPoll ||
+      message.attachment.pollData
+    ));
+    if (!hasText && !hasAttachment && !message.replyTo && !isPollMessage && !message.isDeleted && !message.deletedForEveryone) return;
 
     // Detect if this message is a die-cut sticker
     const isSticker = !!(
@@ -455,6 +704,22 @@ export function renderMessageBubble(message, container, options = {}) {
           }
           attDiv.appendChild(voiceWrap);
         }
+      } else if (att.isPredictionPoll || type === 'prediction_poll' || att.pollData) {
+        if (typeof window !== 'undefined' && window.predictionPollEngine && typeof window.predictionPollEngine.renderPollBubble === 'function') {
+          attDiv.appendChild(window.predictionPollEngine.renderPollBubble(att));
+          attDiv.dataset.richHydrated = '1';
+        } else if (typeof window !== 'undefined' && typeof window.renderMessageAttachment === 'function') {
+          const rendered = window.renderMessageAttachment(att, message, options.isOwn);
+          if (rendered) {
+            attDiv.appendChild(rendered);
+            attDiv.dataset.richHydrated = '1';
+          }
+        } else {
+          const fallbackDiv = document.createElement('div');
+          fallbackDiv.className = 'nex-poll nex-poll-loading';
+          fallbackDiv.innerHTML = `<div class="nex-poll-header"><i class="fa-solid fa-chart-line"></i><span class="nex-poll-label">Prediction Poll</span></div><div class="nex-poll-question">${escapeHtml(att.pollData?.question || 'Loading prediction market...')}</div>`;
+          attDiv.appendChild(fallbackDiv);
+        }
       } else {
         const doc = document.createElement('div');
         doc.className = 'nex-attachment-doc';
@@ -470,8 +735,17 @@ export function renderMessageBubble(message, container, options = {}) {
       bubble.appendChild(attDiv);
     }
 
-    // 5. Message Text
-    if (message.text) {
+    // 4b. Interactive Group Poll (isPoll / pollId / poll)
+    if (isPollMessage && !message.isDeleted && !message.deletedForEveryone) {
+      const pollHost = document.createElement('div');
+      pollHost.className = 'nex-msg-poll-host';
+      bubble.appendChild(pollHost);
+      mountLiveGroupPoll(pollHost, message, options.currentUid);
+    }
+
+    // 5. Message Text (suppress redundant plain poll fallback text when interactive poll renders)
+    const shouldSuppressPollFallback = isPollMessage && !message.isDeleted && !message.deletedForEveryone && isPollFallbackText(message.text);
+    if (message.text && !shouldSuppressPollFallback) {
       const textDiv = document.createElement('div');
       textDiv.className = 'nex-msg-text';
       try {
@@ -485,6 +759,9 @@ export function renderMessageBubble(message, container, options = {}) {
         textDiv.textContent = String(message.text);
       }
       bubble.appendChild(textDiv);
+      if (String(message.text).includes('[POLL_DATA]:')) {
+        upgradePollDataMessage(wrapper, textDiv, bubble);
+      }
     }
 
     // 6. Meta row (timestamp + read receipt)

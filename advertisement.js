@@ -18,6 +18,157 @@ let userUsername = null;
 let userEmail = null;
 let userTokens = 0;
 
+// ============================================================
+// THEME ENGINE SYNC (10 LIGHT + 10 DARK + OLED MODES)
+// ============================================================
+const MARKET_LIGHT_THEMES = {
+  'light-theme-alabaster': '#f4f6f9',
+  'light-theme-cream': '#faf6ee',
+  'light-theme-ivory-linen': '#f7f4ec',
+  'light-theme-mint-breeze': '#effaf5',
+  'light-theme-glacier-sky': '#eff6fc',
+  'light-theme-rose-pearl': '#fdf2f6',
+  'light-theme-lavender-mist': '#f5f2fc',
+  'light-theme-champagne-sand': '#f9f3ea',
+  'light-theme-sage-paper': '#f2f6f2',
+  'light-theme-porcelain': '#f3f5fa'
+};
+
+const MARKET_DARK_THEMES = {
+  'dark-theme-obsidian': '#0b0d14',
+  'dark-theme-midnight-navy': '#081022',
+  'dark-theme-oled-black': '#000000',
+  'dark-theme-emerald-nocturne': '#061310',
+  'dark-theme-graphite-slate': '#12161f',
+  'dark-theme-deep-amethyst': '#0f091b',
+  'dark-theme-crimson-carbon': '#13090d',
+  'dark-theme-nordic-forest': '#091410',
+  'dark-theme-cyber-teal': '#041316',
+  'dark-theme-solar-bronze': '#140e08'
+};
+
+const ALL_MARKET_THEME_CLASSES = [
+  ...Object.keys(MARKET_LIGHT_THEMES),
+  ...Object.keys(MARKET_DARK_THEMES)
+];
+
+const THEME_STORAGE_KEYS = new Set([
+  'darkMode',
+  'nexchat_settings',
+  'nex_light_variant',
+  'nex_dark_variant',
+  'nex_app_theme_variant',
+  'nexchat_accent_theme'
+]);
+
+function safeGetThemeStorage(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (_) {
+    return null;
+  }
+}
+
+function safeSetThemeStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (_) {}
+}
+
+function resolveMarketThemeState() {
+  let settingsTheme = null;
+  try {
+    const raw = safeGetThemeStorage('nexchat_settings');
+    if (raw) settingsTheme = JSON.parse(raw)?.theme || null;
+  } catch (_) {}
+
+  const darkPref = safeGetThemeStorage('darkMode');
+  const appVariant = safeGetThemeStorage('nex_app_theme_variant');
+  const isLight = settingsTheme === 'light' ||
+    (settingsTheme !== 'dark' && (darkPref === 'false' || (darkPref !== 'true' && typeof appVariant === 'string' && appVariant.startsWith('light-theme-'))));
+
+  if (isLight) {
+    const candidate = safeGetThemeStorage('nex_light_variant') ||
+      (appVariant && MARKET_LIGHT_THEMES[appVariant] ? appVariant : 'light-theme-alabaster');
+    const variant = MARKET_LIGHT_THEMES[candidate] ? candidate : 'light-theme-alabaster';
+    return { mode: 'light', variant, bg: MARKET_LIGHT_THEMES[variant], oled: false };
+  }
+
+  const candidate = safeGetThemeStorage('nex_dark_variant') ||
+    (appVariant && MARKET_DARK_THEMES[appVariant] ? appVariant : 'dark-theme-obsidian');
+  const variant = MARKET_DARK_THEMES[candidate] ? candidate : 'dark-theme-obsidian';
+  return { mode: 'dark', variant, bg: MARKET_DARK_THEMES[variant], oled: variant === 'dark-theme-oled-black' };
+}
+
+function applyThemeClassesToTarget(el, state) {
+  if (!el || !el.classList) return;
+  ALL_MARKET_THEME_CLASSES.forEach((cls) => el.classList.remove(cls));
+  const isLight = state.mode === 'light';
+  el.classList.toggle('light-mode', isLight);
+  el.classList.toggle('light-theme', isLight);
+  el.classList.toggle('dark-mode', !isLight);
+  el.classList.toggle('dark-theme', !isLight);
+  el.classList.toggle('oled-mode', !!state.oled);
+  el.classList.add(state.variant);
+  el.dataset.appTheme = state.variant;
+  el.dataset.themeMode = state.mode;
+}
+
+function syncMarketTheme() {
+  if (typeof document === 'undefined') return null;
+  const state = resolveMarketThemeState();
+  const root = document.documentElement;
+  if (root) {
+    applyThemeClassesToTarget(root, state);
+    root.style.colorScheme = state.mode;
+    root.style.backgroundColor = state.bg;
+  }
+  if (document.body) {
+    applyThemeClassesToTarget(document.body, state);
+    document.body.style.backgroundColor = state.bg;
+  }
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', state.bg);
+  return state;
+}
+
+function toggleMarketThemeMode() {
+  const current = resolveMarketThemeState();
+  const nextMode = current.mode === 'light' ? 'dark' : 'light';
+  const nextVariant = nextMode === 'light'
+    ? (safeGetThemeStorage('nex_light_variant') || 'light-theme-alabaster')
+    : (safeGetThemeStorage('nex_dark_variant') || 'dark-theme-obsidian');
+
+  safeSetThemeStorage('darkMode', nextMode === 'light' ? 'false' : 'true');
+  safeSetThemeStorage('nex_app_theme_variant', nextVariant);
+  try {
+    const parsed = JSON.parse(safeGetThemeStorage('nexchat_settings') || '{}');
+    parsed.theme = nextMode;
+    safeSetThemeStorage('nexchat_settings', JSON.stringify(parsed));
+  } catch (_) {}
+
+  return syncMarketTheme();
+}
+
+syncMarketTheme();
+
+if (typeof window !== 'undefined') {
+  window.syncMarketTheme = syncMarketTheme;
+  window.toggleMarketThemeMode = toggleMarketThemeMode;
+  window.addEventListener('storage', (e) => {
+    if (!e || e.key === null || THEME_STORAGE_KEYS.has(e.key)) {
+      syncMarketTheme();
+    }
+  });
+  window.addEventListener('pageshow', () => syncMarketTheme());
+  window.addEventListener('focus', () => syncMarketTheme());
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') syncMarketTheme();
+  });
+}
+
 // Token Duration Plans
 const DURATION_PLANS = {
   '48': { hours: 48, tokens: 100, label: '48 Hours' },
@@ -110,6 +261,9 @@ if (document.readyState === 'loading') {
 // DOM EVENT LISTENERS
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
+  // Ensure active Light / Dark / 20-palette theme classes are synced on DOM ready
+  syncMarketTheme();
+
   // Load cached cart for guest/unauthenticated users without waiting for Firebase Auth
   loadCartFromLocalStorage();
 
@@ -220,8 +374,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Drag & Drop
     uploadArea.addEventListener('dragover', (e) => {
       e.preventDefault();
-      uploadArea.style.borderColor = 'var(--accent-primary)';
-      uploadArea.style.background = 'rgba(0, 240, 118, 0.2)';
+      uploadArea.style.borderColor = 'var(--nex-theme-accent, var(--accent-primary))';
+      uploadArea.style.background = 'var(--nex-theme-active, rgba(0, 240, 118, 0.2))';
     });
 
     uploadArea.addEventListener('dragleave', () => {
@@ -396,7 +550,7 @@ function updateTokenDisplay() {
   if (!warningEl) return;
 
   if (userTokens < plan.tokens) {
-    warningEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Insufficient tokens! You need ${plan.tokens} tokens, but currently have ${formatBalanceDisplay(userTokens)}. <a href="cart.html" style="color: #00f076; text-decoration: underline; margin-left: 6px;">Get Tokens</a>`;
+    warningEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Insufficient tokens! You need ${plan.tokens} tokens, but currently have ${formatBalanceDisplay(userTokens)}. <a href="cart.html" style="color: var(--nex-theme-accent, #00f076); font-weight: 700; text-decoration: underline; margin-left: 6px;">Get Tokens</a>`;
     warningEl.className = 'token-warning error';
     warningEl.style.display = 'block';
   } else {

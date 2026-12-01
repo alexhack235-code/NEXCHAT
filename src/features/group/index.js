@@ -78,7 +78,13 @@ import { getUserRole, hasPermission, PERMISSIONS, checkSlowMode, getRoleLabel, g
 
 // ============ COMPONENTS ============
 import { VirtualScroller } from './components/virtual-scroller.js';
-import { renderMessageBubble, renderSystemMessage } from './components/message-bubble.js';
+import {
+  renderMessageBubble,
+  renderSystemMessage,
+  cleanupPollListenersInElement,
+  cleanupDisconnectedPollListeners,
+  cleanupAllPollListeners
+} from './components/message-bubble.js';
 import { insertDateSeparators, createDateSeparator } from './components/date-separator.js';
 import { insertUnreadDivider, createUnreadDivider } from './components/unread-divider.js';
 import { createReactionPicker, showReactionPicker, hideReactionPicker, renderReactionsRow } from './components/message-reactions.js';
@@ -234,6 +240,7 @@ async function open(groupId, messagesContainer, options = {}) {
     if (_scroller && messages) {
       const processed = _processMessages(messages, currentUid);
       _scroller.setItems(processed);
+      requestAnimationFrame(() => cleanupDisconnectedPollListeners());
     }
     const pinned = groupStore.getState().pinnedMessages;
     if (_pinnedBar && pinned && pinned.length > 0) {
@@ -383,6 +390,7 @@ async function loadOlder() {
  * Close the group chat — clean up everything
  */
 function close() {
+  cleanupAllPollListeners();
   closeGroupChat();
 
   if (_scroller) {
@@ -497,6 +505,7 @@ function _processMessages(messages, currentUid) {
  * @param {Object} options
  */
 function _renderItem(item, element, currentUid, options = {}) {
+  cleanupPollListenersInElement(element);
   element.innerHTML = '';
 
   if (item.type === 'date-separator') {
@@ -532,7 +541,7 @@ function _renderItem(item, element, currentUid, options = {}) {
   }
 
   // Regular message
-  const hasContent = !!((item.text && String(item.text).trim()) || (item.message && String(item.message).trim()) || item.attachment || item.replyTo || item.poll || item.isDeleted || item.deletedForEveryone);
+  const hasContent = !!((item.text && String(item.text).trim()) || (item.message && String(item.message).trim()) || item.attachment || item.replyTo || item.poll || item.isPoll || item.pollId || item.isDeleted || item.deletedForEveryone);
   if (!hasContent) return;
   const members = groupStore.getState().members;
   const group = groupStore.getState().currentGroup;
@@ -761,6 +770,9 @@ export const GroupChat = {
 
   // Polls
   createPoll,
+  votePoll,
+  closePoll,
+  renderPoll,
   showPollModal,
 
   // UI components

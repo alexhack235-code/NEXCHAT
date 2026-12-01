@@ -79,7 +79,8 @@ export async function openGroupChat(groupId) {
       fallbackMode = true;
       const fallbackQ = query(
         collection(db, 'groupMessages'),
-        where('groupId', '==', groupId)
+        where('groupId', '==', groupId),
+        limit(Math.max(PAGE_SIZE * 2, 80))
       );
       snapshot = await getDocs(fallbackQ);
     }
@@ -622,13 +623,22 @@ function _attachRealtimeListener(groupId, newestMessage) {
     _realtimeUnsubscribe = null;
   }
 
-  // Listen directly on groupId so it never requires composite indexes and is resilient to index build delays
-  const q = query(
-    collection(db, 'groupMessages'),
-    where('groupId', '==', groupId)
-  );
+  let didFallback = false;
+  const attach = (useIndexedOrder) => {
+    const q = useIndexedOrder
+      ? query(
+          collection(db, 'groupMessages'),
+          where('groupId', '==', groupId),
+          orderBy('timestamp', 'desc'),
+          limit(PAGE_SIZE)
+        )
+      : query(
+          collection(db, 'groupMessages'),
+          where('groupId', '==', groupId),
+          limit(Math.max(PAGE_SIZE * 2, 80))
+        );
 
-  _realtimeUnsubscribe = onSnapshot(q, async (snapshot) => {
+    _realtimeUnsubscribe = onSnapshot(q, async (snapshot) => {
     const currentState = groupStore.getState();
     if (currentState.currentGroupId !== groupId) return;
 
@@ -737,8 +747,18 @@ function _attachRealtimeListener(groupId, newestMessage) {
       cacheMessages(groupId, last40.map(m => ({ ...m, _docSnap: undefined, _optimistic: undefined }))).catch(() => {});
     }
   }, (error) => {
+    if (useIndexedOrder && !didFallback) {
+      didFallback = true;
+      console.warn('[GroupMsg] Indexed realtime listener unavailable, switching to bounded fallback:', error?.message);
+      if (groupStore.getState().currentGroupId === groupId) {
+        attach(false);
+      }
+      return;
+    }
     console.error('[GroupMsg] Realtime listener error:', error);
   });
+  };
+  attach(true);
 }
 
 /**

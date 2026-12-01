@@ -50,6 +50,98 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script>
+    (function () {
+      var LIGHT_BG = {
+        'light-theme-alabaster': '#f4f6f9',
+        'light-theme-cream': '#faf6ee',
+        'light-theme-ivory-linen': '#f7f4ec',
+        'light-theme-mint-breeze': '#effaf5',
+        'light-theme-glacier-sky': '#eff6fc',
+        'light-theme-rose-pearl': '#fdf2f6',
+        'light-theme-lavender-mist': '#f5f2fc',
+        'light-theme-champagne-sand': '#f9f3ea',
+        'light-theme-sage-paper': '#f2f6f2',
+        'light-theme-porcelain': '#f3f5fa'
+      };
+      var DARK_BG = {
+        'dark-theme-obsidian': '#0b0d14',
+        'dark-theme-midnight-navy': '#081022',
+        'dark-theme-oled-black': '#000000',
+        'dark-theme-emerald-nocturne': '#061310',
+        'dark-theme-graphite-slate': '#12161f',
+        'dark-theme-deep-amethyst': '#0f091b',
+        'dark-theme-crimson-carbon': '#13090d',
+        'dark-theme-nordic-forest': '#091410',
+        'dark-theme-cyber-teal': '#041316',
+        'dark-theme-solar-bronze': '#140e08'
+      };
+      var ALL_THEMES = Object.keys(LIGHT_BG).concat(Object.keys(DARK_BG));
+
+      function safeGet(key) {
+        try { return localStorage.getItem(key); } catch (_) { return null; }
+      }
+
+      function resolveTheme() {
+        var settingsTheme = null;
+        try {
+          var raw = safeGet('nexchat_settings');
+          if (raw) settingsTheme = JSON.parse(raw).theme || null;
+        } catch (_) {}
+        var darkPref = safeGet('darkMode');
+        var appVariant = safeGet('nex_app_theme_variant');
+        var isLight = settingsTheme === 'light' ||
+          (settingsTheme !== 'dark' && (darkPref === 'false' || (darkPref !== 'true' && appVariant && appVariant.indexOf('light-theme-') === 0)));
+
+        var variant = null;
+        if (isLight) {
+          var lightCandidate = safeGet('nex_light_variant') || (appVariant && LIGHT_BG[appVariant] ? appVariant : 'light-theme-alabaster');
+          variant = LIGHT_BG[lightCandidate] ? lightCandidate : 'light-theme-alabaster';
+          return { mode: 'light', variant: variant, bg: LIGHT_BG[variant], oled: false };
+        }
+        var darkCandidate = safeGet('nex_dark_variant') || (appVariant && DARK_BG[appVariant] ? appVariant : 'dark-theme-obsidian');
+        variant = DARK_BG[darkCandidate] ? darkCandidate : 'dark-theme-obsidian';
+        return { mode: 'dark', variant: variant, bg: DARK_BG[variant], oled: variant === 'dark-theme-oled-black' };
+      }
+
+      function applyClasses(el, state) {
+        if (!el || !el.classList) return;
+        for (var i = 0; i < ALL_THEMES.length; i++) {
+          el.classList.remove(ALL_THEMES[i]);
+        }
+        var isLight = state.mode === 'light';
+        el.classList.toggle('light-mode', isLight);
+        el.classList.toggle('light-theme', isLight);
+        el.classList.toggle('dark-mode', !isLight);
+        el.classList.toggle('dark-theme', !isLight);
+        el.classList.toggle('oled-mode', !!state.oled);
+        el.classList.add(state.variant);
+        el.dataset.appTheme = state.variant;
+        el.dataset.themeMode = state.mode;
+      }
+
+      window.__nexMarketBootTheme = function (targetBody) {
+        var state = resolveTheme();
+        var root = document.documentElement;
+        if (root) {
+          applyClasses(root, state);
+          root.style.colorScheme = state.mode;
+          root.style.backgroundColor = state.bg;
+        }
+        var bodyEl = targetBody || document.body;
+        if (bodyEl) {
+          applyClasses(bodyEl, state);
+          bodyEl.style.backgroundColor = state.bg;
+        }
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', state.bg);
+        return state;
+      };
+
+      window.__nexMarketBootTheme(null);
+    })();
+  </script>
+  <link rel="stylesheet" href="css/app-themes-studio.css?v=1.0">
   <link rel="stylesheet" href="advertisement.css">
   <link rel="icon" type="image/x-icon" href="logo.jpg">
   <link rel="apple-touch-icon" href="logo.jpg">
@@ -95,31 +187,31 @@
     }
     #cartHeaderBtn,
     .cart-btn-top {
-      background: rgba(0, 240, 118, 0.12) !important;
-      border: 1px solid rgba(0, 240, 118, 0.45) !important;
-      color: #00f076 !important;
-      box-shadow: 0 0 14px rgba(0, 240, 118, 0.35) !important;
+      background: var(--nex-theme-active, rgba(0, 240, 118, 0.12)) !important;
+      border: 1px solid var(--nex-theme-accent, rgba(0, 240, 118, 0.45)) !important;
+      color: var(--nex-theme-accent, #00f076) !important;
+      box-shadow: var(--nex-theme-shadow, 0 0 14px rgba(0, 240, 118, 0.25)) !important;
       border-radius: 10px !important;
     }
     #cartHeaderBtn .badge-count,
     .cart-btn-top .badge-count {
-      background: #00f076 !important;
-      color: #000000 !important;
-      box-shadow: 0 0 10px rgba(0, 240, 118, 0.8) !important;
+      background: var(--nex-theme-accent, #00f076) !important;
+      color: var(--nex-theme-accent-fg, #000000) !important;
+      box-shadow: none !important;
     }
     /* Fix currency prefix overlapping price placeholder ("CA$" vs "0.00") */
     .input-with-icon {
       display: flex !important;
       align-items: stretch !important;
-      background: var(--bg-surface) !important;
-      border: 1px solid var(--border-subtle) !important;
+      background: var(--nex-theme-input, var(--bg-surface)) !important;
+      border: 1px solid var(--nex-theme-border, var(--border-subtle)) !important;
       border-radius: var(--radius-sm) !important;
       overflow: hidden !important;
       min-height: 46px !important;
     }
     .input-with-icon:focus-within {
-      border-color: var(--accent-primary) !important;
-      box-shadow: 0 0 0 3px var(--accent-dim) !important;
+      border-color: var(--nex-theme-accent, var(--accent-primary)) !important;
+      box-shadow: 0 0 0 3px var(--nex-theme-active, var(--accent-dim)) !important;
     }
     .input-with-icon .input-prefix {
       position: static !important;
@@ -128,8 +220,9 @@
       align-items: center !important;
       justify-content: center !important;
       padding: 0 12px 0 14px !important;
-      background: rgba(0, 240, 118, 0.08) !important;
-      border-right: 1px solid var(--border-subtle) !important;
+      background: var(--nex-theme-active, rgba(0, 240, 118, 0.08)) !important;
+      color: var(--nex-theme-accent, var(--accent-primary)) !important;
+      border-right: 1px solid var(--nex-theme-border, var(--border-subtle)) !important;
       font-size: 14px !important;
       white-space: nowrap !important;
       flex-shrink: 0 !important;
@@ -139,6 +232,7 @@
       min-width: 0 !important;
       border: none !important;
       background: transparent !important;
+      color: var(--nex-theme-text, var(--text-primary)) !important;
       padding: 10px 14px !important;
       padding-left: 12px !important;
       box-shadow: none !important;
@@ -150,19 +244,19 @@
       gap: 12px !important;
       min-height: 52px !important;
       padding: 12px 14px !important;
-      background: var(--bg-surface-elevated) !important;
-      border: 1.5px solid var(--border-subtle) !important;
+      background: var(--nex-theme-surface-2, var(--bg-surface-elevated)) !important;
+      border: 1.5px solid var(--nex-theme-border, var(--border-subtle)) !important;
       border-radius: var(--radius-sm) !important;
       cursor: pointer !important;
       transition: all 0.2s ease !important;
     }
     .duration-card:hover {
-      border-color: var(--border-glass) !important;
+      border-color: var(--nex-theme-accent, var(--border-glass)) !important;
     }
     .duration-card:has(input[type="radio"]:checked) {
-      border-color: var(--accent-primary) !important;
-      background: var(--accent-dim) !important;
-      box-shadow: 0 0 14px rgba(0, 240, 118, 0.15) !important;
+      border-color: var(--nex-theme-accent, var(--accent-primary)) !important;
+      background: var(--nex-theme-active, var(--accent-dim)) !important;
+      box-shadow: var(--nex-theme-shadow, 0 0 14px rgba(0, 240, 118, 0.15)) !important;
     }
     .duration-card input[type="radio"] {
       position: static !important;
@@ -174,7 +268,7 @@
       min-height: 22px !important;
       margin: 0 !important;
       flex-shrink: 0 !important;
-      accent-color: #00f076 !important;
+      accent-color: var(--nex-theme-accent, #00f076) !important;
       cursor: pointer !important;
     }
     .duration-card .duration-card-content {
@@ -192,6 +286,11 @@
 </head>
 
 <body>
+  <script>
+    if (typeof window.__nexMarketBootTheme === 'function') {
+      window.__nexMarketBootTheme(document.body);
+    }
+  </script>
   <div class="app">
     <!-- TOP HEADER BAR -->
     <header class="top-header">

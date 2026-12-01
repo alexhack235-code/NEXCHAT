@@ -206,6 +206,13 @@ import "./src/js/nex-crypto-master-vault.js";
 import "./src/js/security-guard.js";
 import { fortressShield } from "./src/js/security-shield.js";
 import { GroupChat, groupStore } from "./src/features/group/index.js";
+import {
+  cleanupDisconnectedPollListeners,
+  cleanupAllPollListeners,
+  mountLiveGroupPoll,
+  upgradePollDataMessage
+} from "./src/features/group/components/message-bubble.js";
+import { renderPoll as renderGroupPollComponent } from "./src/features/group/components/poll-component.js";
 import { chronexBriefEngine } from "./src/js/chronex-brief-engine.js";
 import { chronexLiveVcEngine } from "./src/js/chronex-live-vc-engine.js";
 import { applyUiTranslations } from "./src/js/i18n.js";
@@ -815,16 +822,21 @@ if (typeof saveChatHistoryToIndexedDB === 'function') {
 }
 function renderCachedDirectChatHistory(messages, messagesDiv) {
   if (!messagesDiv || !messages || !messages.length) return;
+  cleanupAllPollListeners();
   const currentUid = (window.currentUser && window.currentUser.uid) || myUID || window.myUID;
-  const html = messages.map((m) => {
+  const pollMessagesToMount = [];
+  const predPollMessagesToMount = [];
+  const html = messages.map((m, idx) => {
     if (!m) return '';
     if (m.deletedFor && Array.isArray(m.deletedFor) && currentUid && m.deletedFor.includes(currentUid)) return '';
     if (window.NexChatFileManager && window.NexChatFileManager.isMessageHiddenLocally(m.docId || m.id)) return '';
     if (m.isDeleted && !m.deletedForEveryone) return '';
 // Filter out completely empty ghost messages
+    const isPollMsg = !!(m.isPoll || m.pollId || m.poll);
+    const isPredPoll = !!(m.attachment && (m.attachment.isPredictionPoll || m.attachment.fileType === 'prediction_poll' || m.attachment.pollData));
     const hasRawText = !!((m.text && String(m.text).trim()) || (m.message && String(m.message).trim()));
-    const hasAttachment = !!(m.attachment && (m.attachment.url || m.attachment.downloadURL || m.attachment.fileType || m.attachment.fileName || m.attachment.isAudio || m.attachment.isSticker || m.attachment.imageUrl));
-    if (!hasRawText && !hasAttachment && !m.replyTo && !m.isDeleted && !m.deletedForEveryone && !m.imageUrl && !m.stickerUrl) return '';
+    const hasAttachment = !!(m.attachment && (m.attachment.url || m.attachment.downloadURL || m.attachment.fileType || m.attachment.fileName || m.attachment.isAudio || m.attachment.isSticker || m.attachment.imageUrl || isPredPoll));
+    if (!hasRawText && !hasAttachment && !m.replyTo && !isPollMsg && !m.isDeleted && !m.deletedForEveryone && !m.imageUrl && !m.stickerUrl) return '';
 const isOwn = m.from === myUID;
     const msgDate = m.time?.toDate?.() || new Date(m.time || Date.now());
     const formattedTime = (typeof formatTime === 'function') ? formatTime(msgDate) : msgDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -845,12 +857,19 @@ replyHtml = `
 </div>`;
     }
 const checkmarkHtml = isOwn ? '<i class="fa-solid fa-check-double tick-read" style="color:#53bdeb;font-size:10px;margin-left:3px;" title="Read"></i>' : '';
-    const bodyText = isDeletedTombstone ? '<em style="opacity:0.75;"><i class="fa-solid fa-ban" style="margin-right:4px;"></i>This message was deleted</em>' : escapeHtml(m.text || m.message || '');
+    const rawBodyStr = String(m.text || m.message || '');
+    const isPollDataText = !isDeletedTombstone && rawBodyStr.includes('[POLL_DATA]:');
+    const shouldSuppressPollFallback = !isDeletedTombstone && isPollMsg && (!rawBodyStr.trim() || /^(?:\?\?\s*)?Poll\s*:/i.test(rawBodyStr.trim()));
+    const bodyText = isDeletedTombstone ? '<em style="opacity:0.75;"><i class="fa-solid fa-ban" style="margin-right:4px;"></i>This message was deleted</em>' : (shouldSuppressPollFallback ? '' : escapeHtml(rawBodyStr));
 let attachmentHtml = '';
 if (m.attachment && !isDeletedTombstone) {
       const att = m.attachment;
       const isAudio = att.fileType === 'audio/webm' || att.fileType === 'audio' || att.viewOnceType === 'audio' || att.isNeuralVoiceNote;
-if (isAudio) {
+      if (isPredPoll) {
+        const hostKey = `pred_direct_${idx}`;
+        predPollMessagesToMount.push({ hostKey, attachment: att });
+        attachmentHtml = `<div class="nex-cached-pred-poll-host" data-pred-host-key="${hostKey}"></div>`;
+      } else if (isAudio) {
         const transcriptText = att.translatedText || att.transcript || '';
         const hasTranscript = Boolean(transcriptText.trim());
         const durationNum = parseFloat(att.duration) || 0;
@@ -869,6 +888,12 @@ ${hasTranscript ? `
         attachmentHtml = '<div class="cached-attachment-preview" style="display:flex;align-items:center;gap:7px;margin-bottom:6px;font-size:12px;color:#cbd5e1;background:rgba(0,0,0,0.22);padding:6px 10px;border-radius:8px;"><i class="fa-solid fa-paperclip" style="color:#00f3ff;"></i><span>' + escapeHtml(att.fileName || 'Attachment') + '</span></div>';
       }
     }
+    let pollHtml = '';
+    if (isPollMsg && !isDeletedTombstone) {
+      const hostKey = `poll_direct_${idx}`;
+      pollMessagesToMount.push({ hostKey, message: m });
+      pollHtml = `<div class="nex-msg-poll-host" data-poll-host-key="${hostKey}"></div>`;
+    }
 const effectiveMid = m.docId || m.id || m.clientMsgId || '';
     const wrapperAttr = effectiveMid ? `data-doc-id="${escapeHtml(effectiveMid)}" data-message-id="${escapeHtml(effectiveMid)}" id="msg-wrapper-${escapeHtml(effectiveMid)}"` : '';
 return `
@@ -877,7 +902,8 @@ return `
 ${replyHtml}
 <div class="message-content" style="margin:0; width:100%; min-width:0;">
 ${attachmentHtml}
-${bodyText ? `<div>${bodyText}</div>` : ''}
+${pollHtml}
+${bodyText ? `<div class="message-text-content"${isPollDataText ? ' style="display:none;"' : ''}>${bodyText}</div>` : ''}
 </div>
 <div class="message-time-row" style="font-size:10.5px; margin-top:3px; opacity:0.85; display:flex; align-items:center; justify-content:flex-end; gap:4px; align-self:flex-end; position:static;">
 <span class="e2ee-secure-badge nex-sealed-badge" style="display:inline-flex; align-items:center; opacity:0.9; margin-right:auto;" title="NEX Sealed • AES-256-GCM"><i class="fa-solid fa-lock" style="font-size:8px; color:#00FFC6; filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i></span>
@@ -890,6 +916,23 @@ ${bodyText ? `<div>${bodyText}</div>` : ''}
   }).join('');
 messagesDiv.innerHTML = html;
 messagesDiv.dataset.isCachedPreview = 'true';
+pollMessagesToMount.forEach(({ hostKey, message }) => {
+    const host = messagesDiv.querySelector(`[data-poll-host-key="${hostKey}"]`);
+    if (host) mountLiveGroupPoll(host, message, currentUid);
+  });
+predPollMessagesToMount.forEach(({ hostKey, attachment }) => {
+    const host = messagesDiv.querySelector(`[data-pred-host-key="${hostKey}"]`);
+    if (host && window.predictionPollEngine && typeof window.predictionPollEngine.renderPollBubble === 'function') {
+      host.appendChild(window.predictionPollEngine.renderPollBubble(attachment));
+    }
+  });
+messagesDiv.querySelectorAll('.message-wrapper').forEach(wrapper => {
+    const textEl = wrapper.querySelector('.message-text-content');
+    const bubble = wrapper.querySelector('.message-bubble');
+    if (textEl && textEl.textContent && textEl.textContent.includes('[POLL_DATA]:')) {
+      upgradePollDataMessage(wrapper, textEl, bubble);
+    }
+  });
 // Hydrate cached waveform audio players with interactive play/pause controls
 messagesDiv.querySelectorAll('.waveform-play-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -924,6 +967,7 @@ messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 function renderCachedGroupChatHistory(messages, messagesDiv) {
   if (!messagesDiv || !messages || !messages.length) return;
+  cleanupAllPollListeners();
   const SENDER_COLORS = [
     '#00f0ff', '#ff8a00', '#2ecc71', '#c084fc',
 '#ffd166', '#f43f5e', '#38bdf8', '#a3e635',
@@ -942,8 +986,10 @@ return SENDER_COLORS[Math.abs(hash) % SENDER_COLORS.length];
 const html = [
     '<div id="nexEncryptionBannerPill" class="nex-msg-wrapper system" style="transition: opacity 0.5s ease;"><div class="nex-encryption-banner-pill"><i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i><span>Messages and calls are end-to-end encrypted. No one outside of this chat can read them.</span></div></div>'
   ];
+const pollMessagesToMount = [];
+const predPollMessagesToMount = [];
 let lastDateGroup = null;
-messages.forEach((m) => {
+messages.forEach((m, idx) => {
     const mDate = m.timestamp?.toDate?.() || new Date(m.timestamp || Date.now());
     const dateFormatted = mDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 if (dateFormatted !== lastDateGroup) {
@@ -969,9 +1015,11 @@ html.push('<div class="nex-msg-wrapper system"><div class="nex-system-pill"><i c
 return;
     }
 // Filter out completely empty ghost bubbles in cached group history
+    const isPollMsg = !!(m.isPoll || m.pollId || m.poll);
+    const isPredPoll = !!(m.attachment && (m.attachment.isPredictionPoll || m.attachment.fileType === 'prediction_poll' || m.attachment.pollData));
     const hasGroupText = !!((m.text && String(m.text).trim()) || (m.message && String(m.message).trim()));
-    const hasGroupAttachment = !!(m.attachment && (m.attachment.url || m.attachment.downloadURL || m.attachment.fileType || m.attachment.fileName || m.attachment.isAudio || m.attachment.isSticker));
-    if (!hasGroupText && !hasGroupAttachment && !m.replyTo && !m.poll && !m.isDeleted && !m.deletedForEveryone) {
+    const hasGroupAttachment = !!(m.attachment && (m.attachment.url || m.attachment.downloadURL || m.attachment.fileType || m.attachment.fileName || m.attachment.isAudio || m.attachment.isSticker || isPredPoll));
+    if (!hasGroupText && !hasGroupAttachment && !m.replyTo && !isPollMsg && !m.isDeleted && !m.deletedForEveryone) {
       return;
     }
 const isOwn = m.from === myUID;
@@ -980,15 +1028,52 @@ const isOwn = m.from === myUID;
     const senderColor = getSenderColor(m.from || cleanSender);
     const initialChar = cleanSender.charAt(0).toUpperCase() || 'U';
     const timestamp = formatChatTimestamp(m.timestamp?.toDate?.() || new Date(m.timestamp || Date.now()));
+    const rawMsgText = String(m.text || m.message || '');
+    const isPollDataText = rawMsgText.includes('[POLL_DATA]:');
+    const shouldSuppressPollFallback = isPollMsg && (!rawMsgText.trim() || /^(?:\?\?\s*)?Poll\s*:/i.test(rawMsgText.trim()));
+    let bodyContentHtml = '';
+    if (isPredPoll) {
+      const hostKey = `pred_group_${idx}`;
+      predPollMessagesToMount.push({ hostKey, attachment: m.attachment });
+      bodyContentHtml += `<div class="nex-msg-attachment" data-rich-hydrated="1"><div class="nex-cached-pred-poll-host" data-pred-host-key="${hostKey}"></div></div>`;
+    }
+    if (isPollMsg) {
+      const hostKey = `poll_group_${idx}`;
+      pollMessagesToMount.push({ hostKey, message: m });
+      bodyContentHtml += `<div class="nex-msg-poll-host" data-poll-host-key="${hostKey}"></div>`;
+    }
+    if (!shouldSuppressPollFallback) {
+      const displayFallback = rawMsgText || (m.attachment && !isPredPoll ? 'Attachment' : '');
+      if (displayFallback) {
+        bodyContentHtml += '<div class="nex-msg-text"' + (isPollDataText ? ' style="display:none;"' : '') + '>' + escape(displayFallback) + '</div>';
+      }
+    }
 if (isOwn) {
-      html.push('<div class="nex-msg-wrapper sent" data-message-id="' + (m.id || '') + '"><div class="nex-msg-content-area"><div class="nex-msg-bubble sent"><div class="nex-msg-text">' + escape(m.text || m.message || (m.attachment ? 'Attachment' : '')) + '</div><div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span><span class="nex-msg-tick read-all"><i class="fa-solid fa-check-double"></i></span></div></div></div></div>');
+      html.push('<div class="nex-msg-wrapper sent" data-message-id="' + (m.id || '') + '"><div class="nex-msg-content-area"><div class="nex-msg-bubble sent">' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span><span class="nex-msg-tick read-all"><i class="fa-solid fa-check-double"></i></span></div></div></div></div>');
     } else {
       const senderPhoneOrHandle = m.senderPhone || m.phoneNumber || (m.senderHandle ? '@' + m.senderHandle.replace(/^@/, '') : '');
       const phoneHtml = senderPhoneOrHandle ? '<span class="nex-msg-sender-phone" style="font-size: 11px; color: #8696a0; font-weight: normal; margin-left: auto; flex-shrink: 0;">' + escape(senderPhoneOrHandle) + '</span>' : '';
-html.push('<div class="nex-msg-wrapper received" data-message-id="' + (m.id || '') + '"><div class="nex-msg-avatar-wrap"><div class="nex-msg-avatar nex-msg-avatar-fallback" style="background-color: ' + senderColor + ';">' + escape(initialChar) + '</div></div><div class="nex-msg-content-area"><div class="nex-msg-bubble received"><div class="nex-msg-sender" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;"><span class="nex-msg-sender-name" style="color: ' + senderColor + '; font-weight: 600; font-size: 12.5px;">~ ' + escape(cleanSender) + '</span>' + phoneHtml + '</div><div class="nex-msg-text">' + escape(m.text || m.message || (m.attachment ? 'Attachment' : '')) + '</div><div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span></div></div></div></div>');
+html.push('<div class="nex-msg-wrapper received" data-message-id="' + (m.id || '') + '"><div class="nex-msg-avatar-wrap"><div class="nex-msg-avatar nex-msg-avatar-fallback" style="background-color: ' + senderColor + ';">' + escape(initialChar) + '</div></div><div class="nex-msg-content-area"><div class="nex-msg-bubble received"><div class="nex-msg-sender" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;"><span class="nex-msg-sender-name" style="color: ' + senderColor + '; font-weight: 600; font-size: 12.5px;">~ ' + escape(cleanSender) + '</span>' + phoneHtml + '</div>' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span></div></div></div></div>');
     }
   });
 messagesDiv.innerHTML = html.join('');
+pollMessagesToMount.forEach(({ hostKey, message }) => {
+    const host = messagesDiv.querySelector(`[data-poll-host-key="${hostKey}"]`);
+    if (host) mountLiveGroupPoll(host, message, myUID);
+  });
+predPollMessagesToMount.forEach(({ hostKey, attachment }) => {
+    const host = messagesDiv.querySelector(`[data-pred-host-key="${hostKey}"]`);
+    if (host && window.predictionPollEngine && typeof window.predictionPollEngine.renderPollBubble === 'function') {
+      host.appendChild(window.predictionPollEngine.renderPollBubble(attachment));
+    }
+  });
+messagesDiv.querySelectorAll('.nex-msg-wrapper').forEach(wrapper => {
+    const textEl = wrapper.querySelector('.nex-msg-text');
+    const bubble = wrapper.querySelector('.nex-msg-bubble');
+    if (textEl && textEl.textContent && textEl.textContent.includes('[POLL_DATA]:')) {
+      upgradePollDataMessage(wrapper, textEl, bubble);
+    }
+  });
 messagesDiv.scrollTop = messagesDiv.scrollHeight;
 setTimeout(() => {
     const pill = document.getElementById('nexEncryptionBannerPill');
@@ -9027,6 +9112,9 @@ bubble.appendChild(textP);
 textP.style.margin = "0";
 textP.textContent = text;
 bubble.appendChild(textP);
+if (text.includes('[POLL_DATA]:')) {
+        upgradePollDataMessage(wrapper, textP, bubble);
+      }
     }
   }
 const timeSpan = document.createElement("div");
@@ -10029,6 +10117,7 @@ function loadMessages() {
     console.warn("?? loadMessages: No currentChatUser set");
 return;
   }
+  cleanupAllPollListeners();
 console.log("?? Loading messages for chat with:", currentChatUser);
 console.log("?? Current user UID:", myUID);
 if (messageListener) {
@@ -10101,13 +10190,15 @@ const q = query(
     collection(db, "messages"),
 where("from", "==", myUID),
 where("to", "==", currentChatUser),
-limit(50) // Reduced limit for better performance
+orderBy("time", "desc"),
+limit(50)
   );
 const q2 = query(
     collection(db, "messages"),
 where("from", "==", currentChatUser),
 where("to", "==", myUID),
-limit(50) // Reduced limit for better performance
+orderBy("time", "desc"),
+limit(50)
   );
 let messages1 = [];
   let messages2 = [];
@@ -10328,11 +10419,13 @@ let lastRenderedDatePill = null;
 allMessages.forEach((m) => {
       if (!m) return;
 // Filter out empty messages without text, media, attachment, sticker, or thread synthesis
+      const isPollMsg = !!(m.isPoll || m.pollId || m.poll);
+      const isPredPollAttachment = !!(m.attachment && (m.attachment.isPredictionPoll || m.attachment.fileType === 'prediction_poll' || m.attachment.pollData));
       const hasContent = !!(
         (m.text && String(m.text).trim()) ||
         (m.message && String(m.message).trim()) ||
-        (m.attachment && (m.attachment.url || m.attachment.downloadURL || m.attachment.fileType || m.attachment.fileName || m.attachment.isAudio || m.attachment.isSticker || m.attachment.imageUrl)) ||
-        m.imageUrl || m.stickerUrl || m.replyTo || m.isDeleted || m.deletedForEveryone || m.isThreadSynthesis
+        (m.attachment && (m.attachment.url || m.attachment.downloadURL || m.attachment.fileType || m.attachment.fileName || m.attachment.isAudio || m.attachment.isSticker || m.attachment.imageUrl || isPredPollAttachment)) ||
+        m.imageUrl || m.stickerUrl || m.replyTo || isPollMsg || m.isDeleted || m.deletedForEveryone || m.isThreadSynthesis
       );
       if (!hasContent) return;
 // 1. Filter out messages deleted for current user
@@ -10403,7 +10496,7 @@ const msgSenderId = m.senderId || m.from;
       const isDeletedTombstone = !!(m.isDeleted || m.deletedForEveryone);
 if (isAI) isOwn = false;
       const effectiveMid = m.docId || m.id || m.clientMsgId || '';
-      const rowSig = `${effectiveMid}|${m.text || ''}|${m.status || ''}|${m.read ? '1' : '0'}|${m.edited ? '1' : '0'}|${isDeletedTombstone ? '1' : '0'}|${JSON.stringify(m.reactions || '')}`;
+      const rowSig = `${effectiveMid}|${m.text || ''}|${m.pollId || ''}|${m.isPoll ? '1' : '0'}|${m.status || ''}|${m.read ? '1' : '0'}|${m.edited ? '1' : '0'}|${isDeletedTombstone ? '1' : '0'}|${JSON.stringify(m.reactions || '')}`;
       if (effectiveMid && existingWrapperMap.has(effectiveMid)) {
         const cachedNode = existingWrapperMap.get(effectiveMid);
         existingWrapperMap.delete(effectiveMid);
@@ -10412,7 +10505,7 @@ if (isAI) isOwn = false;
           return;
         }
         // Fast-path: only delivery tick / read status changed -> update tick icon in place without rebuilding DOM
-        if (cachedNode.dataset.baseSig === `${effectiveMid}|${m.text || ''}|${m.edited ? '1' : '0'}|${isDeletedTombstone ? '1' : '0'}|${JSON.stringify(m.reactions || '')}`) {
+        if (cachedNode.dataset.baseSig === `${effectiveMid}|${m.text || ''}|${m.pollId || ''}|${m.isPoll ? '1' : '0'}|${m.edited ? '1' : '0'}|${isDeletedTombstone ? '1' : '0'}|${JSON.stringify(m.reactions || '')}`) {
           const tickEl = cachedNode.querySelector('.tick-pending, .tick-sent, .tick-delivered, .tick-read');
           if (tickEl && isOwn) {
             if (m.status === 'sending' || m.status === 'pending') {
@@ -10446,7 +10539,7 @@ div.dataset.messageId = effectiveMid;
 div.id = `msg-wrapper-${effectiveMid}`;
       }
 div.dataset.rowSig = rowSig;
-div.dataset.baseSig = `${effectiveMid}|${m.text || ''}|${m.edited ? '1' : '0'}|${isDeletedTombstone ? '1' : '0'}|${JSON.stringify(m.reactions || '')}`;
+div.dataset.baseSig = `${effectiveMid}|${m.text || ''}|${m.pollId || ''}|${m.isPoll ? '1' : '0'}|${m.edited ? '1' : '0'}|${isDeletedTombstone ? '1' : '0'}|${JSON.stringify(m.reactions || '')}`;
 div.dataset.senderUid = msgSenderId || m.from || m.senderId || (isOwn ? myUID : '');
 div.dataset.senderName = m.senderName || m.senderUsername || m.userName || '';
 // Absolute overlay selection checkbox outside bubble
@@ -10590,6 +10683,19 @@ deletedNotice.className = "message-deleted-tombstone";
 deletedNotice.style.cssText = `font-style: italic; opacity: 0.65; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: ${isOwn ? 'rgba(255,255,255,0.7)' : '#94a3b8'};`;
 deletedNotice.innerHTML = '<i class="fa-solid fa-ban" style="font-size: 11px;"></i> This message was deleted';
 bubble.appendChild(deletedNotice);
+      } else if (m.isPoll || m.pollId || m.poll) {
+        const pollHost = document.createElement("div");
+        pollHost.className = "nex-msg-poll-host";
+        bubble.appendChild(pollHost);
+        mountLiveGroupPoll(pollHost, m, myUID);
+        const shouldShowCustomCaption = m.text && m.text.trim() && !/^(?:\?\?\s*)?Poll\s*:/i.test(m.text.trim()) && (!m.poll?.question || m.text.trim() !== String(m.poll.question).trim());
+        if (shouldShowCustomCaption) {
+          const content = document.createElement("div");
+          content.className = "message-text-content";
+          content.style.margin = "4px 0 0 0";
+          content.textContent = m.text;
+          bubble.appendChild(content);
+        }
       } else if (!isStk && m.type !== 'sticker' && m.text && m.text.trim() && !(m.attachment && (m.attachment.isViewOnce || m.attachment.fileType === 'view_once'))) {
         const content = document.createElement("div");
 content.className = "message-text-content";
@@ -10601,6 +10707,9 @@ content.innerHTML = `${vBar}<div class="ai-body-content" style="margin-top: 8px;
 content.textContent = m.text;
         }
 bubble.appendChild(content);
+        if (String(m.text).includes('[POLL_DATA]:')) {
+          upgradePollDataMessage(div, content, bubble);
+        }
       }
 const timeSpan = document.createElement("div");
 timeSpan.style.cssText = `position: static; align-self: flex-end; margin-top: 3px; font-size: 10.5px; white-space: nowrap; flex-shrink: 0; opacity: 0.85; display: flex; align-items: center; justify-content: flex-end; gap: 4px;`;
@@ -10726,7 +10835,7 @@ senderUid: m.from || "anon"
 actionsBar.appendChild(pinMatrixBtn);
 // --- BABEL NEURAL TRANSLATE HOVER ACTION HOOK ---
 // Translate button must ONLY show for type === 'text'. Never for sticker or image.
-const isPureTextMsg = (!m.type || m.type === 'text') && !isStk && m.type !== 'sticker' && m.type !== 'image' && !(m.attachment && (m.attachment.isSticker || m.attachment.fileType === 'sticker' || m.attachment.fileType?.startsWith('image/')));
+const isPureTextMsg = (!m.type || m.type === 'text') && !isStk && !m.isPoll && !m.pollId && !m.poll && !String(m.text || '').includes('[POLL_DATA]:') && m.type !== 'sticker' && m.type !== 'image' && !(m.attachment && (m.attachment.isSticker || m.attachment.fileType === 'sticker' || m.attachment.fileType?.startsWith('image/')));
 if (!isDeletedTombstone && isPureTextMsg && m.text && m.text.trim()) {
         const translateHoverBtn = document.createElement("button");
 translateHoverBtn.type = "button";
@@ -10911,6 +11020,7 @@ if (!isIncrementalAppend) {
     }
   }
 }
+cleanupDisconnectedPollListeners();
 messagesDiv.dataset.renderedChatKey = activeChatKey;
 messagesDiv.dataset.currentSignature = newSignature;
 messagesDiv.dataset.isCachedPreview = 'false';
@@ -10937,58 +11047,79 @@ renderRafLock = false;
 window.lastUpdateTime = Date.now();
     });
   };
-messageListener = onSnapshot(q, (snap) => {
-    cancelChatLoadFeedback();
-snap.docChanges().forEach(change => {
-      const d = change.doc.data();
-      const docId = change.doc.id;
-if (change.type === 'removed' || (d && (d.isDeleted || d.deletedForEveryone))) {
-        if (!window.deletedMessageIds) window.deletedMessageIds = new Set();
-window.deletedMessageIds.add(docId);
-        const target = document.getElementById('msg-wrapper-' + docId) ||
-document.getElementById('wrapper-' + docId) ||
-document.getElementById('msg-' + docId) ||
-document.querySelector('[data-doc-id="' + docId + '"]') ||
-document.querySelector('[data-message-id="' + docId + '"]');
-if (target && !target.classList.contains('nex-ash-pro')) {
-          window.nexDeleteAdvanced(target, docId);
+const attachDirectSnapshot = (primaryQuery, fallbackQuery, onDocs, setUnsub, label) => {
+  let didFallback = false;
+  const sub = (activeQuery, allowFallback) => {
+    const unsub = onSnapshot(activeQuery, (snap) => {
+      cancelChatLoadFeedback();
+      snap.docChanges().forEach(change => {
+        const d = change.doc.data();
+        const docId = change.doc.id;
+        if (change.type === 'removed' || (d && (d.isDeleted || d.deletedForEveryone))) {
+          if (!window.deletedMessageIds) window.deletedMessageIds = new Set();
+          window.deletedMessageIds.add(docId);
+          const target = document.getElementById('msg-wrapper-' + docId) ||
+            document.getElementById('wrapper-' + docId) ||
+            document.getElementById('msg-' + docId) ||
+            document.querySelector('[data-doc-id="' + docId + '"]') ||
+            document.querySelector('[data-message-id="' + docId + '"]');
+          if (target && !target.classList.contains('nex-ash-pro')) {
+            window.nexDeleteAdvanced(target, docId);
+          }
         }
+      });
+      onDocs(snap.docs.map(docSnap => ({ ...docSnap.data(), docId: docSnap.id })));
+      debouncedUpdateMessages();
+    }, (err) => {
+      if (allowFallback && !didFallback && currentChatUser === targetUid) {
+        didFallback = true;
+        console.warn(`[DirectMsg] Indexed ${label} query unavailable, switching to bounded fallback:`, err?.message);
+        try { unsub(); } catch (_) {}
+        setUnsub(sub(fallbackQuery, false));
+        return;
       }
+      console.error(`Error loading ${label} messages:`, err);
+      onDocs(null);
+      debouncedUpdateMessages();
     });
-messages1 = snap.docs.map(docSnap => ({ ...docSnap.data(), docId: docSnap.id }));
-loaded1 = true;
-debouncedUpdateMessages();
-  }, (err) => {
-    console.error("? Error loading outgoing messages:", err);
-loaded1 = true;
-debouncedUpdateMessages();
-  });
-messageListener2 = onSnapshot(q2, (snap) => {
-    cancelChatLoadFeedback();
-snap.docChanges().forEach(change => {
-      const d = change.doc.data();
-      const docId = change.doc.id;
-if (change.type === 'removed' || (d && (d.isDeleted || d.deletedForEveryone))) {
-        if (!window.deletedMessageIds) window.deletedMessageIds = new Set();
-window.deletedMessageIds.add(docId);
-        const target = document.getElementById('msg-wrapper-' + docId) ||
-document.getElementById('wrapper-' + docId) ||
-document.getElementById('msg-' + docId) ||
-document.querySelector('[data-doc-id="' + docId + '"]') ||
-document.querySelector('[data-message-id="' + docId + '"]');
-if (target && !target.classList.contains('nex-ash-pro')) {
-          window.nexDeleteAdvanced(target, docId);
-        }
-      }
-    });
-messages2 = snap.docs.map(docSnap => ({ ...docSnap.data(), docId: docSnap.id }));
-loaded2 = true;
-debouncedUpdateMessages();
-  }, (err) => {
-    console.error("? Error loading incoming messages:", err);
-loaded2 = true;
-debouncedUpdateMessages();
-  });
+    return unsub;
+  };
+  setUnsub(sub(primaryQuery, true));
+};
+
+const qFallback = query(
+  collection(db, "messages"),
+  where("from", "==", myUID),
+  where("to", "==", currentChatUser),
+  limit(80)
+);
+const q2Fallback = query(
+  collection(db, "messages"),
+  where("from", "==", currentChatUser),
+  where("to", "==", myUID),
+  limit(80)
+);
+
+attachDirectSnapshot(
+  q,
+  qFallback,
+  (docs) => {
+    if (Array.isArray(docs)) messages1 = docs;
+    loaded1 = true;
+  },
+  (unsub) => { messageListener = unsub; },
+  'outgoing'
+);
+attachDirectSnapshot(
+  q2,
+  q2Fallback,
+  (docs) => {
+    if (Array.isArray(docs)) messages2 = docs;
+    loaded2 = true;
+  },
+  (unsub) => { messageListener2 = unsub; },
+  'incoming'
+);
 // Supabase Realtime WebSocket Stream (Sub-15ms peer delivery)
 if (currentChatType === 'direct' && myUID && currentChatUser) {
     const roomId = buildRoomId(myUID, currentChatUser);
@@ -17328,6 +17459,7 @@ await updateDoc(doc(db, 'users', myUID), {
     });
 const poll = {
       groupId,
+creatorId: myUID,
 createdBy: myUID,
 question,
 options: options.map(opt => ({
@@ -17336,13 +17468,14 @@ votes: 0,
 voters: []
       })),
 timestamp: serverTimestamp(),
-totalVotes: 0
+totalVotes: 0,
+closed: false
     };
 const pollRef = await addDoc(collection(db, 'groupPolls'), poll);
 await addDoc(collection(db, 'groupMessages'), {
       groupId,
 from: myUID,
-text: `?? Poll: ${question}`,
+text: `Poll: ${question}`,
 pollId: pollRef.id,
 timestamp: serverTimestamp(),
 edited: false,
@@ -17403,50 +17536,19 @@ showNotif(`Error: ${error.message}`, 'error');
   }
 }
 function renderPoll(pollId, poll) {
-  const pollHTML = document.createElement('div');
-pollHTML.style.cssText = `
-background: linear-gradient(135deg, rgba(0, 212, 255, 0.1), rgba(0, 255, 102, 0.05));
-border: 1px solid #00d4ff;
-border-radius: 12px;
-padding: 12px;
-margin: 8px 0;
-`;
-let optionsHTML = '';
-  const totalVotes = poll.totalVotes || 0;
-  const options = poll.options || [];
-options.forEach((opt, idx) => {
-    const percentage = totalVotes > 0 ? (opt.votes / totalVotes * 100).toFixed(0) : 0;
-    const userVoted = opt.voters && opt.voters.includes(myUID);
-    const voteColor = userVoted ? '#00ff66' : '#00d4ff';
-optionsHTML += `
-<div style="margin: 10px 0;">
-<button onclick="votePoll('${pollId}', ${idx})" style="
-width: 100%;
-padding: 10px;
-background: linear-gradient(90deg, ${voteColor}40 0%, ${voteColor}10 ${percentage}%, transparent ${percentage}%);
-border: 1px solid ${voteColor};
-border-radius: 8px;
-color: #fff;
-text-align: left;
-cursor: pointer;
-transition: all 0.2s;
-font-size: 13px;
-position: relative;
-">
-<span style="font-weight: 600;">${opt.text}</span>
-<span style="float: right; color: ${voteColor}; font-weight: 700;">${opt.votes || 0} (${percentage}%)</span>
-</button>
-</div>
-`;
-  });
-pollHTML.innerHTML = `
-<div style="color: #00ff66; font-weight: 600; margin-bottom: 10px;">?? ${escape(poll.question)}</div>
-${optionsHTML}
-<div style="color: #00d4ff; font-size: 12px; margin-top: 10px; text-align: right;">
-Total votes: ${totalVotes}
-</div>
-`;
-return pollHTML;
+  const safePoll = {
+    ...(poll || {}),
+    question: poll?.question || 'Poll',
+    options: Array.isArray(poll?.options) ? poll.options.map(o => ({
+      text: o?.text || '',
+      voters: Array.isArray(o?.voters) ? o.voters : [],
+      votes: typeof o?.votes === 'number' ? o.votes : (Array.isArray(o?.voters) ? o.voters.length : 0)
+    })) : [],
+    totalVotes: typeof poll?.totalVotes === 'number' ? poll.totalVotes : 0,
+    creatorId: poll?.creatorId || poll?.createdBy || myUID || '',
+    closed: !!poll?.closed
+  };
+  return renderGroupPollComponent(pollId, safePoll, myUID, db);
 }
 function applyBackgroundImage(imageUrl) {
   applyActiveWallpaper(imageUrl);
@@ -20044,6 +20146,7 @@ showNotif('Failed to remove members: ' + (err.message || err), 'error');
   }
 }
 async function loadGroupMessages(groupId) {
+  cleanupAllPollListeners();
   const messagesDiv = document.getElementById('messages-area');
 if (window.NexWarRoomEngine && typeof window.NexWarRoomEngine.mountGroupWarRoom === 'function') {
     try { window.NexWarRoomEngine.mountGroupWarRoom(groupId); } catch (e) {}
@@ -20130,7 +20233,12 @@ if (groupId) {
 subscribeToSupabaseRoom(groupRoomId, {
         knownUids: knownGroupUids,
         onNewMessage: (incoming) => {
-          if (!incoming || isSelfSupabaseUid(incoming.from, myUID)) return;
+          if (!incoming) return;
+          if (incoming.attachment && incoming.attachment.isPredictionPollSync) {
+            window.dispatchEvent(new CustomEvent('nexchat:poll_sync_received', { detail: incoming.attachment }));
+            return;
+          }
+          if (isSelfSupabaseUid(incoming.from, myUID)) return;
           if (currentChatUser !== activeGroupAtSub || currentChatType !== 'group') return;
 // Optimistically insert into groupStore.getState().messages if not already present (sub-15ms group message render)
 const store = typeof groupStore !== 'undefined' ? groupStore : (typeof GroupChat !== 'undefined' && GroupChat.getStore ? GroupChat.getStore() : null);
@@ -24334,6 +24442,51 @@ window.unarchiveChat = unarchiveChat;
 window.deleteChat = deleteChat;
 window.showChatContextMenu = showChatContextMenu;
 window.sendGroupMessage = sendGroupMessage;
+window.dispatchChatTextMessage = async function(text) {
+  if (!text || !String(text).trim()) return null;
+  if (currentChatType === 'group' && currentChatUser) {
+    return sendGroupMessage(currentChatUser, text, null);
+  }
+  if (currentChatType === 'direct' && currentChatUser && myUID) {
+    const clientMsgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    if (typeof appendLocalSentMessage === 'function') {
+      appendLocalSentMessage(text, null, false, 'sending', clientMsgId, null);
+    }
+    if (typeof sendSupabaseMessage === 'function') {
+      sendSupabaseMessage({
+        clientMsgId,
+        from: myUID,
+        to: currentChatUser,
+        text,
+        chatType: 'direct'
+      }).then(() => updateLocalSentMessageStatus(clientMsgId, 'sent')).catch(() => {});
+    }
+    try {
+      await addDoc(collection(db, 'messages'), {
+        from: myUID,
+        to: currentChatUser,
+        senderId: myUID,
+        text,
+        time: serverTimestamp(),
+        timestamp: serverTimestamp(),
+        read: false,
+        status: 'sent',
+        type: 'text',
+        edited: false,
+        reactions: [],
+        clientMsgId
+      });
+      updateLocalSentMessageStatus(clientMsgId, 'sent');
+    } catch (err) {
+      console.warn('[dispatchChatTextMessage] Firestore send warning:', err?.message || err);
+    }
+    return clientMsgId;
+  }
+  if (typeof appendLocalSentMessage === 'function') {
+    return appendLocalSentMessage(text, null, false, 'sent');
+  }
+  return null;
+};
 window.loadGroupMessages = loadGroupMessages;
 window.renderGroupMessages = loadGroupMessages;
 window.GroupChat = GroupChat;

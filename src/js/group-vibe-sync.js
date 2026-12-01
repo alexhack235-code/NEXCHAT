@@ -408,14 +408,14 @@
           this.ringTargets.push({ canvas, ctx: canvas.getContext('2d'), size: 104 });
         }
 
-        // Insert mini mood pill before .chat-detail-header-actions (not inside actions where mobile/group hides extra buttons)
+        // Insert compact mood pill right before .chat-detail-header-actions (not inside actions where mobile/group hides extra buttons)
         let pill = detailHeader.querySelector('#nexVibeHeaderPill');
         const actions = detailHeader.querySelector('.chat-detail-header-actions');
         if (!pill) {
           pill = document.createElement('button');
           pill.type = 'button';
           pill.id = 'nexVibeHeaderPill';
-          pill.className = 'nex-vibe-ring-pill';
+          pill.className = 'nex-vibe-ring-pill is-header-compact';
           pill.title = 'Group Vibe Sync — Tap or Hold to pulse mood';
           pill.setAttribute('aria-label', 'Group Vibe Sync');
           if (actions && actions.parentNode === detailHeader) {
@@ -424,8 +424,14 @@
             detailHeader.appendChild(pill);
           }
           this.bindLongPressAndTap(pill, { longPressOnly: false });
+        } else {
+          pill.classList.add('is-header-compact');
+          if (actions && actions.parentNode === detailHeader && pill.nextElementSibling !== actions) {
+            detailHeader.insertBefore(pill, actions);
+          }
         }
         pill.style.display = 'inline-flex';
+        pill.style.flexShrink = '0';
         this.pills.push(pill);
       }
 
@@ -657,9 +663,14 @@
         if (mood && stats.total > 0) {
           pill.innerHTML = `<i class="fa-solid ${mood.icon}"></i><span class="nex-vibe-pill-txt">${escapeHtml(mood.label)}</span><span class="nex-vibe-pill-pct">${pct}%</span>`;
           pill.dataset.mood = mood.key;
+          const label = `Group Vibe: ${mood.label} ${pct}% — Tap or Hold to pulse mood`;
+          pill.title = label;
+          pill.setAttribute('aria-label', label);
         } else {
           pill.innerHTML = `<i class="fa-solid fa-wave-square"></i><span class="nex-vibe-pill-txt">Vibe</span>`;
           pill.dataset.mood = 'neutral';
+          pill.title = 'Group Vibe Sync — Tap or Hold to pulse mood';
+          pill.setAttribute('aria-label', 'Group Vibe Sync');
         }
       }
 

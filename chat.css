@@ -11677,6 +11677,29 @@ html[data-chat-size="extra-large"] .nex-msg-text {
 /* ==========================================================================
    WhatsApp Pixel-Perfect Group Chat Header & Layout Overrides
    ========================================================================== */
+.chat-detail-view.group-chat .chat-header-profile,
+#chatDetailView.group-chat .chat-detail-header .chat-header-profile,
+.chat-detail-header.group-chat .chat-header-profile,
+[data-chat-type="group"] .chat-detail-header .chat-header-profile,
+.chat-detail-view.group-chat .header-text,
+#chatDetailView.group-chat .chat-detail-header .header-text,
+.chat-detail-header.group-chat .header-text,
+[data-chat-type="group"] .chat-detail-header .header-text {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+}
+
+.chat-detail-view.group-chat .chat-title-lock-row,
+#chatDetailView.group-chat .chat-detail-header .chat-title-lock-row,
+.chat-detail-header.group-chat .chat-title-lock-row,
+[data-chat-type="group"] .chat-detail-header .chat-title-lock-row {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+}
+
 .chat-detail-view.group-chat .chat-header-profile #statusText,
 .chat-detail-header.group-chat .chat-header-profile #statusText,
 .chat-detail-view.group-chat #statusText,
@@ -11684,7 +11707,8 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   color: #8696a0 !important;
   font-size: 12.5px !important;
   font-weight: 400 !important;
-  max-width: clamp(140px, 45vw, 420px) !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
@@ -11719,26 +11743,53 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   font-size: 16px !important;
   color: #e9edef !important;
   line-height: 1.25 !important;
+}
+
+.chat-detail-view.group-chat #chatName,
+#chatDetailView.group-chat .chat-detail-header #chatName,
+.chat-detail-header.group-chat #chatName,
+[data-chat-type="group"] .chat-detail-header #chatName {
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
   max-width: 100% !important;
-  flex: 1 1 auto !important;
+  flex: 1 1 0% !important;
   min-width: 0 !important;
 }
 
-/* Streamlined group action buttons: Video call, Phone call, Menu */
-.chat-detail-view.group-chat .chat-detail-header-actions > *:not(#headerVideoBtn):not(#headerCallBtn):not(#menuBtn),
-.chat-detail-header.group-chat .chat-detail-header-actions > *:not(#headerVideoBtn):not(#headerCallBtn):not(#menuBtn):not(#chronexHeaderControls) {
-  display: none !important;
-}
-
-.chat-detail-view.group-chat #headerVideoBtn,
-.chat-detail-view.group-chat #headerCallBtn,
-.chat-detail-view.group-chat #menuBtn,
+/* Streamlined group action buttons: Menu only (Video/Voice live in #chatOptionsMenu) */
+.chat-detail-view.group-chat .chat-detail-header-actions > *:not(#menuBtn),
+#chatDetailView.group-chat .chat-detail-header-actions > *:not(#menuBtn),
+.chat-detail-header.group-chat .chat-detail-header-actions > *:not(#menuBtn),
+[data-chat-type="group"] .chat-detail-header-actions > *:not(#menuBtn),
+.chat-detail-view.group-chat .chat-detail-header-actions #headerVideoBtn,
+.chat-detail-view.group-chat .chat-detail-header-actions #headerCallBtn,
+#chatDetailView.group-chat .chat-detail-header-actions #headerVideoBtn,
+#chatDetailView.group-chat .chat-detail-header-actions #headerCallBtn,
 .chat-detail-header.group-chat #headerVideoBtn,
 .chat-detail-header.group-chat #headerCallBtn,
-.chat-detail-header.group-chat #menuBtn {
+[data-chat-type="group"] .chat-detail-header-actions #headerVideoBtn,
+[data-chat-type="group"] .chat-detail-header-actions #headerCallBtn,
+.chat-detail-view:not(.ai-chat) .chat-detail-header-actions #chronexHeaderControls,
+#chatDetailView:not(.ai-chat) .chat-detail-header-actions #chronexHeaderControls,
+.chat-detail-header:not(.ai-chat) #chronexHeaderControls {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+}
+
+.chat-detail-view.group-chat #menuBtn,
+#chatDetailView.group-chat .chat-detail-header-actions #menuBtn,
+.chat-detail-header.group-chat #menuBtn,
+[data-chat-type="group"] .chat-detail-header-actions #menuBtn {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -11753,14 +11804,44 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease !important;
 }
 
-.chat-detail-view.group-chat #headerVideoBtn:hover,
-.chat-detail-view.group-chat #headerCallBtn:hover,
 .chat-detail-view.group-chat #menuBtn:hover,
-.chat-detail-header.group-chat #headerVideoBtn:hover,
-.chat-detail-header.group-chat #headerCallBtn:hover,
-.chat-detail-header.group-chat #menuBtn:hover {
+#chatDetailView.group-chat .chat-detail-header-actions #menuBtn:hover,
+.chat-detail-header.group-chat #menuBtn:hover,
+[data-chat-type="group"] .chat-detail-header-actions #menuBtn:hover {
   background: rgba(255, 255, 255, 0.08) !important;
   color: #00ff66 !important;
+}
+
+/* Compact Group Vibe Pill so mood changes never crowd or hide group name */
+.chat-detail-view:not(.group-chat) #nexVibeHeaderPill,
+#chatDetailView:not(.group-chat) #nexVibeHeaderPill,
+.chat-detail-header:not(.group-chat) #nexVibeHeaderPill {
+  display: none !important;
+}
+
+#chatDetailView .chat-detail-header #nexVibeHeaderPill,
+.chat-detail-header.group-chat #nexVibeHeaderPill {
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  max-width: 110px !important;
+  overflow: hidden !important;
+  padding: 4px 9px !important;
+  gap: 4px !important;
+  margin: 0 2px 0 0 !important;
+  box-sizing: border-box !important;
+}
+
+#chatDetailView .chat-detail-header #nexVibeHeaderPill .nex-vibe-pill-txt,
+.chat-detail-header.group-chat #nexVibeHeaderPill .nex-vibe-pill-txt {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+#chatDetailView .chat-detail-header #nexVibeHeaderPill .nex-vibe-pill-pct,
+.chat-detail-header.group-chat #nexVibeHeaderPill .nex-vibe-pill-pct {
+  flex-shrink: 0 !important;
 }
 
 /* Centered System Announcement Badges in Chat Stream */

@@ -10,6 +10,16 @@
   const POLLS_CACHE_KEY = 'nexchat_polls_cache';
   const TOKEN_BAL_KEY = 'nexchat_user_tokens';
 
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
   class PredictionPollEngine {
     constructor() {
       this.selectedWager = 50;
@@ -253,16 +263,18 @@
         pollData: pollPayload
       };
 
-      if (typeof window.appendLocalSentMessage === 'function') {
-        window.appendLocalSentMessage(`[PREDICTION MARKET] Launched Prediction Market: "${question}"`, pollAttachment, false, 'sent');
-      }
+      const targetChatId = window.currentChatUser || window.currentChatUserId || window.currentGroupId;
+      if (typeof window.dispatchRichAttachment === 'function' && targetChatId) {
+        Promise.resolve(window.dispatchRichAttachment(pollAttachment)).catch(console.warn);
+      } else {
+        if (typeof window.appendLocalSentMessage === 'function') {
+          window.appendLocalSentMessage('', pollAttachment, false, 'sent');
+        }
 
-      if (typeof window.sendSupabaseMessage === 'function') {
-        const partnerId = window.currentChatUserId || window.currentChatUser;
-        if (partnerId) {
+        if (typeof window.sendSupabaseMessage === 'function' && targetChatId) {
           window.sendSupabaseMessage({
             from: creatorUid,
-            to: partnerId,
+            to: targetChatId,
             text: "",
             attachment: pollAttachment,
             chatType: window.currentChatType || 'direct'
@@ -379,11 +391,13 @@
       }
 
       const activePoll = this.polls[pollId] || poll;
+      if (!Array.isArray(activePoll.options)) activePoll.options = [];
+      if (typeof activePoll.totalPot !== 'number') activePoll.totalPot = 0;
       const container = document.createElement('div');
       container.className = 'prediction-poll-card';
       container.id = `pollCard_${pollId}`;
 
-      const totalVotes = activePoll.options.reduce((sum, o) => sum + o.votes, 0);
+      const totalVotes = activePoll.options.reduce((sum, o) => sum + (o.votes || 0), 0);
       const currentUid = window.myUID || (localStorage.getItem('nexchat_user') ? JSON.parse(localStorage.getItem('nexchat_user')).uid : 'u_current');
       const isCreator = (activePoll.creatorUid === currentUid);
       const userVotedOpt = activePoll.options.find(opt => opt.voters && opt.voters.some(v => v.uid === currentUid));
@@ -396,12 +410,12 @@
           </div>
           <div class="poll-pot-badge">
             <i class="fa-solid fa-coins text-amber-400"></i>
-            <strong id="pollPotVal_${pollId}">${activePoll.totalPot.toLocaleString()}  Tokens</strong>
+            <strong id="pollPotVal_${pollId}">${activePoll.totalPot.toLocaleString()} Tokens</strong>
           </div>
         </div>
 
-        <h4 class="poll-question-title mt-2">${activePoll.question}</h4>
-        <span class="poll-meta-sub">Created by ${activePoll.creatorName || 'Operative'} • Stake: ${activePoll.wager > 0 ? activePoll.wager + ' NEX' : 'Free'}</span>
+        <h4 class="poll-question-title mt-2">${escapeHtml(activePoll.question || 'Prediction Poll')}</h4>
+        <span class="poll-meta-sub">Created by ${escapeHtml(activePoll.creatorName || 'Operative')} • Stake: ${activePoll.wager > 0 ? activePoll.wager + ' NEX' : 'Free'}</span>
 
         <div class="poll-options-grid mt-3" id="pollOptionsGrid_${pollId}">
           ${this.renderOptionsHTML(activePoll, totalVotes, userVotedOpt)}
@@ -418,7 +432,7 @@
             <div class="flex gap-2 mt-2">
               ${activePoll.options.map(opt => `
                 <button type="button" class="resolve-pick-opt-btn" data-poll-id="${pollId}" data-opt-id="${opt.id}">
-                  ${opt.text}
+                  ${escapeHtml(opt.text)}
                 </button>
               `).join('')}
             </div>
@@ -465,7 +479,7 @@
             <div class="poll-option-bar" style="width: ${pct}%;"></div>
             <div class="poll-option-content">
               <span class="poll-option-text">
-                ${isWinner ? '[WINNER] ' : ''}${opt.text} ${isUserChoice ? '<span class="voted-tag">YOUR VOTE</span>' : ''}
+                ${isWinner ? '[WINNER] ' : ''}${escapeHtml(opt.text)} ${isUserChoice ? '<span class="voted-tag">YOUR VOTE</span>' : ''}
               </span>
               <div class="flex items-center gap-2">
                 <strong class="poll-option-pct">${pct}%</strong>
@@ -520,7 +534,10 @@
 
     broadcastPollEvent(poll, action) {
       if (typeof window.sendSupabaseMessage === 'function') {
-        const partnerId = window.currentChatUserId || window.currentChatUser;
+        const isGroup = window.currentChatType === 'group';
+        const partnerId = isGroup
+          ? (window.currentGroupId || window.currentChatUserId || window.currentChatUser)
+          : (window.currentChatUserId || window.currentChatUser);
         if (!partnerId) return;
 
         window.sendSupabaseMessage({
@@ -533,7 +550,7 @@
             action: action,
             pollData: poll
           },
-          chatType: window.currentChatType || 'direct'
+          chatType: isGroup ? 'group' : (window.currentChatType || 'direct')
         }).catch(console.warn);
       }
     }
