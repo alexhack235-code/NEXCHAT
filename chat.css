@@ -1095,7 +1095,7 @@ body.light-mode .app[data-custom-bg="true"] .messages-area {
   font-size: 14px;
   line-height: 1.5;
   position: relative;
-  word-break: break-word;
+  word-break: normal;
   animation: bubblePop 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   box-shadow: var(--shadow-sm);
 }
@@ -1358,7 +1358,7 @@ body.light-mode .app[data-custom-bg="true"] .messages-area {
 .reply-message {
   max-width: 100% !important; /* DELETE fixed 320px */
   white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
-  min-width: 0 !important; flex: 1 !important; font-size: 13px !important; word-break: break-word !important; color: #8696a0 !important; margin: 0 !important; display: block !important;
+  min-width: 0 !important; flex: 1 !important; font-size: 13px !important; word-break: normal !important; color: #8696a0 !important; margin: 0 !important; display: block !important;
 }
 .cancel-reply-btn {
   width: 32px !important; height: 32px !important; min-width: 32px !important; flex-shrink: 0 !important;
@@ -1438,7 +1438,7 @@ body.light-mode .app[data-custom-bg="true"] .messages-area {
   line-height: 20px;
   overflow-y: auto;
   white-space: pre-wrap;
-  word-break: break-word;
+  word-break: normal;
   box-sizing: border-box;
 }
 
@@ -2338,7 +2338,7 @@ body.light-theme .groups-header {
   max-width: 100% !important;
   box-sizing: border-box !important;
   white-space: normal !important;
-  word-break: break-word !important;
+  word-break: normal !important;
 }
 
 .nex-toast {
@@ -4214,7 +4214,7 @@ body.light-theme .groups-header {
 .group-modal-content {
   max-width: min(92vw, 540px) !important;
   box-sizing: border-box !important;
-  word-break: break-word !important;
+  word-break: normal !important;
   overflow-wrap: break-word !important;
 }
 
@@ -4507,7 +4507,7 @@ body.light-theme .groups-header {
   font-weight: 700;
   color: #fff;
   margin: 0;
-  word-break: break-word;
+  word-break: normal;
 }
 
 .announcement-badge {
@@ -4524,7 +4524,7 @@ body.light-theme .groups-header {
   line-height: 1.5;
   color: var(--text-secondary);
   margin-bottom: 10px;
-  word-break: break-word;
+  word-break: normal;
 }
 
 .announcement-footer {
@@ -5533,7 +5533,7 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
   font-size: 22px;
   font-weight: 700;
   line-height: 1.5;
-  word-break: break-word;
+  word-break: normal;
   background: linear-gradient(135deg, #0f172a, #1e293b);
   text-shadow: none;
 }
@@ -6006,7 +6006,7 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
 }
 
 .chronex-ai-bubble .ai-body-content {
-  word-break: break-word;
+  word-break: normal;
   line-height: 1.6;
 }
 
@@ -6937,7 +6937,7 @@ body.settings-open .bottom-nav,
   display: block;
   font-size: 14px;
   color: var(--text-primary);
-  word-break: break-word;
+  word-break: normal;
 }
 
 .luxury-toggle-row p {
@@ -6945,7 +6945,7 @@ body.settings-open .bottom-nav,
   font-size: 12px;
   color: var(--text-muted);
   line-height: 1.4;
-  word-break: break-word;
+  word-break: normal;
 }
 
 /* Luxury iOS/Cyber Switch */
@@ -12639,7 +12639,7 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   font-size: 12px !important;
   line-height: 1.4 !important;
   color: #f1f5f9 !important;
-  word-break: break-word !important;
+  word-break: normal !important;
   max-height: 160px !important;
   overflow-y: auto !important;
   background: rgba(0, 0, 0, 0.35) !important;
@@ -16427,8 +16427,8 @@ body:not(.group-active) #tacticalMeshBanner {
   padding: 5px 10px 4px 10px !important;
   min-height: 0 !important;
   position: relative !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
 }
 
 .nex-msg-meta,
@@ -16441,8 +16441,8 @@ body:not(.group-active) #tacticalMeshBanner {
   margin-top: 1px !important;
   margin-bottom: 0 !important;
   margin-left: auto !important;
-  float: right !important;
-  clear: both !important;
+  float: none !important;
+  clear: none !important;
   line-height: 1 !important;
 }
 
@@ -16790,8 +16790,8 @@ body:not(.group-active) #tacticalMeshBanner {
   padding: 5px 10px 4px 10px !important;
   border-radius: 14px !important;
   position: relative !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   box-sizing: border-box !important;
   font-size: 14px !important;
   line-height: 1.32 !important;
@@ -17337,8 +17337,8 @@ body:not(.group-active) #tacticalMeshBanner {
   font-size: 15px !important;
   line-height: 22px !important;
   white-space: pre-wrap !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   overflow-x: hidden !important;
   overflow-y: auto !important;
   resize: none !important;
@@ -17812,7 +17812,7 @@ body.channel-route-active #chatContainer {
   font-size: 14.5px !important;
   line-height: 1.48 !important;
   color: #e9edef !important;
-  word-break: break-word !important;
+  word-break: normal !important;
   white-space: pre-wrap !important;
 }
 
@@ -20464,8 +20464,8 @@ textarea {
   position: relative !important;
   box-sizing: border-box !important;
   max-width: 100% !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   margin-bottom: 12px !important;
   float: none !important;
   clear: both !important;
@@ -20496,8 +20496,8 @@ textarea {
 .settings-toggle-row > div:first-child {
   flex: 1 1 auto !important;
   min-width: 0 !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
 }
 
 .luxury-switch,
@@ -20509,8 +20509,8 @@ textarea {
 .message-bubble,
 .nex-msg-bubble,
 .bubble-content {
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   box-sizing: border-box !important;
   max-width: 100% !important;
 }
@@ -20536,8 +20536,8 @@ textarea {
   line-height: 22px !important;
   padding: 10px 6px !important;
   white-space: pre-wrap !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   overflow-x: hidden !important;
   overflow-y: auto !important;
   resize: none !important;

@@ -2051,8 +2051,8 @@
 .announcement-content,
 .chat-name,
 .status-item-label {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 /* Ensure horizontal status strip never leaks horizontal scroll to body */
@@ -9186,7 +9186,7 @@ body.crt-phosphor-active::after {
   font-size: 14px;
   line-height: 1.32;
   letter-spacing: 0.1px;
-  word-break: break-word;
+  word-break: normal;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -9464,7 +9464,7 @@ body.bubble-theme-neon-onyx .message-bubble.received {
 .bounty-task-desc,
 .bounty-sub-item p {
   overflow-wrap: break-word !important;
-  word-break: break-word !important;
+  word-break: normal !important;
 }
 
 @media (max-width: 520px) {
@@ -10409,28 +10409,41 @@ body.bubble-theme-neon-onyx .message-bubble.received {
 
 .message-input-wrapper,
 #message-form .message-input-wrapper {
-  flex: 1 1 78% !important;
+  flex: 1 1 0% !important;
   min-width: 0 !important;
-  width: 100% !important;
+  width: auto !important;
   max-width: none !important;
   min-height: 48px !important;
+  height: auto !important;
   border-radius: 24px !important;
-  padding: 0 8px 0 12px !important;
+  padding: 3px 10px !important;
   display: flex !important;
-  align-items: center !important;
+  align-items: flex-end !important;
   gap: 4px !important;
   box-sizing: border-box !important;
 }
 
-.message-input-wrapper .message-input {
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-  width: 100% !important;
-  padding: 10px 4px !important;
+.message-input-wrapper .message-input,
+.message-input-wrapper #message-input {
+  flex: 1 1 0% !important;
+  min-width: 60px !important;
+  width: auto !important;
+  max-width: 100% !important;
+  min-height: 44px !important;
+  max-height: 120px !important;
+  line-height: 22px !important;
+  padding: 10px 6px !important;
   margin: 0 !important;
   border: none !important;
   outline: none !important;
   background: transparent !important;
+  white-space: pre-wrap !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  resize: none !important;
+  box-sizing: border-box !important;
 }
 
 /* Hidden buttons occupy strictly 0 space when hidden */

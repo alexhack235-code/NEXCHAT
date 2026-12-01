@@ -2517,6 +2517,16 @@ class GlobalDropEngine {
       this.toggleTheme();
     });
 
+    document.getElementById('globalDropDrawerFollowingWrap')?.addEventListener('click', () => {
+      closeDrawer();
+      this.openFollowListModal(this.getUID(), 'following');
+    });
+
+    document.getElementById('globalDropDrawerFollowersWrap')?.addEventListener('click', () => {
+      closeDrawer();
+      this.openFollowListModal(this.getUID(), 'followers');
+    });
+
     // Initial theme sync
     this.syncTheme();
   }
@@ -2579,10 +2589,26 @@ class GlobalDropEngine {
     if (nameEl) nameEl.textContent = myName;
     if (handleEl) handleEl.textContent = myHandle;
 
-    const followingCount = localStorage.getItem('nex_following_count') || '21';
-    const followersCount = localStorage.getItem('nex_followers_count') || '1';
-    if (followingEl) followingEl.textContent = followingCount;
-    if (followersEl) followersEl.textContent = followersCount;
+    const cachedFollowing = Array.isArray(window.myFollowing) ? String(window.myFollowing.length) : (localStorage.getItem('nex_following_count') || '0');
+    const cachedFollowers = Array.isArray(window.myFollowers) ? String(window.myFollowers.length) : (localStorage.getItem('nex_followers_count') || '0');
+    if (followingEl) followingEl.textContent = cachedFollowing;
+    if (followersEl) followersEl.textContent = cachedFollowers;
+    if (db && myUid && myUid !== 'guest') {
+      getDoc(doc(db, 'users', myUid)).then((snap) => {
+        if (!snap.exists()) return;
+        const uData = snap.data() || {};
+        const fIng = Array.isArray(uData.following) ? uData.following : [];
+        const fErs = Array.isArray(uData.followers) ? uData.followers : [];
+        window.myFollowing = fIng;
+        window.myFollowers = fErs;
+        try {
+          localStorage.setItem('nex_following_count', String(fIng.length));
+          localStorage.setItem('nex_followers_count', String(fErs.length));
+        } catch (_) {}
+        if (followingEl) followingEl.textContent = this.formatCompactNumber(fIng.length);
+        if (followersEl) followersEl.textContent = this.formatCompactNumber(fErs.length);
+      }).catch(() => {});
+    }
 
     this.syncTheme();
   }
@@ -2780,6 +2806,23 @@ class GlobalDropEngine {
         this.renderProfileFilteredDrops();
       });
     });
+
+    const profFollowingWrap = document.getElementById('globalDropProfileFollowingCount')?.closest('.x-profile-stat-item');
+    const profFollowersWrap = document.getElementById('globalDropProfileFollowersCount')?.closest('.x-profile-stat-item');
+    if (profFollowingWrap) {
+      profFollowingWrap.classList.add('is-clickable');
+      profFollowingWrap.title = 'View Following list';
+      profFollowingWrap.addEventListener('click', () => {
+        this.openFollowListModal(this.currentProfileUid || this.getUID(), 'following');
+      });
+    }
+    if (profFollowersWrap) {
+      profFollowersWrap.classList.add('is-clickable');
+      profFollowersWrap.title = 'View Followers list';
+      profFollowersWrap.addEventListener('click', () => {
+        this.openFollowListModal(this.currentProfileUid || this.getUID(), 'followers');
+      });
+    }
 
     // Profile navigation triggers
     document.getElementById('globalDropNavUserPill')?.addEventListener('click', () => {
@@ -3094,11 +3137,12 @@ class GlobalDropEngine {
       nodeIdItem.innerHTML = `<i class="fa-solid fa-fingerprint"></i> <span>NEX-${targetUid.slice(0, 8).toUpperCase()}</span>`;
     }
 
-    // Following & Followers
-    const following = Array.isArray(userData.following) ? userData.following.length : 142;
-    const followers = Array.isArray(userData.followers) ? userData.followers.length : 1840;
-    if (followingCount) followingCount.textContent = this.formatCompactNumber(following);
-    if (followersCount) followersCount.textContent = this.formatCompactNumber(followers);
+    // Following & Followers (real Firestore arrays)
+    this.currentProfileUserData = userData;
+    const followingArr = Array.isArray(userData.following) ? userData.following : [];
+    const followersArr = Array.isArray(userData.followers) ? userData.followers : [];
+    if (followingCount) followingCount.textContent = this.formatCompactNumber(followingArr.length);
+    if (followersCount) followersCount.textContent = this.formatCompactNumber(followersArr.length);
 
     // CTA Buttons
     if (ctaButtons) {
@@ -3130,14 +3174,10 @@ class GlobalDropEngine {
             try {
               const myRef = doc(db, 'users', myUid);
               const targetRef = doc(db, 'users', targetUid);
-              if (isFollowing) {
-                await updateDoc(myRef, { following: arrayUnion(targetUid) });
-                await updateDoc(targetRef, { followers: arrayUnion(myUid) });
-                if (window.showNotif) window.showNotif(`Now following @${finalHandle}`, 'success');
-              } else {
-                await updateDoc(myRef, { following: arrayRemove(targetUid) });
-                await updateDoc(targetRef, { followers: arrayRemove(myUid) });
-                if (window.showNotif) window.showNotif(`Unfollowed @${finalHandle}`, 'info');
+              await this._applyFollowMutation(myUid, targetUid, isFollowing, finalHandle);
+              if (followersCount) {
+                const cur = parseInt(String(followersCount.textContent || '0').replace(/[^0-9]/g, ''), 10) || 0;
+                followersCount.textContent = this.formatCompactNumber(Math.max(0, cur + (isFollowing ? 1 : -1)));
               }
             } catch (err) {
               console.warn('[GLOBAL DROP PROFILE] Follow toggle error:', err);
@@ -3333,6 +3373,237 @@ class GlobalDropEngine {
 
       this.hydrateDropVideos(card);
       stream.appendChild(card);
+    });
+  }
+
+  async _applyFollowMutation(myUid, targetUid, shouldFollow, handleHint = 'user') {
+    if (!db || !myUid || !targetUid || myUid === targetUid) return false;
+    const myRef = doc(db, 'users', myUid);
+    const targetRef = doc(db, 'users', targetUid);
+    if (!Array.isArray(window.myFollowing)) window.myFollowing = [];
+    if (shouldFollow) {
+      if (!window.myFollowing.includes(targetUid)) window.myFollowing.push(targetUid);
+      await updateDoc(myRef, { following: arrayUnion(targetUid) });
+      await updateDoc(targetRef, { followers: arrayUnion(myUid) }).catch(() => {});
+      if (window.showNotif) window.showNotif(`Now following @${handleHint}`, 'success');
+    } else {
+      window.myFollowing = window.myFollowing.filter(id => id !== targetUid);
+      await updateDoc(myRef, { following: arrayRemove(targetUid) });
+      await updateDoc(targetRef, { followers: arrayRemove(myUid) }).catch(() => {});
+      if (window.showNotif) window.showNotif(`Unfollowed @${handleHint}`, 'info');
+    }
+    try {
+      localStorage.setItem('nex_following_count', String(window.myFollowing.length));
+    } catch (_) {}
+    const drawerFollowing = document.getElementById('globalDropDrawerFollowingCount');
+    if (drawerFollowing) drawerFollowing.textContent = this.formatCompactNumber(window.myFollowing.length);
+    return true;
+  }
+
+  _ensureFollowListModal() {
+    let modal = document.getElementById('globalDropFollowListModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'globalDropFollowListModal';
+    modal.className = 'x-follow-modal-overlay';
+    modal.style.display = 'none';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.innerHTML = `
+      <div class="x-follow-modal-card">
+        <header class="x-follow-modal-header">
+          <button type="button" id="globalDropFollowCloseBtn" class="x-thread-back-btn" title="Back" aria-label="Back">
+            <i class="fa-solid fa-arrow-left"></i>
+          </button>
+          <div class="x-follow-modal-title-wrap">
+            <span id="globalDropFollowModalTitle" class="x-follow-modal-title">Connections</span>
+            <span id="globalDropFollowModalSub" class="x-follow-modal-sub">@node</span>
+          </div>
+        </header>
+        <div class="x-follow-modal-tabs">
+          <button type="button" class="x-follow-tab-btn" data-follow-mode="followers" id="globalDropFollowTabFollowers">
+            <span>Followers</span>
+            <span class="x-follow-tab-count" id="globalDropFollowTabFollowersCount">0</span>
+          </button>
+          <button type="button" class="x-follow-tab-btn" data-follow-mode="following" id="globalDropFollowTabFollowing">
+            <span>Following</span>
+            <span class="x-follow-tab-count" id="globalDropFollowTabFollowingCount">0</span>
+          </button>
+        </div>
+        <div id="globalDropFollowListBody" class="x-follow-modal-body"></div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    const closeFn = () => { modal.style.display = 'none'; };
+    modal.querySelector('#globalDropFollowCloseBtn')?.addEventListener('click', closeFn);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeFn(); });
+    modal.querySelectorAll('.x-follow-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.getAttribute('data-follow-mode') || 'followers';
+        if (this._followModalUid) this.openFollowListModal(this._followModalUid, nextMode);
+      });
+    });
+    return modal;
+  }
+
+  async openFollowListModal(targetUid, mode = 'followers') {
+    const uid = targetUid || this.getUID();
+    if (!uid) return;
+    this._followModalUid = uid;
+    this._followModalMode = mode === 'following' ? 'following' : 'followers';
+
+    const modal = this._ensureFollowListModal();
+    const titleEl = modal.querySelector('#globalDropFollowModalTitle');
+    const subEl = modal.querySelector('#globalDropFollowModalSub');
+    const bodyEl = modal.querySelector('#globalDropFollowListBody');
+    const tabFollowers = modal.querySelector('#globalDropFollowTabFollowers');
+    const tabFollowing = modal.querySelector('#globalDropFollowTabFollowing');
+    const tabFollowersCount = modal.querySelector('#globalDropFollowTabFollowersCount');
+    const tabFollowingCount = modal.querySelector('#globalDropFollowTabFollowingCount');
+
+    tabFollowers?.classList.toggle('active', this._followModalMode === 'followers');
+    tabFollowing?.classList.toggle('active', this._followModalMode === 'following');
+    modal.style.display = 'flex';
+
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div class="x-follow-empty">
+          <i class="fa-solid fa-spinner fa-spin" style="color: var(--x-green); font-size: 20px; margin-bottom: 8px;"></i>
+          <span>Loading ${this._followModalMode}...</span>
+        </div>`;
+    }
+
+    const myUid = this.getUID();
+    let targetData = (this.currentProfileUid === uid && this.currentProfileUserData) ? { ...this.currentProfileUserData } : {};
+    let followersIds = Array.isArray(targetData.followers) ? [...targetData.followers] : [];
+    let followingIds = Array.isArray(targetData.following) ? [...targetData.following] : [];
+
+    if (db) {
+      try {
+        const uSnap = await getDoc(doc(db, 'users', uid));
+        if (uSnap.exists()) {
+          targetData = uSnap.data() || {};
+          followersIds = Array.isArray(targetData.followers) ? [...targetData.followers] : [];
+          followingIds = Array.isArray(targetData.following) ? [...targetData.following] : [];
+        }
+        // Reconcile any users whose following array contains target uid
+        const reverseSnap = await getDocs(query(collection(db, 'users'), where('following', 'array-contains', uid), limit(100))).catch(() => null);
+        if (reverseSnap) {
+          const fSet = new Set(followersIds);
+          reverseSnap.forEach(d => fSet.add(d.id));
+          followersIds = Array.from(fSet);
+        }
+        // Sync own myFollowing / myFollowers state if viewing self
+        if (uid === myUid) {
+          window.myFollowing = followingIds;
+          window.myFollowers = followersIds;
+          try {
+            localStorage.setItem('nex_following_count', String(followingIds.length));
+            localStorage.setItem('nex_followers_count', String(followersIds.length));
+          } catch (_) {}
+        }
+      } catch (err) {
+        console.warn('[GLOBAL DROP FOLLOW LIST] Fetch error:', err);
+      }
+    }
+
+    const tName = targetData.displayName || targetData.username || targetData.name || (uid === myUid ? this.getUsername() : 'Transmitter');
+    const tHandle = (targetData.username || tName.toLowerCase().replace(/\s+/g, '_')).replace(/^@/, '');
+    if (titleEl) titleEl.textContent = tName;
+    if (subEl) subEl.textContent = '@' + tHandle;
+    if (tabFollowersCount) tabFollowersCount.textContent = this.formatCompactNumber(followersIds.length);
+    if (tabFollowingCount) tabFollowingCount.textContent = this.formatCompactNumber(followingIds.length);
+
+    const activeIds = (this._followModalMode === 'following' ? followingIds : followersIds).filter(Boolean);
+    if (!activeIds.length) {
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <div class="x-follow-empty">
+            <i class="fa-solid fa-user-group" style="font-size: 24px; opacity: 0.5; margin-bottom: 10px;"></i>
+            <strong>${this._followModalMode === 'followers' ? 'No followers yet' : 'Not following anyone yet'}</strong>
+            <span>${this._followModalMode === 'followers' ? 'When nodes follow @' + this.escapeHtml(tHandle) + ', they will appear here.' : 'Follow voices in Global Drop to see them here.'}</span>
+          </div>`;
+      }
+      return;
+    }
+
+    const myFollowingSet = new Set(Array.isArray(window.myFollowing) ? window.myFollowing : (uid === myUid ? followingIds : []));
+    const myFollowersSet = new Set(Array.isArray(window.myFollowers) ? window.myFollowers : (uid === myUid ? followersIds : []));
+
+    // Hydrate user cards in parallel (capped to 60 at a time)
+    const profiles = await Promise.all(activeIds.slice(0, 60).map(async (peerUid) => {
+      let pData = null;
+      if (Array.isArray(window.allUsers)) {
+        pData = window.allUsers.find(u => (u?.uid || u?.id) === peerUid) || null;
+      }
+      if (!pData && db) {
+        try {
+          const snap = await getDoc(doc(db, 'users', peerUid));
+          if (snap.exists()) pData = snap.data();
+        } catch (_) {}
+      }
+      if (!pData && Array.isArray(this.cachedDrops)) {
+        const d = this.cachedDrops.find(item => (item?.authorId || item?.userId) === peerUid);
+        if (d) {
+          pData = { displayName: d.authorName, username: d.authorHandle, profilePic: d.authorPhoto };
+        }
+      }
+      const name = pData?.displayName || pData?.username || pData?.name || ('Node ' + peerUid.slice(0, 6));
+      const handle = String(pData?.username || name.toLowerCase().replace(/\s+/g, '_')).replace(/^@/, '');
+      const avatar = pData?.profilePic || pData?.photoURL || pData?.profilePicUrl || 'logo.jpg';
+      const bio = pData?.bio || pData?.status || '';
+      return { uid: peerUid, name, handle, avatar, bio };
+    }));
+
+    if (!bodyEl) return;
+    bodyEl.innerHTML = '';
+    profiles.forEach(user => {
+      const row = document.createElement('div');
+      row.className = 'x-follow-user-row';
+      const isSelf = user.uid === myUid;
+      let isFollowing = myFollowingSet.has(user.uid);
+      const followsMe = myFollowersSet.has(user.uid) || (uid === myUid && this._followModalMode === 'followers');
+      const btnLabel = isFollowing ? 'Following' : (followsMe ? 'Follow back' : 'Follow');
+
+      row.innerHTML = `
+        <img class="x-follow-user-avatar" src="${this.escapeHtml(user.avatar)}" alt="${this.escapeHtml(user.name)}" onerror="this.src='logo.jpg'" />
+        <div class="x-follow-user-info">
+          <div class="x-follow-user-name-line">
+            <strong class="x-follow-user-name">${this.escapeHtml(user.name)}</strong>
+            ${followsMe && !isSelf ? '<span class="x-follow-badge">Follows you</span>' : ''}
+          </div>
+          <span class="x-follow-user-handle">@${this.escapeHtml(user.handle)}</span>
+          ${user.bio ? `<p class="x-follow-user-bio">${this.escapeHtml(user.bio)}</p>` : ''}
+        </div>`;
+
+      row.addEventListener('click', (ev) => {
+        if (ev.target?.closest('.x-follow-action-btn')) return;
+        modal.style.display = 'none';
+        this.openUserProfile(user.uid, { name: user.name, handle: user.handle, photo: user.avatar });
+      });
+
+      if (!isSelf) {
+        const actionBtn = document.createElement('button');
+        actionBtn.type = 'button';
+        actionBtn.className = `x-follow-action-btn ${isFollowing ? 'following' : ''}`;
+        actionBtn.textContent = btnLabel;
+        actionBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          isFollowing = !isFollowing;
+          actionBtn.className = `x-follow-action-btn ${isFollowing ? 'following' : ''}`;
+          actionBtn.textContent = isFollowing ? 'Following' : (followsMe ? 'Follow back' : 'Follow');
+          try {
+            await this._applyFollowMutation(myUid, user.uid, isFollowing, user.handle);
+            if (uid === myUid && tabFollowingCount) {
+              tabFollowingCount.textContent = this.formatCompactNumber(Array.isArray(window.myFollowing) ? window.myFollowing.length : 0);
+            }
+          } catch (err) {
+            console.warn('[GLOBAL DROP FOLLOW LIST] Toggle failed:', err);
+          }
+        });
+        row.appendChild(actionBtn);
+      }
+      bodyEl.appendChild(row);
     });
   }
 }

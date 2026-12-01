@@ -873,7 +873,7 @@ const effectiveMid = m.docId || m.id || m.clientMsgId || '';
     const wrapperAttr = effectiveMid ? `data-doc-id="${escapeHtml(effectiveMid)}" data-message-id="${escapeHtml(effectiveMid)}" id="msg-wrapper-${escapeHtml(effectiveMid)}"` : '';
 return `
 <div class="message-wrapper ${isOwn ? 'sent' : 'received'}" ${wrapperAttr} style="display:flex; justify-content:${align}; margin:6px 0; padding:0; overflow:visible;">
-<div class="message-bubble ${isOwn ? 'sent' : 'received'}" style="position:relative; display:flex; flex-direction:column; padding:7px 11px 6px 11px; border-radius:${bubbleRadius}; max-width:calc(75% - 8px); ${isOwn ? 'margin-left:auto; margin-right:8px;' : 'margin-right:auto; margin-left:0;'} min-width:88px; overflow:visible; word-break:break-word; overflow-wrap:anywhere; box-shadow:0 1px 2px rgba(0,0,0,0.35); background:${bubbleBg}; border:${isOwn ? 'none' : '1px solid rgba(255,255,255,0.05)'}; color:${bubbleColor}; font-size:14.5px; line-height:1.45; box-sizing:border-box;">
+<div class="message-bubble ${isOwn ? 'sent' : 'received'}" style="position:relative; display:flex; flex-direction:column; padding:7px 11px 6px 11px; border-radius:${bubbleRadius}; max-width:calc(75% - 8px); ${isOwn ? 'margin-left:auto; margin-right:8px;' : 'margin-right:auto; margin-left:0;'} min-width:88px; overflow:visible; word-break:normal; overflow-wrap:break-word; box-shadow:0 1px 2px rgba(0,0,0,0.35); background:${bubbleBg}; border:${isOwn ? 'none' : '1px solid rgba(255,255,255,0.05)'}; color:${bubbleColor}; font-size:14.5px; line-height:1.45; box-sizing:border-box;">
 ${replyHtml}
 <div class="message-content" style="margin:0; width:100%; min-width:0;">
 ${attachmentHtml}
@@ -3709,7 +3709,7 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
         <div id="nexQuickProfileName" style="font-size:18px;font-weight:700;color:#f1f5f9;line-height:1.25;"></div>
         <div id="nexQuickProfileHandle" style="font-size:13px;color:#00ff66;margin-top:2px;"></div>
         <div id="nexQuickProfileRole" style="display:none;margin:8px auto 0;padding:2px 10px;border-radius:99px;font-size:10px;font-weight:700;letter-spacing:0.5px;background:rgba(0,255,102,0.14);color:#00ff66;border:1px solid rgba(0,255,102,0.35);width:fit-content;"></div>
-        <p id="nexQuickProfileBio" style="font-size:12.5px;color:#94a3b8;margin:10px 0 16px;line-height:1.4;word-break:break-word;"></p>
+        <p id="nexQuickProfileBio" style="font-size:12.5px;color:#94a3b8;margin:10px 0 16px;line-height:1.4;word-break:normal;"></p>
         <div style="display:flex;gap:10px;justify-content:center;">
           <button type="button" id="nexQuickProfileDmBtn" style="flex:1;padding:10px 14px;border-radius:12px;border:none;background:#00a884;color:#052e16;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;"><i class="fa-solid fa-comment-dots"></i> <span>Message</span></button>
           <button type="button" id="nexQuickProfileInfoBtn" style="padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.06);color:#e9edef;font-weight:600;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;"><i class="fa-solid fa-circle-info"></i> <span>Details</span></button>
@@ -7692,7 +7692,7 @@ ${!isSummary ? `<button type="button" class="btn-speak-vn" style="background:non
 <button type="button" class="btn-copy-vn-text" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:11px;" title="Copy"><i class="fa-regular fa-copy"></i></button>
 </div>
 </div>
-<div class="voice-note-transcript-body" style="font-size:12px;color:#f1f5f9;word-break:break-word;line-height:1.45;">${escapeHtml(mainText).replace(/\n/g, '<br>')}</div>
+<div class="voice-note-transcript-body" style="font-size:12px;color:#f1f5f9;word-break:normal;line-height:1.45;">${escapeHtml(mainText).replace(/\n/g, '<br>')}</div>
 ${origText ? `<div style="font-size:10.5px;color:#94a3b8;margin-top:3px;font-style:italic;">Original: &ldquo;${escapeHtml(origText)}&rdquo;</div>` : ''}
 `,
 themeColor,
@@ -8705,7 +8705,7 @@ card.innerHTML = `
 </button>
 </div>
 </div>
-<div class="inline-trans-content" style="font-size: 12.5px; line-height: 1.45; color: #f8fafc; word-break: break-word;">
+<div class="inline-trans-content" style="font-size: 12.5px; line-height: 1.45; color: #f8fafc; word-break: normal;">
 <i class="fa-solid fa-spinner fa-spin"></i> Translating...
 </div>
 <div class="inline-trans-pills" style="margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap;">
@@ -9002,7 +9002,7 @@ const isStk = (extraMeta && extraMeta.type === 'sticker') || (attachment && (att
   const isDrop = isRichLeapfrogAttachment(attachment) || (attachment && (attachment.isTokenRain || attachment.fileType === 'token_rain' || attachment.dropData || attachment.isPredictionPoll || attachment.fileType === 'prediction_poll' || attachment.pollData || attachment.isScratchCard || attachment.fileType === 'scratch_card' || attachment.scratchData || attachment.isBountyContract || attachment.fileType === 'escrow_bounty' || attachment.bountyData || attachment.isSteganoCloak));
   const bubble = document.createElement("div");
 bubble.className = isStk ? "message-bubble sent is-sticker-message" : (isCirc ? "message-bubble sent is-clip-message" : (isDrop ? `message-bubble sent is-drop-message${isRichLeapfrogAttachment(attachment) ? ' is-leapfrog-bubble' : ''}` : "message-bubble sent"));
-bubble.style.cssText = isStk ? "background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; width: 160px !important;" : ((isCirc || isDrop) ? "background: transparent; border: none; box-shadow: none; padding: 2px;" : "background: linear-gradient(135deg, #005c4b 0%, #059669 100%); border: none; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); color: #ffffff; display:flex; flex-direction:column; padding:7px 11px 6px 11px; border-radius:16px; max-width:calc(75% - 8px); margin-left:auto; margin-right:8px; min-width:88px; overflow:visible; word-break:break-word; overflow-wrap:anywhere; position:relative; box-sizing:border-box;");
+bubble.style.cssText = isStk ? "background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; width: 160px !important;" : ((isCirc || isDrop) ? "background: transparent; border: none; box-shadow: none; padding: 2px;" : "background: linear-gradient(135deg, #005c4b 0%, #059669 100%); border: none; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); color: #ffffff; display:flex; flex-direction:column; padding:7px 11px 6px 11px; border-radius:16px; max-width:calc(75% - 8px); margin-left:auto; margin-right:8px; min-width:88px; overflow:visible; word-break:normal; overflow-wrap:break-word; position:relative; box-sizing:border-box;");
 const stickerUrl = extraMeta?.imageUrl || attachment?.imageUrl || attachment?.downloadURL || attachment?.url || (isStk ? text : null);
 if (isStk && stickerUrl) {
     const stkWrap = createCyberStickerElement(stickerUrl, attachment?.fileName || "Sticker", true, attachment);
@@ -10516,8 +10516,8 @@ max-width: calc(75% - 8px);
 ${isOwn ? 'margin-left: auto; margin-right: 8px;' : 'margin-right: auto; margin-left: 0;'}
 min-width: 72px;
 overflow: visible;
-word-break: break-word;
-overflow-wrap: anywhere;
+word-break: normal;
+overflow-wrap: break-word;
 box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 background: ${isOwn ? "linear-gradient(135deg, #005c4b 0%, #059669 100%)" : "#1f2c34"};
 border: ${isOwn ? "none" : "1px solid rgba(255, 255, 255, 0.05)"};

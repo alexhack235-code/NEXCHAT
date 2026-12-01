@@ -619,7 +619,7 @@ max-width: clamp(260px, 75%, 520px) !important;
 padding: 7px 11px 6px 11px !important;
 font-size: 14.5px !important;
 line-height: 1.45 !important;
-word-break: break-word !important;
+word-break: normal !important;
 box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) !important;
 touch-action: pan-y !important;
 user-select: text !important;
@@ -835,7 +835,7 @@ opacity: 0.95 !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
-  word-break: break-word !important;
+  word-break: normal !important;
   max-width: 100% !important;
   display: block !important;
 }
@@ -2442,7 +2442,7 @@ display: -webkit-box;
 -webkit-line-clamp: 2;
 -webkit-box-orient: vertical;
 overflow: hidden;
-word-break: break-word;
+word-break: normal;
 line-height: 1.3;
 }
 
@@ -2454,7 +2454,7 @@ display: -webkit-box;
 -webkit-line-clamp: 2;
 -webkit-box-orient: vertical;
 overflow: hidden;
-word-break: break-word;
+word-break: normal;
 line-height: 1.35;
 margin-top: 2px;
 }
@@ -3144,7 +3144,7 @@ gap: 4px !important;
   border-radius: 21px !important;
   overflow-y: auto !important;
   white-space: pre-wrap !important;
-  word-break: break-word !important;
+  word-break: normal !important;
   box-sizing: border-box !important;
 }
 
@@ -3525,7 +3525,7 @@ padding: 6px 14px !important;
   max-height: 100px !important;     /* ~5 lines then scroll, like WhatsApp */
   overflow-y: auto !important;
   white-space: pre-wrap !important;
-  word-break: break-word !important;
+  word-break: normal !important;
   
   padding: 9px 12px !important;
   border-radius: 21px !important;
@@ -3659,8 +3659,8 @@ margin: 3px 0 !important;
 .message-bubble {
 max-width: 82% !important;
 box-sizing: border-box !important;
-word-break: break-word !important;
-overflow-wrap: anywhere !important;
+word-break: normal !important;
+overflow-wrap: break-word !important;
 overflow: visible !important;
 min-width: 80px !important;
 }
@@ -5031,7 +5031,7 @@ body.mobile-preview .bottom-nav .nav-item {
   font-weight: 700 !important;
   color: #ffffff !important;
   line-height: 1.35 !important;
-  word-break: break-word !important;
+  word-break: normal !important;
 }
 
 .announcement-meta-sub {
@@ -5088,7 +5088,7 @@ body.mobile-preview .bottom-nav .nav-item {
   font-size: 13.5px !important;
   line-height: 1.6 !important;
   color: #cbd5e1 !important;
-  word-break: break-word !important;
+  word-break: normal !important;
 }
 
 .announcement-footer {
@@ -5394,7 +5394,7 @@ body[data-active-section="global-drop"] .chat-main {
   font-size: 14.5px !important;
   line-height: 1.6 !important;
   color: #e9edef !important;
-  word-break: break-word !important;
+  word-break: normal !important;
 }
 
 .ai-body-content p,
@@ -6536,8 +6536,8 @@ textarea {
   max-width: 100% !important;
   min-width: 0 !important;
   overflow: visible !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   padding: 0 !important;
   box-sizing: border-box !important;
   touch-action: pan-y !important;
@@ -6553,8 +6553,8 @@ textarea {
   border-radius: 14px !important;
   padding: 5px 10px 4px 10px !important;
   position: relative !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   box-sizing: border-box !important;
   touch-action: pan-y !important;
 }
@@ -6605,13 +6605,13 @@ textarea {
   box-shadow: none !important;
 }
 
-/* Message text: word-break: break-word; overflow-wrap: anywhere; max-width: 100%; display: block; */
+/* Message text: word-break: normal; overflow-wrap: break-word; max-width: 100%; display: block; */
 .message-text-content,
 .message-bubble p,
 .message-bubble .message-text,
 .nex-msg-text {
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   max-width: 100% !important;
   display: block !important;
   min-width: 0 !important;
@@ -6826,14 +6826,14 @@ html[data-chat-size="small"] .message-time-text {
   padding: 10px 6px !important;
   margin: 0 !important;
   white-space: pre-wrap !important;
-  word-break: break-word !important;
-  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
   overflow-x: hidden !important;
   overflow-y: auto !important;
   resize: none !important;
 }
 
-.message-input-wrapper button,
+.message-input-wrapper button:not([style*="display: none"]):not([style*="display:none"]),
 .message-form button:not(.fab-circle-btn):not(.mic-action-btn):not(.send-btn),
 .input-inline-btn,
 #emoji-btn,
@@ -7669,28 +7669,41 @@ html[data-chat-size="small"] .message-time-text {
 
 .message-input-wrapper,
 #message-form .message-input-wrapper {
-  flex: 1 1 78% !important;
+  flex: 1 1 0% !important;
   min-width: 0 !important;
-  width: 100% !important;
+  width: auto !important;
   max-width: none !important;
   min-height: 48px !important;
+  height: auto !important;
   border-radius: 24px !important;
-  padding: 0 8px 0 12px !important;
+  padding: 3px 10px !important;
   display: flex !important;
-  align-items: center !important;
+  align-items: flex-end !important;
   gap: 4px !important;
   box-sizing: border-box !important;
 }
 
-.message-input-wrapper .message-input {
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-  width: 100% !important;
-  padding: 10px 4px !important;
+.message-input-wrapper .message-input,
+.message-input-wrapper #message-input {
+  flex: 1 1 0% !important;
+  min-width: 60px !important;
+  width: auto !important;
+  max-width: 100% !important;
+  min-height: 44px !important;
+  max-height: 120px !important;
+  line-height: 22px !important;
+  padding: 10px 6px !important;
   margin: 0 !important;
   border: none !important;
   outline: none !important;
   background: transparent !important;
+  white-space: pre-wrap !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  resize: none !important;
+  box-sizing: border-box !important;
 }
 
 /* Hidden buttons occupy strictly 0 space when hidden */
