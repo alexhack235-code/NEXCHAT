@@ -25,6 +25,8 @@ service cloud.firestore {
     //   - ipAddress / lastIp: string (optional, max 45 chars)
     //   - approvedChatUsers: list of strings (max 1000 items)
     //   - followers / following: list of strings (max 10000 items)
+    //   - website: string (optional, max 300 chars, empty or https?://)
+    //   - globalDropLinks: list of strings (optional, max 5 items)
     // Subcollections:
     //   - linkedDevices/{deviceId} & devices/{deviceId}: Multi-device linked session metadata
     //   - authorized_extensions/{extensionId}: Third-party app authorized scopes
@@ -542,6 +544,28 @@ service cloud.firestore {
              );
     }
 
+    function isWarRoomMemberOrOpen(roomId) {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        isGroupMember(roomId) ||
+        (roomId.matches('^wr_.+') && isGroupMember(roomId.replace('^wr_', ''))) ||
+        (
+          !exists(/databases/$(database)/documents/groups/$(roomId)) &&
+          !(roomId.matches('^wr_.+') && exists(/databases/$(database)/documents/groups/$(roomId.replace('^wr_', ''))))
+        )
+      );
+    }
+
+    function isValidWarRoom(data) {
+      return isValidOptionalList('operationalObjectives', 100) &&
+             (!('missionStatus' in data) || data.missionStatus == null || (data.missionStatus is string && data.missionStatus in ['BRIEFING', 'ACTIVE_OP', 'EXTRACTION', 'SELF_DESTRUCT'])) &&
+             (!('isDestructed' in data) || data.isDestructed == null || data.isDestructed is bool) &&
+             (!('tombstoneSeal' in data) || data.tombstoneSeal == null || (data.tombstoneSeal is map && data.tombstoneSeal.size() <= 10)) &&
+             isValidOptionalString('operationCodename', 0, 128) &&
+             isValidOptionalString('threatLevel', 0, 50) &&
+             (!('targetEpochMs' in data) || data.targetEpochMs == null || data.targetEpochMs is number);
+    }
+
     // Group/chat membership check for group_vibes/{chatId}:
     // Enforces membership when a backing /groups/{chatId} or /chats/{chatId} doc exists;
     // permits signed-in users when chatId has no backing room document.
@@ -589,6 +613,8 @@ service cloud.firestore {
              isValidOptionalUrl('globalDropAvatar') &&
              isValidOptionalUrl('globalDropBanner') &&
              isValidOptionalUrl('bannerUrl') &&
+             (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*')))) &&
+             isValidOptionalList('globalDropLinks', 5) &&
              (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
              (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
@@ -632,6 +658,8 @@ service cloud.firestore {
              isValidOptionalUrl('globalDropAvatar') &&
              isValidOptionalUrl('globalDropBanner') &&
              isValidOptionalUrl('bannerUrl') &&
+             (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*')))) &&
+             isValidOptionalList('globalDropLinks', 5) &&
              (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
              (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
@@ -2161,6 +2189,35 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
     }
 
+    // Tactical Group War Rooms (/groupWarRooms/{roomId})
+    match /groupWarRooms/{roomId} {
+      allow get: if isWarRoomMemberOrOpen(roomId);
+      allow list: if isSuperAdmin();
+      allow create: if isWarRoomMemberOrOpen(roomId) && isValidWarRoom(request.resource.data);
+      allow update: if isWarRoomMemberOrOpen(roomId) &&
+                       (!('isDestructed' in resource.data) || resource.data.isDestructed != true || isSuperAdmin()) &&
+                       isValidWarRoom(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    // Tactical Pinboard Matrix (/pinnedMatrices/{chatId})
+    match /pinnedMatrices/{chatId} {
+      allow get: if isAuthenticated();
+      allow list: if isSuperAdmin();
+      allow create, update: if isAuthenticated() &&
+                               request.resource.data.keys().hasOnly(['chatId', 'chatType', 'items', 'updatedAt']) &&
+                               'chatId' in request.resource.data &&
+                               request.resource.data.chatId is string &&
+                               request.resource.data.chatId == chatId &&
+                               request.resource.data.chatId.size() <= 128 &&
+                               isValidOptionalString('chatType', 0, 32) &&
+                               'items' in request.resource.data &&
+                               request.resource.data.items is list &&
+                               request.resource.data.items.size() <= 50 &&
+                               (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
+      allow delete: if isSuperAdmin();
+    }
+
     // ===============================================================
     // 5. NEX-STATUS & STORIES (Full Media Upload, Cloud Storage, Views & Purge)
     // ===============================================================
@@ -3314,6 +3371,50 @@ service cloud.firestore {
 
     match /featureUsageStats/{statId} {
       allow read, write: if isSuperAdmin();
+    }
+
+    // Crashlytics Error Logging (/systemErrors/{errorId})
+    match /systemErrors/{errorId} {
+      allow create: if isAuthenticated() &&
+                       request.resource.data.keys().hasOnly([
+                         'id', 'timestamp', 'timeFormatted', 'type', 'message', 'stack',
+                         'filename', 'url', 'severity', 'userAgent', 'isMobile', 'userUid', 'serverSyncedAt'
+                       ]) &&
+                       isValidOptionalString('id', 0, 128) &&
+                       isValidOptionalString('timestamp', 0, 100) &&
+                       isValidOptionalString('timeFormatted', 0, 100) &&
+                       isValidOptionalString('type', 0, 100) &&
+                       isValidOptionalString('message', 0, 1000) &&
+                       isValidOptionalString('stack', 0, 2000) &&
+                       isValidOptionalString('filename', 0, 500) &&
+                       isValidOptionalString('url', 0, 500) &&
+                       isValidOptionalString('severity', 0, 32) &&
+                       isValidOptionalString('userAgent', 0, 500) &&
+                       (!('isMobile' in request.resource.data) || request.resource.data.isMobile is bool) &&
+                       (!('userUid' in request.resource.data) || (request.resource.data.userUid is string && request.resource.data.userUid.size() <= 128 && (request.resource.data.userUid == request.auth.uid || request.resource.data.userUid == 'anonymous'))) &&
+                       (!('serverSyncedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.serverSyncedAt));
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    // Clock-Sync Telemetry Beacon (/systemTelemetry/timeBeacon)
+    match /systemTelemetry/{docId} {
+      allow get: if (isAuthenticated() && docId == 'timeBeacon') || isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create, update: if (
+        isAuthenticated() &&
+        docId == 'timeBeacon' &&
+        request.resource.data.keys().hasOnly(['probe']) &&
+        'probe' in request.resource.data &&
+        request.resource.data.probe is timestamp
+      ) || isSuperAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    // Admin Dashboard Latency Probe (/_probe/ping)
+    match /_probe/{docId} {
+      allow get: if (isAuthenticated() && docId == 'ping') || isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow write: if isSuperAdmin();
     }
 
     // ===============================================================

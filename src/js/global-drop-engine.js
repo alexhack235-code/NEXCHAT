@@ -3348,6 +3348,20 @@ class GlobalDropEngine {
       locItem.innerHTML = `<i class="fa-solid fa-location-dot"></i> <span>${this.escapeHtml(finalLocation)}</span>`;
     }
 
+    // X-Style Website Links List
+    let rawLinks = [];
+    if (Array.isArray(userData.globalDropLinks) && userData.globalDropLinks.length > 0) {
+      rawLinks = userData.globalDropLinks;
+    } else if (userData.website) {
+      rawLinks = [userData.website];
+    } else if (isMe) {
+      try {
+        const storedLinks = JSON.parse(localStorage.getItem('nex_global_drop_links') || '[]');
+        if (Array.isArray(storedLinks)) rawLinks = storedLinks;
+      } catch (_) {}
+    }
+    this._renderProfileLinks(rawLinks);
+
     // Node Fingerprint
     if (nodeIdItem) {
       nodeIdItem.innerHTML = `<i class="fa-solid fa-fingerprint"></i> <span>NEX-${targetUid.slice(0, 8).toUpperCase()}</span>`;
@@ -3567,6 +3581,17 @@ class GlobalDropEngine {
               <label for="globalDropEditLocationInput" class="x-edit-field-label">Location</label>
               <input type="text" id="globalDropEditLocationInput" class="x-edit-field-input" maxlength="60" placeholder="City, Sector, or Orbit" autocomplete="off" />
             </div>
+
+            <div class="x-edit-field-group">
+              <div class="x-edit-field-label-row">
+                <span class="x-edit-field-label">Websites &amp; Links</span>
+                <button type="button" id="globalDropEditAddLinkBtn" class="x-edit-add-link-btn">
+                  <i class="fa-solid fa-plus"></i> Add website
+                </button>
+              </div>
+              <div id="globalDropEditLinksList" class="x-edit-links-list"></div>
+              <span class="x-edit-field-hint">Paste up to 5 website URLs (shown on your Global Drop profile).</span>
+            </div>
           </div>
         </div>
       </div>`;
@@ -3681,7 +3706,120 @@ class GlobalDropEngine {
       if (bioCount) bioCount.textContent = `${bioInput.value.length} / 160`;
     });
 
+    modal.querySelector('#globalDropEditAddLinkBtn')?.addEventListener('click', () => {
+      this._appendEditLinkRow('');
+    });
+
     return modal;
+  }
+
+  _normalizeWebsiteUrl(raw) {
+    let val = String(raw || '').trim();
+    if (!val) return '';
+    if (/^(javascript|data|vbscript|file):/i.test(val)) return '';
+    if (!/^https?:\/\//i.test(val)) {
+      if (!/^[a-z0-9.-]+\.[a-z]{2,}(?:[\/?#:]|$)/i.test(val)) return '';
+      val = `https://${val}`;
+    }
+    try {
+      const parsed = new URL(val);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.href.slice(0, 300);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  _formatWebsiteDisplay(url) {
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname.replace(/^www\./i, '');
+      const path = (parsed.pathname && parsed.pathname !== '/') ? parsed.pathname : '';
+      const full = `${host}${path}`;
+      return full.length > 36 ? `${full.slice(0, 33)}...` : full;
+    } catch (_) {
+      return String(url || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '').slice(0, 36);
+    }
+  }
+
+  _renderProfileLinks(rawLinks) {
+    const container = document.getElementById('globalDropProfileLinks');
+    if (!container) return;
+    const unique = [];
+    const seen = new Set();
+    for (const item of (Array.isArray(rawLinks) ? rawLinks : [])) {
+      const normalized = this._normalizeWebsiteUrl(item);
+      if (normalized && !seen.has(normalized)) {
+        seen.add(normalized);
+        unique.push(normalized);
+      }
+      if (unique.length >= 5) break;
+    }
+    if (unique.length === 0) {
+      container.innerHTML = '';
+      container.style.display = 'none';
+      return;
+    }
+    container.innerHTML = unique.map((url) => `
+      <a class="x-profile-link-chip" href="${this.escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="${this.escapeHtml(url)}">
+        <i class="fa-solid fa-link"></i>
+        <span>${this.escapeHtml(this._formatWebsiteDisplay(url))}</span>
+      </a>
+    `).join('');
+    container.style.display = 'flex';
+  }
+
+  _syncAddLinkButtonState() {
+    const listEl = document.getElementById('globalDropEditLinksList');
+    const addBtn = document.getElementById('globalDropEditAddLinkBtn');
+    if (!listEl || !addBtn) return;
+    const count = listEl.querySelectorAll('.x-edit-link-row').length;
+    addBtn.disabled = count >= 5;
+  }
+
+  _appendEditLinkRow(initialUrl = '') {
+    const listEl = document.getElementById('globalDropEditLinksList');
+    if (!listEl) return null;
+    if (listEl.querySelectorAll('.x-edit-link-row').length >= 5) {
+      if (window.showNotif) window.showNotif('Maximum 5 website links supported', 'info');
+      return null;
+    }
+    const row = document.createElement('div');
+    row.className = 'x-edit-link-row';
+    row.innerHTML = `
+      <div class="x-edit-link-input-wrap">
+        <i class="fa-solid fa-link"></i>
+        <input type="url" class="x-edit-field-input x-edit-link-input" maxlength="300" placeholder="https://yourwebsite.com" autocomplete="url" />
+      </div>
+      <button type="button" class="x-edit-remove-link-btn" title="Remove link" aria-label="Remove link">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    `;
+    const input = row.querySelector('.x-edit-link-input');
+    if (input) {
+      input.value = String(initialUrl || '');
+      input.addEventListener('paste', (e) => {
+        const pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+        const parts = pasted.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+        if (parts.length > 1) {
+          e.preventDefault();
+          input.value = parts[0];
+          for (let i = 1; i < parts.length && listEl.querySelectorAll('.x-edit-link-row').length < 5; i++) {
+            this._appendEditLinkRow(parts[i]);
+          }
+        }
+      });
+    }
+    row.querySelector('.x-edit-remove-link-btn')?.addEventListener('click', () => {
+      row.remove();
+      if (listEl.querySelectorAll('.x-edit-link-row').length === 0) {
+        this._appendEditLinkRow('');
+      }
+      this._syncAddLinkButtonState();
+    });
+    listEl.appendChild(row);
+    this._syncAddLinkButtonState();
+    return row;
   }
 
   openEditProfileModal() {
@@ -3756,6 +3894,28 @@ class GlobalDropEngine {
     if (bioCount) bioCount.textContent = `${String(bioVal).slice(0, 160).length} / 160`;
     if (locInput) locInput.value = String(locVal).slice(0, 60);
 
+    const linksListEl = modal.querySelector('#globalDropEditLinksList');
+    if (linksListEl) {
+      linksListEl.innerHTML = '';
+      let existingLinks = [];
+      if (Array.isArray(userData.globalDropLinks) && userData.globalDropLinks.length > 0) {
+        existingLinks = userData.globalDropLinks;
+      } else if (userData.website) {
+        existingLinks = [userData.website];
+      } else {
+        try {
+          const savedLinks = JSON.parse(localStorage.getItem('nex_global_drop_links') || '[]');
+          if (Array.isArray(savedLinks)) existingLinks = savedLinks;
+        } catch (_) {}
+      }
+      const validLinks = existingLinks.map(u => this._normalizeWebsiteUrl(u)).filter(Boolean).slice(0, 5);
+      if (validLinks.length === 0) {
+        this._appendEditLinkRow('');
+      } else {
+        validLinks.forEach(u => this._appendEditLinkRow(u));
+      }
+    }
+
     modal.style.display = 'flex';
   }
 
@@ -3803,6 +3963,25 @@ class GlobalDropEngine {
     const rawLocation = (locInput?.value || '').trim().slice(0, 60);
     const bannerPos = Math.max(0, Math.min(100, Number(posInput?.value ?? this._editProfileState?.bannerPos ?? 50) || 50));
 
+    const linkInputs = Array.from(modal.querySelectorAll('#globalDropEditLinksList .x-edit-link-input'));
+    const cleanedLinks = [];
+    const seenLinks = new Set();
+    for (const inp of linkInputs) {
+      const rawVal = (inp.value || '').trim();
+      if (!rawVal) continue;
+      const normalized = this._normalizeWebsiteUrl(rawVal);
+      if (!normalized) {
+        if (window.showNotif) window.showNotif(`Invalid website URL: ${rawVal.slice(0, 40)}`, 'warning');
+        inp.focus();
+        return;
+      }
+      if (!seenLinks.has(normalized)) {
+        seenLinks.add(normalized);
+        cleanedLinks.push(normalized);
+      }
+      if (cleanedLinks.length >= 5) break;
+    }
+
     if (saveBtn) {
       saveBtn.disabled = true;
       saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving';
@@ -3829,6 +4008,8 @@ class GlobalDropEngine {
         globalDropBio: rawBio,
         location: rawLocation,
         globalDropLocation: rawLocation,
+        website: cleanedLinks[0] || '',
+        globalDropLinks: cleanedLinks,
         globalDropBanner: finalBannerUrl,
         bannerUrl: finalBannerUrl,
         globalDropBannerPos: bannerPos,
@@ -3850,6 +4031,7 @@ class GlobalDropEngine {
         localStorage.setItem('nex_username', finalHandle);
         localStorage.setItem('nex_global_drop_bio', rawBio);
         localStorage.setItem('nex_global_drop_location', rawLocation);
+        localStorage.setItem('nex_global_drop_links', JSON.stringify(cleanedLinks));
         localStorage.setItem('nex_global_drop_banner', finalBannerUrl || '');
         localStorage.setItem('nex_global_drop_banner_pos', String(bannerPos));
         if (finalAvatarUrl) {
