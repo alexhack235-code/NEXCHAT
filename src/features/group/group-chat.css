@@ -631,17 +631,28 @@ body.nex-liquid-glass .nex-system-pill {
 }
 
 /* ==========================================================================
-   7. Pinned Messages Bar
+   7. Pinned Messages Bar & Host
    ========================================================================== */
+.nex-group-pinned-bar-host {
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
+  z-index: 6;
+}
+
 .nex-pin-bar {
   display: flex;
   align-items: center;
   background: var(--nex-bg-card);
-  border-bottom: 1px solid rgba(255,255,255,0.05);
+  border-bottom: 1px solid rgba(0, 255, 102, 0.16);
   padding: 8px 16px;
   gap: 12px;
   cursor: pointer;
   transition: background var(--nex-transition);
+}
+
+.nex-pin-bar.nex-pin-hidden {
+  display: none !important;
 }
 
 .nex-pin-bar:hover {
@@ -685,11 +696,14 @@ body.nex-liquid-glass .nex-system-pill {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
+  padding: 4px 12px;
   background: var(--nex-bg-card);
   border-radius: var(--nex-radius-xl);
   width: fit-content;
-  margin-bottom: 12px;
+  min-height: 22px;
+  max-height: none;
+  overflow: visible;
+  margin-bottom: 4px;
   animation: nex-fade-in 0.3s ease;
 }
 
@@ -1310,4 +1324,85 @@ body.nex-liquid-glass .nex-system-pill {
 
 .nex-msg-bubble.sent.consecutive {
   border-radius: 8px !important;
+}
+
+/* Group Media GIF & ALT Badges + Smooth Scroll */
+.nex-msg-attachment {
+  position: relative;
+}
+
+.nex-attachment-gif {
+  max-width: min(290px, 100%) !important;
+  max-height: 300px !important;
+  object-fit: contain !important;
+  border-radius: var(--nex-radius-md) !important;
+  background: #040811;
+}
+
+.nex-group-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid rgba(0, 255, 102, 0.32);
+  background: rgba(0, 255, 102, 0.12);
+  color: #00ff66;
+  cursor: pointer;
+}
+
+.nex-group-meta-pill:hover {
+  background: rgba(0, 255, 102, 0.22);
+}
+
+.nex-msg-alt-popover {
+  max-width: 260px;
+  word-break: break-word;
+}
+
+.nex-virtual-scroller {
+  overflow-anchor: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Low-End Performance Overrides (group-chat.css) */
+body.nex-low-end .nex-typing-dot {
+  animation: none !important;
+}
+
+body.nex-low-end .nex-virtual-scroller {
+  will-change: auto !important;
+}
+
+body.nex-low-end .nex-system-pill,
+body.nex-low-end .nex-invite-modal,
+body.nex-low-end .nex-read-modal,
+body.nex-low-end .nex-poll-modal,
+body.nex-low-end .nex-group-call-modal {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.nex-low-end .nex-msg-bubble,
+body.nex-low-end .nex-system-pill,
+body.nex-low-end .nex-date-separator-pill,
+body.nex-low-end .nex-unread-divider-label,
+body.nex-low-end .nex-reaction-pill,
+body.nex-low-end .nex-reaction-picker,
+body.nex-low-end .nex-context-menu,
+body.nex-low-end .nex-role-badge,
+body.nex-low-end .nex-mention-autocomplete,
+body.nex-low-end .nex-scroll-to-bottom,
+body.nex-low-end .nex-modal-content,
+body.nex-low-end .nex-poll-modal-content,
+body.nex-low-end .nex-group-call-modal-content,
+body.nex-low-end .nex-msg-alt-popover {
+  box-shadow: none !important;
+}
+
+body.nex-low-end .nex-msg-avatar.nex-msg-avatar-fallback {
+  text-shadow: none !important;
 }

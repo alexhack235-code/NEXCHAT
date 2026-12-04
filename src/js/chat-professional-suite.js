@@ -117,6 +117,9 @@
       const pingEl = document.getElementById('nexTelemetryPingVal');
       if (!pingEl) return;
       setInterval(() => {
+        if (document.hidden) return;
+        if (!document.body?.classList.contains('in-conversation')) return;
+        if (document.body?.classList.contains('nex-low-end')) return;
         const jitter = Math.floor(12 + Math.random() * 12);
         pingEl.textContent = jitter + 'ms';
       }, 4000);
@@ -2263,12 +2266,15 @@ ${text}`;
       chatArea.appendChild(overlay);
 
       let dragCounter = 0;
+      const isFileDrag = (e) => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
       window.addEventListener('dragenter', (e) => {
+        if (!isFileDrag(e) || !document.body.classList.contains('in-conversation')) return;
         dragCounter++;
         overlay.classList.add('active');
       });
 
       window.addEventListener('dragleave', (e) => {
+        if (dragCounter <= 0) return;
         dragCounter--;
         if (dragCounter <= 0) {
           dragCounter = 0;
@@ -2277,26 +2283,33 @@ ${text}`;
       });
 
       window.addEventListener('dragover', (e) => {
+        if (!isFileDrag(e) || !document.body.classList.contains('in-conversation')) return;
         e.preventDefault();
       });
 
       window.addEventListener('drop', (e) => {
+        if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) {
+          dragCounter = 0;
+          overlay.classList.remove('active');
+          return;
+        }
         e.preventDefault();
         dragCounter = 0;
         overlay.classList.remove('active');
 
-        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-          const file = e.dataTransfer.files[0];
-          const fileInput = document.getElementById('file-input');
-          if (fileInput) {
-            try {
-              const dt = new DataTransfer();
-              dt.items.add(file);
-              fileInput.files = dt.files;
-              fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-              this.showToast(`File attached: ${file.name}`);
-            } catch (_) {
-              this.showToast(`File dropped: ${file.name}`);
+        const droppedFiles = Array.from(e.dataTransfer.files);
+        const fileInput = document.getElementById('file-input');
+        if (fileInput) {
+          try {
+            const dt = new DataTransfer();
+            droppedFiles.forEach((f) => dt.items.add(f));
+            fileInput.files = dt.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch (_) {
+            if (window.NexPhotoComposer && droppedFiles.some((f) => f.type?.startsWith('image/'))) {
+              window.NexPhotoComposer.open(droppedFiles.filter((f) => f.type?.startsWith('image/')));
+            } else {
+              this.showToast(`File dropped: ${droppedFiles[0].name}`);
             }
           }
         }
@@ -2457,6 +2470,10 @@ ${text}`;
         let elapsedSecs = 0;
         const timerEl = pipBar.querySelector('#nexCallElapsedTimer');
         const intervalId = setInterval(() => {
+          if (!pipBar.isConnected) {
+            clearInterval(intervalId);
+            return;
+          }
           elapsedSecs++;
           const m = String(Math.floor(elapsedSecs / 60)).padStart(2, '0');
           const s = String(elapsedSecs % 60).padStart(2, '0');
@@ -3482,12 +3499,14 @@ ${text}`;
         return;
       }
       let toast = document.getElementById('nexProfToast');
+      const isLowEnd = document.body?.classList.contains('nex-low-end');
       if (!toast) {
         toast = document.createElement('div');
         toast.id = 'nexProfToast';
-        toast.style.cssText = 'position: fixed; bottom: 85px; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.92); border: 1px solid rgba(0,242,255,0.4); color: #ffffff; padding: 7px 16px; border-radius: 9999px; font-size: 12px; font-family: sans-serif; z-index: 100000; box-shadow: 0 8px 24px rgba(0,0,0,0.5); backdrop-filter: blur(10px); transition: opacity 0.2s ease;';
+        toast.style.cssText = 'position: fixed; bottom: 85px; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.92); border: 1px solid rgba(0,242,255,0.4); color: #ffffff; padding: 7px 16px; border-radius: 9999px; font-size: 12px; font-family: sans-serif; z-index: 100000; box-shadow: 0 8px 24px rgba(0,0,0,0.5); transition: opacity 0.2s ease;';
         document.body.appendChild(toast);
       }
+      toast.style.backdropFilter = isLowEnd ? 'none' : 'blur(10px)';
       toast.textContent = message;
       toast.style.opacity = '1';
       setTimeout(() => {
@@ -3499,12 +3518,18 @@ ${text}`;
        37. 120 FPS HARDWARE ACCELERATION & BUTTERY DIRECT CHAT ENGINE
        ------------------------------------------------------------------------ */
     initChatHardwareAcceleration() {
-      // 1. Hardware-Accelerated Smooth Scrolling & Containment
+      // 1. Hardware-Accelerated Smooth Scrolling & Containment (instant 'auto' on low-end)
       const messagesArea = document.getElementById('messages-area');
+      const syncScrollMode = () => {
+        if (!messagesArea) return;
+        const lowEnd = document.body?.classList.contains('nex-low-end');
+        messagesArea.style.scrollBehavior = lowEnd ? 'auto' : 'smooth';
+      };
       if (messagesArea) {
-        messagesArea.style.scrollBehavior = 'smooth';
+        syncScrollMode();
         messagesArea.style.overscrollBehaviorY = 'contain';
         messagesArea.style.webkitOverflowScrolling = 'touch';
+        window.addEventListener('nex:low-end:change', syncScrollMode);
       }
 
       // 2. Bubble Corner Curvature
@@ -3552,12 +3577,14 @@ ${text}`;
         else if (glyphType === 'star') glyphHtml = '<i class="fa-solid fa-star" style="color:#ffd700;"></i>';
         else if (glyphType === 'check') glyphHtml = '<i class="fa-solid fa-check" style="color:#00f2ff;"></i>';
 
-        const heart = document.createElement('div');
-        heart.className = 'nex-double-tap-heart';
-        heart.innerHTML = glyphHtml;
-        bubble.style.position = 'relative';
-        bubble.appendChild(heart);
-        setTimeout(() => heart.remove(), 650);
+        if (!document.body?.classList.contains('nex-low-end')) {
+          const heart = document.createElement('div');
+          heart.className = 'nex-double-tap-heart';
+          heart.innerHTML = glyphHtml;
+          bubble.style.position = 'relative';
+          bubble.appendChild(heart);
+          setTimeout(() => heart.remove(), 650);
+        }
 
         this.playTactilePopAudio();
 

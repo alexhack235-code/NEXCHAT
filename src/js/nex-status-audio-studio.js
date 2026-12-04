@@ -25,6 +25,10 @@
       this.audioCtx = null;
       this.dspConnected = false;
       this.persistentAudioEl = null;
+      this.dspAudioEl = null;
+      this.plainAudioEl = null;
+      this._voiceSlideToken = 0;
+      this._usingPlainAudioFallback = false;
       this.analyser = null;
       this.gainNode = null;
       this.presenceFilter = null;
@@ -615,21 +619,52 @@
     // =========================================================================
     // 2. WEB AUDIO DSP PLAYBACK & INTERACTIVE SCRUBBER WAVEFORM (Story Viewer)
     // =========================================================================
+    _isCorsSafeAudioUrl(url) {
+      if (!url || typeof url !== 'string') return false;
+      const trimmed = url.trim();
+      if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return true;
+      try {
+        const parsed = new URL(trimmed, window.location.href);
+        return parsed.origin === window.location.origin;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    _getPlainAudioEl() {
+      if (!this.plainAudioEl) {
+        this.plainAudioEl = new Audio();
+        this.plainAudioEl.preload = 'auto';
+        this.plainAudioEl.playsInline = true;
+        this.plainAudioEl.setAttribute('playsinline', '');
+        this.plainAudioEl.setAttribute('webkit-playsinline', '');
+      }
+      return this.plainAudioEl;
+    }
+
     /**
      * Initializes and connects Web Audio DSP hardware chain for high-fidelity playback
      */
     setupViewerDSPPipeline() {
-      if (this.dspConnected && this.persistentAudioEl) return;
+      if (this.dspConnected && this.dspAudioEl) {
+        this.persistentAudioEl = this.dspAudioEl;
+        return true;
+      }
       this.ensureAudioContext();
 
-      if (!this.persistentAudioEl) {
-        this.persistentAudioEl = new Audio();
-        this.persistentAudioEl.crossOrigin = 'anonymous';
+      if (!this.dspAudioEl) {
+        this.dspAudioEl = new Audio();
+        this.dspAudioEl.crossOrigin = 'anonymous';
+        this.dspAudioEl.preload = 'auto';
+        this.dspAudioEl.playsInline = true;
+        this.dspAudioEl.setAttribute('playsinline', '');
+        this.dspAudioEl.setAttribute('webkit-playsinline', '');
       }
+      this.persistentAudioEl = this.dspAudioEl;
 
       try {
-        if (!this.sourceNode) {
-          this.sourceNode = this.audioCtx.createMediaElementSource(this.persistentAudioEl);
+        if (!this.sourceNode && this.audioCtx) {
+          this.sourceNode = this.audioCtx.createMediaElementSource(this.dspAudioEl);
 
           // 1. Presence Filter (Biquad Peaking at 2.8kHz for speech clarity)
           this.presenceFilter = this.audioCtx.createBiquadFilter();
@@ -657,31 +692,17 @@
           this.viewerDataArray = new Uint8Array(bufferLength);
           this.dspConnected = true;
         }
+        return this.dspConnected;
       } catch (dspErr) {
         console.warn('[STATUS DSP] Pipeline connection notice:', dspErr);
+        return false;
       }
     }
 
-    /**
-     * Plays voice story slide with animated waveform scrubber, time countdown, and interactive seek
-     */
-    playVoiceSlide(audioUrl, canvasEl = null, timerEl = null, onEndCallback = null) {
-      this.stopPlayback();
-      if (!audioUrl) return;
-
-      this.setupViewerDSPPipeline();
-      const audio = this.persistentAudioEl;
-      this.viewerCanvas = canvasEl || document.getElementById('statusAudioSpectrumCanvas');
-      if (this.viewerCanvas) this.viewerCtx = this.viewerCanvas.getContext('2d');
-      this.onEndedCallback = onEndCallback;
-
-      // Bind interactive click-to-scrub seeking on waveform canvas
-      this.bindWaveformScrubberClick(this.viewerCanvas);
-
-      audio.src = audioUrl;
-      audio.load();
-
+    _attachVoiceAudioElement(audio, audioUrl, timerEl, slideToken, allowPlainFallback) {
+      this.persistentAudioEl = audio;
       audio.ontimeupdate = () => {
+        if (slideToken !== this._voiceSlideToken) return;
         if (!isNaN(audio.duration) && audio.duration > 0) {
           const curTime = audio.currentTime;
           const totalTime = audio.duration;
@@ -692,20 +713,81 @@
             timer.innerHTML = `${this.formatTime(curTime)} / ${this.formatTime(totalTime)} <span class="countdown-badge">-${this.formatTime(remainingTime)}</span>`;
           }
 
-          // Draw interactive scrubber progression
           const pct = curTime / totalTime;
           this.renderInteractiveScrubberWaveform(pct);
         }
       };
 
       audio.onended = () => {
+        if (slideToken !== this._voiceSlideToken) return;
         this.stopPlayback();
         if (typeof this.onEndedCallback === 'function') {
           this.onEndedCallback();
         }
       };
 
+      audio.onerror = () => {
+        if (slideToken !== this._voiceSlideToken) return;
+        if (allowPlainFallback && !this._usingPlainAudioFallback) {
+          this._usingPlainAudioFallback = true;
+          try {
+            audio.pause();
+            audio.ontimeupdate = null;
+            audio.onended = null;
+            audio.onerror = null;
+            audio.removeAttribute('src');
+          } catch (_) {}
+          const plain = this._getPlainAudioEl();
+          this._attachVoiceAudioElement(plain, audioUrl, timerEl, slideToken, false);
+          plain.src = audioUrl;
+          plain.load();
+          plain.play().then(() => {
+            if (slideToken !== this._voiceSlideToken) return;
+            this.playbackState = 'playing';
+            this.updateViewerPlayButton(true);
+            this.startViewerSpectrumAnimation();
+          }).catch((err) => {
+            console.warn('[STATUS AUDIO] Plain fallback playback deferred:', err);
+            this.playbackState = 'paused';
+            this.updateViewerPlayButton(false);
+          });
+          return;
+        }
+        this.playbackState = 'paused';
+        this.updateViewerPlayButton(false);
+      };
+    }
+
+    /**
+     * Plays voice story slide with animated waveform scrubber, time countdown, and interactive seek
+     */
+    playVoiceSlide(audioUrl, canvasEl = null, timerEl = null, onEndCallback = null) {
+      this.stopPlayback();
+      if (!audioUrl) return;
+
+      const slideToken = ++this._voiceSlideToken;
+      this._usingPlainAudioFallback = false;
+      this.viewerCanvas = canvasEl || document.getElementById('statusAudioSpectrumCanvas');
+      if (this.viewerCanvas) this.viewerCtx = this.viewerCanvas.getContext('2d');
+      this.onEndedCallback = onEndCallback;
+
+      // Bind interactive click-to-scrub seeking on waveform canvas
+      this.bindWaveformScrubberClick(this.viewerCanvas);
+
+      const isCorsSafe = this._isCorsSafeAudioUrl(audioUrl);
+      const dspReady = this.setupViewerDSPPipeline();
+      const useDspFirst = Boolean(dspReady && (isCorsSafe || !this._usingPlainAudioFallback));
+      const audio = useDspFirst ? this.dspAudioEl : this._getPlainAudioEl();
+      if (!useDspFirst) {
+        this._usingPlainAudioFallback = true;
+      }
+
+      this._attachVoiceAudioElement(audio, audioUrl, timerEl, slideToken, useDspFirst);
+      audio.src = audioUrl;
+      audio.load();
+
       audio.play().then(() => {
+        if (slideToken !== this._voiceSlideToken) return;
         this.playbackState = 'playing';
         this.updateViewerPlayButton(true);
         this.startViewerSpectrumAnimation();
@@ -822,7 +904,7 @@
      * Real-time spectrum reactivity coupled with live playback
      */
     startViewerSpectrumAnimation() {
-      if (!this.viewerCanvas || !this.viewerCtx || !this.analyser) return;
+      if (!this.viewerCanvas || !this.viewerCtx) return;
 
       const canvas = this.viewerCanvas;
       let lastTime = 0;
@@ -850,14 +932,21 @@
     }
 
     stopPlayback() {
+      this._voiceSlideToken++;
       if (this.viewerAnimFrameId) {
         cancelAnimationFrame(this.viewerAnimFrameId);
         this.viewerAnimFrameId = null;
       }
-      if (this.persistentAudioEl) {
-        this.persistentAudioEl.pause();
-        this.persistentAudioEl.removeAttribute('src');
-      }
+      [this.persistentAudioEl, this.dspAudioEl, this.plainAudioEl].forEach((aEl) => {
+        if (!aEl) return;
+        try {
+          aEl.ontimeupdate = null;
+          aEl.onended = null;
+          aEl.onerror = null;
+          aEl.pause();
+          aEl.removeAttribute('src');
+        } catch (_) {}
+      });
       this.playbackState = 'paused';
       this.updateViewerPlayButton(false);
     }

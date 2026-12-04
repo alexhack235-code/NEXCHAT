@@ -90,7 +90,7 @@
   <link rel="stylesheet" href="css/chat-professional-suite.css?v=12.0">
   <link rel="stylesheet" href="css/layout-declutter.css?v=12.0">
   <link rel="stylesheet" href="css/status-elite-suite.css?v=12.0">
-  <link rel="stylesheet" href="css/global-drop.css?v=13.0">
+  <link rel="stylesheet" href="css/global-drop.css?v=14.0">
   <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0">
   <style id="globalDropMobileStyles">
     @media (max-width: 899px) {
@@ -107,7 +107,7 @@
         width: 100vw !important;
         height: 100vh !important;
         height: 100dvh !important;
-        z-index: 1200 !important;
+        z-index: 9500 !important;
         background: #000000 !important;
         padding: env(safe-area-inset-top, 14px) 16px env(safe-area-inset-bottom, 16px) 16px !important;
         flex-direction: column !important;
@@ -299,6 +299,7 @@
   <link rel="stylesheet" href="css/chat-list-templates.css?v=1.0">
   <link rel="stylesheet" href="css/mobile-ux-audit-fixes.css?v=1.0">
   <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0">
+  <link rel="stylesheet" href="css/photo-composer.css?v=1.0">
 </head>
 
 <body>
@@ -662,6 +663,30 @@
                 </div>
               </button>
             </div>
+
+            <!-- Feed Media Filter Pills (All / Photos / Videos / Polls / Audio) -->
+            <div class="x-feed-filter-bar" id="globalDropFilterBar" role="tablist" aria-label="Filter drops by media type">
+              <button type="button" class="x-feed-filter-chip active" id="gdFilterAll" data-media-filter="all" role="tab" aria-selected="true">
+                <i class="fa-solid fa-layer-group"></i>
+                <span>All</span>
+              </button>
+              <button type="button" class="x-feed-filter-chip" id="gdFilterPhotos" data-media-filter="photos" role="tab" aria-selected="false">
+                <i class="fa-regular fa-image"></i>
+                <span>Photos</span>
+              </button>
+              <button type="button" class="x-feed-filter-chip" id="gdFilterVideos" data-media-filter="videos" role="tab" aria-selected="false">
+                <i class="fa-solid fa-film"></i>
+                <span>Videos</span>
+              </button>
+              <button type="button" class="x-feed-filter-chip" id="gdFilterPolls" data-media-filter="polls" role="tab" aria-selected="false">
+                <i class="fa-solid fa-square-poll-horizontal"></i>
+                <span>Polls</span>
+              </button>
+              <button type="button" class="x-feed-filter-chip" id="gdFilterAudio" data-media-filter="audio" role="tab" aria-selected="false">
+                <i class="fa-solid fa-headphones"></i>
+                <span>Audio</span>
+              </button>
+            </div>
           </header>
 
 
@@ -729,6 +754,61 @@
                   <span id="globalDropVoiceTimer" class="x-voice-timer">0:00</span>
                 </div>
 
+                <!-- Interactive Poll Builder Drawer -->
+                <div class="x-poll-drawer" id="globalDropPollDrawer" style="display: none;">
+                  <div class="x-poll-drawer-header">
+                    <span class="x-poll-drawer-title"><i class="fa-solid fa-square-poll-horizontal"></i> Create Poll</span>
+                    <button type="button" id="globalDropPollClearBtn" class="x-poll-clear-btn" title="Remove Poll" aria-label="Remove Poll">
+                      <i class="fa-solid fa-xmark"></i>
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                  <input type="text" id="globalDropPollQuestionInput" class="x-poll-question-input" maxlength="240" placeholder="Ask a question..." autocomplete="off" />
+                  <div id="globalDropPollOptionsList" class="x-poll-options-list">
+                    <div class="x-poll-option-row">
+                      <input type="text" class="x-poll-option-input" data-option-index="0" maxlength="80" placeholder="Option 1" autocomplete="off" />
+                      <button type="button" class="x-poll-option-remove-btn" aria-label="Remove option" title="Remove option">
+                        <i class="fa-solid fa-xmark"></i>
+                      </button>
+                    </div>
+                    <div class="x-poll-option-row">
+                      <input type="text" class="x-poll-option-input" data-option-index="1" maxlength="80" placeholder="Option 2" autocomplete="off" />
+                      <button type="button" class="x-poll-option-remove-btn" aria-label="Remove option" title="Remove option">
+                        <i class="fa-solid fa-xmark"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="x-poll-drawer-footer">
+                    <button type="button" id="globalDropPollAddOptionBtn" class="x-poll-add-option-btn">
+                      <i class="fa-solid fa-plus"></i>
+                      <span>Add option</span>
+                    </button>
+                    <span class="x-poll-drawer-hint">Up to 4 options</span>
+                  </div>
+                </div>
+
+                <!-- Offline Cyber GIF & Animated Sticker Drawer -->
+                <div class="x-gif-drawer" id="globalDropGifDrawer" style="display: none;">
+                  <div class="x-gif-drawer-header">
+                    <span class="x-gif-drawer-title"><i class="fa-solid fa-film"></i> Offline Cyber GIFs</span>
+                    <div class="x-gif-drawer-actions">
+                      <input type="file" id="globalDropGifFileInput" accept="image/gif" style="display: none;" />
+                      <button type="button" id="globalDropGifUploadBtn" class="x-gif-upload-btn" title="Pick local GIF file">
+                        <i class="fa-solid fa-folder-open"></i>
+                        <span>Local GIF</span>
+                      </button>
+                      <button type="button" id="globalDropCloseGifBtn" class="x-gif-close-btn" title="Close GIF Picker" aria-label="Close GIF Picker">
+                        <i class="fa-solid fa-xmark"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="x-gif-search-wrap">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="globalDropGifSearch" class="x-gif-search-input" placeholder="Filter offline GIFs (pulse, verified, glitch, rocket, fire...)" autocomplete="off" />
+                  </div>
+                  <div id="globalDropGifGrid" class="x-gif-grid" role="list" aria-label="Offline animated GIF stickers"></div>
+                </div>
+
                 <!-- Location tag chip in composer -->
                 <div class="x-composer-location-row" id="globalDropComposerLocationRow" style="display: none;">
                   <span class="x-composer-location-chip" id="globalDropComposerLocationChip">
@@ -755,11 +835,20 @@
                     <button type="button" class="x-tool-icon-btn" id="globalDropAddMediaBtn" title="Media (Images/Videos up to 100MB)">
                       <i class="fa-regular fa-image"></i>
                     </button>
+                    <button type="button" class="x-tool-icon-btn x-tool-gif-btn" id="globalDropAddGifBtn" title="Offline Animated GIFs &amp; Stickers" aria-label="Attach GIF">
+                      <span class="x-gif-pill-label">GIF</span>
+                    </button>
                     <button type="button" class="x-tool-icon-btn" id="globalDropAddCodeBtn" title="Code Snippet">
                       <i class="fa-solid fa-code"></i>
                     </button>
                     <button type="button" class="x-tool-icon-btn" id="globalDropAddVoiceBtn" title="Audio Voice Drop">
                       <i class="fa-solid fa-microphone"></i>
+                    </button>
+                    <button type="button" class="x-tool-icon-btn" id="globalDropAddPollBtn" title="Create Poll" aria-label="Create Poll">
+                      <i class="fa-solid fa-square-poll-horizontal"></i>
+                    </button>
+                    <button type="button" class="x-tool-icon-btn" id="globalDropSpoilerToggleBtn" title="Blur media as Spoiler" aria-pressed="false" aria-label="Toggle Spoiler Blur">
+                      <i class="fa-solid fa-eye-slash"></i>
                     </button>
                     <button type="button" class="x-tool-icon-btn" id="globalDropAddLocationBtn" title="Tag Geo-Location Pin">
                       <i class="fa-solid fa-location-dot"></i>
@@ -1723,6 +1812,55 @@
           </div>
         </div>
 
+        <!-- Group Meta Pills Bar (Topic, Slowmode, Admin-Only, Active Members) -->
+        <div id="groupMetaPillsBar" class="group-meta-pills-bar" style="display: none;">
+          <button type="button" id="groupTopicPill" class="group-meta-pill-btn is-topic" style="display: none;" title="Group topic">
+            <i class="fa-solid fa-hashtag"></i>
+            <span id="groupTopicText">Topic</span>
+          </button>
+          <span id="groupSlowModePill" class="group-meta-pill-btn is-slowmode" style="display: none;">
+            <i class="fa-solid fa-hourglass-half"></i>
+            <span id="groupSlowModeText">Slowmode</span>
+          </span>
+          <span id="groupWhoCanSendPill" class="group-meta-pill-btn is-restricted" style="display: none;">
+            <i class="fa-solid fa-shield-halved"></i>
+            <span id="groupWhoCanSendText">Admins Only</span>
+          </span>
+          <span id="groupActiveMembersPill" class="group-meta-pill-btn is-active-members" style="display: none;">
+            <i class="fa-solid fa-circle" style="font-size: 7px;"></i>
+            <span id="groupActiveMembersCount">0 active</span>
+          </span>
+        </div>
+
+        <!-- Pinned Group Announcement Bar + Inline Editor (NO -modal class, NO aria-modal) -->
+        <div id="groupAnnouncementBar" class="group-announcement-bar" style="display: none;">
+          <div class="group-announcement-row">
+            <div class="group-announcement-copy">
+              <i class="fa-solid fa-bullhorn"></i>
+              <div class="group-announcement-body">
+                <span id="groupAnnouncementText" class="group-announcement-text"></span>
+                <span id="groupAnnouncementMeta" class="group-announcement-meta">Pinned Notice</span>
+              </div>
+            </div>
+            <div class="group-announcement-actions">
+              <button type="button" id="groupAnnouncementEditBtn" class="group-announcement-icon-btn" style="display: none;" title="Edit announcement" aria-label="Edit announcement">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" id="groupAnnouncementCloseBtn" class="group-announcement-icon-btn" title="Dismiss announcement" aria-label="Dismiss announcement">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+          </div>
+          <div id="groupAnnouncementEditor" class="group-announcement-editor" style="display: none;">
+            <input type="text" id="groupAnnouncementInput" class="group-announcement-input" maxlength="280" placeholder="Enter pinned group announcement..." autocomplete="off">
+            <button type="button" id="groupAnnouncementSaveBtn" class="group-announcement-save-btn">Save</button>
+            <button type="button" id="groupAnnouncementCancelBtn" class="group-announcement-cancel-btn">Cancel</button>
+          </div>
+        </div>
+
+        <!-- Dedicated Group Pinned Message Bar Host (separate from Tactical Pinboard Matrix) -->
+        <div id="groupPinnedMessageBar" class="nex-group-pinned-bar-host" style="display: none;"></div>
+
 
 
 
@@ -2383,8 +2521,8 @@
             </button>
           </div>
 
-          <!-- Unique NEXCHAT Terminal Hash Typing Indicator (Above Input Box - Fixed 20px Container) -->
-          <div id="typingIndicator" class="nex-typing-indicator" style="height: 20px; min-height: 20px; max-height: 20px; overflow: hidden; visibility: hidden; flex-shrink: 0;">
+          <!-- Unique NEXCHAT Terminal Hash Typing Indicator (Above Input Box - Unclipped) -->
+          <div id="typingIndicator" class="nex-typing-indicator" style="min-height: 22px; height: auto; overflow: visible; visibility: hidden; flex-shrink: 0;">
             <img id="typingAvatar" class="typing-avatar" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="User">
             <div class="typing-hashes">
               <span class="hash-dot">#</span>
@@ -2394,53 +2532,28 @@
             <span id="typingIndicatorText" class="typing-text">typing...</span>
           </div>
 
-          <form id="message-form" class="message-form nex-message-form flex items-center justify-between w-full">
-            <div class="message-input-wrapper" style="flex: 1 1 0% !important; min-width: 0; width: auto;">
-              <button type="button" id="emoji-btn" class="input-inline-btn emoji-btn" title="Emoji"><i class="fa-regular fa-face-smile"></i></button>
-              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers" style="display: none;"><i class="fa-solid fa-note-sticky"></i></button>
-              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-[60px] min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
-              <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" style="display: none !important;" title="Voice to Text &amp; Translate"><i class="fa-solid fa-microphone-lines"></i></button>
-              <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attachment Hub" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
-              <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video" onclick="document.getElementById('file-input')?.click();"><i class="fa-solid fa-camera"></i></button>
-              <button type="button" id="aiPolishInputBtn" class="input-inline-btn ai-polish-inline-btn" title="AI Polish: Elevate rough draft with ChronEX AI" style="display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
-            </div>
-            <!-- Non-intrusive Hidden Hooks for Existing JS / Hotkeys -->
-            <button type="button" id="btnAirDropBeam" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(window.NexAirDropMesh) window.NexAirDropMesh.openRadar();"></button>
-            <button type="button" id="btnGalleryVault" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(window.NexGallerySandbox) window.NexGallerySandbox.openVault();"></button>
-            <button type="button" id="btnConfidentialCipher" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"></button>
-            
-            <button type="button" id="attach-btn" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"></button>
-            <input type="file" id="file-input" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.rtf,.csv,.json,.zip,.rar,.7z,.tar,.gz,.bz2" />
-            <button type="button" id="poll-btn" class="input-btn" title="Create Poll" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-square-poll-vertical"></i></button>
-            <button type="button" id="soundboardToggleBtn" class="input-btn soundboard-toggle-btn" title="Tactile Soundboard FX" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-volume-high"></i></button>
-            <button type="button" id="cyberScribeWandBtn" class="input-btn cyber-scribe-wand-btn" title="Cyber Scribe AI: Polish or Translate Draft" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
-            <button type="button" id="ghostWhisperDockBtn" class="input-btn ghost-whisper-dock-btn" title="Send 1-View Ghost Whisper" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-ghost"></i></button>
-            <button type="button" id="audio-record-btn" class="fab-circle-btn mic-action-btn" title="Record voice message"><i class="fa-solid fa-microphone"></i></button>
-            <button type="button" id="audio-send-btn" class="audio-send-btn fab-circle-btn" title="Send audio" style="display: none !important; width: 0 !important; min-width: 0 !important; max-width: 0 !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-play"></i></button>
-            <button type="button" class="send-btn fab-circle-btn" id="sendBtn" title="Send message" style="display: none !important; width: 0 !important; min-width: 0 !important; max-width: 0 !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-paper-plane"></i></button>
-          </form>
-
-          <!-- Audio Recording UI -->
-          <div id="audioRecordingUI" class="audio-recording-ui" style="display: none;">
-            <div class="audio-record-controls">
-              <div class="audio-record-meta">
-                <span class="audio-recording-beacon"></span>
-                <span id="audioTimer" class="audio-timer">0:00</span>
-              </div>
-              <div class="audio-waveform-bars">
-                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-              </div>
-              <div class="audio-record-actions">
-                <button type="button" id="btnToggleViewOnceAudio" class="audio-control-btn vo-audio-toggle-btn" title="Toggle View-Once Voice Note (Self-destructs)"><span class="vo-circle-one">1</span></button>
-                <button type="button" id="audioTranscribeToInputBtn" class="audio-control-btn transcribe-btn" title="Transcribe &amp; Translate to Message Input"><i class="fa-solid fa-file-lines"></i></button>
-                <button type="button" id="audioCancelBtn" class="audio-control-btn cancel-btn" title="Cancel recording"><i class="fa-solid fa-xmark"></i></button>
-                <button type="button" id="audioStopBtn" class="audio-control-btn stop-btn" title="Stop"><i class="fa-solid fa-stop"></i></button>
-                <button type="button" id="audioSendNowBtn" class="audio-control-btn send-btn" title="Send voice note"><i class="fa-solid fa-paper-plane"></i></button>
+          <!-- Offline Cyber GIF Drawer (NO -modal class, NO aria-modal) -->
+          <div id="chatGifDrawer" class="nex-chat-gif-drawer" style="display: none;" role="region" aria-label="GIF Picker">
+            <div class="nex-chat-gif-drawer-header">
+              <span class="nex-chat-gif-drawer-title"><i class="fa-solid fa-film"></i> Offline Cyber GIFs</span>
+              <div class="nex-chat-gif-drawer-actions">
+                <button type="button" id="chatGifUploadBtn" class="nex-chat-gif-upload-btn" title="Upload local GIF">
+                  <i class="fa-solid fa-upload"></i><span>Upload GIF</span>
+                </button>
+                <input type="file" id="chatGifFileInput" accept="image/gif,.gif" style="display: none;">
+                <button type="button" id="chatGifCloseBtn" class="nex-chat-gif-close-btn" title="Close GIF drawer" aria-label="Close GIF drawer">
+                  <i class="fa-solid fa-xmark"></i>
+                </button>
               </div>
             </div>
+            <div class="nex-chat-gif-search-wrap">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="text" id="chatGifSearch" class="nex-chat-gif-search" placeholder="Search offline GIFs..." autocomplete="off">
+            </div>
+            <div id="chatGifGrid" class="nex-chat-gif-grid"></div>
           </div>
 
-          <!-- File attachment preview -->
+          <!-- File attachment preview (Positioned cleanly above the main input bar) -->
           <div id="attachment-preview" class="attachment-preview" style="display: none;">
             <div class="attachment-item">
               <div id="attachment-thumb" class="attachment-thumb-box" style="display: none;"></div>
@@ -2463,6 +2576,53 @@
                 </div>
               </div>
               <button type="button" id="remove-attachment" class="remove-attachment-btn" title="Remove attachment"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+          </div>
+
+          <form id="message-form" class="message-form nex-message-form flex items-center justify-between w-full">
+            <div class="message-input-wrapper" style="flex: 1 1 0% !important; min-width: 0; width: auto;">
+              <button type="button" id="emoji-btn" class="input-inline-btn emoji-btn" title="Emoji"><i class="fa-regular fa-face-smile"></i></button>
+              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers" style="display: none;"><i class="fa-solid fa-note-sticky"></i></button>
+              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-[60px] min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
+              <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" style="display: none !important;" title="Voice to Text &amp; Translate"><i class="fa-solid fa-microphone-lines"></i></button>
+              <button type="button" id="chatGifBtn" class="input-inline-btn chat-gif-inline-btn" title="Send Animated GIF" aria-label="Send Animated GIF"><span class="chat-gif-pill-tag">GIF</span></button>
+              <button type="button" id="poll-btn" class="input-inline-btn poll-inline-btn" title="Create Poll" aria-label="Create Poll" style="display: none;"><i class="fa-solid fa-square-poll-vertical"></i></button>
+              <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attachment Hub" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
+              <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video"><i class="fa-solid fa-camera"></i></button>
+              <button type="button" id="aiPolishInputBtn" class="input-inline-btn ai-polish-inline-btn" title="AI Polish: Elevate rough draft with ChronEX AI" style="display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+            </div>
+            <!-- Non-intrusive Hidden Hooks for Existing JS / Hotkeys -->
+            <button type="button" id="btnAirDropBeam" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(window.NexAirDropMesh) window.NexAirDropMesh.openRadar();"></button>
+            <button type="button" id="btnGalleryVault" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(window.NexGallerySandbox) window.NexGallerySandbox.openVault();"></button>
+            <button type="button" id="btnConfidentialCipher" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"></button>
+            
+            <button type="button" id="attach-btn" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"></button>
+            <input type="file" id="file-input" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.rtf,.csv,.json,.zip,.rar,.7z,.tar,.gz,.bz2" />
+            <button type="button" id="soundboardToggleBtn" class="input-btn soundboard-toggle-btn" title="Tactile Soundboard FX" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-volume-high"></i></button>
+            <button type="button" id="cyberScribeWandBtn" class="input-btn cyber-scribe-wand-btn" title="Cyber Scribe AI: Polish or Translate Draft" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+            <button type="button" id="ghostWhisperDockBtn" class="input-btn ghost-whisper-dock-btn" title="Send 1-View Ghost Whisper" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;"><i class="fa-solid fa-ghost"></i></button>
+            <button type="button" id="audio-record-btn" class="fab-circle-btn mic-action-btn" title="Record voice message"><i class="fa-solid fa-microphone"></i></button>
+            <button type="button" id="audio-send-btn" class="audio-send-btn fab-circle-btn" title="Send audio" style="display: none;"><i class="fa-solid fa-play"></i></button>
+            <button type="button" class="send-btn fab-circle-btn" id="sendBtn" title="Send message" style="display: none;"><i class="fa-solid fa-paper-plane"></i></button>
+          </form>
+
+          <!-- Audio Recording UI -->
+          <div id="audioRecordingUI" class="audio-recording-ui" style="display: none;">
+            <div class="audio-record-controls">
+              <div class="audio-record-meta">
+                <span class="audio-recording-beacon"></span>
+                <span id="audioTimer" class="audio-timer">0:00</span>
+              </div>
+              <div class="audio-waveform-bars">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div class="audio-record-actions">
+                <button type="button" id="btnToggleViewOnceAudio" class="audio-control-btn vo-audio-toggle-btn" title="Toggle View-Once Voice Note (Self-destructs)"><span class="vo-circle-one">1</span></button>
+                <button type="button" id="audioTranscribeToInputBtn" class="audio-control-btn transcribe-btn" title="Transcribe &amp; Translate to Message Input"><i class="fa-solid fa-file-lines"></i></button>
+                <button type="button" id="audioCancelBtn" class="audio-control-btn cancel-btn" title="Cancel recording"><i class="fa-solid fa-xmark"></i></button>
+                <button type="button" id="audioStopBtn" class="audio-control-btn stop-btn" title="Stop"><i class="fa-solid fa-stop"></i></button>
+                <button type="button" id="audioSendNowBtn" class="audio-control-btn send-btn" title="Send voice note"><i class="fa-solid fa-paper-plane"></i></button>
+              </div>
             </div>
           </div>
 
@@ -6740,19 +6900,19 @@
                       <span class="music-sticker-tune-hint" title="Adjust playback & video time frame"><i class="fa-solid fa-sliders"></i></span>
                       <button type="button" id="statusRemoveMusicBtn" class="music-sticker-remove-btn" title="Remove Music Track"><i class="fa-solid fa-xmark"></i></button>
                     </div>
+                  </div>
 
-                    <!-- Visual Filter Presets Strip -->
-                    <div class="status-filter-presets-bar" id="statusFilterPresetsBar">
-                      <span class="status-filter-bar-title"><i class="fa-solid fa-wand-magic-sparkles"></i> FILTERS</span>
-                      <div class="status-filter-chips-scroll">
-                        <button type="button" class="status-filter-chip active" data-filter="none">Normal</button>
-                        <button type="button" class="status-filter-chip" data-filter="contrast(1.15) saturate(1.3)">Vivid</button>
-                        <button type="button" class="status-filter-chip" data-filter="hue-rotate(150deg) saturate(1.4) contrast(1.1)">Cyber</button>
-                        <button type="button" class="status-filter-chip" data-filter="grayscale(1) contrast(1.25)">Noir</button>
-                        <button type="button" class="status-filter-chip" data-filter="contrast(1.1) sepia(0.25) saturate(0.95)">Cinema</button>
-                        <button type="button" class="status-filter-chip" data-filter="sepia(0.35) saturate(1.25)">Warm</button>
-                        <button type="button" class="status-filter-chip" data-filter="hue-rotate(85deg) saturate(1.35)">Emerald</button>
-                      </div>
+                  <!-- Visual Filter Presets Strip (Positioned cleanly below media stage so video controls stay unobstructed) -->
+                  <div class="status-filter-presets-bar" id="statusFilterPresetsBar">
+                    <span class="status-filter-bar-title"><i class="fa-solid fa-wand-magic-sparkles"></i> FILTERS</span>
+                    <div class="status-filter-chips-scroll">
+                      <button type="button" class="status-filter-chip active" data-filter="none">Normal</button>
+                      <button type="button" class="status-filter-chip" data-filter="contrast(1.15) saturate(1.3)">Vivid</button>
+                      <button type="button" class="status-filter-chip" data-filter="hue-rotate(150deg) saturate(1.4) contrast(1.1)">Cyber</button>
+                      <button type="button" class="status-filter-chip" data-filter="grayscale(1) contrast(1.25)">Noir</button>
+                      <button type="button" class="status-filter-chip" data-filter="contrast(1.1) sepia(0.25) saturate(0.95)">Cinema</button>
+                      <button type="button" class="status-filter-chip" data-filter="sepia(0.35) saturate(1.25)">Warm</button>
+                      <button type="button" class="status-filter-chip" data-filter="hue-rotate(85deg) saturate(1.35)">Emerald</button>
                     </div>
                   </div>
 
@@ -6764,8 +6924,8 @@
                         <span id="statusMusicCtrlStateText" class="music-ctrl-state-text">Stopped</span>
                         <span id="statusMusicCtrlTimeReadout" class="music-ctrl-time-readout">0:00 / 0:30</span>
                       </div>
-                      <button type="button" id="statusMusicCtrlCollapseBtn" class="music-ctrl-collapse-btn" title="Hide music panel">
-                        <i class="fa-solid fa-chevron-up"></i>
+                      <button type="button" id="statusMusicCtrlCollapseBtn" class="music-ctrl-collapse-btn" title="Hide music panel" aria-label="Hide music panel">
+                        <i class="fa-solid fa-chevron-down"></i>
                       </button>
                     </div>
 
@@ -6801,6 +6961,16 @@
                         <label class="music-ctrl-slider-field">
                           <span class="music-ctrl-slider-label">End: <strong id="statusMusicEndLabel">0:30</strong></span>
                           <input type="range" id="statusMusicEndRange" class="music-ctrl-range" min="1" max="30" step="0.5" value="30">
+                        </label>
+                      </div>
+                      <div class="music-ctrl-volume-grid" id="statusMusicVolumeMixerRow">
+                        <label class="music-ctrl-slider-field" for="statusMusicVolumeRange">
+                          <span class="music-ctrl-slider-label"><i class="fa-solid fa-music"></i> Music Vol: <strong id="statusMusicVolumeLabel">85%</strong></span>
+                          <input type="range" id="statusMusicVolumeRange" class="music-ctrl-range" min="0" max="100" step="1" value="85" aria-label="Music volume">
+                        </label>
+                        <label class="music-ctrl-slider-field" for="statusVideoVolumeRange" id="statusVideoVolumeField">
+                          <span class="music-ctrl-slider-label"><i class="fa-solid fa-film"></i> Video Vol: <strong id="statusVideoVolumeLabel">100%</strong></span>
+                          <input type="range" id="statusVideoVolumeRange" class="music-ctrl-range" min="0" max="100" step="1" value="100" aria-label="Video volume">
                         </label>
                       </div>
                       <div class="music-ctrl-video-sync-row" id="statusMusicVideoSyncRow">
@@ -7374,6 +7544,45 @@
       <!-- Interactive Widget Sticker (Polls / AMAs) -->
       <div id="statusViewerInteractiveContainer" class="status-viewer-interactive-container" style="display: none;"></div>
 
+      <!-- Tap-to-Hear / Unmute Prompt Pill (Shown when browser autoplay is blocked or audio muted) -->
+      <button type="button" id="statusViewerUnmutePromptBtn" class="status-viewer-unmute-prompt" style="display: none;" title="Tap to unmute and play audio">
+        <i class="fa-solid fa-volume-high"></i>
+        <span>Tap to hear audio</span>
+      </button>
+
+      <!-- Floating Interactive Viewer Music & Audio Mixer Sheet (No -modal class, no aria-modal) -->
+      <div id="statusViewerMusicSheet" class="status-viewer-music-sheet" style="display: none;" role="region" aria-label="Status audio playback controls">
+        <div class="viewer-music-sheet-head">
+          <div class="viewer-music-sheet-track">
+            <img id="statusViewerMusicSheetArt" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" class="viewer-music-sheet-art" alt="Track Art">
+            <div class="viewer-music-sheet-meta">
+              <span id="statusViewerMusicSheetTitle" class="viewer-music-sheet-title">Soundtrack</span>
+              <span id="statusViewerMusicSheetArtist" class="viewer-music-sheet-artist">Artist</span>
+            </div>
+          </div>
+          <button type="button" id="statusViewerMusicSheetCloseBtn" class="viewer-music-sheet-close" title="Collapse music controls" aria-label="Collapse music controls">
+            <i class="fa-solid fa-chevron-up"></i>
+          </button>
+        </div>
+
+        <div class="viewer-music-sheet-player-row">
+          <button type="button" id="statusViewerMusicPlayBtn" class="viewer-music-sheet-play-btn" title="Play / Pause soundtrack" aria-label="Play or pause soundtrack">
+            <i class="fa-solid fa-pause"></i>
+          </button>
+          <input type="range" id="statusViewerMusicProgress" class="viewer-music-sheet-range" min="0" max="30" step="0.1" value="0" aria-label="Soundtrack playback position">
+          <span id="statusViewerMusicTime" class="viewer-music-sheet-time">0:00 / 0:30</span>
+        </div>
+
+        <div class="viewer-music-sheet-channels-row">
+          <button type="button" id="statusViewerMusicMuteBtn" class="viewer-music-channel-btn" title="Mute / Unmute background music">
+            <i class="fa-solid fa-music"></i> <span>Music: On</span>
+          </button>
+          <button type="button" id="statusViewerVideoMuteBtn" class="viewer-music-channel-btn" style="display: none;" title="Mute / Unmute original video sound">
+            <i class="fa-solid fa-film"></i> <span>Video Audio: Off</span>
+          </button>
+        </div>
+      </div>
+
       <!-- Floating Particle Burst Anchor for Quick Reactions -->
       <div id="statusReactionBurstContainer" class="status-reaction-burst-container" aria-hidden="true"></div>
 
@@ -7490,6 +7699,78 @@
     <div class="lightbox-stage" id="lightboxStage">
       <img id="lightboxImage" src="" alt="Enlarged media" style="display: none;" />
       <video id="lightboxVideo" src="" controls playsinline autoplay style="display: none;"></video>
+    </div>
+  </div>
+
+  <!-- WHATSAPP-STYLE PHOTO PREVIEW & CAPTION COMPOSER -->
+  <div id="photoComposerModal" class="photo-composer-modal" style="display: none;" aria-hidden="true" role="dialog" aria-label="Photo Preview and Caption Composer">
+    <div class="photo-composer-header">
+      <div class="photo-composer-header-left">
+        <button type="button" id="photoComposerCloseBtn" class="photo-composer-icon-btn" title="Discard photo" aria-label="Discard photo">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <div class="photo-composer-recipient-wrap">
+          <span class="photo-composer-kicker">Send Photo</span>
+          <span id="photoComposerRecipient" class="photo-composer-recipient">Chat</span>
+        </div>
+      </div>
+      <div class="photo-composer-tools">
+        <button type="button" id="photoComposerVoBtn" class="photo-composer-tool-btn" title="View Once">
+          <span class="photo-composer-vo-badge">1</span>
+          <span class="tool-label">View Once</span>
+        </button>
+        <button type="button" id="photoComposerHdBtn" class="photo-composer-tool-btn hd-btn" title="Toggle HD quality" aria-label="Toggle HD quality">
+          <span class="photo-composer-hd-badge">HD</span>
+        </button>
+        <button type="button" id="photoComposerGifBtn" class="photo-composer-tool-btn photo-composer-gif-btn" title="Pick Offline GIF" aria-label="Pick Offline GIF">
+          <span class="photo-composer-gif-badge">GIF</span>
+        </button>
+        <button type="button" id="photoComposerAnnotateBtn" class="photo-composer-tool-btn" title="Open Photo Studio (Crop, Blur, Enhance, ALT)">
+          <i class="fa-solid fa-pen-nib"></i>
+          <span class="tool-label">Edit</span>
+        </button>
+        <button type="button" id="photoComposerDeleteItemBtn" class="photo-composer-tool-btn danger" title="Remove this photo" aria-label="Remove this photo">
+          <i class="fa-solid fa-trash-can"></i>
+        </button>
+      </div>
+    </div>
+
+    <div id="photoComposerVoPills" class="photo-composer-vo-pills" style="display: none;">
+      <span class="vo-timer-label"><i class="fa-solid fa-fire"></i> View-Once Timeout:</span>
+      <button type="button" class="vo-time-chip" data-sec="5">5s</button>
+      <button type="button" class="vo-time-chip active" data-sec="10">10s</button>
+      <button type="button" class="vo-time-chip" data-sec="15">15s</button>
+      <button type="button" class="vo-time-chip" data-sec="30">30s</button>
+      <button type="button" class="vo-time-chip" data-sec="60">60s</button>
+    </div>
+
+    <div id="photoComposerStage" class="photo-composer-stage">
+      <div class="photo-composer-preview-frame">
+        <img id="photoComposerPreviewImg" class="photo-composer-preview-img" src="" alt="Photo preview">
+      </div>
+      <div id="photoComposerMeta" class="photo-composer-meta"></div>
+      <button type="button" id="photoComposerAltBadge" class="photo-composer-alt-badge" title="Add or edit ALT text in Photo Studio" aria-label="Add or edit image ALT description">
+        <i class="fa-solid fa-closed-captioning"></i>
+        <span id="photoComposerAltBadgeText">Add ALT</span>
+      </button>
+    </div>
+
+    <div class="photo-composer-footer">
+      <div class="photo-composer-thumb-row">
+        <div id="photoComposerThumbStrip" class="photo-composer-thumb-strip"></div>
+        <button type="button" id="photoComposerAddMoreBtn" class="photo-composer-add-more-btn" title="Add another photo" aria-label="Add another photo">
+          <i class="fa-solid fa-plus"></i>
+        </button>
+      </div>
+
+      <div id="photoComposerInputRow" class="photo-composer-input-row">
+        <div class="photo-composer-caption-wrap">
+          <textarea id="photoComposerCaptionInput" class="photo-composer-caption-input" placeholder="Add a caption..." rows="1" maxlength="4000"></textarea>
+        </div>
+        <button type="button" id="photoComposerSendBtn" class="photo-composer-send-btn" title="Send photo" aria-label="Send photo">
+          <i class="fa-solid fa-paper-plane"></i>
+        </button>
+      </div>
     </div>
   </div>
 
@@ -11388,6 +11669,367 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 
 <!-- Persistent Audio Preview Player (kept outside display:none modal so iOS/WebKit never suspends playback) -->
 <audio id="statusMusicPreviewPlayer" preload="auto" playsinline webkit-playsinline></audio>
+
+<!-- ========================================================================= -->
+<!-- GLOBAL DROP PICTURE CUSTOMIZATION STUDIO (NO -modal CLASS / NO aria-modal) -->
+<!-- ========================================================================= -->
+<div id="globalDropPhotoStudio" class="x-gd-studio-overlay" style="display: none;" role="dialog" aria-label="Picture Customization Studio">
+  <div class="x-gd-studio-shell">
+    <!-- Top Bar -->
+    <header class="x-gd-studio-header">
+      <button type="button" id="gdStudioCloseBtn" class="x-gd-studio-header-btn x-gd-studio-cancel-btn" aria-label="Cancel">
+        <i class="fa-solid fa-xmark"></i>
+        <span>Cancel</span>
+      </button>
+      <div class="x-gd-studio-title-wrap">
+        <span class="x-gd-studio-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Picture Studio</span>
+        <span id="gdStudioDimLabel" class="x-gd-studio-dim-label">Original</span>
+      </div>
+      <div class="x-gd-studio-header-actions">
+        <button type="button" id="gdStudioResetBtn" class="x-gd-studio-header-btn x-gd-studio-reset-btn" title="Reset all adjustments" aria-label="Reset">
+          <i class="fa-solid fa-rotate-left"></i>
+          <span>Reset</span>
+        </button>
+        <button type="button" id="gdStudioApplyBtn" class="x-gd-studio-apply-btn" aria-label="Apply changes">
+          <i class="fa-solid fa-check"></i>
+          <span>Apply</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace: Live Canvas Stage + Controls -->
+    <div class="x-gd-studio-workspace">
+      <div id="gdStudioStage" class="x-gd-studio-stage">
+        <div class="x-gd-studio-canvas-frame">
+          <canvas id="gdStudioCanvas" class="x-gd-studio-canvas"></canvas>
+        </div>
+        <div id="gdStudioStageHint" class="x-gd-studio-stage-hint">
+          <i class="fa-solid fa-up-down-left-right"></i>
+          <span>Drag preview to pan when zoomed or cropped</span>
+        </div>
+      </div>
+
+      <aside class="x-gd-studio-sidebar">
+        <!-- Studio Mode Tabs -->
+        <div id="gdStudioTabs" class="x-gd-studio-tabs" role="tablist" aria-label="Picture Studio Tools">
+          <button type="button" class="x-gd-studio-tab active" data-studio-tab="crop" role="tab" aria-selected="true">
+            <i class="fa-solid fa-crop-simple"></i>
+            <span>Crop</span>
+          </button>
+          <button type="button" class="x-gd-studio-tab" data-studio-tab="draw" role="tab" aria-selected="false">
+            <i class="fa-solid fa-pen"></i>
+            <span>Draw</span>
+          </button>
+          <button type="button" class="x-gd-studio-tab" data-studio-tab="blur" role="tab" aria-selected="false">
+            <i class="fa-solid fa-droplet"></i>
+            <span>Blur</span>
+          </button>
+          <button type="button" class="x-gd-studio-tab" data-studio-tab="filters" role="tab" aria-selected="false">
+            <i class="fa-solid fa-sliders"></i>
+            <span>Filters</span>
+          </button>
+          <button type="button" class="x-gd-studio-tab" data-studio-tab="frame" role="tab" aria-selected="false">
+            <i class="fa-regular fa-square"></i>
+            <span>Frame</span>
+          </button>
+          <button type="button" class="x-gd-studio-tab" data-studio-tab="alt" role="tab" aria-selected="false">
+            <i class="fa-solid fa-closed-captioning"></i>
+            <span>Alt Text</span>
+          </button>
+        </div>
+
+        <!-- Studio Tool Panels -->
+        <div class="x-gd-studio-panels">
+          <!-- 1. Crop & Transform -->
+          <div class="x-gd-studio-panel active" data-studio-panel="crop">
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Aspect Ratio</div>
+              <div class="x-gd-studio-chip-grid">
+                <button type="button" class="x-gd-aspect-btn active" data-aspect="free">Free</button>
+                <button type="button" class="x-gd-aspect-btn" data-aspect="1:1">1:1</button>
+                <button type="button" class="x-gd-aspect-btn" data-aspect="4:5">4:5</button>
+                <button type="button" class="x-gd-aspect-btn" data-aspect="16:9">16:9</button>
+                <button type="button" class="x-gd-aspect-btn" data-aspect="9:16">9:16</button>
+              </div>
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioZoomSlider" class="x-gd-studio-section-label">Zoom &amp; Crop Scale</label>
+                <span id="gdStudioZoomVal" class="x-gd-studio-val">100%</span>
+              </div>
+              <input type="range" id="gdStudioZoomSlider" class="x-gd-studio-range" min="100" max="250" step="5" value="100" />
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Rotate &amp; Flip</div>
+              <div class="x-gd-studio-transform-grid">
+                <button type="button" id="gdStudioRotateLeftBtn" class="x-gd-studio-action-btn" title="Rotate 90 degrees left">
+                  <i class="fa-solid fa-rotate-left"></i>
+                  <span>-90deg</span>
+                </button>
+                <button type="button" id="gdStudioRotateRightBtn" class="x-gd-studio-action-btn" title="Rotate 90 degrees right">
+                  <i class="fa-solid fa-rotate-right"></i>
+                  <span>+90deg</span>
+                </button>
+                <button type="button" id="gdStudioFlipHBtn" class="x-gd-studio-action-btn" title="Flip horizontal">
+                  <i class="fa-solid fa-left-right"></i>
+                  <span>Flip H</span>
+                </button>
+                <button type="button" id="gdStudioFlipVBtn" class="x-gd-studio-action-btn" title="Flip vertical">
+                  <i class="fa-solid fa-up-down"></i>
+                  <span>Flip V</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Freehand Draw -->
+          <div class="x-gd-studio-panel" data-studio-panel="draw">
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Brush Color</div>
+              <div id="gdStudioDrawColorSwatches" class="x-gd-studio-swatch-row">
+                <button type="button" class="x-gd-draw-swatch active" data-draw-color="#00ff88" style="background: #00ff88;" aria-label="Cyber green brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#00f5ff" style="background: #00f5ff;" aria-label="Neon cyan brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#ffffff" style="background: #ffffff;" aria-label="White brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#fbbf24" style="background: #fbbf24;" aria-label="Amber brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#f91880" style="background: #f91880;" aria-label="Neon pink brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#ef4444" style="background: #ef4444;" aria-label="Red brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#a855f7" style="background: #a855f7;" aria-label="Purple brush"></button>
+                <button type="button" class="x-gd-draw-swatch" data-draw-color="#0f172a" style="background: #0f172a;" aria-label="Obsidian brush"></button>
+                <input type="color" id="gdStudioDrawColorInput" class="x-gd-studio-color-picker" value="#00ff88" title="Custom brush color" aria-label="Custom brush color" />
+              </div>
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioDrawSizeSlider" class="x-gd-studio-section-label">Brush Size</label>
+                <span id="gdStudioDrawSizeVal" class="x-gd-studio-val">8px</span>
+              </div>
+              <input type="range" id="gdStudioDrawSizeSlider" class="x-gd-studio-range" min="2" max="32" step="1" value="8" />
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Stroke Controls</div>
+              <div class="x-gd-studio-action-pair">
+                <button type="button" id="gdStudioUndoDrawBtn" class="x-gd-studio-action-btn">
+                  <i class="fa-solid fa-rotate-left"></i>
+                  <span>Undo Stroke</span>
+                </button>
+                <button type="button" id="gdStudioClearDrawBtn" class="x-gd-studio-action-btn danger">
+                  <i class="fa-solid fa-eraser"></i>
+                  <span>Clear Drawing</span>
+                </button>
+              </div>
+              <p class="x-gd-studio-help">Drag directly on the picture preview to sketch or annotate offline.</p>
+            </div>
+          </div>
+
+          <!-- 3. Privacy Brush Blur / Pixelate -->
+          <div class="x-gd-studio-panel" data-studio-panel="blur">
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioBlurSizeSlider" class="x-gd-studio-section-label">Redaction Brush Size</label>
+                <span id="gdStudioBlurSizeVal" class="x-gd-studio-val">28px</span>
+              </div>
+              <input type="range" id="gdStudioBlurSizeSlider" class="x-gd-studio-range" min="12" max="64" step="2" value="28" />
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Redaction Mode &amp; Coverage</div>
+              <div class="x-gd-studio-action-pair">
+                <button type="button" id="gdStudioBlurStrengthBtn" class="x-gd-studio-action-btn" data-blur-mode="pixelate">
+                  <i class="fa-solid fa-border-all"></i>
+                  <span>Mode: Pixelate</span>
+                </button>
+                <button type="button" id="gdStudioBlurFullBtn" class="x-gd-studio-action-btn" aria-pressed="false">
+                  <i class="fa-solid fa-eye-slash"></i>
+                  <span>Blur Entire Photo</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-action-pair">
+                <button type="button" id="gdStudioUndoBlurBtn" class="x-gd-studio-action-btn">
+                  <i class="fa-solid fa-rotate-left"></i>
+                  <span>Undo Blur</span>
+                </button>
+                <button type="button" id="gdStudioClearBlurBtn" class="x-gd-studio-action-btn danger">
+                  <i class="fa-solid fa-broom"></i>
+                  <span>Clear Blurs</span>
+                </button>
+              </div>
+              <p class="x-gd-studio-help">Paint over faces, plates, or sensitive text on the canvas to redact 100% locally.</p>
+            </div>
+          </div>
+
+          <!-- 4. Filters, Auto-Enhance & Tune -->
+          <div class="x-gd-studio-panel" data-studio-panel="filters">
+            <div class="x-gd-studio-section">
+              <button type="button" id="gdStudioEnhanceBtn" class="x-gd-studio-enhance-btn" aria-pressed="false">
+                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                <span>Offline Auto-Enhance</span>
+              </button>
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Filter Presets</div>
+              <div class="x-gd-studio-chip-grid">
+                <button type="button" class="x-gd-filter-btn active" data-filter="none">Original</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="cyber">Cyber</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="obsidian">Obsidian</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="vivid">Vivid</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="vintage">Vintage</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="cool">Cool</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="warm">Warm</button>
+                <button type="button" class="x-gd-filter-btn" data-filter="dramatic">Dramatic</button>
+              </div>
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioBrightnessSlider" class="x-gd-studio-section-label">Brightness</label>
+                <span id="gdStudioBrightnessVal" class="x-gd-studio-val">100%</span>
+              </div>
+              <input type="range" id="gdStudioBrightnessSlider" class="x-gd-studio-range" min="50" max="150" step="1" value="100" />
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioContrastSlider" class="x-gd-studio-section-label">Contrast</label>
+                <span id="gdStudioContrastVal" class="x-gd-studio-val">100%</span>
+              </div>
+              <input type="range" id="gdStudioContrastSlider" class="x-gd-studio-range" min="50" max="150" step="1" value="100" />
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioSaturationSlider" class="x-gd-studio-section-label">Saturation</label>
+                <span id="gdStudioSaturationVal" class="x-gd-studio-val">100%</span>
+              </div>
+              <input type="range" id="gdStudioSaturationSlider" class="x-gd-studio-range" min="0" max="200" step="1" value="100" />
+            </div>
+          </div>
+
+          <!-- 3. Frame & Stamp -->
+          <div class="x-gd-studio-panel" data-studio-panel="frame">
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Frame Border Preset</div>
+              <div class="x-gd-studio-chip-grid">
+                <button type="button" class="x-gd-frame-btn active" data-frame="none">None</button>
+                <button type="button" class="x-gd-frame-btn" data-frame="clean">Clean</button>
+                <button type="button" class="x-gd-frame-btn" data-frame="cyber">Cyber</button>
+                <button type="button" class="x-gd-frame-btn" data-frame="polaroid">Polaroid</button>
+                <button type="button" class="x-gd-frame-btn" data-frame="film">Film</button>
+                <button type="button" class="x-gd-frame-btn" data-frame="gold">Gold</button>
+              </div>
+            </div>
+
+            <div class="x-gd-studio-section">
+              <label for="gdStudioWatermarkInput" class="x-gd-studio-section-label">Text Overlay / Stamp</label>
+              <input type="text" id="gdStudioWatermarkInput" class="x-gd-studio-input" maxlength="60" placeholder="Add watermark or stamp text..." autocomplete="off" />
+            </div>
+
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-section-label">Quick Cyber Stamps &amp; Offline Mood Tags</div>
+              <div id="gdStudioTagSuggestList" class="x-gd-studio-chip-grid">
+                <button type="button" class="x-gd-sticker-btn" data-sticker="VERIFIED">VERIFIED</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="NEX DROP">NEX DROP</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="LIVE">LIVE</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="ALPHA">ALPHA</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="ENCRYPTED">ENCRYPTED</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="NIGHT OPS">NIGHT OPS</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="CYBERPUNK">CYBERPUNK</button>
+                <button type="button" class="x-gd-sticker-btn" data-sticker="2026">2026</button>
+              </div>
+            </div>
+
+            <div class="x-gd-studio-row-split">
+              <div class="x-gd-studio-section">
+                <label for="gdStudioWatermarkPos" class="x-gd-studio-section-label">Position</label>
+                <select id="gdStudioWatermarkPos" class="x-gd-studio-select">
+                  <option value="bottom-right">Bottom Right</option>
+                  <option value="bottom-left">Bottom Left</option>
+                  <option value="top-left">Top Left</option>
+                  <option value="top-right">Top Right</option>
+                  <option value="center">Center</option>
+                </select>
+              </div>
+              <div class="x-gd-studio-section">
+                <div class="x-gd-studio-section-label">Overlay Color</div>
+                <div class="x-gd-studio-swatch-row">
+                  <button type="button" class="x-gd-color-swatch active" data-wm-color="#ffffff" style="background: #ffffff;" aria-label="White color"></button>
+                  <button type="button" class="x-gd-color-swatch" data-wm-color="#00ff88" style="background: #00ff88;" aria-label="Cyber green color"></button>
+                  <button type="button" class="x-gd-color-swatch" data-wm-color="#00f5ff" style="background: #00f5ff;" aria-label="Neon cyan color"></button>
+                  <button type="button" class="x-gd-color-swatch" data-wm-color="#fbbf24" style="background: #fbbf24;" aria-label="Gold color"></button>
+                  <button type="button" class="x-gd-color-swatch" data-wm-color="#f91880" style="background: #f91880;" aria-label="Neon pink color"></button>
+                  <button type="button" class="x-gd-color-swatch" data-wm-color="#0f172a" style="background: #0f172a;" aria-label="Obsidian color"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Alt Text -->
+          <div class="x-gd-studio-panel" data-studio-panel="alt">
+            <div class="x-gd-studio-section">
+              <div class="x-gd-studio-slider-head">
+                <label for="gdStudioAltInput" class="x-gd-studio-section-label">Image Description (ALT)</label>
+                <span id="gdStudioAltCount" class="x-gd-studio-alt-count">0 / 400</span>
+              </div>
+              <textarea id="gdStudioAltInput" class="x-gd-studio-textarea" maxlength="400" rows="4" placeholder="Describe this picture for people using screen readers or low-bandwidth mode..."></textarea>
+              <p class="x-gd-studio-help">Alt text appears as an ALT badge on the drop card and inside the media viewer.</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- ENHANCED GLOBAL DROP LIGHTBOX VIEWER (NO -modal CLASS / NO aria-modal)     -->
+<!-- ========================================================================= -->
+<div id="globalDropLightbox" class="x-gd-lightbox-overlay" style="display: none;" role="dialog" aria-label="Media Viewer">
+  <div id="gdLightboxBackdrop" class="x-gd-lightbox-backdrop"></div>
+  <header class="x-gd-lightbox-toolbar">
+    <div class="x-gd-lightbox-meta">
+      <span id="gdLightboxAuthor" class="x-gd-lightbox-author">Drop Media</span>
+      <span id="gdLightboxCounter" class="x-gd-lightbox-counter">1 / 1</span>
+    </div>
+    <div class="x-gd-lightbox-actions">
+      <button type="button" id="gdLightboxZoomBtn" class="x-gd-lightbox-btn" title="Toggle Zoom" aria-label="Toggle Zoom">
+        <i class="fa-solid fa-magnifying-glass-plus"></i>
+      </button>
+      <a id="gdLightboxDownloadBtn" href="" download target="_blank" rel="noopener noreferrer" class="x-gd-lightbox-btn" title="Download Media" aria-label="Download Media">
+        <i class="fa-solid fa-download"></i>
+      </a>
+      <button type="button" id="gdLightboxCloseBtn" class="x-gd-lightbox-btn x-gd-lightbox-close" title="Close Viewer" aria-label="Close Viewer">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+  </header>
+
+  <div id="gdLightboxStage" class="x-gd-lightbox-stage">
+    <button type="button" id="gdLightboxPrevBtn" class="x-gd-lightbox-nav prev" title="Previous" aria-label="Previous media">
+      <i class="fa-solid fa-chevron-left"></i>
+    </button>
+    <img id="gdLightboxImage" class="x-gd-lightbox-img" src="" alt="Enlarged drop media" style="display: none;" />
+    <video id="gdLightboxVideo" class="x-gd-lightbox-video" src="" controls playsinline webkit-playsinline style="display: none;"></video>
+    <div id="gdLightboxError" class="x-gd-lightbox-error" style="display: none;">
+      <i class="fa-solid fa-triangle-exclamation"></i>
+      <span>Unable to load this media item.</span>
+    </div>
+    <button type="button" id="gdLightboxNextBtn" class="x-gd-lightbox-nav next" title="Next" aria-label="Next media">
+      <i class="fa-solid fa-chevron-right"></i>
+    </button>
+  </div>
+
+  <footer class="x-gd-lightbox-footer">
+    <div id="gdLightboxCaption" class="x-gd-lightbox-caption"></div>
+    <div id="gdLightboxAltText" class="x-gd-lightbox-alt" style="display: none;"></div>
+  </footer>
+</div>
 
 <!-- FLOATING CYBER-FAB FOR MOBILE GLOBAL DROP -->
 <button id="globalDropMobileFab" class="global-drop-mobile-fab" title="Transmit Drop">

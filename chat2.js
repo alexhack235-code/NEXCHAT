@@ -1,6 +1,7 @@
 import { auth, db } from "./firebase-config.js";
 import { chronexAI } from "./chronex-ai-service.js";
 import { initGlobalDropEngine, globalDropEngine } from "./src/js/global-drop-engine.js";
+import "./src/js/low-end-perf.js";
 import {
   doc, updateDoc, deleteDoc, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
@@ -255,11 +256,12 @@ export function createContactListItem(chat) {
     <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
   `;
 
-  li.addEventListener('click', () => {
+  li.addEventListener('click', (e) => {
+    if (e.target?.closest?.('.chat-menu-btn, button')) return;
+    e.stopPropagation();
     if (typeof window.openChat === 'function') {
       window.openChat(chat.uid, chat.name, chat.pic || 'logo.jpg', chat.type || 'direct');
-    }
-    if (typeof window.showChatDetailView === 'function') {
+    } else if (typeof window.showChatDetailView === 'function') {
       window.showChatDetailView();
     }
   });
@@ -1119,6 +1121,21 @@ function setupGlobalDropNavigation() {
   const fab = document.getElementById('globalDropMobileFab');
 
   const showGlobalDrop = () => {
+    // Cleanly tear down any active DM / Group listeners, composers & presence before switching to Global Drop
+    if (typeof window.cleanupActiveConversationListeners === 'function') {
+      try { window.cleanupActiveConversationListeners({ clearSelectedChat: true }); } catch (_) {}
+    } else {
+      try { window.GroupChat?.close?.(); } catch (_) {}
+      try { window.NexPhotoComposer?.close?.({ restoreFocus: false }); } catch (_) {}
+      try { window.clearGroupChatRestrictions?.(); } catch (_) {}
+      try { window.unsubscribeChatPresence?.(); } catch (_) {}
+      const gifDrawer = document.getElementById('chatGifDrawer');
+      if (gifDrawer) gifDrawer.style.display = 'none';
+    }
+    if (window.globalDropEngine?.photoStudio?.isOpen && !window.NexPhotoComposer?.isOpen?.()) {
+      try { window.globalDropEngine.photoStudio.close(); } catch (_) {}
+    }
+
     // Hide other views
     const chatListView = document.getElementById('chatListView');
     const statusContainer = document.getElementById('statusContainer');
@@ -1200,7 +1217,14 @@ function setupGlobalDropNavigation() {
       fab.style.setProperty('display', 'none', 'important');
       fab.classList.add('hidden');
     }
+    if (window.globalDropEngine?.photoStudio?.isOpen && !window.NexPhotoComposer?.isOpen?.()) {
+      try { window.globalDropEngine.photoStudio.close(); } catch (_) {}
+    }
+    if (window.globalDropEngine?.lightbox?.isOpen) {
+      try { window.globalDropEngine.lightbox.close?.(); } catch (_) {}
+    }
   };
+  window.hideGlobalDrop = hideGlobalDrop;
 
   navBtn?.addEventListener('click', () => {
     showGlobalDrop();
@@ -2767,6 +2791,10 @@ function attachGhostCountdown(wrapperEl, ttlSeconds, docId = null, totalTtl = nu
   const timerFill = pill.querySelector('.ghost-countdown-fill');
 
   const intervalId = setInterval(() => {
+    if (!wrapperEl || !wrapperEl.isConnected) {
+      clearInterval(intervalId);
+      return;
+    }
     remaining--;
     if (timerSecEl) timerSecEl.textContent = formatCountdownDisplay(remaining);
     if (timerFill) {
@@ -3073,7 +3101,12 @@ function initSmartReplyAndPolish() {
       messageInput.value = text;
       messageInput.focus();
       if (smartReplyBar) smartReplyBar.style.display = 'none';
-      if (sendBtn) sendBtn.style.display = 'flex';
+      if (typeof window.updateSendButtons === 'function') {
+        window.updateSendButtons(true);
+      } else if (sendBtn) {
+        sendBtn.style.setProperty('display', 'flex', 'important');
+      }
+      try { messageInput.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
       playCyberSfx('chime');
       if (navigator.vibrate) navigator.vibrate(15);
     });

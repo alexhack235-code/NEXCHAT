@@ -1,0 +1,1793 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Models & Schemas (Secondary Ruleset)
+    // ===============================================================
+    //
+    // Secondary collections split from primary firestore.rules:
+    //   - Polls, Dead Drops, Call Sessions, Group Calls/Stages, P2P Signaling
+    //   - ChronEX Smart Escrow Contracts, VIP Licenses, Token Transactions, Payment History
+    //   - Clans, Clan Invites, Clips, Moderation, Trust Scores, Telemetry & Audit Logs
+    //   - Nexbot Configs, Security Scan Logs, Quarantine Vault, Rate Limits, Sessions
+    //   - User/App Settings, Gamification, Badges, Rewards, Social Features & Streams
+    //   - 5 Interactive Leapfrog Modules: vibe_clashes, beat_chains, meme_rounds, status_moods, group_vibes
+    //
+    // Collection: vibe_clashes
+    // Document ID: {clashId} (Auto-generated)
+    // Fields:
+    //   - clashId, chatId, chatType, stickerId: strings (required, immutable)
+    //   - stickerName, stickerUrl, stickerSvg, isVideoSticker, topic: sticker & topic metadata
+    //   - left: map { uid, name, avatar, audioUrl, duration, peaks } (required, left.uid == request.auth.uid on create, immutable)
+    //   - right: null on create, or map { uid, name, avatar, audioUrl, duration, peaks } (claim-once, immutable once set)
+    //   - votes: map { left: int, right: int, voters: map<uid, 'left'|'right'> }
+    //   - status: string ('waiting_opponent' | 'active' | 'finished')
+    //   - winner: null | 'left' | 'right' | 'tie'; winnerRewarded: bool; winVoteThreshold: int
+    //   - createdAt, expiresAt, updatedAt: timestamp or epoch-ms number
+    //
+    // Collection: beat_chains
+    // Document ID: {chainId} (Auto-generated)
+    // Fields:
+    //   - chainId, chatId, chatType, title, bpm, durationSec, drumPreset, maxLayers, creatorUid, creatorName, createdAt (immutable)
+    //   - layers: list of { index, uid, name, avatar, audioUrl, waveform, drumPreset?, createdAt } (append-only, max 20)
+    //   - mixedAudioUrl, mixedWaveform: current mixed loop audio & waveform peaks
+    //   - currentTurn, currentTurnName: next participant UID/name (or null when locked)
+    //   - status: 'open' | 'locked' (immutable once 'locked')
+    //   - updatedAt, serverUpdatedAt: timestamp or epoch-ms number
+    //
+    // Collection: meme_rounds
+    // Document ID: {roundId} (Auto-generated)
+    // Fields:
+    //   - roundId, chatId, chatType, templateIndex, templateId, templateTitle, topicHint, hostUid, hostName, durationSec, voteDurationSec, createdAt (immutable)
+    //   - state: 'open' | 'reveal' | 'done'
+    //   - captions: map keyed by participant UID -> { uid, key, name, text, submittedAt } (max 100 entries)
+    //   - votes: map keyed by voter UID -> target entry key string (max 500 entries)
+    //   - expiresAt, voteExpiresAt, winnerUid, winnerName, winningCaption, updatedAt
+    //
+    // Collection: status_moods
+    // Document ID: {statusId} (Auto-generated)
+    // Fields:
+    //   - statusId, id, userId (owner UID == request.auth.uid, immutable), username, profilePic, audioUrl, durationSec
+    //   - palette, particleStyle, caption, moodTimeline, avgF0, peakRms, createdAtMs, expiresAtMs, createdAt, updatedAt
+    //   - vibeReplies: list of { id, userId, username, profilePic, audioUrl, palette, durationSec, createdAtMs } (append-only, max 100)
+    //
+    // Collection: group_vibes
+    // Document ID: {chatId} (Group ID or Chat ID)
+    // Fields:
+    //   - chatId, groupId, chatType: string (optional, matches document ID, immutable once set)
+    //   - votes: map keyed by member UID -> { uid, name, mood, timestamp } (required, max 100 entries)
+    //   - updatedAtMs, updatedAt, createdAt: timestamp or epoch-ms number
+    // ===============================================================
+
+    // ===============================================================
+    // HELPER FUNCTIONS (Shared + Exclusive)
+    // ===============================================================
+
+    // Authenticated User Check
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    // Resource Owner Check by User ID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Super Admin Verification
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email in ['demonalexander526@gmail.com', 'alexhack235@gmail.com', 'alexandergamedeveloper74@gmail.com']) ||
+        request.auth.token.admin == true ||
+        request.auth.uid in ['demonalexander526', 'alexhack235', 'ZhvqSK7NNtQUP1sqszYfo1kzXSb2'] ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin'])
+      );
+    }
+
+    // Group Membership Verification
+    function isGroupMember(groupId) {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        (
+          groupId is string &&
+          groupId.size() > 0 &&
+          exists(/databases/$(database)/documents/groups/$(groupId)) &&
+          (
+            ('members' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             get(/databases/$(database)/documents/groups/$(groupId)).data.members is list &&
+             request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members) ||
+            ('creatorId' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId) ||
+            ('createdBy' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy) ||
+            ('creator' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creator)
+          )
+        )
+      );
+    }
+
+    // Group Admin Verification
+    function isGroupAdmin(groupId) {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        (
+          groupId is string &&
+          groupId.size() > 0 &&
+          exists(/databases/$(database)/documents/groups/$(groupId)) &&
+          (
+            ('admins' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             get(/databases/$(database)/documents/groups/$(groupId)).data.admins is list &&
+             request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.admins) ||
+            ('creatorId' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId) ||
+            ('createdBy' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy) ||
+            ('creator' in get(/databases/$(database)/documents/groups/$(groupId)).data &&
+             request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.creator)
+          )
+        )
+      );
+    }
+
+    // Chat Room Participant Verification
+    function isChatParticipant(chatId) {
+      return isAuthenticated() && (
+        (
+          exists(/databases/$(database)/documents/chats/$(chatId)) &&
+          (
+            ('participants' in get(/databases/$(database)/documents/chats/$(chatId)).data &&
+             request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants) ||
+            ('members' in get(/databases/$(database)/documents/chats/$(chatId)).data &&
+             request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members) ||
+            ('userIds' in get(/databases/$(database)/documents/chats/$(chatId)).data &&
+             request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.userIds) ||
+            ('userId' in get(/databases/$(database)/documents/chats/$(chatId)).data &&
+             get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid) ||
+            ('creatorId' in get(/databases/$(database)/documents/chats/$(chatId)).data &&
+             get(/databases/$(database)/documents/chats/$(chatId)).data.creatorId == request.auth.uid)
+          )
+        ) ||
+        chatId == request.auth.uid ||
+        chatId.matches('^' + request.auth.uid + '_[^_]+$') ||
+        chatId.matches('^[^_]+_' + request.auth.uid + '$') ||
+        chatId.matches('^' + request.auth.uid + '-[^-]+$') ||
+        chatId.matches('^[^-]+-' + request.auth.uid + '$') ||
+        isSuperAdmin()
+      );
+    }
+
+    // String, URL, List, IP & Immutability Validators
+    function validStringLength(field, minLen, maxLen) {
+      return field in request.resource.data &&
+             request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             (
+               (url.size() <= 2048 && (
+                 url == "" ||
+                 url.matches("^https?://.*") ||
+                 url.matches("^/.*") ||
+                 (url.matches("^[a-zA-Z0-9_.-][a-zA-Z0-9_./-]*$") && !url.matches(".*\\.\\..*"))
+               )) ||
+               (url.size() <= 1500000 && (url.matches("^data:.*") || url.matches("^blob:.*")))
+             );
+    }
+
+    function isValidOptionalUrl(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             isValidUrl(request.resource.data[field]);
+    }
+
+    function isValidStatusAvatar(val) {
+      return val == null || (val is string && val.size() <= 150000);
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function isValidOptionalList(field, maxSize) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             isValidList(request.resource.data[field], maxSize);
+    }
+
+    function isValidIpList(field, maxCount) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             (request.resource.data[field] is list &&
+              request.resource.data[field].size() <= maxCount &&
+              (request.resource.data[field].size() < 1 || (request.resource.data[field][0] is string && request.resource.data[field][0].size() <= 45)) &&
+              (request.resource.data[field].size() < 2 || (request.resource.data[field][1] is string && request.resource.data[field][1].size() <= 45)) &&
+              (request.resource.data[field].size() < 3 || (request.resource.data[field][2] is string && request.resource.data[field][2].size() <= 45)) &&
+              (request.resource.data[field].size() < 4 || (request.resource.data[field][3] is string && request.resource.data[field][3].size() <= 45)));
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidTimestampOrNumber(val) {
+      return val == null || val is timestamp || (val is string && val.size() <= 100) || val is int || val is float || val is number;
+    }
+
+    function resourceExists() {
+      return resource != null;
+    }
+
+    // Strict Audio URL validator (http(s), relative path, blob fallback, or data:audio/* up to 950KB)
+    function isValidAudioUrl(url) {
+      return url is string &&
+             (
+               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*") || url.matches("^blob:.*"))) ||
+               (url.size() <= 950000 && url.matches("^data:audio/.*"))
+             );
+    }
+
+    function isValidOptionalAudioUrl(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             request.resource.data[field] == "" ||
+             isValidAudioUrl(request.resource.data[field]);
+    }
+
+    // Strict Sticker URL validator (http(s), relative path, blob, empty, or data:image/* up to 150KB)
+    function isValidStickerUrl(url) {
+      return url is string &&
+             (
+               url == "" ||
+               (url.size() <= 2048 && (url.matches("^https?://.*") || url.matches("^/.*") || url.matches("^blob:.*"))) ||
+               (url.size() <= 150000 && url.matches("^data:image/.*"))
+             );
+    }
+
+    // Checks whether a timestamp or epoch-ms (> year 2001) deadline has elapsed
+    function isTimeExpired(val) {
+      return (val is timestamp && val <= request.time) ||
+             (val is number && val > 1000000000000 && val <= request.time.toMillis());
+    }
+
+    // Enforces that a map field only adds/updates/removes the authenticated caller's own UID key
+    function isOnlyOwnMapKeyModified(prevData, nextData, field, maxEntries) {
+      return field in nextData &&
+             nextData[field] is map &&
+             nextData[field].size() <= maxEntries &&
+             (
+               (
+                 field in prevData &&
+                 prevData[field] is map &&
+                 nextData[field].diff(prevData[field]).affectedKeys().hasOnly([request.auth.uid])
+               ) ||
+               (
+                 (!(field in prevData) || prevData[field] == null) &&
+                 nextData[field].keys().hasOnly([request.auth.uid])
+               )
+             );
+    }
+
+    // Call session participant helper for subcollection protection
+    function isCallSessionParticipant(callId) {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/call_sessions/$(callId)) &&
+             (
+               get(/databases/$(database)/documents/call_sessions/$(callId)).data.callerId == request.auth.uid ||
+               get(/databases/$(database)/documents/call_sessions/$(callId)).data.receiverId == request.auth.uid ||
+               ('participants' in get(/databases/$(database)/documents/call_sessions/$(callId)).data &&
+                get(/databases/$(database)/documents/call_sessions/$(callId)).data.participants is list &&
+                request.auth.uid in get(/databases/$(database)/documents/call_sessions/$(callId)).data.participants)
+             );
+    }
+
+    // Group/chat membership check for group_vibes/{chatId}
+    function isGroupOrChatMemberOrOpen(chatId) {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        isGroupMember(chatId) ||
+        isChatParticipant(chatId) ||
+        (
+          chatId.matches('^group_.+') &&
+          isGroupMember(chatId.replace('^group_', ''))
+        ) ||
+        (
+          !exists(/databases/$(database)/documents/groups/$(chatId)) &&
+          !exists(/databases/$(database)/documents/chats/$(chatId)) &&
+          !(chatId.matches('^group_.+') && exists(/databases/$(database)/documents/groups/$(chatId.replace('^group_', ''))))
+        )
+      );
+    }
+
+    // Nexbot Studio Config Validator (/nexbot_configs/{configId})
+    function isValidNexbotConfig(data) {
+      return (
+               ('authorId' in data && data.authorId == request.auth.uid) ||
+               ('userId' in data && data.userId == request.auth.uid) ||
+               ('uid' in data && data.uid == request.auth.uid) ||
+               isSuperAdmin()
+             ) &&
+             validStringLength('name', 1, 100) &&
+             isValidOptionalString('description', 0, 1000) &&
+             isValidOptionalString('systemPrompt', 0, 15000) &&
+             isValidOptionalString('instructions', 0, 15000) &&
+             isValidOptionalString('model', 0, 100) &&
+             isValidOptionalUrl('avatar');
+    }
+
+    // Security Scanner Log Validator (/security_scan_logs/{logId})
+    function isValidSecurityScanLog(data) {
+      return (
+               ('userId' in data && data.userId == request.auth.uid) ||
+               ('ownerId' in data && data.ownerId == request.auth.uid) ||
+               ('uid' in data && data.uid == request.auth.uid) ||
+               isSuperAdmin()
+             ) &&
+             isValidOptionalString('scanType', 0, 100) &&
+             isValidOptionalString('status', 0, 50) &&
+             isValidOptionalString('findings', 0, 5000) &&
+             isValidOptionalString('summary', 0, 5000) &&
+             isValidOptionalString('ipAddress', 0, 45) &&
+             isValidOptionalString('lastIp', 0, 45) &&
+             isValidIpList('ipAddresses', 4) &&
+             isValidIpList('knownIps', 4) &&
+             isValidIpList('recentIps', 4) &&
+             isValidIpList('clientIps', 4) &&
+             isValidIpList('detectedIps', 4) &&
+             isValidIpList('verifiedIps', 4);
+    }
+
+    // Quarantine Vault Item Validator (/quarantine_vault/{vaultId})
+    function isValidQuarantineVault(data) {
+      return (
+               ('userId' in data && data.userId == request.auth.uid) ||
+               ('ownerId' in data && data.ownerId == request.auth.uid) ||
+               ('uid' in data && data.uid == request.auth.uid) ||
+               isSuperAdmin()
+             ) &&
+             isValidOptionalString('fileName', 0, 255) &&
+             isValidOptionalString('reason', 0, 1000) &&
+             isValidOptionalString('threatLevel', 0, 50) &&
+             isValidOptionalUrl('fileUrl');
+    }
+
+    // Map String / Number Helpers
+    function isOptionalMapStr(m, k, maxLen) {
+      return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= maxLen);
+    }
+
+    function isOptionalMapNum(m, k, maxV) {
+      return !(k in m) || m[k] == null || (m[k] is number && m[k] >= 0 && m[k] <= maxV);
+    }
+
+    // Escrow Contract Helpers & ChronEX Smart Escrow Guardian Validator
+    function isEscrowBuyer(data) {
+      return isAuthenticated() && (
+        ('buyer' in data && (data.buyer == request.auth.uid || (request.auth.token.email != null && data.buyer == request.auth.token.email))) ||
+        ('buyerId' in data && data.buyerId == request.auth.uid) ||
+        ('buyerUid' in data && data.buyerUid == request.auth.uid) ||
+        ('buyerUID' in data && data.buyerUID == request.auth.uid)
+      );
+    }
+
+    function isEscrowSeller(data) {
+      return isAuthenticated() && (
+        ('seller' in data && (data.seller == request.auth.uid || (request.auth.token.email != null && data.seller == request.auth.token.email))) ||
+        ('sellerId' in data && data.sellerId == request.auth.uid) ||
+        ('sellerUid' in data && data.sellerUid == request.auth.uid) ||
+        ('sellerUID' in data && data.sellerUID == request.auth.uid)
+      );
+    }
+
+    function isEscrowParty(data) {
+      return isAuthenticated() && (
+        isEscrowBuyer(data) ||
+        isEscrowSeller(data) ||
+        ('parties' in data && data.parties is list && request.auth.uid in data.parties)
+      );
+    }
+
+    function isValidEscrowContract(data) {
+      return (
+        ('buyer' in data && data.buyer is string && data.buyer.size() <= 128) ||
+        ('buyerId' in data && data.buyerId is string && data.buyerId.size() <= 128) ||
+        ('buyerUid' in data && data.buyerUid is string && data.buyerUid.size() <= 128) ||
+        ('buyerUID' in data && data.buyerUID is string && data.buyerUID.size() <= 128)
+      ) &&
+      (!('seller' in data) || (data.seller is string && data.seller.size() <= 128)) &&
+      (!('sellerId' in data) || (data.sellerId is string && data.sellerId.size() <= 128)) &&
+      (!('sellerUid' in data) || (data.sellerUid is string && data.sellerUid.size() <= 128)) &&
+      (!('sellerUID' in data) || (data.sellerUID is string && data.sellerUID.size() <= 128)) &&
+      (!('amount' in data) || (data.amount is number && data.amount >= 0)) &&
+      (!('tokensAmount' in data) || (data.tokensAmount is number && data.tokensAmount >= 0)) &&
+      isValidOptionalString('status', 0, 50) &&
+      isValidOptionalString('dealStatus', 0, 50) &&
+      isValidOptionalString('item', 0, 1000) &&
+      isValidOptionalString('title', 0, 200) &&
+      isValidOptionalString('description', 0, 2000) &&
+      isValidOptionalString('currency', 0, 30) &&
+      isValidOptionalString('deliverableHash', 0, 255) &&
+      isValidOptionalUrl('deliverableUrl') &&
+      isValidOptionalString('disputeReason', 0, 2000) &&
+      isValidOptionalString('disputeStatus', 0, 50) &&
+      isValidOptionalString('multiSigRequirement', 0, 255) &&
+      isValidOptionalString('arbitrationVerdict', 0, 2000) &&
+      isValidOptionalList('parties', 10) &&
+      (!('deliverable' in data) || data.deliverable == null || data.deliverable is map || (data.deliverable is string && data.deliverable.size() <= 10000)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
+    }
+
+    // WebRTC Call Session Validator
+    function isValidCallSession(data) {
+      return (
+        ('callerId' in data && data.callerId == request.auth.uid) ||
+        ('receiverId' in data && data.receiverId == request.auth.uid) ||
+        ('participants' in data && data.participants is list && request.auth.uid in data.participants) ||
+        isSuperAdmin()
+      ) &&
+      isValidOptionalString('callType', 0, 50) &&
+      isValidOptionalString('status', 0, 50) &&
+      isValidOptionalList('participants', 50);
+    }
+
+    // Vibe Clash Validators (/vibe_clashes/{clashId})
+    function isValidVibeClashFighter(fighter) {
+      return fighter is map &&
+             fighter.size() <= 8 &&
+             fighter.keys().hasOnly(['uid', 'name', 'avatar', 'audioUrl', 'duration', 'peaks']) &&
+             'uid' in fighter &&
+             fighter.uid is string &&
+             fighter.uid.size() >= 1 &&
+             fighter.uid.size() <= 128 &&
+             isOptionalMapStr(fighter, 'name', 100) &&
+             (!('avatar' in fighter) || isValidStatusAvatar(fighter.avatar)) &&
+             'audioUrl' in fighter &&
+             (fighter.audioUrl == '' || isValidAudioUrl(fighter.audioUrl)) &&
+             isOptionalMapNum(fighter, 'duration', 300) &&
+             (!('peaks' in fighter) || fighter.peaks == null || isValidList(fighter.peaks, 200));
+    }
+
+    function isValidVibeClashVotesMap(votes) {
+      return votes is map &&
+             votes.keys().hasOnly(['left', 'right', 'voters']) &&
+             'left' in votes && votes.left is int && votes.left >= 0 && votes.left <= 500 &&
+             'right' in votes && votes.right is int && votes.right >= 0 && votes.right <= 500 &&
+             'voters' in votes && votes.voters is map && votes.voters.size() <= 500;
+    }
+
+    function isValidVibeClash(data) {
+      return data.keys().hasOnly([
+        'clashId', 'chatId', 'chatType', 'stickerId', 'stickerName',
+        'stickerUrl', 'stickerSvg', 'isVideoSticker', 'topic',
+        'left', 'right', 'votes', 'status', 'winner', 'winnerRewarded',
+        'winVoteThreshold', 'createdAt', 'expiresAt', 'updatedAt'
+      ]) &&
+      validStringLength('clashId', 1, 128) &&
+      validStringLength('chatId', 1, 128) &&
+      isValidOptionalString('chatType', 0, 32) &&
+      validStringLength('stickerId', 1, 128) &&
+      isValidOptionalString('stickerName', 0, 128) &&
+      (!('stickerUrl' in data) || data.stickerUrl == null || isValidStickerUrl(data.stickerUrl)) &&
+      isValidOptionalString('stickerSvg', 0, 25000) &&
+      (!('isVideoSticker' in data) || data.isVideoSticker == null || data.isVideoSticker is bool) &&
+      isValidOptionalString('topic', 0, 300) &&
+      'left' in data &&
+      isValidVibeClashFighter(data.left) &&
+      (!('right' in data) || data.right == null || isValidVibeClashFighter(data.right)) &&
+      'votes' in data &&
+      isValidVibeClashVotesMap(data.votes) &&
+      'status' in data &&
+      data.status is string &&
+      data.status in ['waiting_opponent', 'active', 'finished'] &&
+      (!('winner' in data) || data.winner == null || (data.winner is string && data.winner in ['left', 'right', 'tie'])) &&
+      (!('winnerRewarded' in data) || data.winnerRewarded == null || data.winnerRewarded is bool) &&
+      (!('winVoteThreshold' in data) || data.winVoteThreshold == null || (data.winVoteThreshold is int && data.winVoteThreshold >= 1 && data.winVoteThreshold <= 1000)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // Beat Chain Validators (/beat_chains/{chainId})
+    function isValidBeatLayer(layer) {
+      return layer is map &&
+             layer.size() <= 10 &&
+             layer.keys().hasOnly([
+               'index', 'uid', 'name', 'avatar', 'audioUrl', 'waveform', 'drumPreset', 'createdAt'
+             ]) &&
+             (!('index' in layer) || (layer.index is int && layer.index >= 0 && layer.index <= 20)) &&
+             'uid' in layer &&
+             layer.uid == request.auth.uid &&
+             isOptionalMapStr(layer, 'name', 100) &&
+             (!('avatar' in layer) || isValidStatusAvatar(layer.avatar)) &&
+             (!('audioUrl' in layer) || layer.audioUrl == null || layer.audioUrl == '' || isValidAudioUrl(layer.audioUrl)) &&
+             (!('waveform' in layer) || layer.waveform == null || isValidList(layer.waveform, 500)) &&
+             isOptionalMapStr(layer, 'drumPreset', 64) &&
+             (!('createdAt' in layer) || isValidTimestampOrNumber(layer.createdAt));
+    }
+
+    function isBeatChainLocked(data) {
+      return 'status' in data && data.status == 'locked';
+    }
+
+    function isValidBeatChain(data) {
+      return data.keys().hasOnly([
+        'chainId', 'chatId', 'chatType', 'title', 'bpm', 'durationSec', 'drumPreset',
+        'maxLayers', 'layers', 'mixedAudioUrl', 'mixedWaveform',
+        'currentTurn', 'currentTurnName', 'status', 'creatorUid', 'creatorName',
+        'createdAt', 'updatedAt', 'serverUpdatedAt'
+      ]) &&
+      validStringLength('chainId', 1, 128) &&
+      validStringLength('chatId', 1, 128) &&
+      isValidOptionalString('chatType', 0, 32) &&
+      isValidOptionalString('title', 0, 200) &&
+      (!('bpm' in data) || data.bpm == null || (data.bpm is number && data.bpm >= 20 && data.bpm <= 300)) &&
+      (!('durationSec' in data) || data.durationSec == null || (data.durationSec is number && data.durationSec > 0 && data.durationSec <= 60)) &&
+      isValidOptionalString('drumPreset', 0, 64) &&
+      'maxLayers' in data &&
+      data.maxLayers is int &&
+      data.maxLayers >= 2 &&
+      data.maxLayers <= 20 &&
+      'layers' in data &&
+      data.layers is list &&
+      data.layers.size() >= 1 &&
+      data.layers.size() <= data.maxLayers &&
+      isValidOptionalAudioUrl('mixedAudioUrl') &&
+      isValidOptionalList('mixedWaveform', 500) &&
+      isValidOptionalString('currentTurn', 0, 128) &&
+      isValidOptionalString('currentTurnName', 0, 100) &&
+      'status' in data &&
+      data.status is string &&
+      data.status in ['open', 'locked'] &&
+      validStringLength('creatorUid', 1, 128) &&
+      isValidOptionalString('creatorName', 0, 100) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+      (!('serverUpdatedAt' in data) || isValidTimestampOrNumber(data.serverUpdatedAt));
+    }
+
+    // Meme Round Validators (/meme_rounds/{roundId})
+    function isValidMemeCaptionEntry(entry) {
+      return entry is map &&
+             entry.size() <= 6 &&
+             entry.keys().hasOnly(['uid', 'key', 'name', 'text', 'submittedAt']) &&
+             'uid' in entry &&
+             entry.uid == request.auth.uid &&
+             (!('key' in entry) || entry.key == request.auth.uid) &&
+             isOptionalMapStr(entry, 'name', 100) &&
+             'text' in entry &&
+             entry.text is string &&
+             entry.text.size() >= 1 &&
+             entry.text.size() <= 300 &&
+             (!('submittedAt' in entry) || isValidTimestampOrNumber(entry.submittedAt));
+    }
+
+    function isValidMemeVoteValue(v) {
+      return v is string && v.size() >= 1 && v.size() <= 128;
+    }
+
+    function isValidMemeRound(data) {
+      return data.keys().hasOnly([
+        'roundId', 'chatId', 'chatType', 'templateIndex', 'templateId', 'templateTitle',
+        'topicHint', 'hostUid', 'hostName', 'captions', 'votes', 'state',
+        'durationSec', 'voteDurationSec', 'createdAt', 'expiresAt', 'voteExpiresAt',
+        'winnerUid', 'winnerName', 'winningCaption', 'updatedAt'
+      ]) &&
+      validStringLength('roundId', 1, 128) &&
+      validStringLength('chatId', 1, 128) &&
+      isValidOptionalString('chatType', 0, 32) &&
+      (!('templateIndex' in data) || (data.templateIndex is int && data.templateIndex >= 0 && data.templateIndex <= 100)) &&
+      isValidOptionalString('templateId', 0, 128) &&
+      isValidOptionalString('templateTitle', 0, 200) &&
+      isValidOptionalString('topicHint', 0, 300) &&
+      validStringLength('hostUid', 1, 128) &&
+      isValidOptionalString('hostName', 0, 100) &&
+      'captions' in data &&
+      data.captions is map &&
+      data.captions.size() <= 100 &&
+      'votes' in data &&
+      data.votes is map &&
+      data.votes.size() <= 500 &&
+      'state' in data &&
+      data.state is string &&
+      data.state in ['open', 'reveal', 'done'] &&
+      (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 10 && data.durationSec <= 600)) &&
+      (!('voteDurationSec' in data) || (data.voteDurationSec is int && data.voteDurationSec >= 5 && data.voteDurationSec <= 300)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt)) &&
+      (!('voteExpiresAt' in data) || isValidTimestampOrNumber(data.voteExpiresAt)) &&
+      isValidOptionalString('winnerUid', 0, 128) &&
+      isValidOptionalString('winnerName', 0, 100) &&
+      isValidOptionalString('winningCaption', 0, 300) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // Status Mood Validators (/status_moods/{statusId})
+    function isValidVibeReplyMapItem(entry) {
+      return entry is map &&
+             entry.size() <= 10 &&
+             entry.keys().hasOnly([
+               'id', 'userId', 'username', 'profilePic', 'audioUrl',
+               'palette', 'durationSec', 'createdAtMs'
+             ]) &&
+             'userId' in entry &&
+             entry.userId == request.auth.uid &&
+             isOptionalMapStr(entry, 'id', 128) &&
+             isOptionalMapStr(entry, 'username', 100) &&
+             (!('profilePic' in entry) || isValidStatusAvatar(entry.profilePic)) &&
+             (!('audioUrl' in entry) || entry.audioUrl == null || entry.audioUrl == '' || isValidAudioUrl(entry.audioUrl)) &&
+             isOptionalMapStr(entry, 'palette', 64) &&
+             isOptionalMapNum(entry, 'durationSec', 300) &&
+             (!('createdAtMs' in entry) || entry.createdAtMs == null || (entry.createdAtMs is number && entry.createdAtMs >= 0));
+    }
+
+    function isValidStatusMoodVibeReplyUpdate() {
+      let nextReplies = request.resource.data.vibeReplies;
+      return 'vibeReplies' in request.resource.data &&
+             nextReplies is list &&
+             nextReplies.size() >= 1 &&
+             nextReplies.size() <= 100 &&
+             (
+               (
+                 'vibeReplies' in resource.data &&
+                 resource.data.vibeReplies is list &&
+                 nextReplies.size() == resource.data.vibeReplies.size() + 1 &&
+                 (resource.data.vibeReplies.size() == 0 || nextReplies[0:resource.data.vibeReplies.size()] == resource.data.vibeReplies)
+               ) ||
+               (
+                 (!('vibeReplies' in resource.data) || resource.data.vibeReplies == null) &&
+                 nextReplies.size() == 1
+               )
+             ) &&
+             isValidVibeReplyMapItem(nextReplies[nextReplies.size() - 1]);
+    }
+
+    function isValidStatusMood(data) {
+      return data.keys().hasOnly([
+        'statusId', 'id', 'userId', 'username', 'profilePic',
+        'audioUrl', 'durationSec', 'palette', 'particleStyle', 'caption',
+        'moodTimeline', 'vibeReplies', 'avgF0', 'peakRms',
+        'createdAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidOptionalString('statusId', 0, 128) &&
+      isValidOptionalString('id', 0, 128) &&
+      validStringLength('userId', 1, 128) &&
+      isValidOptionalString('username', 0, 100) &&
+      (!('profilePic' in data) || isValidStatusAvatar(data.profilePic)) &&
+      isValidOptionalAudioUrl('audioUrl') &&
+      isOptionalMapNum(data, 'durationSec', 300) &&
+      isValidOptionalString('palette', 0, 64) &&
+      isValidOptionalString('particleStyle', 0, 64) &&
+      isValidOptionalString('caption', 0, 1000) &&
+      isValidOptionalList('moodTimeline', 120) &&
+      isValidOptionalList('vibeReplies', 100) &&
+      isOptionalMapNum(data, 'avgF0', 5000) &&
+      isOptionalMapNum(data, 'peakRms', 10) &&
+      (!('createdAtMs' in data) || data.createdAtMs == null || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
+      (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is number && data.expiresAtMs >= 0)) &&
+      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // Group Vibes Validators (/group_vibes/{chatId})
+    function isValidGroupVibeVoteEntry(entry) {
+      return entry is map &&
+             entry.size() <= 6 &&
+             entry.keys().hasOnly(['uid', 'name', 'mood', 'timestamp']) &&
+             'uid' in entry &&
+             entry.uid == request.auth.uid &&
+             isOptionalMapStr(entry, 'name', 100) &&
+             'mood' in entry &&
+             entry.mood is string &&
+             entry.mood.size() >= 1 &&
+             entry.mood.size() <= 64 &&
+             (!('timestamp' in entry) || isValidTimestampOrNumber(entry.timestamp));
+    }
+
+    function isValidGroupVibes(data, chatId) {
+      return chatId is string && chatId.size() >= 1 && chatId.size() <= 128 &&
+             data.keys().hasOnly(['chatId', 'groupId', 'chatType', 'votes', 'updatedAtMs', 'updatedAt', 'createdAt']) &&
+             (!('chatId' in data) || data.chatId == null || (data.chatId is string && data.chatId == chatId && data.chatId.size() <= 128)) &&
+             isValidOptionalString('groupId', 0, 128) &&
+             isValidOptionalString('chatType', 0, 32) &&
+             'votes' in data &&
+             data.votes is map &&
+             data.votes.size() <= 100 &&
+             (!(request.auth.uid in data.votes) || isValidGroupVibeVoteEntry(data.votes[request.auth.uid])) &&
+             (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
+             (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
+    }
+
+    // ===============================================================
+    // SECONDARY COLLECTION & SUBCOLLECTION RULES
+    // ===============================================================
+
+    match /pollVotes/{voteId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /dead_drops/{dropId} {
+      allow read: if isAuthenticated() && (
+        ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
+        ('recipientId' in resource.data && resource.data.recipientId == request.auth.uid) ||
+        ('to' in resource.data && resource.data.to == request.auth.uid) ||
+        isSuperAdmin()
+      );
+      allow create: if isAuthenticated() && (
+        ('senderId' in request.resource.data && request.resource.data.senderId == request.auth.uid) ||
+        ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid) ||
+        ('authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid) ||
+        isSuperAdmin()
+      ) &&
+      isValidOptionalString('text', 0, 10000) &&
+      isValidOptionalString('content', 0, 10000) &&
+      isValidOptionalString('secret', 0, 10000);
+      allow update: if isAuthenticated() && (
+        (
+          (
+            ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
+            ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+            ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
+            ('recipientId' in resource.data && resource.data.recipientId == request.auth.uid) ||
+            ('to' in resource.data && resource.data.to == request.auth.uid)
+          ) &&
+          areImmutableFieldsUnchanged(['senderId', 'userId', 'authorId', 'createdAt']) &&
+          isValidOptionalString('text', 0, 10000) &&
+          isValidOptionalString('content', 0, 10000) &&
+          isValidOptionalString('secret', 0, 10000)
+        ) ||
+        isSuperAdmin()
+      );
+      allow delete: if isAuthenticated() && (
+        ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+        ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
+        ('recipientId' in resource.data && resource.data.recipientId == request.auth.uid) ||
+        ('to' in resource.data && resource.data.to == request.auth.uid) ||
+        isSuperAdmin()
+      );
+    }
+
+    match /call_sessions/{callId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.callerId ||
+        request.auth.uid == resource.data.receiverId ||
+        ('participants' in resource.data && request.auth.uid in resource.data.participants) ||
+        isSuperAdmin()
+      );
+
+      allow create: if isAuthenticated() && isValidCallSession(request.resource.data);
+
+      allow update: if isAuthenticated() && (
+        (
+          (request.auth.uid == resource.data.callerId ||
+           request.auth.uid == resource.data.receiverId ||
+           ('participants' in resource.data && request.auth.uid in resource.data.participants)) &&
+          areImmutableFieldsUnchanged(['callerId', 'createdAt']) &&
+          isValidCallSession(request.resource.data)
+        ) ||
+        isSuperAdmin()
+      );
+
+      allow delete: if isAuthenticated() && (
+        request.auth.uid == resource.data.callerId ||
+        request.auth.uid == resource.data.receiverId ||
+        isSuperAdmin()
+      );
+
+      match /iceCandidates/{candidateId} {
+        allow read, write: if isCallSessionParticipant(callId) || isSuperAdmin();
+      }
+
+      match /sdp/{sdpId} {
+        allow read, write: if isCallSessionParticipant(callId) || isSuperAdmin();
+      }
+
+      match /participants/{participantId} {
+        allow read: if isCallSessionParticipant(callId) || isSuperAdmin();
+        allow write: if (isCallSessionParticipant(callId) && participantId == request.auth.uid) || isSuperAdmin();
+      }
+    }
+
+    match /groupCalls/{groupCallId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (
+        !('hostUid' in request.resource.data) || request.resource.data.hostUid == request.auth.uid ||
+        !('callerId' in request.resource.data) || request.resource.data.callerId == request.auth.uid ||
+        isSuperAdmin()
+      );
+      allow update: if isAuthenticated() && (
+        ('hostUid' in resource.data && resource.data.hostUid == request.auth.uid) ||
+        ('callerId' in resource.data && resource.data.callerId == request.auth.uid) ||
+        ('participants' in resource.data && resource.data.participants is list && request.auth.uid in resource.data.participants) ||
+        isSuperAdmin()
+      );
+      allow delete: if isAuthenticated() && (
+        ('hostUid' in resource.data && resource.data.hostUid == request.auth.uid) ||
+        ('callerId' in resource.data && resource.data.callerId == request.auth.uid) ||
+        isSuperAdmin()
+      );
+      match /participants/{participantId} {
+        allow read: if isAuthenticated();
+        allow create, update: if isAuthenticated() && (participantId == request.auth.uid || request.resource.data.uid == request.auth.uid || request.resource.data.userId == request.auth.uid || isSuperAdmin());
+        allow delete: if isAuthenticated() && (participantId == request.auth.uid || ('uid' in resource.data && resource.data.uid == request.auth.uid) || ('userId' in resource.data && resource.data.userId == request.auth.uid) || isSuperAdmin());
+      }
+    }
+
+    match /groupStages/{stageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                       (!('hostUid' in request.resource.data) || request.resource.data.hostUid == request.auth.uid || isSuperAdmin()) &&
+                       isValidOptionalString('title', 0, 200);
+      allow update: if isAuthenticated() && (
+        (
+          ('hostUid' in resource.data && resource.data.hostUid == request.auth.uid) &&
+          areImmutableFieldsUnchanged(['hostUid', 'createdAt']) &&
+          isValidOptionalString('title', 0, 200)
+        ) ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants', 'speakers', 'raisedHands', 'updatedAt']) &&
+          isValidOptionalList('participants', 500) &&
+          isValidOptionalList('speakers', 100) &&
+          isValidOptionalList('raisedHands', 500)
+        ) ||
+        isSuperAdmin()
+      );
+      allow delete: if isSuperAdmin() || (isAuthenticated() && resource.data.hostUid == request.auth.uid);
+    }
+
+    match /p2pSignaling/{channelId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() &&
+                               (!('senderId' in request.resource.data) || request.resource.data.senderId == request.auth.uid) &&
+                               (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid);
+      allow delete: if isSuperAdmin() || (isAuthenticated() && (
+        ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid)
+      ));
+    }
+
+    match /escrow_contracts/{contractId} {
+      allow read: if isAuthenticated() && (
+        isEscrowParty(resource.data) ||
+        isSuperAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+                       (isEscrowBuyer(request.resource.data) || isSuperAdmin()) &&
+                       isValidEscrowContract(request.resource.data);
+
+      allow update: if isAuthenticated() && (
+        isSuperAdmin() ||
+        (
+          isEscrowBuyer(resource.data) &&
+          areImmutableFieldsUnchanged(['buyer', 'buyerId', 'buyerUid', 'buyerUID', 'seller', 'sellerId', 'sellerUid', 'sellerUID', 'amount', 'tokensAmount', 'currency', 'createdAt']) &&
+          isValidEscrowContract(request.resource.data)
+        ) ||
+        (
+          isEscrowSeller(resource.data) &&
+          areImmutableFieldsUnchanged(['buyer', 'buyerId', 'buyerUid', 'buyerUID', 'seller', 'sellerId', 'sellerUid', 'sellerUID', 'amount', 'tokensAmount', 'currency', 'createdAt']) &&
+          isValidEscrowContract(request.resource.data)
+        )
+      );
+
+      allow delete: if isSuperAdmin();
+    }
+
+    match /vip_licenses/{licenseId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.userId ||
+        request.auth.uid == resource.data.holderId ||
+        request.auth.uid == resource.data.ownerId ||
+        licenseId == request.auth.uid ||
+        isSuperAdmin()
+      );
+      allow write: if isSuperAdmin();
+    }
+
+    match /tokenTransactions/{txId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.userId ||
+        request.auth.uid == resource.data.senderId ||
+        request.auth.uid == resource.data.recipientId ||
+        isSuperAdmin()
+      );
+      allow create: if isAuthenticated() && (request.resource.data.senderId == request.auth.uid || isSuperAdmin());
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /paymentHistory/{paymentId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isOwner(resource.data.userId) || isSuperAdmin());
+      allow write: if isSuperAdmin();
+    }
+
+    match /clans/{clanId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.leaderId == request.auth.uid;
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.leaderId || request.auth.uid in resource.data.members || isSuperAdmin());
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.leaderId || isSuperAdmin());
+    }
+
+    match /clanInvites/{inviteId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.invitedUserId || request.auth.uid == resource.data.invitedBy || isSuperAdmin());
+      allow create: if isAuthenticated() && request.resource.data.invitedBy == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.invitedUserId || request.auth.uid == resource.data.invitedBy || isSuperAdmin());
+    }
+
+    match /clips/{clipId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.authorId || isSuperAdmin());
+    }
+
+    match /blockedUsers/{blockId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+      allow create: if isAuthenticated() && (request.auth.uid == request.resource.data.userId || isSuperAdmin());
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /contentModeration/{moderationId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /spamReports/{reportId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /contentFilters/{filterId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /userVerification/{verificationId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /trustScores/{uid} {
+      allow read: if isOwner(uid) || isSuperAdmin();
+      allow write: if isSuperAdmin();
+    }
+
+    match /appConfig/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /featureFlags/{flagId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /adminLogs/{logId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /adminAuditLog/{logId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /adminSecurityLogs/{logId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /securityLogs/{logId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /securityAuditLogs/{auditId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /admin_telemetry/{docId} {
+      allow read: if isSuperAdmin();
+      allow create: if isAuthenticated();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /admin_ip_verification/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /userActivity/{activityId} {
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read: if isOwner(resource.data.userId) || isSuperAdmin();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /userRegistrations/{regId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /videoActivity/{vidActId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /videoEngagement/{engId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /systemLogs/{logId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /analytics/{analyticsId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /tokenStatistics/{statId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /systemStats/{statId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /userStats/{uid} {
+      allow read: if isOwner(uid) || isSuperAdmin();
+      allow write: if isSuperAdmin();
+    }
+
+    match /groupStats/{groupId} {
+      allow read: if isGroupMember(groupId) || isSuperAdmin();
+      allow write: if isSuperAdmin();
+    }
+
+    match /errorLogs/{errorId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /debugLogs/{debugId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /performanceMetrics/{metricId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /apiUsageLogs/{logId} {
+      allow create: if isAuthenticated();
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /backupData/{backupId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /backupMetadata/{backupId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /migrationLogs/{migrationId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /featureUsageStats/{statId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /nexbot_configs/{configId} {
+      allow read: if (
+        resource.data.isPublished == true ||
+        resource.data.published == true ||
+        resource.data.status == 'published'
+      ) || (
+        isAuthenticated() && (
+          resource.data.authorId == request.auth.uid ||
+          resource.data.userId == request.auth.uid ||
+          ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+          isSuperAdmin()
+        )
+      );
+
+      allow create: if isAuthenticated() && isValidNexbotConfig(request.resource.data);
+
+      allow update: if isAuthenticated() && (
+        (
+          (resource.data.authorId == request.auth.uid || resource.data.userId == request.auth.uid || ('uid' in resource.data && resource.data.uid == request.auth.uid)) &&
+          areImmutableFieldsUnchanged(['authorId', 'userId', 'uid', 'createdAt']) &&
+          isValidNexbotConfig(request.resource.data)
+        ) ||
+        isSuperAdmin()
+      );
+
+      allow delete: if isAuthenticated() && (
+        resource.data.authorId == request.auth.uid ||
+        resource.data.userId == request.auth.uid ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isSuperAdmin()
+      );
+    }
+
+    match /security_scan_logs/{logId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.ownerId == request.auth.uid ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isSuperAdmin()
+      );
+
+      allow create: if isAuthenticated() && isValidSecurityScanLog(request.resource.data);
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /quarantine_vault/{vaultId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.ownerId == request.auth.uid ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isSuperAdmin()
+      );
+
+      allow create: if isAuthenticated() && isValidQuarantineVault(request.resource.data);
+
+      allow update: if isAuthenticated() && (
+        (
+          (resource.data.userId == request.auth.uid || resource.data.ownerId == request.auth.uid || ('uid' in resource.data && resource.data.uid == request.auth.uid)) &&
+          areImmutableFieldsUnchanged(['userId', 'ownerId', 'uid', 'createdAt']) &&
+          isValidQuarantineVault(request.resource.data)
+        ) ||
+        isSuperAdmin()
+      );
+
+      allow delete: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.ownerId == request.auth.uid ||
+        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
+        isSuperAdmin()
+      );
+    }
+
+    match /scheduled_messages/{messageId} {
+      allow read, update, delete: if isAuthenticated() && (resource.data.senderId == request.auth.uid || resource.data.from == request.auth.uid || isSuperAdmin());
+      allow create: if isAuthenticated() && (request.resource.data.senderId == request.auth.uid || request.resource.data.from == request.auth.uid || isSuperAdmin());
+    }
+
+    match /rateLimits/{limitId} {
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+    }
+
+    match /userSessions/{sessionId} {
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+    }
+
+    match /deviceTokens/{tokenId} {
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+    }
+
+    match /offlineMessageQueue/{queueId} {
+      allow get: if isSuperAdmin() || (isAuthenticated() && (!resourceExists() || ('userId' in resource.data && resource.data.userId == request.auth.uid)));
+      allow list: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+      allow create: if isSuperAdmin() || (isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isAuthenticated() && ('userId' in resource.data && resource.data.userId == request.auth.uid));
+    }
+
+    match /userSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /userPreferences/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /themeSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /notificationSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /privacySettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /securitySettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /accountSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /profileSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /chatSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /mediaSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /callSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /groupSettings/{groupId} {
+      allow read: if isGroupMember(groupId) || isSuperAdmin();
+      allow write: if isGroupAdmin(groupId) || isSuperAdmin();
+    }
+
+    match /marketplaceSettings/{uid} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    match /userFeedback/{feedbackId} {
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /supportTickets/{ticketId} {
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read: if isOwner(resource.data.userId) || isSuperAdmin();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /betaFeatures/{featureId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /experimentalFeatures/{featureId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /abTesting/{testId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // 19. GAMIFICATION, BADGES & REWARDS
+    // ===============================================================
+    match /userBadges/{badgeId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /groupBadges/{badgeId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /userAchievements/{achievementId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /userLevels/{uid} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /userProgress/{progressId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isSuperAdmin());
+      allow write: if isSuperAdmin();
+    }
+
+    match /leaderboards/{leaderboardId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /challenges/{challengeId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /userChallenges/{challengeId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isSuperAdmin();
+    }
+
+    match /groupChallenges/{challengeId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && (isGroupMember(request.resource.data.groupId) || isSuperAdmin());
+      allow delete: if isSuperAdmin();
+    }
+
+    match /competitions/{competitionId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /tournaments/{tournamentId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /gamification/{gamificationId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /rewards/{rewardId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /subscriptions/{subscriptionId} {
+      allow read: if isOwner(resource.data.userId) || isSuperAdmin();
+      allow write: if isSuperAdmin();
+    }
+
+    match /premiumFeatures/{featureId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /socialFeatures/{featureId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /friendRequests/{requestId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.from ||
+        request.auth.uid == resource.data.to ||
+        isSuperAdmin()
+      );
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.from;
+      allow update, delete: if isAuthenticated() && (
+        request.auth.uid == resource.data.from ||
+        request.auth.uid == resource.data.to ||
+        isSuperAdmin()
+      );
+    }
+
+    match /socialPosts/{postId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.authorId || isSuperAdmin());
+    }
+
+    match /postLikes/{likeId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (request.auth.uid == request.resource.data.userId || isSuperAdmin());
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /postComments/{commentId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /stories/{storyId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /storyViews/{viewId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.viewerId == request.auth.uid;
+    }
+
+    match /liveStreams/{streamId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.hostId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.hostId || isSuperAdmin());
+    }
+
+    match /streamViewers/{viewerId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && (request.resource.data.userId == request.auth.uid || viewerId == request.auth.uid || isSuperAdmin());
+      allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || viewerId == request.auth.uid || isSuperAdmin());
+    }
+
+    match /streamChat/{messageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.senderId == request.auth.uid && validStringLength('text', 1, 1000);
+      allow delete: if isAuthenticated() && (resource.data.senderId == request.auth.uid || isSuperAdmin());
+    }
+
+    match /videoComments/{commentId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid && validStringLength('text', 1, 1000);
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /videoLikes/{likeId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (request.auth.uid == request.resource.data.userId || isSuperAdmin());
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /playlists/{playlistId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /playlistVideos/{videoId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (request.auth.uid == request.resource.data.userId || isSuperAdmin());
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isSuperAdmin());
+    }
+
+    match /sharedMedia/{mediaId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.senderId ||
+        request.auth.uid == resource.data.recipientId ||
+        isSuperAdmin()
+      );
+      allow create: if isAuthenticated() && request.resource.data.senderId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (
+        request.auth.uid == resource.data.senderId ||
+        isSuperAdmin()
+      );
+    }
+
+    // ===============================================================
+    // 22. INTERACTIVE CHAT & STATUS VIBES (Clashes, Beat Chains, Meme Rounds, Moods)
+    // ===============================================================
+    match /vibe_clashes/{clashId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidVibeClash(request.resource.data) &&
+                       request.resource.data.left.uid == request.auth.uid &&
+                       (!('right' in request.resource.data) || request.resource.data.right == null) &&
+                       request.resource.data.votes.left == 0 &&
+                       request.resource.data.votes.right == 0 &&
+                       request.resource.data.votes.voters.size() == 0 &&
+                       request.resource.data.status == 'waiting_opponent' &&
+                       (!('winner' in request.resource.data) || request.resource.data.winner == null);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidVibeClash(request.resource.data) && (
+                         (
+                           areImmutableFieldsUnchanged([
+                             'clashId', 'chatId', 'chatType', 'stickerId', 'stickerName',
+                             'stickerUrl', 'stickerSvg', 'isVideoSticker', 'topic',
+                             'left', 'winVoteThreshold', 'createdAt', 'expiresAt'
+                           ]) &&
+                           (
+                             (
+                               resource.data.status == 'waiting_opponent' &&
+                               (!('right' in resource.data) || resource.data.right == null) &&
+                               (!('winner' in resource.data) || resource.data.winner == null) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['right', 'status', 'updatedAt']) &&
+                               'right' in request.resource.data &&
+                               request.resource.data.right is map &&
+                               request.resource.data.right.uid == request.auth.uid &&
+                               request.resource.data.status == 'active'
+                             ) ||
+                             (
+                               resource.data.status != 'finished' &&
+                               (!('winner' in resource.data) || resource.data.winner == null) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'winner', 'status', 'updatedAt']) &&
+                               'votes' in request.resource.data &&
+                               request.resource.data.votes.voters.diff(resource.data.votes.voters).affectedKeys().hasOnly([request.auth.uid]) &&
+                               request.auth.uid in request.resource.data.votes.voters &&
+                               request.resource.data.votes.voters[request.auth.uid] in ['left', 'right'] &&
+                               (
+                                 (
+                                   !(request.auth.uid in resource.data.votes.voters) &&
+                                   (
+                                     (request.resource.data.votes.voters[request.auth.uid] == 'left' &&
+                                      request.resource.data.votes.left == resource.data.votes.left + 1 &&
+                                      request.resource.data.votes.right == resource.data.votes.right) ||
+                                     (request.resource.data.votes.voters[request.auth.uid] == 'right' &&
+                                      request.resource.data.votes.right == resource.data.votes.right + 1 &&
+                                      request.resource.data.votes.left == resource.data.votes.left)
+                                   )
+                                 ) ||
+                                 (
+                                   request.auth.uid in resource.data.votes.voters &&
+                                   (
+                                     (resource.data.votes.voters[request.auth.uid] == 'left' &&
+                                      request.resource.data.votes.voters[request.auth.uid] == 'right' &&
+                                      request.resource.data.votes.left == resource.data.votes.left - 1 &&
+                                      request.resource.data.votes.right == resource.data.votes.right + 1) ||
+                                     (resource.data.votes.voters[request.auth.uid] == 'right' &&
+                                      request.resource.data.votes.voters[request.auth.uid] == 'left' &&
+                                      request.resource.data.votes.left == resource.data.votes.left + 1 &&
+                                      request.resource.data.votes.right == resource.data.votes.right - 1) ||
+                                     (request.resource.data.votes.voters[request.auth.uid] == resource.data.votes.voters[request.auth.uid] &&
+                                      request.resource.data.votes.left == resource.data.votes.left &&
+                                      request.resource.data.votes.right == resource.data.votes.right)
+                                   )
+                                 )
+                               ) &&
+                               (
+                                 !request.resource.data.diff(resource.data).affectedKeys().hasAny(['winner', 'status']) ||
+                                 (
+                                   request.resource.data.winner in ['left', 'right', 'tie'] &&
+                                   request.resource.data.status == 'finished' &&
+                                   (
+                                     ('winVoteThreshold' in resource.data && resource.data.winVoteThreshold is int &&
+                                      (request.resource.data.votes.left + request.resource.data.votes.right) >= resource.data.winVoteThreshold) ||
+                                     ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt))
+                                   )
+                                 )
+                               )
+                             ) ||
+                             (
+                               resource.data.status != 'finished' &&
+                               (!('winner' in resource.data) || resource.data.winner == null) &&
+                               (resource.data.votes.left + resource.data.votes.right) > 0 &&
+                               (
+                                 resource.data.left.uid == request.auth.uid ||
+                                 ('right' in resource.data && resource.data.right is map && resource.data.right.uid == request.auth.uid) ||
+                                 ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt)) ||
+                                 ('winVoteThreshold' in resource.data && resource.data.winVoteThreshold is int &&
+                                  (resource.data.votes.left + resource.data.votes.right) >= resource.data.winVoteThreshold)
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['winner', 'status', 'updatedAt']) &&
+                               request.resource.data.winner in ['left', 'right', 'tie'] &&
+                               request.resource.data.status == 'finished'
+                             )
+                           )
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['clashId', 'chatId', 'stickerId', 'left', 'createdAt'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.left.uid == request.auth.uid || isSuperAdmin());
+    }
+
+    match /beat_chains/{chainId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidBeatChain(request.resource.data) &&
+                       request.resource.data.creatorUid == request.auth.uid &&
+                       request.resource.data.status == 'open' &&
+                       request.resource.data.layers.size() == 1 &&
+                       isValidBeatLayer(request.resource.data.layers[0]);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidBeatChain(request.resource.data) && (
+                         (
+                           !isBeatChainLocked(resource.data) &&
+                           areImmutableFieldsUnchanged([
+                             'chainId', 'chatId', 'chatType', 'title', 'bpm',
+                             'durationSec', 'drumPreset', 'maxLayers', 'creatorUid', 'creatorName', 'createdAt'
+                           ]) &&
+                           (
+                             (
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'layers', 'mixedAudioUrl', 'mixedWaveform',
+                                 'currentTurn', 'currentTurnName', 'status', 'updatedAt', 'serverUpdatedAt'
+                               ]) &&
+                               request.resource.data.layers.size() == resource.data.layers.size() + 1 &&
+                               request.resource.data.layers[0:resource.data.layers.size()] == resource.data.layers &&
+                               isValidBeatLayer(request.resource.data.layers[request.resource.data.layers.size() - 1]) &&
+                               (
+                                 !isBeatChainLocked(request.resource.data) ||
+                                 resource.data.creatorUid == request.auth.uid ||
+                                 request.resource.data.layers.size() >= resource.data.maxLayers
+                               )
+                             ) ||
+                             (
+                               (
+                                 resource.data.creatorUid == request.auth.uid ||
+                                 ('currentTurn' in resource.data && resource.data.currentTurn == request.auth.uid)
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'currentTurn', 'currentTurnName', 'updatedAt', 'serverUpdatedAt'
+                               ])
+                             ) ||
+                             (
+                               (
+                                 resource.data.creatorUid == request.auth.uid ||
+                                 resource.data.layers.size() >= resource.data.maxLayers
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'status', 'currentTurn', 'currentTurnName', 'updatedAt', 'serverUpdatedAt'
+                               ]) &&
+                               isBeatChainLocked(request.resource.data)
+                             )
+                           )
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['chainId', 'creatorUid', 'createdAt'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.creatorUid == request.auth.uid || isSuperAdmin());
+    }
+
+    match /meme_rounds/{roundId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidMemeRound(request.resource.data) &&
+                       request.resource.data.hostUid == request.auth.uid &&
+                       request.resource.data.state == 'open' &&
+                       request.resource.data.captions.size() == 0 &&
+                       request.resource.data.votes.size() == 0 &&
+                       (!('winnerUid' in request.resource.data) || request.resource.data.winnerUid == null) &&
+                       (!('winnerName' in request.resource.data) || request.resource.data.winnerName == null) &&
+                       (!('winningCaption' in request.resource.data) || request.resource.data.winningCaption == null);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidMemeRound(request.resource.data) && (
+                         (
+                           areImmutableFieldsUnchanged([
+                             'roundId', 'chatId', 'chatType', 'templateIndex', 'templateId',
+                             'templateTitle', 'topicHint', 'hostUid', 'hostName',
+                             'durationSec', 'voteDurationSec', 'createdAt', 'expiresAt'
+                           ]) &&
+                           (
+                             (
+                               resource.data.state == 'open' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['captions', 'updatedAt']) &&
+                               isOnlyOwnMapKeyModified(resource.data, request.resource.data, 'captions', 100) &&
+                               request.auth.uid in request.resource.data.captions &&
+                               isValidMemeCaptionEntry(request.resource.data.captions[request.auth.uid])
+                             ) ||
+                             (
+                               resource.data.state == 'reveal' &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'updatedAt']) &&
+                               isOnlyOwnMapKeyModified(resource.data, request.resource.data, 'votes', 500) &&
+                               request.auth.uid in request.resource.data.votes &&
+                               isValidMemeVoteValue(request.resource.data.votes[request.auth.uid])
+                             ) ||
+                             (
+                               resource.data.state == 'open' &&
+                               request.resource.data.state == 'reveal' &&
+                               (
+                                 resource.data.hostUid == request.auth.uid ||
+                                 ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt))
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'voteExpiresAt', 'updatedAt']) &&
+                               'voteExpiresAt' in request.resource.data &&
+                               request.resource.data.voteExpiresAt != null &&
+                               isValidTimestampOrNumber(request.resource.data.voteExpiresAt)
+                             ) ||
+                             (
+                               resource.data.state == 'open' &&
+                               request.resource.data.state == 'done' &&
+                               resource.data.captions.size() == 0 &&
+                               (
+                                 resource.data.hostUid == request.auth.uid ||
+                                 ('expiresAt' in resource.data && isTimeExpired(resource.data.expiresAt))
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'state', 'winnerUid', 'winnerName', 'winningCaption', 'updatedAt'
+                               ]) &&
+                               (!('winnerUid' in request.resource.data) || request.resource.data.winnerUid == null)
+                             ) ||
+                             (
+                               resource.data.state == 'reveal' &&
+                               request.resource.data.state == 'done' &&
+                               (
+                                 resource.data.hostUid == request.auth.uid ||
+                                 ('voteExpiresAt' in resource.data && isTimeExpired(resource.data.voteExpiresAt))
+                               ) &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'state', 'winnerUid', 'winnerName', 'winningCaption', 'updatedAt'
+                               ])
+                             )
+                           )
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['roundId', 'hostUid', 'createdAt'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.hostUid == request.auth.uid || isSuperAdmin());
+    }
+
+    match /status_moods/{statusId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidStatusMood(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid &&
+                       (!('vibeReplies' in request.resource.data) || request.resource.data.vibeReplies == null || request.resource.data.vibeReplies.size() == 0);
+
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isValidStatusMood(request.resource.data) && (
+                         (
+                           resource.data.userId == request.auth.uid &&
+                           areImmutableFieldsUnchanged(['userId', 'statusId', 'id', 'createdAt', 'createdAtMs', 'vibeReplies'])
+                         ) ||
+                         (
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vibeReplies', 'updatedAt']) &&
+                           isValidStatusMoodVibeReplyUpdate()
+                         ) ||
+                         (
+                           isSuperAdmin() &&
+                           areImmutableFieldsUnchanged(['userId', 'createdAt', 'createdAtMs'])
+                         )
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       resource != null &&
+                       (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    match /group_vibes/{chatId} {
+      allow read: if isGroupOrChatMemberOrOpen(chatId);
+
+      allow create: if isGroupOrChatMemberOrOpen(chatId) &&
+                       isValidGroupVibes(request.resource.data, chatId) &&
+                       request.resource.data.votes.keys().hasOnly([request.auth.uid]);
+
+      allow update: if isGroupOrChatMemberOrOpen(chatId) &&
+                       resource != null &&
+                       isValidGroupVibes(request.resource.data, chatId) && (
+                         (
+                           (!('chatId' in resource.data) || !('chatId' in request.resource.data) || request.resource.data.chatId == resource.data.chatId) &&
+                           (!('groupId' in resource.data) || !('groupId' in request.resource.data) || request.resource.data.groupId == resource.data.groupId) &&
+                           (!('chatType' in resource.data) || !('chatType' in request.resource.data) || request.resource.data.chatType == resource.data.chatType) &&
+                           areImmutableFieldsUnchanged(['createdAt']) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'votes', 'updatedAtMs', 'updatedAt', 'chatId', 'groupId', 'chatType'
+                           ]) &&
+                           isOnlyOwnMapKeyModified(resource.data, request.resource.data, 'votes', 100)
+                         ) ||
+                         isSuperAdmin()
+                       );
+
+      allow delete: if isGroupAdmin(chatId) ||
+                       (chatId.matches('^group_.+') && isGroupAdmin(chatId.replace('^group_', ''))) ||
+                       isSuperAdmin();
+    }
+
+    // ===============================================================
+    // 23. ZERO-TRUST DEFAULT DENY BARRIER
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

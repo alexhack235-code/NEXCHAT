@@ -7,6 +7,8 @@
  * - 120Hz Swiping, Scroll Elasticity, & Typing Keystroke FX across Direct & Group Chats
  */
 
+import { isLowEndMode, rafThrottle } from './low-end-perf.js';
+
 function ensureChatListTemplatesStylesheet() {
   if (typeof document === 'undefined' || !document.head) return;
   try {
@@ -501,12 +503,13 @@ export async function compressImageFileFast(file, maxDim = 1440, quality = 0.84)
 
 export function applyChatListGlassVars() {
   try {
-    const blur = Math.min(28, Math.max(4, parseInt(localStorage.getItem('nex_chatlist_blur') || '16', 10) || 16));
+    const lowEnd = isLowEndMode();
+    const blur = lowEnd ? 0 : Math.min(28, Math.max(4, parseInt(localStorage.getItem('nex_chatlist_blur') || '16', 10) || 16));
     const alphaPct = Math.min(90, Math.max(18, parseInt(localStorage.getItem('nex_chatlist_opacity') || '56', 10) || 56));
     const dimPct = Math.min(85, Math.max(0, parseInt(localStorage.getItem('nex_chatlist_bg_dim') || '42', 10) || 42));
-    const bgBlur = Math.min(20, Math.max(0, parseInt(localStorage.getItem('nex_chatlist_bg_blur') || '0', 10) || 0));
+    const bgBlur = lowEnd ? 0 : Math.min(20, Math.max(0, parseInt(localStorage.getItem('nex_chatlist_bg_blur') || '0', 10) || 0));
     const cardStyle = localStorage.getItem('nex_chatlist_card_style') || 'frosted-cards';
-    const specular = localStorage.getItem('nex_chatlist_specular') !== 'false';
+    const specular = !lowEnd && (localStorage.getItem('nex_chatlist_specular') !== 'false');
 
     const root = document.documentElement;
     root.style.setProperty('--nex-chatlist-blur', `${blur}px`);
@@ -759,7 +762,7 @@ export function setTypingFxStyle(style) {
 
 function spawnKeystrokeSpark(inputEl) {
   const style = localStorage.getItem('nex_typing_fx_style') || 'kinetic';
-  if (style === 'stealth' || document.body.classList.contains('nex-low-end')) return;
+  if (style === 'stealth' || isLowEndMode()) return;
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const rect = inputEl.getBoundingClientRect();
   if (!rect || rect.width <= 0) return;
@@ -833,9 +836,11 @@ function bindEdgeSwipeBackAndScrollPhysics() {
   if (detailView && detailView.dataset.edgeSwipeBound !== 'true') {
     detailView.dataset.edgeSwipeBound = 'true';
     let startX = 0, startY = 0, trackingEdge = false;
+    let pendingDx = 0;
+    let edgeMoveRaf = 0;
 
     detailView.addEventListener('touchstart', (e) => {
-      if (!e.touches || e.touches.length !== 1) return;
+      if (!e.touches || e.touches.length !== 1 || isLowEndMode()) return;
       const touchX = e.touches[0].clientX;
       if (touchX <= 34 && detailView.style.display !== 'none') {
         trackingEdge = true;
@@ -851,27 +856,49 @@ function bindEdgeSwipeBackAndScrollPhysics() {
       const dy = Math.abs(e.touches[0].clientY - startY);
       if (dy > dx * 1.15 && dx < 24) {
         trackingEdge = false;
+        if (edgeMoveRaf) {
+          cancelAnimationFrame(edgeMoveRaf);
+          edgeMoveRaf = 0;
+        }
         detailView.style.transition = '';
         detailView.style.transform = '';
         return;
       }
       if (dx > 8) {
-        detailView.style.transform = `translate3d(${Math.min(dx, window.innerWidth * 0.72)}px, 0, 0)`;
+        pendingDx = Math.min(dx, window.innerWidth * 0.72);
+        if (!edgeMoveRaf) {
+          edgeMoveRaf = requestAnimationFrame(() => {
+            edgeMoveRaf = 0;
+            if (trackingEdge) {
+              detailView.style.transform = `translate3d(${pendingDx}px, 0, 0)`;
+            }
+          });
+        }
       }
     }, { passive: true });
 
     const finishEdge = (e) => {
       if (!trackingEdge) return;
       trackingEdge = false;
+      if (edgeMoveRaf) {
+        cancelAnimationFrame(edgeMoveRaf);
+        edgeMoveRaf = 0;
+      }
       const dx = e?.changedTouches?.[0] ? (e.changedTouches[0].clientX - startX) : 0;
-      detailView.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+      detailView.style.transition = isLowEndMode() ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
       if (dx >= 96 && typeof window.showChatListView === 'function') {
-        detailView.style.transform = `translate3d(${window.innerWidth}px, 0, 0)`;
-        setTimeout(() => {
+        if (isLowEndMode()) {
           detailView.style.transition = '';
           detailView.style.transform = '';
           window.showChatListView();
-        }, 160);
+        } else {
+          detailView.style.transform = `translate3d(${window.innerWidth}px, 0, 0)`;
+          setTimeout(() => {
+            detailView.style.transition = '';
+            detailView.style.transform = '';
+            window.showChatListView();
+          }, 160);
+        }
       } else {
         detailView.style.transform = '';
         setTimeout(() => { detailView.style.transition = ''; }, 240);
@@ -886,6 +913,7 @@ function bindEdgeSwipeBackAndScrollPhysics() {
     let lastY = messagesArea.scrollTop;
     let settleTimer = null;
     let pillHideTimer = null;
+    let lastDatePillCheckAt = 0;
 
     let datePill = document.getElementById('nexFloatingDatePill');
     if (!datePill) {
@@ -895,28 +923,37 @@ function bindEdgeSwipeBackAndScrollPhysics() {
       document.body.appendChild(datePill);
     }
 
-    messagesArea.addEventListener('scroll', () => {
+    const onScrollFrame = rafThrottle(() => {
       const curY = messagesArea.scrollTop;
       const vel = Math.max(-24, Math.min(24, curY - lastY));
       lastY = curY;
 
-      if (!document.body.classList.contains('nex-low-end')) {
+      const lowEnd = isLowEndMode();
+      if (!lowEnd) {
         const skew = -(vel * 0.045);
         messagesArea.style.setProperty('--nex-scroll-skew', `${skew.toFixed(2)}deg`);
         clearTimeout(settleTimer);
         settleTimer = setTimeout(() => {
           messagesArea.style.setProperty('--nex-scroll-skew', '0deg');
         }, 110);
+      } else if (messagesArea.style.getPropertyValue('--nex-scroll-skew')) {
+        messagesArea.style.removeProperty('--nex-scroll-skew');
       }
 
-      if (Math.abs(vel) > 3 && document.body.classList.contains('in-conversation')) {
-        const firstVisible = messagesArea.querySelector('.message-wrapper, .nex-msg-wrapper');
-        datePill.textContent = firstVisible?.dataset?.dateLabel || 'Today';
+      if (!lowEnd && Math.abs(vel) > 3 && document.body.classList.contains('in-conversation')) {
+        const now = Date.now();
+        if (now - lastDatePillCheckAt > 120) {
+          lastDatePillCheckAt = now;
+          const firstVisible = messagesArea.querySelector('.message-wrapper, .nex-msg-wrapper');
+          datePill.textContent = firstVisible?.dataset?.dateLabel || 'Today';
+        }
         datePill.classList.add('visible');
         clearTimeout(pillHideTimer);
         pillHideTimer = setTimeout(() => datePill.classList.remove('visible'), 1100);
       }
-    }, { passive: true });
+    });
+
+    messagesArea.addEventListener('scroll', onScrollFrame, { passive: true });
   }
 }
 
@@ -1486,4 +1523,8 @@ export function initChatExperienceStudio() {
   bindComposerKeystrokeEffects();
   bindStudioSettingsControls();
   exposeStudioGlobals();
+  if (typeof window !== 'undefined' && !window._nexStudioLowEndBound) {
+    window._nexStudioLowEndBound = true;
+    window.addEventListener('nex:low-end:change', () => applyChatListGlassVars());
+  }
 }

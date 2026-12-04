@@ -264,7 +264,8 @@
 
 .nex-msg-hover-dock {
   position: absolute;
-  top: -16px;
+  bottom: calc(100% + 4px);
+  top: auto;
   display: none;
   align-items: center;
   gap: 3px;
@@ -277,6 +278,15 @@
   -webkit-backdrop-filter: blur(10px);
   z-index: 50;
   animation: nexDockPop 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nex-msg-hover-dock::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 8px;
 }
 
 .message-wrapper.sent .nex-msg-hover-dock {
@@ -2917,4 +2927,41 @@ body.privacy-shield-active .chat-header {
   font-size: 12px;
   line-height: 1.5;
   color: #e2e8f0;
+}
+
+/* ==========================================================================
+   LOW-END PERFORMANCE MODE OVERRIDES (chat-professional-suite.css)
+   ========================================================================== */
+body.nex-low-end .nex-typing-dots-wave span,
+body.nex-low-end .nex-drag-drop-icon,
+body.nex-low-end .nex-call-status-dot,
+body.nex-low-end .nex-typing-pulse-dots span {
+  animation: none !important;
+}
+
+body.nex-low-end .nex-chat-telemetry-bar,
+body.nex-low-end .nex-header-hub-menu,
+body.nex-low-end .nex-chat-pinned-bar,
+body.nex-low-end .nex-msg-hover-dock,
+body.nex-low-end .nex-prof-modal-backdrop,
+body.nex-low-end .nex-typing-bubble,
+body.nex-low-end .nex-shared-media-drawer,
+body.nex-low-end .nex-mention-popup,
+body.nex-low-end .nex-drag-drop-overlay,
+body.nex-low-end .nex-call-pip-bar,
+body.nex-low-end .nex-notif-menu,
+body.nex-low-end .messages-area::before,
+body.nex-low-end .nex-ghost-autocomplete-pill,
+body.nex-low-end .nex-review-modal-window {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-header-hub-menu,
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-chat-pinned-bar,
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-msg-hover-dock,
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-typing-bubble {
+  background: #0f172a !important;
+  border-color: rgba(0, 242, 254, 0.26) !important;
 }

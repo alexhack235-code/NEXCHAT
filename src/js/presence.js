@@ -17,6 +17,7 @@ let activeChatType = 'direct';
 let currentUserId = null;
 let currentUserName = null;
 let typingDebounceTimer = null;
+let presenceSubscriptionGen = 0;
 
 /**
  * Builds a deterministic bidirectional room name for two users or group
@@ -65,18 +66,24 @@ async function getSupabase() {
  */
 export async function subscribeToChatPresence({ chatId, chatType = 'direct', userId, userName, onTypingUpdate }) {
   if (!chatId) return;
+  const resolvedChatType = chatType || 'direct';
+  const myGen = ++presenceSubscriptionGen;
 
   // Leave previous channel if switching chats
-  if (currentChannel && (activeChatId !== chatId || activeChatType !== chatType)) {
-    await unsubscribeChatPresence();
+  if (currentChannel && (activeChatId !== chatId || activeChatType !== resolvedChatType)) {
+    await unsubscribeChatPresenceInternal(false);
+    if (myGen !== presenceSubscriptionGen) return;
   }
 
   activeChatId = chatId;
-  activeChatType = chatType || 'direct';
+  activeChatType = resolvedChatType;
   currentUserId = userId || window.myUID || (typeof myUID !== 'undefined' ? myUID : 'anon');
   currentUserName = userName || window.myUsername || (typeof myUsername !== 'undefined' ? myUsername : 'User');
 
   const client = await getSupabase();
+  if (myGen !== presenceSubscriptionGen || activeChatId !== chatId || activeChatType !== resolvedChatType) {
+    return;
+  }
   if (!client) {
     console.log('Presence running in offline/local mode');
     return;
@@ -84,11 +91,21 @@ export async function subscribeToChatPresence({ chatId, chatType = 'direct', use
 
   try {
     const channelName = buildPresenceChannelName(chatId, activeChatType, currentUserId);
-    currentChannel = client.channel(channelName);
+    if (currentChannel) {
+      const staleChannel = currentChannel;
+      currentChannel = null;
+      try { await staleChannel.unsubscribe(); } catch (_) {}
+      if (myGen !== presenceSubscriptionGen || activeChatId !== chatId || activeChatType !== resolvedChatType) {
+        return;
+      }
+    }
+    const channel = client.channel(channelName);
+    currentChannel = channel;
 
-    // Listen to typing broadcast events - ONLY for other person
-    currentChannel
+    // Listen to typing broadcast events - ONLY for other person in the active chat
+    channel
       .on('broadcast', { event: 'typing' }, (payload) => {
+        if (myGen !== presenceSubscriptionGen || currentChannel !== channel) return;
         const data = payload.payload;
         if (!data) return;
 
@@ -117,16 +134,26 @@ export async function subscribeToChatPresence({ chatId, chatType = 'direct', use
         }
       })
       .on('presence', { event: 'sync' }, () => {
-        const state = currentChannel.presenceState();
+        if (myGen !== presenceSubscriptionGen || currentChannel !== channel) return;
+        const state = channel.presenceState();
         console.log('Presence state updated:', state);
       })
       .subscribe(async (status) => {
+        if (myGen !== presenceSubscriptionGen || currentChannel !== channel) {
+          if (status === 'SUBSCRIBED') {
+            try { await channel.untrack(); } catch (_) {}
+            try { await channel.unsubscribe(); } catch (_) {}
+          }
+          return;
+        }
         if (status === 'SUBSCRIBED') {
-          await currentChannel.track({
-            userId: currentUserId,
-            userName: currentUserName,
-            onlineAt: new Date().toISOString(),
-          });
+          try {
+            await channel.track({
+              userId: currentUserId,
+              userName: currentUserName,
+              onlineAt: new Date().toISOString(),
+            });
+          } catch (_) {}
         }
       });
   } catch (err) {
@@ -179,22 +206,39 @@ export function handleUserTypingInput() {
   }, 2500);
 }
 
-/**
- * Unsubscribes from active presence channel
- */
-export async function unsubscribeChatPresence() {
+async function unsubscribeChatPresenceInternal(bumpGeneration = true) {
+  if (bumpGeneration) {
+    presenceSubscriptionGen++;
+  }
   if (typingDebounceTimer) {
     clearTimeout(typingDebounceTimer);
     typingDebounceTimer = null;
   }
 
-  if (currentChannel) {
-    try {
-      broadcastTyping(false);
-      await currentChannel.untrack();
-      await currentChannel.unsubscribe();
-    } catch {}
-    currentChannel = null;
-  }
+  const ch = currentChannel;
+  currentChannel = null;
   activeChatId = null;
+
+  if (ch) {
+    try {
+      try {
+        const myId = currentUserId || window.myUID || (typeof myUID !== 'undefined' ? myUID : null) || localStorage.getItem('myUID') || 'anon';
+        const myName = currentUserName || window.myUsername || (typeof myUsername !== 'undefined' ? myUsername : 'User');
+        ch.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { from: myId, userId: myId, userName: myName, isTyping: false, action: 'idle', timestamp: Date.now() }
+        }).catch(() => {});
+      } catch (_) {}
+      await ch.untrack();
+      await ch.unsubscribe();
+    } catch {}
+  }
+}
+
+/**
+ * Unsubscribes from active presence channel
+ */
+export async function unsubscribeChatPresence() {
+  return unsubscribeChatPresenceInternal(true);
 }

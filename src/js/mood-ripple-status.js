@@ -142,7 +142,14 @@
       devId = Math.random().toString(36).slice(2, 8);
       try { localStorage.setItem('nex_mood_dev_id', devId); } catch (_) {}
     }
+    const secondaryUid = (window.isSecondaryProjectConfigured && window.secondaryDb && window.secondaryDb !== window.db)
+      ? window.secondaryAuth?.currentUser?.uid
+      : null;
+    if (window.isSecondaryProjectConfigured && !secondaryUid) {
+      window.ensureSecondaryAuth?.().catch?.(() => {});
+    }
     const uid =
+      secondaryUid ||
       window.myUID ||
       authUser?.uid ||
       lsUser?.uid ||
@@ -169,9 +176,9 @@
   }
 
   function getFirestoreApi() {
-    const nf = window.nexFirestore || {};
+    const nf = window.nexSecondaryFirestore || window.nexFirestore || {};
     return {
-      db: nf.db || window.db || null,
+      db: nf.db || window.secondaryDb || window.db || null,
       collection: nf.collection || window.collection || null,
       doc: nf.doc || window.doc || null,
       setDoc: nf.setDoc || window.setDoc || null,

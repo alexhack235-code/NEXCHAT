@@ -50,6 +50,46 @@
       border: '1px solid #fbbf24',
       shadow: '0 0 18px rgba(251, 191, 36, 0.35)',
       color: '#fef08a'
+    },
+    ios_frosted: {
+      name: 'iOS Frosted Glass',
+      icon: '<i class="fa-solid fa-droplet" style="color: #38bdf8;"></i>',
+      gradient: 'linear-gradient(135deg, rgba(10, 132, 255, 0.92) 0%, rgba(56, 189, 248, 0.88) 100%)',
+      border: '1px solid rgba(186, 230, 253, 0.65)',
+      shadow: '0 8px 24px rgba(10, 132, 255, 0.38)',
+      color: '#ffffff'
+    },
+    arctic_aurora: {
+      name: 'Arctic Aurora',
+      icon: '<i class="fa-solid fa-wand-magic-sparkles" style="color: #e879f9;"></i>',
+      gradient: 'linear-gradient(135deg, #0ea5e9 0%, #8b5cf6 52%, #ec4899 100%)',
+      border: '1px solid rgba(232, 121, 249, 0.6)',
+      shadow: '0 6px 22px rgba(139, 92, 246, 0.42)',
+      color: '#ffffff'
+    },
+    abyssal_teal: {
+      name: 'Abyssal Oceanic Teal',
+      icon: '<i class="fa-solid fa-water" style="color: #2dd4bf;"></i>',
+      gradient: 'linear-gradient(135deg, #0f766e 0%, #14b8a6 100%)',
+      border: '1px solid rgba(45, 212, 191, 0.55)',
+      shadow: '0 6px 20px rgba(20, 184, 166, 0.38)',
+      color: '#f0fdfa'
+    },
+    velvet_rose: {
+      name: 'Velvet Rose Silk',
+      icon: '<i class="fa-solid fa-gem" style="color: #fb7185;"></i>',
+      gradient: 'linear-gradient(135deg, #881337 0%, #e11d48 100%)',
+      border: '1px solid rgba(251, 113, 133, 0.55)',
+      shadow: '0 6px 20px rgba(225, 29, 72, 0.4)',
+      color: '#fff1f2'
+    },
+    solar_amber: {
+      name: 'Solarflare Amber',
+      icon: '<i class="fa-solid fa-sun" style="color: #fbbf24;"></i>',
+      gradient: 'linear-gradient(135deg, #92400e 0%, #d97706 100%)',
+      border: '1px solid rgba(251, 191, 36, 0.6)',
+      shadow: '0 6px 20px rgba(217, 119, 6, 0.4)',
+      color: '#fffbeb'
     }
   };
 

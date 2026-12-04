@@ -9242,7 +9242,8 @@ body.bubble-theme-neon-onyx .message-bubble.received {
   align-items: center;
   gap: 2px;
   position: absolute;
-  top: -18px;
+  bottom: calc(100% + 4px);
+  top: auto;
   background: rgba(15, 23, 34, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 20px;
@@ -10487,4 +10488,49 @@ body.bubble-theme-neon-onyx .message-bubble.received {
   margin: 0 !important;
   padding: 0 !important;
   flex-shrink: 0 !important;
+}
+
+/* ==========================================================================
+   LOW-END PERFORMANCE MODE OVERRIDES (chat2.css)
+   ========================================================================== */
+body.nex-low-end .live-dot,
+body.nex-low-end .spectrum-bar,
+body.nex-low-end .speaker-card.active-speaker .speaker-live-ring,
+body.nex-low-end .radar-sweep-hand,
+body.nex-low-end .radar-peer-blip .blip-dot,
+body.nex-low-end .chat-reload-dot,
+body.nex-low-end .audio-recording-beacon,
+body.nex-low-end .incoming-btn.accept-btn,
+body.nex-low-end .cyber-clip-live-badge .live-dot,
+body.nex-low-end .daily-lootbox-btn,
+body.nex-low-end .lootbox-crate-graphic:hover .crate-cube,
+body.nex-low-end .token-rain-crate-icon.active-pulsing,
+body.nex-low-end .biometric-scanner-orb.scanning .scanner-laser-line,
+body.nex-low-end .call-dock-btn.sharing,
+body.nex-low-end .voice-dictate-btn:hover,
+body.nex-low-end .stage-speaker-card.speaking-active .speaker-speaking-ring,
+body.nex-low-end .radar-sweep-beam,
+body.nex-low-end .radar-proximity-ring,
+body.nex-low-end .synth-preview-stage.auditioning .synth-wave-bar,
+body.nex-low-end .nex-floating-call-dock .mini-dock-live-dot,
+body.nex-low-end .speaking-halo {
+  animation: none !important;
+}
+
+body.nex-low-end .streak-modal-overlay,
+body.nex-low-end .soundboard-modal,
+body.nex-low-end .audio-studio-modal,
+body.nex-low-end .cyber-drop-modal,
+body.nex-low-end .cipher-modal,
+body.nex-low-end .nex-floating-call-dock,
+body.nex-low-end .stage-modal-content,
+body.nex-low-end .nex-auth-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+body.nex-low-end .cyber-clip-preview img,
+body.nex-low-end .sticker-preview-img {
+  filter: none !important;
 }

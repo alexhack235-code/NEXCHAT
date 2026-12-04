@@ -24,6 +24,105 @@ const groupShardRouteCache = new Map();
 const directShardRouteCache = new Map();
 let cachedShardsList = null;
 
+// Temporary cooldown map for unhealthy/unreachable shards (auto-expires)
+const SHARD_UNHEALTHY_COOLDOWN_MS = 5 * 60 * 1000;
+const UNREACHABLE_SHARD_HOSTS = new Set(['qrmboientsnmiievwhqu.supabase.co']);
+const unhealthyShardsMap = new Map();
+
+function extractShardHost(url) {
+  if (!url || typeof url !== 'string') return '';
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return url.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  }
+}
+
+/**
+ * Marks a shard (by name, URL, or shard object) as temporarily unhealthy and evicts
+ * any cached client or route entries pointing to it so traffic fails over immediately.
+ *
+ * @param {string|object} shardNameOrUrl
+ * @param {string} [reason='Unreachable']
+ * @param {number} [cooldownMs=SHARD_UNHEALTHY_COOLDOWN_MS]
+ */
+export function markShardUnhealthy(shardNameOrUrl, reason = 'Unreachable', cooldownMs = SHARD_UNHEALTHY_COOLDOWN_MS) {
+  if (!shardNameOrUrl) return;
+  const name = typeof shardNameOrUrl === 'string'
+    ? (shardNameOrUrl.includes('://') ? '' : shardNameOrUrl)
+    : (shardNameOrUrl.name || shardNameOrUrl.shardName || '');
+  const url = typeof shardNameOrUrl === 'string'
+    ? (shardNameOrUrl.includes('://') ? shardNameOrUrl : '')
+    : (shardNameOrUrl.url || '');
+  const host = extractShardHost(url);
+  const until = Date.now() + cooldownMs;
+  const entry = { until, reason };
+
+  if (name) {
+    unhealthyShardsMap.set(name, entry);
+    shardClientsCache.delete(name);
+  }
+  if (url) unhealthyShardsMap.set(url, entry);
+  if (host) unhealthyShardsMap.set(host, entry);
+
+  for (const [k, route] of groupShardRouteCache.entries()) {
+    if ((name && route?.shardName === name) || (url && route?.url === url) || (host && extractShardHost(route?.url) === host)) {
+      groupShardRouteCache.delete(k);
+    }
+  }
+  for (const [k, route] of directShardRouteCache.entries()) {
+    if ((name && route?.shardName === name) || (url && route?.url === url) || (host && extractShardHost(route?.url) === host)) {
+      directShardRouteCache.delete(k);
+    }
+  }
+
+  console.warn(`[SHARDING] Marked shard unhealthy (${name || host || url}) for ${Math.round(cooldownMs / 1000)}s: ${reason}`);
+}
+
+/**
+ * Checks whether a shard (object, name, or URL) is currently healthy and not on cooldown
+ * or pre-flagged as an unreachable DNS endpoint.
+ *
+ * @param {string|object} shard
+ * @returns {boolean}
+ */
+export function isShardHealthy(shard) {
+  if (!shard) return false;
+  const name = typeof shard === 'string'
+    ? (shard.includes('://') ? '' : shard)
+    : (shard.name || shard.shardName || '');
+  let url = typeof shard === 'string'
+    ? (shard.includes('://') ? shard : '')
+    : (shard.url || '');
+
+  if (!url && name && Array.isArray(cachedShardsList)) {
+    const match = cachedShardsList.find(s => s.name === name);
+    if (match?.url) url = match.url;
+  }
+
+  const host = extractShardHost(url);
+  if (host && UNREACHABLE_SHARD_HOSTS.has(host)) {
+    return false;
+  }
+  if (name === 'nexchat-chat-5' && (!url || UNREACHABLE_SHARD_HOSTS.has(host))) {
+    return false;
+  }
+
+  const now = Date.now();
+  for (const key of [name, url, host]) {
+    if (!key) continue;
+    const entry = unhealthyShardsMap.get(key);
+    if (entry) {
+      if (now < entry.until) {
+        return false;
+      }
+      unhealthyShardsMap.delete(key);
+    }
+  }
+
+  return true;
+}
+
 /**
  * Initializes and returns the Supabase client for the MAIN project (nexchat-main).
  * @returns {Promise<any>}
@@ -51,7 +150,7 @@ export async function getMainClient() {
  */
 export async function getAllShards(forceRefresh = false) {
   if (!forceRefresh && cachedShardsList && cachedShardsList.length > 0) {
-    return cachedShardsList;
+    return cachedShardsList.filter(isShardHealthy);
   }
 
   const main = await getMainClient();
@@ -66,13 +165,13 @@ export async function getAllShards(forceRefresh = false) {
 
     if (!error && data && data.length > 0) {
       cachedShardsList = data;
-      return cachedShardsList;
+      return cachedShardsList.filter(isShardHealthy);
     }
   } catch (err) {
     console.warn('[SHARDING] Notice loading shards list from main registry:', err.message);
   }
 
-  return cachedShardsList || [];
+  return (cachedShardsList || []).filter(isShardHealthy);
 }
 
 /**
@@ -85,9 +184,13 @@ export async function getAllShards(forceRefresh = false) {
 export async function getShardForGroup(groupId) {
   if (!groupId) return null;
 
-  // Check in-memory route cache first
+  // Check in-memory route cache first (skip & evict if shard became unhealthy)
   if (groupShardRouteCache.has(groupId)) {
-    return groupShardRouteCache.get(groupId);
+    const cachedRoute = groupShardRouteCache.get(groupId);
+    if (isShardHealthy(cachedRoute)) {
+      return cachedRoute;
+    }
+    groupShardRouteCache.delete(groupId);
   }
 
   const main = await getMainClient();
@@ -104,8 +207,11 @@ export async function getShardForGroup(groupId) {
         url: data[0].url,
         anonKey: data[0].anon_key,
       };
-      groupShardRouteCache.set(groupId, route);
-      return route;
+      if (isShardHealthy(route)) {
+        groupShardRouteCache.set(groupId, route);
+        return route;
+      }
+      console.warn(`[SHARDING] Group ${groupId} mapped to unhealthy shard ${route.shardName}; failing over.`);
     }
 
     // 2. Direct fallback query on group_shards
@@ -123,8 +229,11 @@ export async function getShardForGroup(groupId) {
         url: mapping.shards.url,
         anonKey: mapping.shards.anon_key,
       };
-      groupShardRouteCache.set(groupId, route);
-      return route;
+      if (isShardHealthy(route)) {
+        groupShardRouteCache.set(groupId, route);
+        return route;
+      }
+      console.warn(`[SHARDING] Group ${groupId} fallback mapped to unhealthy shard ${route.shardName}; failing over.`);
     }
 
     // 3. Auto-allocate shard if this group isn't routed yet
@@ -186,7 +295,11 @@ export async function getShardForDirectChat(roomId) {
   if (!roomId) return null;
 
   if (directShardRouteCache.has(roomId)) {
-    return directShardRouteCache.get(roomId);
+    const cachedRoute = directShardRouteCache.get(roomId);
+    if (isShardHealthy(cachedRoute)) {
+      return cachedRoute;
+    }
+    directShardRouteCache.delete(roomId);
   }
 
   const shards = await getAllShards();
@@ -230,8 +343,21 @@ export async function getShardForRoom(roomId) {
  * @param {string} [shardAnonKey] 
  * @returns {Promise<any>}
  */
-export async function getShardClient(shardName, shardUrl, shardAnonKey) {
+export async function getShardClient(shardName, shardUrl, shardAnonKey, _allowFailover = true) {
   if (!shardName) return null;
+
+  if (!isShardHealthy({ name: shardName, url: shardUrl })) {
+    shardClientsCache.delete(shardName);
+    console.warn(`[SHARDING] Skipping unhealthy shard ${shardName}; selecting healthy failover shard.`);
+    if (_allowFailover) {
+      const healthyShards = await getAllShards();
+      const fallback = healthyShards.find(s => s.name !== shardName && isShardHealthy(s));
+      if (fallback) {
+        return getShardClient(fallback.name, fallback.url, fallback.anon_key, false);
+      }
+    }
+    return null;
+  }
 
   if (shardClientsCache.has(shardName)) {
     return shardClientsCache.get(shardName);
@@ -252,6 +378,18 @@ export async function getShardClient(shardName, shardUrl, shardAnonKey) {
     return null;
   }
 
+  if (!isShardHealthy({ name: shardName, url: shardUrl })) {
+    markShardUnhealthy({ name: shardName, url: shardUrl }, 'Unreachable shard endpoint');
+    if (_allowFailover) {
+      const healthyShards = await getAllShards();
+      const fallback = healthyShards.find(s => s.name !== shardName && isShardHealthy(s));
+      if (fallback) {
+        return getShardClient(fallback.name, fallback.url, fallback.anon_key, false);
+      }
+    }
+    return null;
+  }
+
   try {
     const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
     const client = createClient(shardUrl, shardAnonKey, {
@@ -262,6 +400,14 @@ export async function getShardClient(shardName, shardUrl, shardAnonKey) {
     return client;
   } catch (err) {
     console.error(`[SHARDING] Could not connect to shard ${shardName}:`, err);
+    markShardUnhealthy({ name: shardName, url: shardUrl }, err?.message || 'Connection failed');
+    if (_allowFailover) {
+      const healthyShards = await getAllShards();
+      const fallback = healthyShards.find(s => s.name !== shardName && isShardHealthy(s));
+      if (fallback) {
+        return getShardClient(fallback.name, fallback.url, fallback.anon_key, false);
+      }
+    }
     return null;
   }
 }
@@ -310,6 +456,10 @@ export async function sendShardedGroupMessage(groupId, messageData) {
 
     return { success: true, messageId: data.id, shard: route.shardName };
   } catch (err) {
+    const errMsg = String(err?.message || err || '');
+    if (/failed to fetch|fetch failed|getaddrinfo|enotfound|err_name_not_resolved|networkerror|econnrefused|etimedout/i.test(errMsg)) {
+      markShardUnhealthy({ name: route.shardName, url: route.url }, errMsg);
+    }
     console.error(`[SHARDING] Error writing message to ${route.shardName}:`, err);
     return { success: false, error: err.message || err };
   }

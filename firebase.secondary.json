@@ -1,0 +1,9 @@
+{
+  "firestore": {
+    "rules": "firestore2.rules",
+    "indexes": "firestore2.indexes.json",
+    "database": "default",
+    "location": "nam5",
+    "edition": "enterprise"
+  }
+}

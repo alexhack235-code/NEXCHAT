@@ -127,7 +127,14 @@
       if (raw) stored = JSON.parse(raw);
     } catch (_) {}
 
+    const secondaryUid = (global.isSecondaryProjectConfigured && global.secondaryDb && global.secondaryDb !== global.db)
+      ? global.secondaryAuth?.currentUser?.uid
+      : null;
+    if (global.isSecondaryProjectConfigured && !secondaryUid) {
+      global.ensureSecondaryAuth?.().catch?.(() => {});
+    }
     const uid =
+      secondaryUid ||
       global.myUID ||
       global.auth?.currentUser?.uid ||
       global.firebaseAuth?.currentUser?.uid ||
@@ -153,13 +160,14 @@
   }
 
   function getFirestoreHandles() {
-    const nf = global.nexFirestore;
+    const nf = global.nexSecondaryFirestore || global.nexFirestore;
     if (nf && nf.db && nf.doc && nf.setDoc && nf.onSnapshot) {
       return nf;
     }
-    if (global.db && global.doc && global.setDoc && global.onSnapshot) {
+    const targetDb = global.secondaryDb || global.db;
+    if (targetDb && global.doc && global.setDoc && global.onSnapshot) {
       return {
-        db: global.db,
+        db: targetDb,
         doc: global.doc,
         getDoc: global.getDoc,
         setDoc: global.setDoc,
@@ -692,7 +700,14 @@
           return;
         }
 
-        const dt = Math.min(0.05, Math.max(0.004, (nowTs - this.lastFrameTs) * 0.001));
+        const isLowEnd = typeof document !== 'undefined' && document.body?.classList?.contains('nex-low-end');
+        const elapsedMs = nowTs - this.lastFrameTs;
+        if (isLowEnd && elapsedMs < 200) {
+          this.ringRafId = requestAnimationFrame(step);
+          return;
+        }
+
+        const dt = Math.min(0.05, Math.max(0.004, elapsedMs * 0.001));
         this.lastFrameTs = nowTs;
         this.pulsePhase += dt * (2.1 + this.activeEnergy * 2.2);
 
@@ -753,8 +768,10 @@
           ctx.lineWidth = 4.5 + pulseScale * 1.8;
           ctx.lineCap = 'round';
           ctx.strokeStyle = hslStr;
-          ctx.shadowColor = hslStr;
-          ctx.shadowBlur = 10 + pulseScale * 8;
+          if (!isLowEnd) {
+            ctx.shadowColor = hslStr;
+            ctx.shadowBlur = 10 + pulseScale * 8;
+          }
           ctx.stroke();
           ctx.restore();
         }

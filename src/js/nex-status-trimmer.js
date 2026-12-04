@@ -593,6 +593,7 @@
 
       if (dropPlaceholder) dropPlaceholder.style.display = 'none';
       if (previewBox) previewBox.style.display = 'block';
+      document.getElementById('statusMediaDropZone')?.classList.add('has-preview');
       if (imgPreview) {
         imgPreview.style.display = 'none';
         imgPreview.src = '';
@@ -605,7 +606,9 @@
       if (video) {
         video.style.display = 'block';
         video.src = this.fileObjectUrl;
-        video.muted = this.isMuted;
+        const desiredVol = window.statusMusicPickerEngine?.videoVolume;
+        video.volume = (typeof desiredVol === 'number' && isFinite(desiredVol)) ? Math.max(0, Math.min(1, desiredVol)) : 1.0;
+        video.muted = this.isMuted || video.volume <= 0.001;
         video.playsInline = true;
         this.bindVideoEvents(video);
       }
@@ -661,6 +664,16 @@
         if (!this._suppressMusicSync && window.statusMusicPickerEngine?.selectedTrack && window.statusMusicPickerEngine.syncWithVideo) {
           window.statusMusicPickerEngine.syncFromVideoPause?.();
         }
+      });
+      video.addEventListener('volumechange', () => {
+        if (!this.videoEl) return;
+        const mutedNow = Boolean(this.videoEl.muted || this.videoEl.volume <= 0.001);
+        this.isMuted = mutedNow;
+        if (window.statusMusicPickerEngine && !this.videoEl.muted && this.videoEl.volume > 0.001) {
+          window.statusMusicPickerEngine.videoVolume = this.videoEl.volume;
+        }
+        this.updateMuteButtonUI();
+        window.statusMusicPickerEngine?._syncVolumeReadouts?.();
       });
     }
 
@@ -758,6 +771,7 @@
         this.videoEl.muted = this.isMuted;
       }
       this.updateMuteButtonUI();
+      window.statusMusicPickerEngine?.syncVideoMuteFromTrimmer?.(this.isMuted);
     }
 
     updateMuteButtonUI() {
@@ -932,21 +946,32 @@
     // VIDEO PLAYBACK TIMEUPDATE & LASER PLAYHEAD
     // =========================================================================
     handleVideoTimeUpdate() {
-      if (!this.videoEl || this.videoDuration <= 0) return;
+      if (!this.videoEl || this.videoDuration <= 0 || this.videoEl.seeking) return;
 
       const cur = this.videoEl.currentTime;
+      const nowMs = Date.now();
 
       // Bound playback to current selection window in TRIM mode
       if (this.mode === 'TRIM') {
-        if (cur >= this.currentEnd) {
-          this.videoEl.currentTime = this.currentStart;
-          if (!this._suppressMusicSync && window.statusMusicPickerEngine?.selectedTrack && window.statusMusicPickerEngine.syncWithVideo) {
-            window.statusMusicPickerEngine.syncFromVideoPlay?.(0);
+        if (cur >= (this.currentEnd - 0.04)) {
+          if (nowMs - (this._lastLoopSeekMs || 0) > 250) {
+            this._lastLoopSeekMs = nowMs;
+            this.videoEl.currentTime = this.currentStart;
+            if (!this._suppressMusicSync && window.statusMusicPickerEngine?.selectedTrack && window.statusMusicPickerEngine.syncWithVideo) {
+              if (typeof window.statusMusicPickerEngine.syncFromVideoLoop === 'function') {
+                window.statusMusicPickerEngine.syncFromVideoLoop();
+              } else {
+                window.statusMusicPickerEngine.syncFromVideoPlay?.(0);
+              }
+            }
           }
           return;
         }
-        if (cur < this.currentStart - 0.2) {
-          this.videoEl.currentTime = this.currentStart;
+        if (cur < this.currentStart - 0.25) {
+          if (nowMs - (this._lastLoopSeekMs || 0) > 250) {
+            this._lastLoopSeekMs = nowMs;
+            this.videoEl.currentTime = this.currentStart;
+          }
           return;
         }
       }

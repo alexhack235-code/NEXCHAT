@@ -45,6 +45,9 @@ export class VirtualScroller {
     /** @type {number|null} RAF handle */
     this._rafHandle = null;
 
+    /** @type {number|null} Scroll rAF throttle handle */
+    this._scrollRafId = null;
+
     /** @type {boolean} Destroyed */
     this._destroyed = false;
 
@@ -119,20 +122,29 @@ export class VirtualScroller {
   }
 
   /**
-   * Handle scroll events with threshold checking
+   * Handle scroll events throttled via requestAnimationFrame to prevent layout thrashing.
    */
   _handleScroll() {
-    if (this._destroyed) return;
+    if (this._destroyed || this._scrollRafId != null) return;
+    this._scrollRafId = requestAnimationFrame(() => {
+      this._scrollRafId = null;
+      this._processScrollFrame();
+    });
+  }
+
+  _processScrollFrame() {
+    if (this._destroyed || !this._container) return;
 
     this._scrollTop = this._container.scrollTop;
     const scrollHeight = this._container.scrollHeight;
     const clientHeight = this._container.clientHeight;
 
     // Check if near bottom
+    const wasNearBottom = this._isNearBottom;
     this._isNearBottom = (scrollHeight - this._scrollTop - clientHeight) < SCROLL_TO_BOTTOM_THRESHOLD;
 
-    // Show/hide scroll-to-bottom button
-    if (this._scrollToBottomBtn) {
+    // Show/hide scroll-to-bottom button only when state changes
+    if (this._scrollToBottomBtn && wasNearBottom !== this._isNearBottom) {
       this._scrollToBottomBtn.style.display = this._isNearBottom ? 'none' : 'flex';
     }
 
@@ -171,12 +183,20 @@ export class VirtualScroller {
       const t = item.date?.getTime ? item.date.getTime() : String(item.date || '');
       return `date:${t}`;
     }
-    if (item.type === 'system' || item.type === 'unread-divider') {
-      return `${item.type}:${item.id || ''}:${item.text || ''}`;
+    if (item.type === 'unread-divider') {
+      return `unread:${item.id || ''}:${item.count || 0}`;
+    }
+    if (item.type === 'system') {
+      return `system:${item.id || ''}:${item.text || ''}`;
     }
     const reactions = item.reactions ? JSON.stringify(item.reactions) : '';
-    const replyKey = item.replyTo ? (item.replyTo.id || item.replyTo.text || '1') : '';
-    return `${item.id || item.clientMsgId || ''}|${item.text || ''}|${item.edited ? '1' : '0'}|${item.isDeleted ? '1' : '0'}|${item.status || ''}|${item.hideSenderHeader ? '1' : '0'}|${item.hideAvatar ? '1' : '0'}|${item.senderName || ''}|${item.senderAvatar || ''}|${reactions}|${replyKey}`;
+    const replyKey = item.replyTo ? (item.replyTo.messageId || item.replyTo.id || item.replyTo.text || '1') : '';
+    const readByKey = Array.isArray(item.readBy)
+      ? item.readBy.join(',')
+      : (item.readBy && typeof item.readBy === 'object' ? Object.keys(item.readBy).join(',') : '');
+    const attachmentKey = item.attachment ? JSON.stringify(item.attachment) : '';
+    const pollKey = `${item.isPoll ? '1' : '0'}|${item.pollId || ''}|${item.poll ? JSON.stringify(item.poll) : ''}`;
+    return `${item.id || item.clientMsgId || ''}|${item.text || ''}|${item.edited ? '1' : '0'}|${item.isDeleted ? '1' : '0'}|${item.deletedForEveryone ? '1' : '0'}|${item.status || ''}|${item.hideSenderHeader ? '1' : '0'}|${item.hideAvatar ? '1' : '0'}|${item.senderName || ''}|${item.senderAvatar || ''}|${reactions}|${replyKey}|${readByKey}|${attachmentKey}|${pollKey}`;
   }
 
   _render() {
@@ -341,6 +361,7 @@ export class VirtualScroller {
     const node = this._nodePool.get(String(itemId));
     if (node && this._renderItem) {
       node._lastRenderedItem = updatedItem;
+      node._lastRenderedSig = this._computeItemSig(updatedItem);
       this._renderItem(updatedItem, node, index);
     } else {
       this._scheduleRender();
@@ -405,9 +426,19 @@ export class VirtualScroller {
    */
   destroy() {
     this._destroyed = true;
-    if (this._rafHandle) cancelAnimationFrame(this._rafHandle);
-    if (this._resizeObserver) this._resizeObserver.disconnect();
-    this._container.removeEventListener('scroll', this._onScroll);
+    if (this._rafHandle != null) {
+      cancelAnimationFrame(this._rafHandle);
+      this._rafHandle = null;
+    }
+    if (this._scrollRafId != null) {
+      cancelAnimationFrame(this._scrollRafId);
+      this._scrollRafId = null;
+    }
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+    this._container?.removeEventListener('scroll', this._onScroll);
     this._scrollToBottomBtn?.remove();
     this._nodePool.clear();
     this._items = [];

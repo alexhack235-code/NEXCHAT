@@ -21,8 +21,10 @@ import { parseMentions } from './components/mention-autocomplete.js';
 
 // Internal state
 let _realtimeUnsubscribe = null;
+let _openGeneration = 0;
 let _userProfileCache = new Map();
 const PAGE_SIZE = 40;
+const PROFILE_FETCH_BATCH_SIZE = 15;
 
 /**
  * Open a group chat — performs initial message load
@@ -34,9 +36,11 @@ const PAGE_SIZE = 40;
  * @returns {Promise<void>}
  */
 export async function openGroupChat(groupId) {
-  // Clean up previous listeners
+  if (!groupId) return;
+  // Clean up previous listeners and invalidate any in-flight openGroupChat
   closeGroupChat();
-  
+  const gen = ++_openGeneration;
+
   // Reset store with cached messages if available to prevent blank screen flicker
   const initialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
   groupStore.setState({
@@ -55,6 +59,7 @@ export async function openGroupChat(groupId) {
   // 1. Try cache first for instant render
   try {
     const cached = initialCached || await getCachedMessages(groupId, PAGE_SIZE);
+    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
     if (cached && cached.length > 0) {
       groupStore.setState({ messages: cached, isLoadingMessages: false });
     }
@@ -75,6 +80,7 @@ export async function openGroupChat(groupId) {
       );
       snapshot = await getDocs(q);
     } catch (indexErr) {
+      if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
       console.warn('[GroupMsg] Indexed query fallback triggered:', indexErr?.message);
       fallbackMode = true;
       const fallbackQ = query(
@@ -84,6 +90,8 @@ export async function openGroupChat(groupId) {
       );
       snapshot = await getDocs(fallbackQ);
     }
+
+    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
 
     const messages = [];
 
@@ -124,20 +132,21 @@ export async function openGroupChat(groupId) {
     // Resolve user profiles concurrently in the background (non-blocking)
     _resolveUserProfiles(messages).catch(console.warn);
 
-    // Cache messages
-    const sanitizedGroupMsgs = messages.map(m => ({ ...m, _docSnap: undefined }));
+    // Cache messages without non-cloneable _docSnap reference
+    const sanitizedGroupMsgs = messages.map(({ _docSnap, ...clean }) => clean);
     cacheMessages(groupId, sanitizedGroupMsgs).catch(() => {});
     if (typeof window !== 'undefined' && typeof window.cacheGroupChatMessages === 'function') {
       window.cacheGroupChatMessages(groupId, sanitizedGroupMsgs);
     }
 
     // 3. Attach realtime listener for NEW messages (after the newest)
-    _attachRealtimeListener(groupId, newest);
+    _attachRealtimeListener(groupId, newest, gen);
 
   } catch (error) {
+    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
     console.error('[GroupMsg] Initial load failed:', error);
     groupStore.setState({ isLoadingMessages: false });
-    _attachRealtimeListener(groupId, null);
+    _attachRealtimeListener(groupId, null, gen);
   }
 }
 
@@ -153,14 +162,17 @@ export async function loadOlderMessages() {
     return [];
   }
 
+  const gen = _openGeneration;
+  const groupId = state.currentGroupId;
   groupStore.setState({ isLoadingOlder: true });
 
   try {
-    const groupId = state.currentGroupId;
     const oldestMessage = state.messages[0];
     
     if (!oldestMessage || !oldestMessage.timestamp) {
-      groupStore.setState({ isLoadingOlder: false, hasOlderMessages: false });
+      if (gen === _openGeneration && groupStore.getState().currentGroupId === groupId) {
+        groupStore.setState({ isLoadingOlder: false, hasOlderMessages: false });
+      }
       return [];
     }
 
@@ -172,11 +184,10 @@ export async function loadOlderMessages() {
       oldestTimestamp = Timestamp.fromDate(oldestTimestamp);
     } else if (typeof oldestTimestamp === 'number') {
       oldestTimestamp = Timestamp.fromMillis(oldestTimestamp);
+    } else if (typeof oldestTimestamp === 'object' && typeof oldestTimestamp.seconds === 'number') {
+      oldestTimestamp = new Timestamp(oldestTimestamp.seconds, oldestTimestamp.nanoseconds || 0);
     }
 
-    // Query messages older than the oldest loaded, in desc order
-    // Then we create a Firestore query with the timestamp
-    // We need a reference snapshot for startAfter - use the timestamp directly
     let snapshot;
     try {
       const q = query(
@@ -189,9 +200,16 @@ export async function loadOlderMessages() {
       snapshot = await getDocs(q);
     } catch (e) {
       console.warn('[GroupMsg] Pagination query unavailable without index:', e?.message);
-      groupStore.setState({ isLoadingOlder: false, hasOlderMessages: false });
+      if (gen === _openGeneration && groupStore.getState().currentGroupId === groupId) {
+        groupStore.setState({ isLoadingOlder: false, hasOlderMessages: false });
+      }
       return [];
     }
+
+    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) {
+      return [];
+    }
+
     const olderMessages = [];
 
     for (const docSnap of snapshot.docs) {
@@ -220,12 +238,16 @@ export async function loadOlderMessages() {
 
     // Resolve user profiles
     await _resolveUserProfiles(trulyOlder);
+    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) {
+      return [];
+    }
 
     // Prepend to existing messages
+    const latestMessages = groupStore.getState().messages;
     const newOldest = trulyOlder.length > 0 ? trulyOlder[0] : null;
 
     groupStore.setState({
-      messages: [...trulyOlder, ...currentMessages],
+      messages: [...trulyOlder, ...latestMessages],
       isLoadingOlder: false,
       hasOlderMessages: snapshot.docs.length >= PAGE_SIZE,
       oldestLoadedTimestamp: newOldest?.timestamp || state.oldestLoadedTimestamp
@@ -238,7 +260,9 @@ export async function loadOlderMessages() {
 
   } catch (error) {
     console.error('[GroupMsg] Load older failed:', error);
-    groupStore.setState({ isLoadingOlder: false });
+    if (gen === _openGeneration && groupStore.getState().currentGroupId === groupId) {
+      groupStore.setState({ isLoadingOlder: false });
+    }
     return [];
   }
 }
@@ -447,24 +471,20 @@ export async function sendMessage(params = {}) {
     // Write to Firestore
     const msgRef = await addDoc(collection(db, 'groupMessages'), messageData);
 
-    // Remove optimistic and let realtime listener handle the confirmed message
-    // The realtime listener will add the message with the real Firestore ID
-
-    // Deduct token
-    await updateDoc(doc(db, 'users', uid), {
+    // Deduct token (non-blocking so a user doc error never rolls back a saved message)
+    updateDoc(doc(db, 'users', uid), {
       tokens: increment(-1),
       lastMessageSentAt: serverTimestamp()
-    });
+    }).catch(() => {});
 
     // Update group lastMessage
-    try {
-      await updateDoc(doc(db, 'groups', groupId), {
-        lastMessage: text || (attachment ? ' Attachment' : ''),
-        lastMessageTime: serverTimestamp()
-      });
-    } catch (groupUpErr) {
+    const isGifAtt = !!(attachment && (attachment.isGif || attachment.fileType === 'image/gif' || /\.gif([?#].*)?$/i.test(attachment.fileName || attachment.url || attachment.downloadURL || '')));
+    updateDoc(doc(db, 'groups', groupId), {
+      lastMessage: text || (attachment ? (isGifAtt ? 'GIF' : 'Attachment') : ''),
+      lastMessageTime: serverTimestamp()
+    }).catch((groupUpErr) => {
       console.warn('[GroupMsg] Group metadata update notice:', groupUpErr);
-    }
+    });
 
     // Log activity (non-blocking)
     addDoc(collection(db, 'messageActivity'), {
@@ -479,9 +499,11 @@ export async function sendMessage(params = {}) {
     return msgRef.id;
 
   } catch (error) {
-    // Remove optimistic message on failure
-    const msgs = groupStore.getState().messages.filter(m => m.id !== optimisticId);
-    groupStore.setState({ messages: msgs });
+    // Remove optimistic message on failure if still in the same group
+    if (groupStore.getState().currentGroupId === groupId) {
+      const msgs = groupStore.getState().messages.filter(m => m.id !== optimisticId);
+      groupStore.setState({ messages: msgs });
+    }
     throw error;
   }
 }
@@ -600,9 +622,10 @@ export async function editMessage(messageId, newText) {
 }
 
 /**
- * Close the group chat — clean up listeners
+ * Close the group chat — clean up listeners and invalidate pending async loads
  */
 export function closeGroupChat() {
+  _openGeneration++;
   if (_realtimeUnsubscribe) {
     _realtimeUnsubscribe();
     _realtimeUnsubscribe = null;
@@ -616,8 +639,9 @@ export function closeGroupChat() {
  * Listens only for messages AFTER the newest loaded message.
  * @param {string} groupId
  * @param {Object|null} newestMessage
+ * @param {number} gen
  */
-function _attachRealtimeListener(groupId, newestMessage) {
+function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) {
   if (_realtimeUnsubscribe) {
     _realtimeUnsubscribe();
     _realtimeUnsubscribe = null;
@@ -625,6 +649,7 @@ function _attachRealtimeListener(groupId, newestMessage) {
 
   let didFallback = false;
   const attach = (useIndexedOrder) => {
+    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
     const q = useIndexedOrder
       ? query(
           collection(db, 'groupMessages'),
@@ -640,7 +665,7 @@ function _attachRealtimeListener(groupId, newestMessage) {
 
     _realtimeUnsubscribe = onSnapshot(q, async (snapshot) => {
     const currentState = groupStore.getState();
-    if (currentState.currentGroupId !== groupId) return;
+    if (gen !== _openGeneration || currentState.currentGroupId !== groupId) return;
 
     const changes = snapshot.docChanges();
     let messages = [...currentState.messages];
@@ -689,6 +714,12 @@ function _attachRealtimeListener(groupId, newestMessage) {
           const hasDiff = oldMsg.text !== data.text ||
             oldMsg.edited !== data.edited ||
             oldMsg.status !== data.status ||
+            !!oldMsg.isDeleted !== !!data.isDeleted ||
+            !!oldMsg.deletedForEveryone !== !!data.deletedForEveryone ||
+            !!oldMsg.isPoll !== !!data.isPoll ||
+            oldMsg.pollId !== data.pollId ||
+            JSON.stringify(oldMsg.poll || null) !== JSON.stringify(data.poll || null) ||
+            JSON.stringify(oldMsg.attachment || null) !== JSON.stringify(data.attachment || null) ||
             JSON.stringify(oldMsg.reactions || []) !== JSON.stringify(data.reactions || []) ||
             (oldMsg.readBy?.length || 0) !== (data.readBy?.length || 0);
 
@@ -744,13 +775,13 @@ function _attachRealtimeListener(groupId, newestMessage) {
 
       // Cache
       const last40 = messages.slice(-PAGE_SIZE);
-      cacheMessages(groupId, last40.map(m => ({ ...m, _docSnap: undefined, _optimistic: undefined }))).catch(() => {});
+      cacheMessages(groupId, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
     }
   }, (error) => {
     if (useIndexedOrder && !didFallback) {
       didFallback = true;
       console.warn('[GroupMsg] Indexed realtime listener unavailable, switching to bounded fallback:', error?.message);
-      if (groupStore.getState().currentGroupId === groupId) {
+      if (gen === _openGeneration && groupStore.getState().currentGroupId === groupId) {
         attach(false);
       }
       return;
@@ -763,25 +794,27 @@ function _attachRealtimeListener(groupId, newestMessage) {
 
 /**
  * Resolve user profiles for message senders
- * Uses in-memory cache + IndexedDB cache + Firestore fallback
+ * Uses in-memory cache + IndexedDB cache + batched Firestore fallback
  * @param {Array} messages
  */
 async function _resolveUserProfiles(messages) {
   const unknownUids = new Set();
 
   for (const msg of messages) {
-    if (msg.from && !_userProfileCache.has(msg.from)) {
-      unknownUids.add(msg.from);
+    const senderUid = msg?.from || msg?.senderId;
+    if (senderUid && !_userProfileCache.has(senderUid)) {
+      unknownUids.add(senderUid);
     }
   }
 
   if (unknownUids.size === 0) return;
 
-  // Try IndexedDB cache first
+  // Try IndexedDB cache first (getCachedUserProfiles returns a Map)
   const uidsArray = Array.from(unknownUids);
   try {
     const cached = await getCachedUserProfiles(uidsArray);
-    for (const [uid, profile] of Object.entries(cached)) {
+    const entries = cached instanceof Map ? cached.entries() : Object.entries(cached || {});
+    for (const [uid, profile] of entries) {
       if (profile) {
         _userProfileCache.set(uid, profile);
         unknownUids.delete(uid);
@@ -791,33 +824,37 @@ async function _resolveUserProfiles(messages) {
     // Ignore cache failures
   }
 
-  // Fetch remaining from Firestore concurrently with 2s timeout guard
+  // Fetch remaining from Firestore in bounded parallel batches with 2s timeout guard
   const remaining = Array.from(unknownUids);
-  await Promise.all(remaining.map(async (uid) => {
-    if (uid === 'group_defense_bot') {
-      _userProfileCache.set(uid, { username: 'Group Defense Bot', avatar: 'favicon.png' });
-      return;
-    }
-    try {
-      const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2000));
-      const userDoc = await Promise.race([getDoc(doc(db, 'users', uid)), timeoutPromise]);
-      if (userDoc && userDoc.exists()) {
-        const data = userDoc.data();
-        const profile = {
-          uid,
-          username: data.username || data.name || data.email || 'Unknown',
-          avatar: data.profilePicUrl || data.profilePic || data.photoURL || 'favicon.png',
-          email: data.email || ''
-        };
-        _userProfileCache.set(uid, profile);
-        cacheUserProfile(uid, profile).catch(() => {});
-      } else {
-        _userProfileCache.set(uid, { uid, username: 'Unknown User', avatar: 'favicon.png' });
+  for (let i = 0; i < remaining.length; i += PROFILE_FETCH_BATCH_SIZE) {
+    const batch = remaining.slice(i, i + PROFILE_FETCH_BATCH_SIZE);
+    await Promise.all(batch.map(async (uid) => {
+      if (uid === 'group_defense_bot') {
+        _userProfileCache.set(uid, { uid, username: 'Group Defense Bot', avatar: 'favicon.png' });
+        return;
       }
-    } catch (_) {
-      // Do not permanently poison cache on transient timeout
-    }
-  }));
+      try {
+        const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2000));
+        const userDoc = await Promise.race([getDoc(doc(db, 'users', uid)), timeoutPromise]);
+        if (userDoc && userDoc.exists()) {
+          const data = userDoc.data();
+          const profile = {
+            uid,
+            username: data.username || data.name || data.email || 'Unknown',
+            displayName: data.displayName || data.name || data.username || 'Unknown',
+            avatar: data.profilePicUrl || data.profilePic || data.photoURL || 'favicon.png',
+            email: data.email || ''
+          };
+          _userProfileCache.set(uid, profile);
+          cacheUserProfile(uid, profile).catch(() => {});
+        } else {
+          _userProfileCache.set(uid, { uid, username: 'Unknown User', avatar: 'favicon.png' });
+        }
+      } catch (_) {
+        // Do not permanently poison cache on transient timeout
+      }
+    }));
+  }
 
   if (_userProfileCache.size > 0) {
     // Update store members map only once after batch resolution
@@ -833,10 +870,19 @@ async function _resolveUserProfiles(messages) {
 function _getTimestampMs(ts) {
   if (!ts) return Date.now();
   try {
+    if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
     if (ts.toMillis && typeof ts.toMillis === 'function') return ts.toMillis();
     if (ts.toDate && typeof ts.toDate === 'function') return ts.toDate().getTime();
     if (ts instanceof Date) return ts.getTime();
-    if (typeof ts === 'number') return ts;
+    if (typeof ts === 'object') {
+      const sec = typeof ts.seconds === 'number' ? ts.seconds : ts._seconds;
+      const nsec = typeof ts.nanoseconds === 'number' ? ts.nanoseconds : (ts._nanoseconds || 0);
+      if (typeof sec === 'number' && Number.isFinite(sec)) return Math.floor(sec * 1000 + nsec / 1e6);
+    }
+    if (typeof ts === 'string') {
+      const parsed = Date.parse(ts);
+      if (Number.isFinite(parsed)) return parsed;
+    }
   } catch (_) {
     return Date.now();
   }

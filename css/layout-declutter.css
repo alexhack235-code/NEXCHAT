@@ -497,9 +497,28 @@ transform: scale(0.9) !important;
 /* Hide non-essential extra buttons in the form to keep it pristine WhatsApp */
 #soundboardToggleBtn,
 #cyberScribeWandBtn,
-#ghostWhisperDockBtn,
-#poll-btn {
+#ghostWhisperDockBtn {
 display: none !important;
+}
+
+@media (max-width: 600px) {
+  .message-input-wrapper,
+  #message-form .message-input-wrapper {
+    padding: 3px 6px !important;
+    gap: 2px !important;
+  }
+  .input-inline-btn,
+  .message-input-wrapper #voiceDictateBtn {
+    width: 30px !important;
+    min-width: 30px !important;
+    height: 34px !important;
+    font-size: 15.5px !important;
+  }
+  .input-inline-btn.chat-gif-inline-btn {
+    width: auto !important;
+    min-width: 32px !important;
+    padding: 0 3px !important;
+  }
 }
 
 /* Circular Floating Action Button on the Right (Mic / Send FAB) */
@@ -3097,7 +3116,7 @@ display: none !important;
 #predictiveWordBar,
 #soundboardToggleBtn,
 #audio-send-btn,
-.message-form > .input-btn:not(.fab-circle-btn) {
+.message-form > .input-btn:not(.fab-circle-btn):not(#poll-btn) {
 display: none !important;
 }
 
@@ -3208,9 +3227,14 @@ font-size: 18px !important;
 box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3) !important;
 }
 
-/* Ensure only the active FAB displays (Mic when empty, Send when drafting) */
+/* Ensure only the active FAB displays (Mic when empty, Send when drafting or attaching) */
 #audio-record-btn {
 display: flex !important;
+}
+
+#audio-record-btn[style*="display: none"],
+#audio-record-btn[style*="display:none"] {
+display: none !important;
 }
 
 #audio-send-btn,
@@ -3218,13 +3242,22 @@ display: flex !important;
 display: none !important;
 }
 
+#audio-send-btn[style*="display: flex"],
+#audio-send-btn[style*="display:inline-flex"],
+#sendBtn[style*="display: flex"],
+#sendBtn[style*="display:inline-flex"] {
+display: flex !important;
+}
+
 .message-form.has-text #audio-record-btn,
-.message-form.has-draft #audio-record-btn {
+.message-form.has-draft #audio-record-btn,
+.message-form.has-attachment #audio-record-btn {
 display: none !important;
 }
 
 .message-form.has-text #sendBtn,
-.message-form.has-draft #sendBtn {
+.message-form.has-draft #sendBtn,
+.message-form.has-attachment #sendBtn {
 display: flex !important;
 }
 
@@ -6521,29 +6554,46 @@ body.motion-120hz .chat-messages {
   border-radius: 50% !important;
 }
 
-/* RULE 4: Typing Indicator - Fixed 20px container; NEVER collapses to 0 height */
+/* RULE 4: Typing Indicator - Flexible unclipped container */
 .typing-indicator,
 #typingIndicator,
 .nex-typing-indicator {
-  height: 20px !important;
-  min-height: 20px !important;
-  max-height: 20px !important;
-  overflow: hidden !important;
+  height: auto !important;
+  min-height: 22px !important;
+  max-height: none !important;
+  overflow: visible !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
   flex-shrink: 0 !important;
   margin: 0 !important;
-  padding: 0 16px !important;
+  padding: 2px 16px !important;
   background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 
-/* RULE 5: Fix Input Box Smear & Horizontal Drift */
+#typingIndicator > .nex-typing-indicator {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 3px 10px !important;
+  margin: 0 !important;
+  min-height: 24px !important;
+  max-width: calc(100% - 16px) !important;
+  background: rgba(15, 23, 42, 0.9) !important;
+  border: 1px solid rgba(0, 242, 254, 0.24) !important;
+  border-radius: 9999px !important;
+}
+
+/* RULE 5: Fix Input Box Smear & Horizontal Drift without clipping popups */
 .message-input-wrap,
 .message-input-wrapper,
 .message-input-area {
-  min-height: 56px !important;
-  overflow: hidden !important;
-  transform: translateZ(0) !important;
-  backface-visibility: hidden !important;
-  background: #0f0a1e !important;
+  min-height: 48px !important;
+  overflow: visible !important;
+  transform: none !important;
+  backface-visibility: visible !important;
 }
 
 .chat-input,
@@ -7878,7 +7928,7 @@ html[data-chat-size="small"] .message-time-text {
 .message-input-wrapper .message-input,
 .message-input-wrapper #message-input {
   flex: 1 1 0% !important;
-  min-width: 60px !important;
+  min-width: 0 !important;
   width: auto !important;
   max-width: 100% !important;
   min-height: 44px !important;
@@ -7927,8 +7977,11 @@ html[data-chat-size="small"] .message-time-text {
 }
 
 /* Mic / Send FAB flush on the right with zero dead empty gap */
-#message-form #audio-record-btn:not([style*="display: none"]),
-#message-form #sendBtn:not([style*="display: none"]) {
+#message-form #audio-record-btn:not([style*="display: none"]):not([style*="display:none"]),
+#message-form #sendBtn:not([style*="display: none"]):not([style*="display:none"]),
+#message-form.has-text #sendBtn,
+#message-form.has-draft #sendBtn,
+#message-form.has-attachment #sendBtn {
   flex: 0 0 46px !important;
   width: 46px !important;
   min-width: 46px !important;
@@ -7939,4 +7992,82 @@ html[data-chat-size="small"] .message-time-text {
   margin: 0 !important;
   padding: 0 !important;
   flex-shrink: 0 !important;
+  position: relative !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+/* ==========================================================================
+   LOW-END LOAD-ORDER OVERRIDES & SMOOTH SCROLL PROTECTION (layout-declutter.css)
+   ========================================================================== */
+#poll-btn:not([style*="display: none"]):not([style*="display:none"]) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 34px !important;
+  min-width: 34px !important;
+  height: 34px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  position: relative !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+#message-form .message-input-wrapper #poll-btn[style*="display: none"],
+#message-form .message-input-wrapper #poll-btn[style*="display:none"],
+#poll-btn[style*="display: none"],
+#poll-btn[style*="display:none"] {
+  display: none !important;
+}
+
+.chats-section,
+.messages-area,
+#messages-area {
+  overflow-anchor: auto !important;
+}
+
+body.nex-low-end *,
+body.nex-low-end *::before,
+body.nex-low-end *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.nex-low-end .ai-polish-inline-btn.polishing i,
+body.nex-low-end .chat-online-beacon,
+body.nex-low-end #voiceDictateBtn.dictating,
+body.nex-low-end .message-input-wrapper #voiceDictateBtn.dictating,
+body.nex-low-end .live-dot-pulse,
+body.nex-low-end .stage-audio-spectrum span,
+body.nex-low-end .announcements-live-beacon .beacon-dot,
+body.nex-low-end .status-audio-pulse-ring {
+  animation: none !important;
+}
+
+body.nex-low-end .media-timestamp-overlay,
+body.nex-low-end .bottom-nav,
+body.nex-low-end .bottom-nav .nav-item.active .nav-icon-wrapper:not(.super-app-icon-wrapper),
+body.nex-low-end .cyber-hub-modal-content,
+body.nex-low-end .nex-delete-modal-card,
+body.nex-low-end .small-popup-card,
+body.nex-low-end .system-pill-badge,
+body.nex-low-end .sticker-spoiler-badge,
+body.nex-low-end .fab-circle-btn,
+body.nex-low-end .message-form .mic-action-btn,
+body.nex-low-end .message-form .send-btn {
+  box-shadow: none !important;
+}
+
+body.nex-low-end .announcements-icon-accent,
+body.nex-low-end .message-sticker-wrap:not(.is-spoiler-blurred) .message-sticker-img {
+  filter: none !important;
+}
+
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .media-timestamp-overlay,
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .sticker-spoiler-badge,
+body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .announcements-top-bar {
+  background: #0d141b !important;
 }

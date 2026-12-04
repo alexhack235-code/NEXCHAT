@@ -58,6 +58,10 @@
   }
 
   function getMyUid() {
+    if (window.isSecondaryProjectConfigured && window.secondaryDb && window.secondaryDb !== window.db) {
+      if (window.secondaryAuth?.currentUser?.uid) return String(window.secondaryAuth.currentUser.uid);
+      window.ensureSecondaryAuth?.().catch?.(() => {});
+    }
     if (window.myUID) return String(window.myUID);
     if (window.firebaseAuth && window.firebaseAuth.currentUser && window.firebaseAuth.currentUser.uid) {
       return String(window.firebaseAuth.currentUser.uid);
@@ -1489,12 +1493,16 @@
     }
 
     async getFirestoreApi() {
+      if (window.nexSecondaryFirestore && window.nexSecondaryFirestore.db && window.nexSecondaryFirestore.doc && window.nexSecondaryFirestore.onSnapshot) {
+        return window.nexSecondaryFirestore;
+      }
       if (window.nexFirestore && window.nexFirestore.db && window.nexFirestore.doc && window.nexFirestore.onSnapshot) {
         return window.nexFirestore;
       }
-      if (window.db && window.doc && window.setDoc && window.updateDoc && window.onSnapshot) {
+      const targetDb = window.secondaryDb || window.db;
+      if (targetDb && window.doc && window.setDoc && window.updateDoc && window.onSnapshot) {
         return {
-          db: window.db,
+          db: targetDb,
           doc: window.doc,
           setDoc: window.setDoc,
           getDoc: window.getDoc,

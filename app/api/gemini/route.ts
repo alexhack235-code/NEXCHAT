@@ -9,28 +9,24 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-const ENCRYPTED_FALLBACK_POOL = [
-  'QVEuQWI4Uk42TEVRY01lZ3JYRmVqaUtacUJWQnlLVk1IM04yU2JyWTRFcHJuRjRBdTVuV0E=',
-  'QVEuQWI4Uk42Snh2a0diWkgteExQRncxR3FRVko0VWtmSFQ5LUMyVE9va214SEV5cE8tTXc=',
-  'QVEuQWI4Uk42THRJMV9MZVhDRUNJcjFyc0lSbngyblVCX0JHRTFWaHB5UjQ0S2lRRDRFUFE=',
-  'QVEuQWI4Uk42SUlhWDlzNjg3SWViYno2alZDR0ZyQUVsTUc1NVBDTTIzT0tBMXJ0QVNFS1E=',
-  'QVEuQWI4Uk42SmVLTkZhWFZUUDZwZW00VnR2cE1rYTdoVDMwNFo1X0d5Y2RlZ0xlTW44d1E=',
-  'QVEuQWI4Uk42SmJzVzB6NWpHOGhIVFRLT1dKYVZDODdxV2QxRy1wUmNiU2VMZEFmcjluZkE='
-];
+const ENCRYPTED_FALLBACK_POOL: string[] = [];
 
 function getKeys(): string[] {
-  const pool = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '';
+  const pool =
+    process.env.GEMINI_API_KEYS ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GEMINI_BACKUP_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    '';
   if (pool) {
-    const list = pool
+    return pool
       .replace(/\n/g, ',')
       .replace(/;/g, ',')
       .split(',')
       .map(k => k.trim())
       .filter(k => k.length > 8);
-    if (list.length > 0) return list;
   }
-  // Automatic Server-Side Encrypted Pool: Zero-setup on Vercel
-  return ENCRYPTED_FALLBACK_POOL.map(b64 => Buffer.from(b64, 'base64').toString('utf-8'));
+  return [];
 }
 
 // Global serverless rotation pointer

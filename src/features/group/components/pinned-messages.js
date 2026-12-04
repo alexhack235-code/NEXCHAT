@@ -14,17 +14,14 @@ export const MAX_PINNED = 5;
 export function createPinnedBar(pinnedMessages, onNavigate, onClose) {
   const bar = document.createElement('div');
   bar.className = 'nex-pin-bar';
-  bar.style.position = 'sticky';
-  bar.style.top = '0';
-  bar.style.zIndex = '50';
+  bar.style.position = 'relative';
+  bar.style.zIndex = '45';
   bar.style.background = '#1a1d23';
   bar.style.borderBottom = '1px solid rgba(255,255,255,0.1)';
   bar.style.padding = '8px 16px';
-  bar.style.display = 'flex';
+  bar.style.display = 'none';
   bar.style.alignItems = 'center';
   bar.style.justifyContent = 'space-between';
-  bar.style.transform = 'translateY(-100%)';
-  bar.style.transition = 'transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
   bar.style.boxShadow = '0 2px 8px rgba(0,0,0,0.2)';
   bar.style.cursor = 'pointer';
 
@@ -163,24 +160,22 @@ export function updatePinnedBar(element, pinnedMessages, currentIndex = 0, onNav
 }
 
 /**
- * Shows the pinned bar.
+ * Shows the pinned bar without leaving hidden layout gaps.
  * @param {HTMLElement} element The pinned bar element
  */
 export function showPinnedBar(element) {
   if (!element) return;
-  // Use timeout to allow DOM insertion before animating
-  setTimeout(() => {
-    element.style.transform = 'translateY(0)';
-  }, 10);
+  element.style.display = 'flex';
+  element.style.transform = 'translateY(0)';
 }
 
 /**
- * Hides the pinned bar.
+ * Hides the pinned bar and collapses its layout box cleanly.
  * @param {HTMLElement} element The pinned bar element
  */
 export function hidePinnedBar(element) {
   if (!element) return;
-  element.style.transform = 'translateY(-100%)';
+  element.style.display = 'none';
 }
 
 /**

@@ -293,21 +293,53 @@
       this._lastHudSignature = null;
 
       const syncHudState = () => {
-        const isGroup = window.currentChatType === 'group' && !!window.currentChatUser;
+        const storeGroupId = window.groupStore?.getState?.()?.currentGroupId || null;
+        const isGroup = (window.currentChatType === 'group' && !!window.currentChatUser) || !!storeGroupId;
         if (this._lastHudVisibility !== isGroup) {
           this._lastHudVisibility = isGroup;
           bar.style.display = isGroup ? 'flex' : 'none';
+          const dropBtn = document.getElementById('groupLuckyDropBtn');
+          const soundBtn = document.getElementById('groupSoundboardBtn');
+          if (dropBtn) dropBtn.style.display = isGroup ? '' : 'none';
+          if (soundBtn) soundBtn.style.display = isGroup ? '' : 'none';
         }
         if (isGroup) {
-          this.currentGroupId = window.currentChatUser;
+          this.currentGroupId = window.currentChatUser || storeGroupId;
           const data = this.getGroupSynergyData(this.currentGroupId);
           this.updateSynergyHudDisplay(data);
+        } else {
+          this.currentGroupId = null;
         }
       };
 
+      this.syncHudState = syncHudState;
       syncHudState();
-      // Coalesced lightweight guard (dirty-checked inside updateSynergyHudDisplay, 0 DOM work when idle)
-      setInterval(syncHudState, 2000);
+
+      // Event- & store-driven updates (zero 2s setInterval polling)
+      if (!this._hudHooksBound) {
+        this._hudHooksBound = true;
+        const bindStore = () => {
+          if (this._storeHudUnsub || !window.groupStore || typeof window.groupStore.subscribe !== 'function') return;
+          this._storeHudUnsub = window.groupStore.subscribe('currentGroupId', () => syncHudState());
+        };
+        bindStore();
+
+        ['nex:group-chat-opened', 'nex:group-chat-closed', 'nex:group-meta-updated', 'nex:chat-switched'].forEach((evtName) => {
+          window.addEventListener(evtName, () => {
+            bindStore();
+            syncHudState();
+          });
+        });
+
+        window.addEventListener('nex:group-message-sent', (ev) => {
+          const gid = ev?.detail?.groupId || window.currentChatUser || window.groupStore?.getState?.()?.currentGroupId;
+          if (gid) {
+            this.currentGroupId = gid;
+            this.addSynergyXp(gid, 15, ev?.detail?.senderName || 'You');
+          }
+          syncHudState();
+        });
+      }
     }
 
     updateSynergyHudDisplay(data) {
@@ -479,10 +511,14 @@
       soundBtn.addEventListener('click', () => this.openSoundboardModal());
 
       // Attach before send button
-      const sendBtn = document.getElementById('send-btn') || document.querySelector('.send-btn');
+      const sendBtn = document.getElementById('sendBtn') || document.getElementById('send-btn') || document.querySelector('.send-btn');
       if (sendBtn && sendBtn.parentNode) {
         sendBtn.parentNode.insertBefore(soundBtn, sendBtn);
         sendBtn.parentNode.insertBefore(dropBtn, sendBtn);
+      }
+      if (typeof this.syncHudState === 'function') {
+        this._lastHudVisibility = null;
+        this.syncHudState();
       }
     }
 
@@ -771,6 +807,24 @@
             e.stopImmediatePropagation();
             messageInput.value = '';
             this.handleCoinFlip();
+            return;
+          }
+
+          if (cmd === '/poll' && (window.currentChatType === 'group' || window.groupStore?.getState?.()?.currentGroupId)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            messageInput.value = '';
+            const rest = text.slice(5).trim();
+            const segs = rest ? rest.split('|').map((s) => s.trim()).filter(Boolean) : [];
+            if (segs.length >= 3 && typeof window.GroupChat?.createQuickPoll === 'function') {
+              window.GroupChat.createQuickPoll(segs[0], segs.slice(1, 11)).catch((err) => {
+                if (typeof window.showNotif === 'function') window.showNotif(err?.message || 'Poll creation failed', 'error');
+              });
+            } else if (typeof window.GroupChat?.openQuickPollModal === 'function') {
+              window.GroupChat.openQuickPollModal();
+            } else {
+              document.getElementById('poll-btn')?.click();
+            }
             return;
           }
         }

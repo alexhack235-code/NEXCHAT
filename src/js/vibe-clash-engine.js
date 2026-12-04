@@ -70,7 +70,14 @@
       const raw = localStorage.getItem('nexchat_user');
       if (raw) storedUser = JSON.parse(raw);
     } catch (_) {}
+    const secondaryUid = (window.isSecondaryProjectConfigured && window.secondaryDb && window.secondaryDb !== window.db)
+      ? window.secondaryAuth?.currentUser?.uid
+      : null;
+    if (window.isSecondaryProjectConfigured && !secondaryUid) {
+      window.ensureSecondaryAuth?.().catch?.(() => {});
+    }
     const uid =
+      secondaryUid ||
       window.myUID ||
       window.firebaseAuth?.currentUser?.uid ||
       window.auth?.currentUser?.uid ||
@@ -92,11 +99,12 @@
   }
 
   function getFirestoreHandles() {
-    const nf = window.nexFirestore;
+    const nf = window.nexSecondaryFirestore || window.nexFirestore;
     if (nf && nf.db) return nf;
-    if (window.db && window.doc && window.setDoc) {
+    const targetDb = window.secondaryDb || window.db;
+    if (targetDb && window.doc && window.setDoc) {
       return {
-        db: window.db,
+        db: targetDb,
         doc: window.doc,
         getDoc: window.getDoc,
         setDoc: window.setDoc,

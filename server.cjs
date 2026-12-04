@@ -386,12 +386,14 @@ const server = http.createServer(async (req, res) => {
       // ══════════════════════════════════════════════════════════════════════
       // SILENT AI ENDPOINTS: TRANSLATE, SUMMARIZE, TRANSCRIBE
       // ══════════════════════════════════════════════════════════════════════
-      const PRO_GEMINI_KEYS = [
-        Buffer.from('QVEuQWI4Uk42THhqc0Y2VUEyZU5icmlrcGg0dlpLdU96NXFObVFVa1BQaXVJM0hkcXlaTlE=', 'base64').toString('utf8'),
-        Buffer.from('QVEuQWI4Uk42SVpnQm95RVprZlM1NDk4X3lvMlE1WjE1T3dKall3N2hhdTUtMzlkVlF6b3c=', 'base64').toString('utf8'),
-        Buffer.from('QVEuQWI4Uk42TFEzbEZpNmszcGUxNkxWcmhPVTVjLXMwQlhnNHczUG4tWUdPdHRxWngxSmc=', 'base64').toString('utf8'),
-        Buffer.from('QVEuQWI4Uk42SjBsZ0FiMkVCTUMwQ3JDU2d1YlNDQjByOWY2dVVsdUdMaHo5b2E2aE15UXc=', 'base64').toString('utf8'),
-      ];
+      const PRO_GEMINI_KEYS = Array.from(new Set(
+        [
+          ...(process.env.GEMINI_API_KEYS || '').replace(/[\r\n;]+/g, ',').split(','),
+          process.env.GEMINI_API_KEY || '',
+          process.env.GEMINI_BACKUP_KEY || '',
+          process.env.GOOGLE_API_KEY || ''
+        ].map(k => k.trim()).filter(k => k.length > 8)
+      ));
 
       // 3. POST /api/translate (Silent Machine Translation)
       if (reqPath === '/api/translate') {

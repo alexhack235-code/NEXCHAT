@@ -100,7 +100,14 @@
       if (raw) storedUser = JSON.parse(raw);
     } catch (_) {}
 
+    const secondaryUid = (global.isSecondaryProjectConfigured && global.secondaryDb && global.secondaryDb !== global.db)
+      ? global.secondaryAuth?.currentUser?.uid
+      : null;
+    if (global.isSecondaryProjectConfigured && !secondaryUid) {
+      global.ensureSecondaryAuth?.().catch?.(() => {});
+    }
     const uid =
+      secondaryUid ||
       global.myUID ||
       global.auth?.currentUser?.uid ||
       global.firebaseAuth?.currentUser?.uid ||
@@ -660,13 +667,14 @@
     // FIRESTORE & CACHE SYNC (beat_chains/{chainId})
     // -------------------------------------------------------------------------
     getFirestoreHandles() {
-      const db = global.db || global.nexFirestore?.db;
-      const docFn = global.doc || global.nexFirestore?.doc;
-      const getDocFn = global.getDoc || global.nexFirestore?.getDoc;
-      const setDocFn = global.setDoc || global.nexFirestore?.setDoc;
-      const updateDocFn = global.updateDoc || global.nexFirestore?.updateDoc;
-      const onSnapshotFn = global.onSnapshot || global.nexFirestore?.onSnapshot;
-      const serverTimestampFn = global.serverTimestamp || global.nexFirestore?.serverTimestamp;
+      const nf = global.nexSecondaryFirestore || global.nexFirestore;
+      const db = global.secondaryDb || nf?.db || global.db;
+      const docFn = global.doc || nf?.doc;
+      const getDocFn = global.getDoc || nf?.getDoc;
+      const setDocFn = global.setDoc || nf?.setDoc;
+      const updateDocFn = global.updateDoc || nf?.updateDoc;
+      const onSnapshotFn = global.onSnapshot || nf?.onSnapshot;
+      const serverTimestampFn = global.serverTimestamp || nf?.serverTimestamp;
       if (!db || !docFn) return null;
       return { db, docFn, getDocFn, setDocFn, updateDocFn, onSnapshotFn, serverTimestampFn };
     }

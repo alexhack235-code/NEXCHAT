@@ -201,6 +201,19 @@ setupLinkedDevicesManager
 * =============================================================================
 */
 import "./chat2.js";
+import {
+  detectLowHardware,
+  applyLowEndTierClasses,
+  setLowEndPreference,
+  isLowEndMode,
+  rafThrottle,
+  debounceRaf
+} from "./src/js/low-end-perf.js";
+import {
+  GlobalDropPhotoStudio,
+  getOfflineCyberGifCatalog,
+  createOfflineGifFile
+} from "./src/js/global-drop-studio.js";
 import "./src/js/image-annotator.js";
 import "./src/js/nex-crypto-master-vault.js";
 import "./src/js/security-guard.js";
@@ -216,7 +229,123 @@ import { renderPoll as renderGroupPollComponent } from "./src/features/group/com
 import { chronexBriefEngine } from "./src/js/chronex-brief-engine.js";
 import { chronexLiveVcEngine } from "./src/js/chronex-live-vc-engine.js";
 import { applyUiTranslations } from "./src/js/i18n.js";
-import { auth, db, rtdb } from "./firebase-config.js";
+
+// Monotonic conversation generation counter + lifecycle cleanup registry
+let chatSwitchGen = 0;
+let _hiddenMsgIdsCache = null;
+const _activeVoiceBlobUrls = new Set();
+let _directReadMarkTimer = null;
+const _pendingDirectReadMarkIds = new Set();
+let _pendingDirectReadTargetUid = null;
+let _queuedDirectReadGen = 0;
+let _loadContactsGen = 0;
+let _loadContactsQueued = false;
+
+function isGifFileOrAttachment(target) {
+  if (!target) return false;
+  if (typeof target === 'string') return /\.gif(\?|#|$)/i.test(target) || target.startsWith('data:image/gif');
+  const mime = String(target.type || target.fileType || target.mimeType || '').toLowerCase();
+  const name = String(target.name || target.fileName || '').toLowerCase();
+  const url = String(target.downloadURL || target.url || target.imageUrl || '').toLowerCase();
+  return Boolean(target.isGif || mime === 'image/gif' || /\.gif(\?|#|$)/i.test(name) || /\.gif(\?|#|$)/i.test(url) || url.startsWith('data:image/gif'));
+}
+
+function getHiddenMessageIdsSet() {
+  if (!_hiddenMsgIdsCache) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
+      _hiddenMsgIdsCache = new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch (_) {
+      _hiddenMsgIdsCache = new Set();
+    }
+  }
+  return _hiddenMsgIdsCache;
+}
+
+function addHiddenMessageIdToCache(docId) {
+  if (!docId) return;
+  const idStr = String(docId);
+  const cacheSet = getHiddenMessageIdsSet();
+  if (cacheSet.has(idStr)) return;
+  cacheSet.add(idStr);
+  try {
+    const arr = Array.from(cacheSet).slice(-500);
+    if (arr.length < cacheSet.size) {
+      _hiddenMsgIdsCache = new Set(arr);
+    }
+    localStorage.setItem('nex_hidden_msg_ids', JSON.stringify(arr));
+  } catch (_) {}
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === 'nex_hidden_msg_ids') {
+      _hiddenMsgIdsCache = null;
+    }
+  });
+}
+
+function trackVoiceBlobUrl(url, audioEl = null) {
+  if (!url) return url;
+  if (audioEl && audioEl._nexBlobUrl && audioEl._nexBlobUrl !== url) {
+    try { URL.revokeObjectURL(audioEl._nexBlobUrl); } catch (_) {}
+    _activeVoiceBlobUrls.delete(audioEl._nexBlobUrl);
+  }
+  if (audioEl) audioEl._nexBlobUrl = url;
+  _activeVoiceBlobUrls.add(url);
+  return url;
+}
+
+function revokeAllActiveVoiceBlobUrls() {
+  _activeVoiceBlobUrls.forEach((url) => {
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  });
+  _activeVoiceBlobUrls.clear();
+}
+
+function cancelPendingDirectReadMarks() {
+  if (_directReadMarkTimer) {
+    clearTimeout(_directReadMarkTimer);
+    _directReadMarkTimer = null;
+  }
+  _pendingDirectReadMarkIds.clear();
+  _pendingDirectReadTargetUid = null;
+}
+
+function scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, expectedGen) {
+  if (!targetUid || !Array.isArray(unreadDocIds) || unreadDocIds.length === 0) return;
+  if (expectedGen !== chatSwitchGen || currentChatType !== 'direct' || currentChatUser !== targetUid) return;
+  if (_pendingDirectReadTargetUid && _pendingDirectReadTargetUid !== targetUid) {
+    cancelPendingDirectReadMarks();
+  }
+  _pendingDirectReadTargetUid = targetUid;
+  _queuedDirectReadGen = expectedGen;
+  for (let i = 0; i < unreadDocIds.length; i++) {
+    if (unreadDocIds[i]) _pendingDirectReadMarkIds.add(String(unreadDocIds[i]));
+  }
+  if (_directReadMarkTimer) return;
+  _directReadMarkTimer = setTimeout(() => {
+    _directReadMarkTimer = null;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (_queuedDirectReadGen !== chatSwitchGen || currentChatType !== 'direct' || currentChatUser !== _pendingDirectReadTargetUid) {
+      cancelPendingDirectReadMarks();
+      return;
+    }
+    const idsToCommit = Array.from(_pendingDirectReadMarkIds).slice(0, 50);
+    _pendingDirectReadMarkIds.clear();
+    if (!idsToCommit.length) return;
+    try {
+      const batch = writeBatch(db);
+      idsToCommit.forEach((docId) => {
+        batch.set(doc(db, "messages", docId), { read: true }, { merge: true });
+      });
+      batch.commit().catch(e => console.warn("Error marking messages as read in batch:", e));
+    } catch (e) {
+      console.warn("Could not batch mark as read:", e);
+    }
+  }, 180);
+}
+import { auth, db, rtdb, secondaryDb } from "./firebase-config.js";
 import { chronexAI } from "./chronex-ai-service.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
@@ -300,7 +429,7 @@ window.serverTimestamp = serverTimestamp;
 window.onSnapshot = onSnapshot;
 window.arrayUnion = arrayUnion;
 window.arrayRemove = arrayRemove;
-window.nexFirestore = {
+  window.nexFirestore = {
     db,
 collection,
 doc,
@@ -325,6 +454,7 @@ onSnapshot,
 arrayUnion,
 arrayRemove
   };
+  window.nexSecondaryFirestore = Object.assign({}, window.nexFirestore, { db: secondaryDb });
 }
 function isValidImageUrl(url) {
   if (!url || typeof url !== 'string') return false;
@@ -4610,19 +4740,30 @@ return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 let isLoadContactsRunning = false;
 const debouncedLoadContacts = debounce(async function () {
-  if (isLoadContactsRunning) return;
-isLoadContactsRunning = true;
-try {
+  if (isLoadContactsRunning) {
+    _loadContactsQueued = true;
+    return;
+  }
+  isLoadContactsRunning = true;
+  _loadContactsQueued = false;
+  try {
     await loadContacts();
   } catch (err) {
     console.error('Error during debounced loadContacts:', err);
   } finally {
     isLoadContactsRunning = false;
+    if (_loadContactsQueued) {
+      _loadContactsQueued = false;
+      debouncedLoadContacts();
+    }
   }
-}, 400);
+}, 320);
 function safeLoadContacts() {
-  if (isLoadContactsRunning) return;
-debouncedLoadContacts();
+  if (isLoadContactsRunning) {
+    _loadContactsQueued = true;
+    return;
+  }
+  debouncedLoadContacts();
 }
 function debounce(func, wait) {
   let timeout;
@@ -4734,41 +4875,7 @@ if (fab) fab.style.removeProperty('display');
 if (chatFabCluster) chatFabCluster.style.removeProperty('display');
 hideTypingIndicator();
 clearTypingStatus();
-if (typingStatusUnsubscribe) {
-    try { typingStatusUnsubscribe(); } catch (_) {}
-typingStatusUnsubscribe = null;
-  }
-if (userStatusUnsubscribe) {
-    try { userStatusUnsubscribe(); } catch (_) {}
-userStatusUnsubscribe = null;
-  }
-if (window.NexPresenceEngine && typeof window.NexPresenceEngine.syncActiveChatPartner === 'function') {
-    window.NexPresenceEngine.syncActiveChatPartner(null);
-  }
-if (messageListener) {
-    try { messageListener(); } catch (_) {}
-messageListener = null;
-  }
-if (messageListener2) {
-    try { messageListener2(); } catch (_) {}
-messageListener2 = null;
-  }
-if (supabaseRoomUnsubscribe) {
-    try { supabaseRoomUnsubscribe(); } catch (_) {}
-supabaseRoomUnsubscribe = null;
-  }
-if (typeof unsubscribeChatPresence === 'function') {
-    try { unsubscribeChatPresence(); } catch (_) {}
-  }
-if (GroupChat && typeof GroupChat.close === 'function') {
-    try { GroupChat.close(); } catch (_) {}
-  }
-currentChatUser = null;
-  currentChatUserId = null;
-  window.currentChatUser = null;
-  window.currentChatUserId = null;
-  currentChatType = 'direct';
-  window.currentChatType = 'direct';
+cleanupActiveConversationListeners({ clearSelectedChat: true });
 // Fix 1 & 2: Clear input text, slash command palette, replies, attachments, and persisted chat route
   const msgInput = document.getElementById('message-input') || document.getElementById('messageInput');
   if (msgInput) {
@@ -4786,9 +4893,12 @@ currentChatUser = null;
   const replyPreview = document.getElementById('replyPreview');
   if (replyPreview) replyPreview.style.display = 'none';
   if (typeof window.setReplyTo === 'function') window.setReplyTo(null);
+  if (typeof closePhotoComposer === 'function') closePhotoComposer({ restoreFocus: false });
+  if (typeof removeAttachment === 'function') removeAttachment(false);
   const attPreview = document.getElementById('attachment-preview');
   if (attPreview) attPreview.style.display = 'none';
   if (typeof window.clearAttachmentState === 'function') window.clearAttachmentState();
+  if (typeof updateSendButtons === 'function') updateSendButtons(true);
 try {
     sessionStorage.removeItem('nex_draft_message');
     localStorage.removeItem('selected_chat_id');
@@ -4823,7 +4933,7 @@ await updateDoc(userRef, {
           archivedChats: archivedChats
         });
 showNotif("Chat archived", "success", 1500);
-loadContacts(); // Reload to update UI
+safeLoadContacts(); // Reload to update UI
       }
     }
   } catch (err) {
@@ -4929,7 +5039,7 @@ await updateDoc(userRef, {
         archivedChats: archivedChats
       });
 showNotif("Chat unarchived", "success", 1500);
-loadContacts(); // Reload to update UI
+safeLoadContacts(); // Reload to update UI
     }
   } catch (err) {
     console.error("Error unarchiving chat:", err);
@@ -5047,7 +5157,10 @@ document.getElementById("mobileMoreSheet")?.classList.remove("open");
     el.style.removeProperty('opacity');
   }
 });
-// Cleanly restore layout when switching sections
+// Cleanly restore layout & unsubscribe active listeners when switching sections
+if (typeof cleanupActiveConversationListeners === 'function') {
+  cleanupActiveConversationListeners({ clearSelectedChat: true });
+}
 document.body.classList.remove('in-conversation');
 syncBottomNavActiveTab(section);
 const chatListView = document.getElementById("chatListView");
@@ -6517,13 +6630,74 @@ function searchUser(e) {
   if (e) e.preventDefault();
 filterSearchResults();
 }
-function goBack() {
-  clearGroupChatRestrictions();
-try { GroupChat.close(); } catch(e) {}
-if (window.NexWarRoomEngine && typeof window.NexWarRoomEngine.unmountWarRoom === 'function') {
-    try { window.NexWarRoomEngine.unmountWarRoom(); } catch (e) {}
+function cleanupActiveConversationListeners({ clearSelectedChat = false } = {}) {
+  chatSwitchGen++;
+  cancelPendingDirectReadMarks();
+  if (window._slowModeTimerInterval) {
+    clearInterval(window._slowModeTimerInterval);
+    window._slowModeTimerInterval = null;
   }
-currentChatUser = null;
+  if (typeof disconnectGroupRichAttachmentObserver === 'function') {
+    try { disconnectGroupRichAttachmentObserver(); } catch (_) {}
+  }
+  if (typeof cleanupAllPollListeners === 'function') {
+    try { cleanupAllPollListeners(); } catch (_) {}
+  }
+  if (typingStatusUnsubscribe) {
+    try { typingStatusUnsubscribe(); } catch (_) {}
+    typingStatusUnsubscribe = null;
+  }
+  if (userStatusUnsubscribe) {
+    try { userStatusUnsubscribe(); } catch (_) {}
+    userStatusUnsubscribe = null;
+  }
+  if (window.NexPresenceEngine && typeof window.NexPresenceEngine.syncActiveChatPartner === 'function') {
+    try { window.NexPresenceEngine.syncActiveChatPartner(null); } catch (_) {}
+  }
+  if (messageListener) {
+    try { messageListener(); } catch (_) {}
+    messageListener = null;
+  }
+  if (messageListener2) {
+    try { messageListener2(); } catch (_) {}
+    messageListener2 = null;
+  }
+  if (supabaseRoomUnsubscribe) {
+    try { supabaseRoomUnsubscribe(); } catch (_) {}
+    supabaseRoomUnsubscribe = null;
+  }
+  if (typeof unsubscribeChatPresence === 'function') {
+    try { unsubscribeChatPresence(); } catch (_) {}
+  }
+  if (typeof GroupChat !== 'undefined' && GroupChat && typeof GroupChat.close === 'function') {
+    try { GroupChat.close(); } catch (_) {}
+  }
+  if (window.NexWarRoomEngine && typeof window.NexWarRoomEngine.unmountWarRoom === 'function') {
+    try { window.NexWarRoomEngine.unmountWarRoom(); } catch (_) {}
+  }
+  revokeAllActiveVoiceBlobUrls();
+  if (typeof closeChatGifDrawer === 'function') {
+    try { closeChatGifDrawer(); } catch (_) {}
+  }
+  if (clearSelectedChat) {
+    clearGroupChatRestrictions();
+    if (typeof closePhotoComposer === 'function' && typeof isPhotoComposerOpen === 'function' && isPhotoComposerOpen()) {
+      try { closePhotoComposer({ restoreFocus: false }); } catch (_) {}
+    }
+    currentChatUser = null;
+    currentChatUserId = null;
+    window.currentChatUser = null;
+    window.currentChatUserId = null;
+    currentChatType = 'direct';
+    window.currentChatType = 'direct';
+  }
+}
+if (typeof window !== 'undefined') {
+  window.cleanupActiveConversationListeners = cleanupActiveConversationListeners;
+}
+
+function goBack() {
+  cleanupActiveConversationListeners({ clearSelectedChat: true });
   const messages = document.getElementById("messages-area");
 if (messages) {
     messages.innerHTML = `
@@ -6540,25 +6714,6 @@ if (chatNameEl) chatNameEl.textContent = "Select a chat";
 if (chatProfilePicEl) chatProfilePicEl.src = "";
   const statusTextEl = document.getElementById("statusText");
 if (statusTextEl) statusTextEl.textContent = "Offline";
-if (messageListener) {
-    messageListener();
-messageListener = null;
-  }
-if (messageListener2) {
-    messageListener2();
-messageListener2 = null;
-  }
-if (userStatusUnsubscribe) {
-    try { userStatusUnsubscribe(); } catch (_) {}
-userStatusUnsubscribe = null;
-  }
-if (supabaseRoomUnsubscribe) {
-    try { supabaseRoomUnsubscribe(); } catch (_) {}
-supabaseRoomUnsubscribe = null;
-  }
-if (typeof unsubscribeChatPresence === 'function') {
-    try { unsubscribeChatPresence(); } catch (_) {}
-  }
 }
 function goBackToDashboard() {
   clearGroupChatRestrictions();
@@ -6586,7 +6741,7 @@ if (emojiGrid) {
 }
 let isSendingMessageLock = false;
 let activeClientMsgId = null;
-async function sendMessage() {
+async function sendMessage(e, override = null) {
   if (isSendingMessageLock) return;
 isSendingMessageLock = true;
 activeClientMsgId = null;
@@ -6595,26 +6750,44 @@ try {
     showNotif("[Error] Please select a chat first", "error");
 return;
   }
-if (window._sendThrottled) return;
+const sendTargetUser = currentChatUser;
+const sendTargetType = currentChatType || 'direct';
+const sendChatGen = chatSwitchGen;
+if (!override?.bypassThrottle && window._sendThrottled) return;
 const messageText = document.getElementById("message-input");
-  let text = messageText?.value.trim();
+  const hasOverrideText = Boolean(override && typeof override.text === 'string');
+  const hasOverrideFile = Boolean(override && Object.prototype.hasOwnProperty.call(override, 'file'));
+  const activeSelectedFile = hasOverrideFile ? override.file : getSelectedFileState();
+  let text = (hasOverrideText ? override.text : (messageText?.value || '')).trim();
 // Elite Slash Commands Interception
-if (text && text.startsWith('/') && !selectedFile && window.eliteSlashCommands) {
+if (text && text.startsWith('/') && !activeSelectedFile && window.eliteSlashCommands) {
     window.eliteSlashCommands.handleDirectCommand(text);
 isSendingMessageLock = false;
 return;
   }
-if (!text && !selectedFile) {
+if (!text && !activeSelectedFile) {
     showNotif("[Error] Message or file attachment required", "error");
 return;
   }
+if (activeSelectedFile && !override?.bypassThrottle && window.NexChatFileManager && typeof window.NexChatFileManager.checkUploadRateLimit === 'function') {
+  const rateCheck = window.NexChatFileManager.checkUploadRateLimit();
+  if (!rateCheck.allowed) {
+    showNotif(rateCheck.reason, "error", 3500);
+    return;
+  }
+}
 // Same-Tick Cleanup & 500ms Send Throttle
-window._sendThrottled = true;
-if (messageText) {
+if (!override?.bypassThrottle) {
+  window._sendThrottled = true;
+}
+if (messageText && !hasOverrideText) {
     messageText.value = '';
-messageText.style.height = '48px';
-if (typeof autoResize === 'function') autoResize();
-if (typeof updateSendButtons === 'function') updateSendButtons();
+    if (typeof window.adjustTextareaHeight === 'function') {
+      window.adjustTextareaHeight();
+    } else {
+      messageText.style.setProperty('height', '44px', 'important');
+    }
+    if (typeof updateSendButtons === 'function') updateSendButtons(true);
   }
 const capturedReplyTo = window.currentReplyTo || (window.messagingFeatures && window.messagingFeatures.replyingToMessage ? window.messagingFeatures.replyingToMessage() : null);
   const activeReplyId = capturedReplyTo ? (capturedReplyTo.messageId || capturedReplyTo.id || capturedReplyTo.docId || capturedReplyTo.clientMsgId || null) : null;
@@ -6626,20 +6799,25 @@ if (window.messagingFeatures && typeof window.messagingFeatures.hideReplyPreview
 const replyPreviewEl = document.getElementById('replyPreview');
 if (replyPreviewEl) replyPreviewEl.style.display = 'none';
 const sendBtnEl = document.getElementById('sendBtn');
-if (sendBtnEl) {
+if (sendBtnEl && !override?.bypassThrottle) {
     sendBtnEl.disabled = true;
-sendBtnEl.style.pointerEvents = 'none';
-sendBtnEl.style.opacity = '0.5';
+    sendBtnEl.style.pointerEvents = 'none';
+    sendBtnEl.style.opacity = '0.5';
   }
-setTimeout(() => {
+if (!override?.bypassThrottle) {
+  setTimeout(() => {
     window._sendThrottled = false;
-if (sendBtnEl) {
-      sendBtnEl.disabled = false;
-sendBtnEl.style.pointerEvents = '';
-sendBtnEl.style.opacity = '';
-if (typeof updateSendButtons === 'function') updateSendButtons();
+    const liveSendBtn = document.getElementById('sendBtn');
+    if (liveSendBtn) {
+      if (!liveSendBtn.classList.contains('slow-mode-locked')) {
+        liveSendBtn.disabled = false;
+      }
+      liveSendBtn.style.removeProperty('pointer-events');
+      liveSendBtn.style.removeProperty('opacity');
+      if (typeof updateSendButtons === 'function') updateSendButtons(true);
     }
   }, 500);
+}
 // Instant 0ms Multilingual Auto-Correct & Typo Synthesizer (Works in Direct & Group Chats)
 if (text && localStorage.getItem('nexchat_instant_polish') !== 'false') {
     if (window.predictiveInputEngine && typeof window.predictiveInputEngine.instantPolish === 'function') {
@@ -6648,7 +6826,7 @@ if (text && localStorage.getItem('nexchat_instant_polish') !== 'false') {
       text = window.autoCorrectEngine.instantPolish(text);
     }
   }
-if (!text && !selectedFile) {
+if (!text && !activeSelectedFile) {
     showNotif("[Error] Message or file attachment required", "error");
 return;
   }
@@ -6664,10 +6842,10 @@ return;
   }
 // Activity Monitor Logging
 if (window.NexActivityMonitor) {
-    window.NexActivityMonitor.logActivity('MESSAGE_SENT', `Sent ${selectedFile ? 'file attachment' : 'message'} in @${currentChatName || currentChatUser}`, {
+    window.NexActivityMonitor.logActivity('MESSAGE_SENT', `Sent ${activeSelectedFile ? 'file attachment' : 'message'} in @${currentChatName || currentChatUser}`, {
       target: currentChatUser,
 chatType: currentChatType || 'direct',
-hasAttachment: !!selectedFile
+hasAttachment: !!activeSelectedFile
     });
   }
 // AI Workflow Companion & Usage Tracking Event Dispatch
@@ -6681,7 +6859,7 @@ if (!navigator.onLine) {
     const clientMsgId = `offgrid_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const offgridMsg = {
       text: text || '',
-attachment: selectedFile ? { fileName: selectedFile.name, fileType: selectedFile.type } : null,
+attachment: activeSelectedFile ? { fileName: activeSelectedFile.name, fileType: activeSelectedFile.type } : null,
 from: myUID,
 to: currentChatUser,
 chatType: currentChatType || 'direct',
@@ -6704,7 +6882,12 @@ const meshBanner = document.getElementById('tacticalMeshBanner');
 if (meshBanner && currentChatType !== 'direct' && currentChatType !== 'ai') {
       meshBanner.style.display = 'flex';
     }
-if (messageText) messageText.value = '';
+if (messageText && !hasOverrideText) {
+  messageText.value = '';
+  if (typeof window.adjustTextareaHeight === 'function') window.adjustTextareaHeight();
+}
+if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
+if (typeof updateSendButtons === 'function') updateSendButtons(true);
 if (window.predictiveInputEngine?.bar) window.predictiveInputEngine.bar.style.display = 'none';
 if (window.predictiveInputEngine?.autocorrectBtn) window.predictiveInputEngine.autocorrectBtn.style.display = 'none';
 playLuxuryPopSound();
@@ -6725,13 +6908,20 @@ return;
 hapticFeedback('light');
 // Synchronous Frame 0 Reset (< 4ms): instantaneous native WhatsApp/Telegram feel
 const stagedSendText = text;
-  const stagedSendAttachment = selectedFile;
-if (messageText) {
+  const stagedSendAttachment = activeSelectedFile;
+  const attAltText = String(override?.altText ?? stagedSendAttachment?._nexAltText ?? '').trim();
+  const attIsGif = Boolean(override?.isGif || stagedSendAttachment?._nexIsGif || isGifFileOrAttachment(stagedSendAttachment));
+  const attIsEdited = Boolean(override?.isEdited || stagedSendAttachment?._nexIsEdited);
+if (messageText && !hasOverrideText) {
     messageText.value = "";
-messageText.style.height = "auto";
+    if (typeof window.adjustTextareaHeight === 'function') {
+      window.adjustTextareaHeight();
+    } else {
+      messageText.style.setProperty('height', '44px', 'important');
+    }
   }
-if (typeof removeAttachment === 'function') removeAttachment();
-if (typeof updateSendButtons === 'function') updateSendButtons();
+if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
+if (typeof updateSendButtons === 'function') updateSendButtons(true);
 const userRef = doc(db, "users", myUID);
 if (tokens < 1) {
       tokens = 100;
@@ -6745,8 +6935,13 @@ let attachment = null;
 if (stagedSendAttachment) {
       showNotif("[Info] Uploading file...", "info");
 try {
-        attachment = await uploadFileToStorage(stagedSendAttachment, currentChatUser, currentChatType === 'group');
-if (window.isAttachmentViewOnce) {
+        attachment = await uploadFileToStorage(stagedSendAttachment, sendTargetUser, sendTargetType === 'group');
+        if (attachment && typeof attachment === 'object') {
+          if (attAltText) attachment.altText = attAltText;
+          if (attIsGif) attachment.isGif = true;
+          if (attIsEdited) attachment.isEdited = true;
+        }
+if (window.isAttachmentViewOnce && attachment) {
           attachment.isViewOnce = true;
 attachment.viewOnceId = 'vo_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
 attachment.viewOnceType = stagedSendAttachment.type?.startsWith('image/') ? 'photo' : (stagedSendAttachment.type?.startsWith('audio/') ? 'audio' : 'file');
@@ -6765,8 +6960,13 @@ showNotif("[Success] File uploaded successfully!", "success", 2000);
 showNotif("[Error] Failed to upload file: " + uploadErr.message, "error");
 throw uploadErr;
       }
+      if (chatSwitchGen !== sendChatGen || currentChatUser !== sendTargetUser || (currentChatType || 'direct') !== sendTargetType) {
+        console.warn('[sendMessage] Chat switched during attachment upload; aborting send.');
+        if (typeof showNotif === 'function') showNotif('Chat changed during upload — message cancelled', 'info', 2200);
+        return;
+      }
     }
-if (currentChatType === 'ai') {
+if (sendTargetType === 'ai') {
       try {
         console.log("[AI] Initiating Chronex AI synchronization...");
 // Daily AI Request Limit Check (10 requests per 24 hours)
@@ -6789,10 +6989,23 @@ return;
           }
         }
 // Cache and client-compress staged image BEFORE removing attachment UI
-const stagedFile = stagedSendAttachment || (typeof selectedFile !== 'undefined' ? selectedFile : null);
+const stagedFile = stagedSendAttachment || getSelectedFileState();
         let aiImagePayload = null;
 if (stagedFile && stagedFile.type && stagedFile.type.startsWith('image/')) {
           try {
+            if (isGifFileOrAttachment(stagedFile)) {
+              // Preserve animated GIFs verbatim without canvas JPEG flattening
+              aiImagePayload = await new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                  const s = String(ev.target?.result || '');
+                  const b64 = s.includes('base64,') ? s.split('base64,')[1] : s;
+                  resolve({ data: b64, mimeType: 'image/gif', name: stagedFile.name || 'animation.gif', previewUrl: s, isGif: true });
+                };
+                reader.onerror = () => resolve(null);
+                reader.readAsDataURL(stagedFile);
+              });
+            } else {
             // Compress client-side to max 1600px JPEG quality 0.82 to avoid Vercel 4.5MB HTTP 413 limits
 aiImagePayload = await new Promise((resolve) => {
               const reader = new FileReader();
@@ -6830,13 +7043,21 @@ img.src = e.target.result;
 reader.onerror = () => resolve(null);
 reader.readAsDataURL(stagedFile);
             });
+            }
           } catch (_) {}
         } else if (attachment && (attachment.fileUrl || attachment.url || attachment.downloadURL)) {
           const imgUrl = attachment.fileUrl || attachment.url || attachment.downloadURL;
-aiImagePayload = { url: imgUrl, mimeType: attachment.type || 'image/jpeg', name: attachment.name || 'image.jpg' };
+aiImagePayload = { url: imgUrl, mimeType: attachment.fileType || attachment.type || (isGifFileOrAttachment(attachment) ? 'image/gif' : 'image/jpeg'), name: attachment.fileName || attachment.name || 'image.jpg' };
         }
-if (messageText) messageText.value = "";
-if (typeof removeAttachment === 'function') removeAttachment();
+if (chatSwitchGen !== sendChatGen || currentChatUser !== sendTargetUser || (currentChatType || 'direct') !== sendTargetType) {
+          return;
+        }
+if (messageText && !hasOverrideText) {
+  messageText.value = "";
+  if (typeof window.adjustTextareaHeight === 'function') window.adjustTextareaHeight();
+}
+if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
+if (typeof updateSendButtons === 'function') updateSendButtons(true);
 tokens--;
         updateTokenBalanceUI(tokens);
 if (myUID && userRef) {
@@ -6866,7 +7087,7 @@ aiLoadingDiv.innerHTML = `
 `;
 messagesDiv.appendChild(aiLoadingDiv);
 messagesDiv.scrollTop = messagesDiv.scrollHeight;
-try { aiLoadingDiv.scrollIntoView({ behavior: 'smooth', block: 'end' }); } catch (_) {}
+try { aiLoadingDiv.scrollIntoView({ behavior: isLowEndMode() ? 'auto' : 'smooth', block: 'end' }); } catch (_) {}
 requestAnimationFrame(() => {
             if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
           });
@@ -6880,6 +7101,7 @@ setTimeout(() => {
 const aiResponse = await generateChronexAIResponse(text, aiImagePayload);
 const loadingEl = document.getElementById("chronex-ai-loading");
 if (loadingEl) loadingEl.remove();
+if (chatSwitchGen !== sendChatGen || currentChatUser !== sendTargetUser) return;
 if (typeof displayChronexAIResponse === 'function') {
           displayChronexAIResponse(aiResponse);
         } else if (typeof displayChronexAIMessage === 'function') {
@@ -6894,34 +7116,38 @@ if (loadingEl) loadingEl.remove();
 showNotif("[Error] AI error: " + aiErr.message, "error");
 return;
       }
-    } else if (currentChatType === 'group') {
-      console.log("?? Sending group message to:", currentChatUser);
-await sendGroupMessage(currentChatUser, text, attachment);
+    } else if (sendTargetType === 'group') {
+      console.log("?? Sending group message to:", sendTargetUser);
+await sendGroupMessage(sendTargetUser, text, attachment, sendChatGen);
     } else {
-      if (!isDirectChatAllowed(currentChatUser)) {
-        await sendChatRequest(currentChatUser);
-showNotif(`Chat request sent to ${currentChatUser} (waiting for approval)`, 'info', 4000);
+      if (!isDirectChatAllowed(sendTargetUser)) {
+        await sendChatRequest(sendTargetUser);
+showNotif(`Chat request sent to ${sendTargetUser} (waiting for approval)`, 'info', 4000);
 return;
       }
-console.log("?? Sending direct message to:", currentChatUser);
+console.log("?? Sending direct message to:", sendTargetUser);
 activeClientMsgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const clientMsgId = activeClientMsgId;
 // Cryptographic E2EE Envelope Encryption (NIST AES-256-GCM / ECDH P-256)
 let e2eeEnvelope = null;
 if (window.NexE2EEVault && text) {
         try {
-          e2eeEnvelope = await window.NexE2EEVault.encryptMessage(text, currentChatUser);
+          e2eeEnvelope = await window.NexE2EEVault.encryptMessage(text, sendTargetUser);
         } catch (e2eeErr) {
           console.warn('[E2EE] Envelope generation notice:', e2eeErr);
         }
       }
+if (chatSwitchGen !== sendChatGen || currentChatUser !== sendTargetUser || (currentChatType || 'direct') !== 'direct') {
+  console.warn('[sendMessage] Chat switched during E2EE encryption; aborting dispatch.');
+  return;
+}
 // 1. Instant 0ms Optimistic UI Append with pulsating pending tick
 appendLocalSentMessage(text, attachment, false, 'sending', clientMsgId, e2eeEnvelope);
 // 2. High-speed Supabase Realtime Broadcast & Persistence
 sendSupabaseMessage({
         clientMsgId: clientMsgId,
 from: myUID,
-to: currentChatUser,
+to: sendTargetUser,
 text: text || "",
 attachment: attachment,
 envelope: e2eeEnvelope,
@@ -6941,7 +7167,7 @@ const currentSenderName = (typeof myUsername !== 'undefined' && myUsername) || (
 : ('/' + (rawAvatar || 'logo.jpg'));
       const messageData = {
         from: myUID,
-to: currentChatUser,
+to: sendTargetUser,
 senderId: myUID,
 senderName: currentSenderName,
 senderUsername: currentSenderName,
@@ -6983,7 +7209,7 @@ if (window.activeGhostTtl > 0) {
 messageData.ttl = window.activeGhostTtl;
       }
 window._pendingFailedMessages = window._pendingFailedMessages || new Map();
-window._pendingFailedMessages.set(clientMsgId, { messageData, text, attachment, chatUser: currentChatUser, chatType: currentChatType });
+window._pendingFailedMessages.set(clientMsgId, { messageData, text, attachment, chatUser: sendTargetUser, chatType: sendTargetType });
       const addedDoc = await addDoc(collection(db, "messages"), messageData);
 window._pendingFailedMessages.delete(clientMsgId);
 activeClientMsgId = null;
@@ -7003,15 +7229,15 @@ try {
         await updateDoc(userRef, {
           tokens: increment(-1),
 lastMessageSentAt: serverTimestamp(),
-contacts: arrayUnion(currentChatUser)
+contacts: arrayUnion(sendTargetUser)
         });
       } catch (uErr) {
         console.warn("[USER PROFILE UPDATE NOTICE]", uErr?.message);
       }
 // Dispatch background FCM push to recipient if recipient is outside this chat
 try {
-        if (currentChatUser && currentChatUser !== 'chronex-ai') {
-          getDoc(doc(db, 'users', currentChatUser)).then((recipDoc) => {
+        if (sendTargetUser && sendTargetUser !== 'chronex-ai') {
+          getDoc(doc(db, 'users', sendTargetUser)).then((recipDoc) => {
             if (recipDoc.exists()) {
               const rData = recipDoc.data();
               const pushToken = rData.webPushToken || rData.fcmToken;
@@ -7036,7 +7262,7 @@ avatar: currentSenderAvatar || '/nex-logo.png'
 try {
         await addDoc(collection(db, 'messageActivity'), {
           userId: myUID,
-recipientId: currentChatUser,
+recipientId: sendTargetUser,
 sentAt: new Date(),
 messageLength: (text || "").length,
 hasAttachment: !!attachment,
@@ -7049,11 +7275,16 @@ tokensCost: 1
 if (window.messagingFeatures && window.messagingFeatures.hideReplyPreview) {
       window.messagingFeatures.hideReplyPreview();
     }
-if (messageText) {
+if (messageText && !hasOverrideText) {
       messageText.value = "";
-messageText.style.height = "auto";
+      if (typeof window.adjustTextareaHeight === 'function') {
+        window.adjustTextareaHeight();
+      } else {
+        messageText.style.setProperty('height', '44px', 'important');
+      }
     }
-if (typeof removeAttachment === 'function') removeAttachment();
+if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
+if (typeof updateSendButtons === 'function') updateSendButtons(true);
 hapticFeedback('success');
 playLuxuryPopSound();
 if (shouldShowMessageSentNotification()) {
@@ -7481,18 +7712,36 @@ function hydrateGroupRichAttachments() {
     }
   }
 }
-function scheduleHydrateGroupRichAttachments() {
-  if (_groupRichHydrationTimer) clearTimeout(_groupRichHydrationTimer);
-  _groupRichHydrationTimer = setTimeout(() => {
-    _groupRichHydrationTimer = null;
-    hydrateGroupRichAttachments();
-  }, 30);
+const scheduleHydrateGroupRichAttachments = debounceRaf(() => {
+  hydrateGroupRichAttachments();
+}, 40);
+function disconnectGroupRichAttachmentObserver() {
+  if (typeof scheduleHydrateGroupRichAttachments?.cancel === 'function') {
+    scheduleHydrateGroupRichAttachments.cancel();
+  }
+  if (_groupRichObserver) {
+    try { _groupRichObserver.disconnect(); } catch (_) {}
+    _groupRichObserver = null;
+  }
 }
 function ensureGroupRichAttachmentObserver() {
   const messagesDiv = document.getElementById('messages-area');
   if (messagesDiv && !_groupRichObserver && typeof MutationObserver !== 'undefined') {
-    _groupRichObserver = new MutationObserver(() => {
-      if (currentChatType === 'group') scheduleHydrateGroupRichAttachments();
+    _groupRichObserver = new MutationObserver((mutations) => {
+      if (currentChatType !== 'group') return;
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const n = added[j];
+          if (n && n.nodeType === 1 && (
+            n.matches?.('.nex-msg-wrapper, [data-message-id], .nex-virtual-scroller-content') ||
+            n.querySelector?.('.nex-msg-attachment')
+          )) {
+            scheduleHydrateGroupRichAttachments();
+            return;
+          }
+        }
+      }
     });
     _groupRichObserver.observe(messagesDiv, { childList: true, subtree: true });
   }
@@ -8128,7 +8377,8 @@ function renderUnifiedVoiceNotePlayer(attachment, parentMsg = null, isOwn = fals
   if (isStegano && typeof window.decodeSteganoAudio === "function") {
     window.decodeSteganoAudio(url, "").then(res => {
       if (res && res.decryptedBlob && res.coverType !== "direct") {
-        audio.src = URL.createObjectURL(res.decryptedBlob);
+        const blobUrl = trackVoiceBlobUrl(URL.createObjectURL(res.decryptedBlob), audio);
+        audio.src = blobUrl;
       }
     }).catch(() => {});
   }
@@ -8390,23 +8640,28 @@ const isImage = fileType.startsWith("image/") || /\.(jpg|jpeg|png|webp|gif|svg|a
   const isAudio = fileType.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(fileName) || fileName.startsWith("voice_note_");
   const isArchive = fileType.includes("zip") || fileType.includes("rar") || fileType.includes("tar") || fileType.includes("compressed") || fileType.includes("7z") || /\.(zip|rar|7z|tar|gz|bz2|tgz)$/i.test(fileName);
 if (isImage) {
+    const isGifMedia = isGifFileOrAttachment(attachment);
+    const altText = String(attachment.altText || parentMsg?.altText || '').trim();
     const imgWrap = document.createElement("div");
-imgWrap.className = "message-media-wrap";
+imgWrap.className = isGifMedia ? "message-media-wrap is-gif-attachment" : "message-media-wrap";
 imgWrap.style.cssText = "position: relative; border-radius: 10px; overflow: hidden; background: rgba(0,0,0,0.3); max-width: 290px; display: block;";
 const img = document.createElement("img");
 img.src = url;
-img.alt = attachment.fileName || "Photo attachment";
+img.alt = altText || attachment.fileName || "Photo attachment";
 img.loading = "eager";
 img.decoding = "async";
-img.style.cssText = "max-width: 290px; max-height: 320px; width: 100%; object-fit: cover; border-radius: 10px; cursor: pointer; display: block; box-shadow: 0 4px 16px rgba(0,0,0,0.35); transition: transform 0.25s ease;";
-img.addEventListener("mouseenter", () => { img.style.transform = "scale(1.02)"; });
-img.addEventListener("mouseleave", () => { img.style.transform = "scale(1)"; });
+img.style.cssText = `max-width: 290px; max-height: 320px; width: 100%; object-fit: ${isGifMedia ? 'contain' : 'cover'}; border-radius: 10px; cursor: pointer; display: block; ${isGifMedia ? 'background:#070d16;' : ''} box-shadow: 0 4px 16px rgba(0,0,0,0.35); transition: transform 0.25s ease;`;
+if (!isLowEndMode()) {
+  img.addEventListener("mouseenter", () => { img.style.transform = "scale(1.02)"; });
+  img.addEventListener("mouseleave", () => { img.style.transform = "scale(1)"; });
+}
 img.addEventListener("click", () => {
       if (typeof window.openMediaLightbox === 'function') {
         window.openMediaLightbox({
           type: 'image',
 url: url,
-title: attachment.fileName || 'Photo Attachment'
+title: attachment.fileName || (isGifMedia ? 'GIF Attachment' : 'Photo Attachment'),
+altText: altText
         });
       } else {
         window.open(url, "_blank");
@@ -8424,6 +8679,33 @@ imgWrap.appendChild(errBox);
       }
     };
 imgWrap.appendChild(img);
+if (isGifMedia) {
+  const gifPill = document.createElement('span');
+  gifPill.className = 'nex-msg-gif-badge';
+  gifPill.textContent = 'GIF';
+  imgWrap.appendChild(gifPill);
+}
+if (altText) {
+  const altBtn = document.createElement('button');
+  altBtn.type = 'button';
+  altBtn.className = 'nex-msg-alt-badge';
+  altBtn.textContent = 'ALT';
+  altBtn.title = 'View image description (ALT)';
+  const popover = document.createElement('div');
+  popover.className = 'nex-msg-alt-popover';
+  popover.hidden = true;
+  popover.textContent = altText;
+  altBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    popover.hidden = !popover.hidden;
+  });
+  popover.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    popover.hidden = true;
+  });
+  imgWrap.appendChild(altBtn);
+  imgWrap.appendChild(popover);
+}
 // Transparent Timestamp Badge Overlay
 const msgDate = parentMsg?.time?.toDate?.() || (parentMsg?.time ? new Date(parentMsg.time) : new Date());
     const formattedTime = formatTime(msgDate);
@@ -8649,11 +8931,16 @@ if (keys.length === 0) {
     if (tray) tray.remove();
 return;
   }
+const reactSig = keys.map((k) => `${k}:${reactionCounts[k]}:${myActiveReaction === k ? 1 : 0}`).join('|');
+if (tray && tray.dataset.reactSig === reactSig && tray.children.length === keys.length) {
+  return;
+}
 if (!tray) {
     tray = document.createElement("div");
 tray.className = "message-reactions-tray";
 bubbleElement.appendChild(tray);
   }
+tray.dataset.reactSig = reactSig;
 tray.innerHTML = '';
 const reactionIconMap = {
     heart: '<i class="fa-solid fa-heart" style="color:#ef4444;font-size:11px;"></i>',
@@ -9149,7 +9436,7 @@ messagesContainer.appendChild(wrapper);
 requestAnimationFrame(() => {
     messagesContainer.scrollTo({
       top: messagesContainer.scrollHeight,
-behavior: 'smooth'
+behavior: isLowEndMode() ? 'auto' : 'smooth'
     });
   });
 return id;
@@ -9714,19 +10001,20 @@ if (dist < 40) lockToBottom = true;
       }
     }
   };
-const handleScroll = () => {
+const handleScroll = rafThrottle(() => {
     const dist = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
 if (dist > 60) {
       lockToBottom = false;
     } else if (dist <= 20) {
       lockToBottom = true;
     }
-  };
+  });
 messagesContainer.addEventListener('wheel', handleWheel, { passive: true });
 messagesContainer.addEventListener('touchstart', handleTouchStart, { passive: true });
 messagesContainer.addEventListener('touchmove', handleTouchMove, { passive: true });
 messagesContainer.addEventListener('scroll', handleScroll, { passive: true });
 const cleanupListeners = () => {
+    handleScroll.cancel?.();
     messagesContainer.removeEventListener('wheel', handleWheel);
 messagesContainer.removeEventListener('touchstart', handleTouchStart);
 messagesContainer.removeEventListener('touchmove', handleTouchMove);
@@ -9772,7 +10060,7 @@ if (contentEl) {
       }
 if (lockToBottom) {
         messagesContainer.scrollTop = messagesContainer.scrollHeight;
-div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+div.scrollIntoView({ behavior: isLowEndMode() ? 'auto' : 'smooth', block: 'end' });
       }
 return;
     }
@@ -9807,13 +10095,7 @@ if (typeof groupChatMessageCache !== 'undefined' && groupChatMessageCache.entrie
 };
 window.hideMessageLocally = function(docId) {
   if (!docId) return;
-try {
-    const localHidden = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
-if (!localHidden.includes(docId)) {
-      localHidden.push(docId);
-localStorage.setItem('nex_hidden_msg_ids', JSON.stringify(localHidden.slice(-500)));
-    }
-  } catch (_) {}
+  addHiddenMessageIdToCache(docId);
 };
 window.deletedMessageIds = window.deletedMessageIds || new Set();
 window.nexDeleteAdvanced = function(targetEl, messageId, onComplete) {
@@ -9826,13 +10108,7 @@ const wrapper = targetEl.closest('.message-wrapper, .nex-msg-wrapper') || target
   const effectiveId = messageId || wrapper.dataset.messageId || wrapper.dataset.docId || targetEl.dataset.messageId || targetEl.dataset.docId;
 if (effectiveId) {
     window.deletedMessageIds.add(String(effectiveId));
-try {
-      const localHidden = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
-if (!localHidden.includes(String(effectiveId))) {
-        localHidden.push(String(effectiveId));
-localStorage.setItem('nex_hidden_msg_ids', JSON.stringify(localHidden.slice(-500)));
-      }
-    } catch (_) {}
+    addHiddenMessageIdToCache(String(effectiveId));
 if (typeof window.evictMessageFromCache === 'function') {
       window.evictMessageFromCache(String(effectiveId));
     }
@@ -9937,13 +10213,7 @@ const wrapper = targetEl.closest('.message-wrapper, .nex-msg-wrapper') || target
 if (effectiveId) {
     window.deletedMessageIds = window.deletedMessageIds || new Set();
 window.deletedMessageIds.add(String(effectiveId));
-try {
-      const localHidden = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
-if (!localHidden.includes(String(effectiveId))) {
-        localHidden.push(String(effectiveId));
-localStorage.setItem('nex_hidden_msg_ids', JSON.stringify(localHidden.slice(-500)));
-      }
-    } catch (_) {}
+    addHiddenMessageIdToCache(String(effectiveId));
   }
 if (bubble.classList.contains('nex-void-dissolve')) return;
 const startHeight = wrapper.offsetHeight || 55;
@@ -10108,8 +10378,12 @@ function loadMessages() {
     console.warn("?? loadMessages: No currentChatUser set");
 return;
   }
+  const loadGen = chatSwitchGen;
+  const targetUid = currentChatUser;
+  const targetType = currentChatType || 'direct';
+  cancelPendingDirectReadMarks();
   cleanupAllPollListeners();
-console.log("?? Loading messages for chat with:", currentChatUser);
+console.log("?? Loading messages for chat with:", targetUid);
 console.log("?? Current user UID:", myUID);
 if (messageListener) {
     messageListener();
@@ -10133,16 +10407,15 @@ try {
       try { m.pause(); m.currentTime = 0; } catch (_) {}
     });
   } catch (_) {}
-const isPasscodeLocked = (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.isChatLocked === 'function' && window.NexChatPasscodeGate.isChatLocked(currentChatUser));
+const isPasscodeLocked = (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.isChatLocked === 'function' && window.NexChatPasscodeGate.isChatLocked(targetUid));
 if (isPasscodeLocked) {
     messagesDiv.innerHTML = "";
 return;
   }
 let cachedDirectMessages = null;
-if (currentChatType === 'direct' && myUID && currentChatUser) {
-    cachedDirectMessages = getCachedDirectChatMessages(myUID, currentChatUser);
+if (targetType === 'direct' && myUID && targetUid) {
+    cachedDirectMessages = getCachedDirectChatMessages(myUID, targetUid);
   }
-const targetUid = currentChatUser;
   const chatKey = getDirectChatCacheKey(myUID, targetUid);
 cancelChatLoadFeedback();
 if (cachedDirectMessages && cachedDirectMessages.length > 0) {
@@ -10153,7 +10426,8 @@ messagesDiv.dataset.currentSignature = cachedSig;
   } else {
     if (typeof loadChatHistoryFromIndexedDB === 'function') {
       loadChatHistoryFromIndexedDB(chatKey).then((idbMessages) => {
-        if (currentChatUser === targetUid && idbMessages && idbMessages.length > 0) {
+        if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) return;
+        if (idbMessages && idbMessages.length > 0) {
           cacheDirectChatMessages(myUID, targetUid, idbMessages);
 if (messagesDiv.dataset.renderedChatKey !== chatKey) {
             const idbSig = idbMessages.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
@@ -10200,21 +10474,25 @@ if (cachedDirectMessages && cachedDirectMessages.length > 0) {
     messages2 = cachedDirectMessages.filter(m => (m.from !== myUID && m.senderId !== myUID));
   }
 const updateMessages = () => {
-    const isPasscodeLocked = (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.isChatLocked === 'function' && window.NexChatPasscodeGate.isChatLocked(currentChatUser));
+    if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) {
+      return;
+    }
+    const isPasscodeLocked = (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.isChatLocked === 'function' && window.NexChatPasscodeGate.isChatLocked(targetUid));
 if (isPasscodeLocked) {
       return;
     }
 const isInitialLoadComplete = loaded1 && loaded2;
-    const activeChatKey = getDirectChatCacheKey(myUID, currentChatUser);
+    const activeChatKey = getDirectChatCacheKey(myUID, targetUid);
     const hasCachedRender = messagesDiv.dataset.renderedChatKey === activeChatKey && messagesDiv.children.length > 0 && !messagesDiv.querySelector('.chat-skeleton-loader');
 // ROOT FIX: Never replace or disrupt rendered cached conversation with partial (single-stream) data!
 if (!isInitialLoadComplete && hasCachedRender) {
       return;
     }
-console.log("?? Message progress - loaded1:", loaded1, "loaded2:", loaded2, "messages1:", messages1.length, "messages2:", messages2.length);
 const dbMessages = [...messages1, ...messages2];
-    const hiddenMsgIds = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
-    const hiddenSet = new Set([...hiddenMsgIds, ...(window.deletedMessageIds || [])]);
+    const hiddenSet = new Set(getHiddenMessageIdsSet());
+    if (window.deletedMessageIds) {
+      window.deletedMessageIds.forEach((id) => hiddenSet.add(String(id)));
+    }
 // Hoisted resolveMsgTime
 const resolveMsgTime = (m) => {
       if (!m) return Date.now();
@@ -10396,15 +10674,7 @@ const unreadDocIds = allMessages
 .filter(m => m.from !== myUID && m.read === false && m.docId)
 .map(m => m.docId);
 if (unreadDocIds.length > 0) {
-      try {
-        const batch = writeBatch(db);
-unreadDocIds.slice(0, 50).forEach(docId => {
-          batch.set(doc(db, "messages", docId), { read: true }, { merge: true });
-        });
-batch.commit().catch(e => console.warn("Error marking messages as read in batch:", e));
-      } catch (e) {
-        console.warn("Could not batch mark as read:", e);
-      }
+      scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, loadGen);
     }
 let lastRenderedDatePill = null;
 allMessages.forEach((m) => {
@@ -11033,8 +11303,9 @@ let renderRafLock = false;
     if (renderRafLock) return;
 renderRafLock = true;
 requestAnimationFrame(() => {
+      renderRafLock = false;
+      if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) return;
       updateMessages();
-renderRafLock = false;
 window.lastUpdateTime = Date.now();
     });
   };
@@ -11042,6 +11313,10 @@ const attachDirectSnapshot = (primaryQuery, fallbackQuery, onDocs, setUnsub, lab
   let didFallback = false;
   const sub = (activeQuery, allowFallback) => {
     const unsub = onSnapshot(activeQuery, (snap) => {
+      if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) {
+        try { unsub(); } catch (_) {}
+        return;
+      }
       cancelChatLoadFeedback();
       snap.docChanges().forEach(change => {
         const d = change.doc.data();
@@ -11062,6 +11337,10 @@ const attachDirectSnapshot = (primaryQuery, fallbackQuery, onDocs, setUnsub, lab
       onDocs(snap.docs.map(docSnap => ({ ...docSnap.data(), docId: docSnap.id })));
       debouncedUpdateMessages();
     }, (err) => {
+      if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) {
+        try { unsub(); } catch (_) {}
+        return;
+      }
       if (allowFallback && !didFallback && currentChatUser === targetUid) {
         didFallback = true;
         console.warn(`[DirectMsg] Indexed ${label} query unavailable, switching to bounded fallback:`, err?.message);
@@ -11119,7 +11398,7 @@ subscribeToSupabaseRoom(roomId, {
       knownUids: [myUID, activeDirectAtSub],
       onNewMessage: (incoming) => {
         if (!incoming || isSelfSupabaseUid(incoming.from, myUID)) return;
-        if (currentChatUser !== activeDirectAtSub || currentChatType !== 'direct') return;
+        if (currentChatUser !== activeDirectAtSub || currentChatType !== 'direct' || loadGen !== chatSwitchGen) return;
         const msgCorrelationId = incoming.clientMsgId || incoming.client_msg_id || incoming.docId || incoming.id;
 if (msgCorrelationId && window._nexProcessedRealtimeIds && window._nexProcessedRealtimeIds.has(msgCorrelationId)) {
           return; // Drop duplicate CDC/broadcast event immediately
@@ -11197,7 +11476,7 @@ markSupabaseMessagesRead(roomId, myUID);
       },
 onMessageUpdated: (updated) => {
         if (!updated) return;
-        if (currentChatUser !== activeDirectAtSub || currentChatType !== 'direct') return;
+        if (currentChatUser !== activeDirectAtSub || currentChatType !== 'direct' || loadGen !== chatSwitchGen) return;
         const target = messages1.find(m => m.docId === updated.docId) || messages2.find(m => m.docId === updated.docId);
 if (target) {
           Object.assign(target, updated);
@@ -11205,7 +11484,7 @@ debouncedUpdateMessages();
         }
       }
     }).then(unsub => {
-      if (currentChatUser !== activeDirectAtSub || currentChatType !== 'direct') {
+      if (loadGen !== chatSwitchGen || currentChatUser !== activeDirectAtSub || currentChatType !== 'direct') {
         try { unsub(); } catch (_) {}
         return;
       }
@@ -11481,11 +11760,16 @@ async function openChat(uid, username, profilePic, chatType = 'direct') {
 // Fix 1 & 5: Clear previous input, close slash palette, and reset transient state
   const stuckSpinners = document.querySelectorAll('#chronex-ai-loading, .loading-spinner, .chat-spinner');
   stuckSpinners.forEach(el => el.remove());
-const prevInput = document.getElementById('message-input') || document.getElementById('messageInput');
+  const prevInput = document.getElementById('message-input') || document.getElementById('messageInput');
   if (prevInput) {
     prevInput.value = '';
+    prevInput.disabled = false;
+    prevInput.placeholder = 'Message';
     if (typeof window.adjustTextareaHeight === 'function') window.adjustTextareaHeight();
   }
+  if (typeof closePhotoComposer === 'function') closePhotoComposer({ restoreFocus: false });
+  if (typeof removeAttachment === 'function') removeAttachment(false);
+  if (typeof updateSendButtons === 'function') updateSendButtons(true);
   if (typeof window.closeSlashCommandPalette === 'function') {
     window.closeSlashCommandPalette();
   } else {
@@ -11523,6 +11807,8 @@ if (chatType === 'direct' && uid !== myUID && !isDirectChatAllowed(uid)) {
     }
 return;
   }
+cleanupActiveConversationListeners({ clearSelectedChat: false });
+const openGen = chatSwitchGen;
 currentChatUser = uid;
 currentChatUserId = uid;
 window.currentChatUser = uid;
@@ -11718,7 +12004,10 @@ if (chronexGcSuite) chronexGcSuite.style.display = 'inline-flex';
   } else {
     if (pollBtn) pollBtn.style.display = 'none';
 if (chronexGcSuite) chronexGcSuite.style.display = 'none';
-setTimeout(() => updateBlockUnblockUI(), 100);
+setTimeout(() => {
+  if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== chatType) return;
+  updateBlockUnblockUI();
+}, 100);
   }
 // Enforce suppression of Off-Grid Local P2P Mesh banner in user-to-user (direct) chat
 const tacticalMeshBanner = document.getElementById('tacticalMeshBanner');
@@ -11786,11 +12075,14 @@ if (messagesDiv) messagesDiv.innerHTML = "";
 // Background metadata, user profile, verification badge & contacts sync
 (async () => {
     try {
+      if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== chatType) return;
       if (chatType === 'group') {
         const groupDoc = await getDoc(doc(db, "groups", uid));
+        if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== 'group') return;
 if (groupDoc.exists()) {
           const groupData = groupDoc.data();
 applyGroupChatRestrictions(groupData, uid);
+          window.dispatchEvent(new CustomEvent('nex:group-meta-updated', { detail: { groupId: uid, group: groupData } }));
           const memberIds = Array.isArray(groupData.members) ? groupData.members : [];
           const uniqueMembers = Array.from(new Set(memberIds));
           const countText = uniqueMembers.length === 1 ? '1 member' : `${uniqueMembers.length} members`;
@@ -11835,6 +12127,7 @@ showNotif("ChronEX AI Neural Interface Active", "info", 2000);
       } else {
         clearGroupChatRestrictions();
         const userDoc = await getDoc(doc(db, "users", uid));
+        if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== chatType) return;
         let userData = {};
 if (userDoc.exists()) {
           userData = userDoc.data();
@@ -11886,6 +12179,7 @@ if (infoEmail) infoEmail.textContent = "";
           updateChatProfileDisplay(cleanHeaderName, profilePic, "offline");
         }
       }
+if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== chatType) return;
 const infoDescEl = document.getElementById("infoDesc");
       const infoBrandLogo = document.getElementById("infoBrandLogo");
 if (chatType === 'ai') {
@@ -11900,6 +12194,7 @@ if (chatType === 'direct' && myUID && uid !== myUID) {
           // Telegram Privacy: Sync saved contacts without auto-adding strangers
 const myUserRef = doc(db, "users", myUID);
           const myUserDoc = await getDoc(myUserRef);
+          if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== chatType) return;
 if (myUserDoc.exists()) {
             window.myContacts = myUserDoc.data()?.contacts || [];
           }
@@ -11914,7 +12209,8 @@ if (myUserDoc.exists()) {
 initAiModelSelection();
 }
 window.openChat = openChat;
-document.getElementById('poll-btn')?.addEventListener('click', () => {
+document.getElementById('poll-btn')?.addEventListener('click', (e) => {
+  e.preventDefault();
   if (currentChatType === 'group' && currentChatUser) {
     GroupChat.showPollModal(async (question, options) => {
       try {
@@ -11924,6 +12220,8 @@ showNotif(' Poll created successfully!', 'success');
         showNotif('Failed to create poll: ' + (err.message || err), 'error');
       }
     });
+  } else {
+    showNotif("Polls are only available in group chats", "info");
   }
 });
 let _lastToggleChatOptionsTime = 0;
@@ -13231,8 +13529,8 @@ showNotif('Unable to reject call', 'error');
 document.addEventListener('audioMessageReady', (e) => {
   if (e.detail && e.detail.file) {
     console.log('[AUDIO] Audio message ready received in chat.js');
-selectedFile = e.detail.file;
-const form = document.getElementById('message-form');
+    setSelectedFileState(e.detail.file);
+    const form = document.getElementById('message-form');
 if (form) {
       const submitEvent = new Event('submit', {
         'bubbles': true,
@@ -13597,57 +13895,1058 @@ document.getElementById("fileComplaintBtn")?.addEventListener("click", () => {
   showNotif("Support ticket dispatched to NEX-CORE operations.", "success");
 });
 // #nav-terminal handled via bindBottomNavItems()
+const DEFAULT_FILE_INPUT_ACCEPT = "image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.rtf,.csv,.json,.zip,.rar,.7z,.tar,.gz,.bz2";
+const IMAGE_ATTACHMENT_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'svg']);
 let selectedFile = null;
-document.getElementById("attach-btn")?.addEventListener("click", (e) => {
-  e.preventDefault();
-e.stopPropagation();
-document.getElementById("file-input")?.click();
-});
 let currentAttachmentPreviewUrl = null;
-document.getElementById("file-input")?.addEventListener("change", (e) => {
-  const file = e.target.files?.[0];
-if (!file) return;
-// 1. Tiered Size & Format Validation (50MB Standard -> 100MB Pro -> 150MB Ultra)
-if (window.NexChatFileManager) {
+
+function setSelectedFileState(file) {
+  selectedFile = file || null;
+  if (typeof window !== 'undefined') {
+    window.selectedFile = selectedFile;
+  }
+  return selectedFile;
+}
+
+function getSelectedFileState() {
+  if (typeof window !== 'undefined' && Object.prototype.hasOwnProperty.call(window, 'selectedFile')) {
+    selectedFile = window.selectedFile || null;
+    return selectedFile;
+  }
+  return selectedFile || null;
+}
+
+if (typeof window !== 'undefined') {
+  window.setSelectedFileState = setSelectedFileState;
+  window.getSelectedFileState = getSelectedFileState;
+  if (!Object.prototype.hasOwnProperty.call(window, 'selectedFile')) {
+    window.selectedFile = null;
+  }
+}
+
+function isImageAttachmentFile(file) {
+  if (!file) return false;
+  const ext = (file.name?.split('.').pop() || '').toLowerCase();
+  return Boolean(file.type?.startsWith('image/') || IMAGE_ATTACHMENT_EXTS.has(ext));
+}
+
+function formatAttachmentBytes(bytes) {
+  const safeBytes = Number(bytes) || 0;
+  if (safeBytes >= 1048576) {
+    return `${(safeBytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  return `${Math.max(1, Math.round(safeBytes / 1024))} KB`;
+}
+
+function validateCandidateAttachmentFile(file) {
+  if (!file) return false;
+  if (window.NexChatFileManager) {
     const valResult = window.NexChatFileManager.validateFileAttachment(file);
-if (!valResult.ok) {
+    if (!valResult.ok) {
       if (valResult.isSizeLimit) {
         window.NexChatFileManager.showUploadLimitModal(valResult.fileSizeMB, valResult.tierConfig);
       } else {
         showNotif(valResult.reason, "error", 3000);
       }
-e.target.value = '';
-return;
-    }
-// 2. Sliding Window Rate Limit & Burst Prevention
-const rateCheck = window.NexChatFileManager.checkUploadRateLimit();
-if (!rateCheck.allowed) {
-      showNotif(rateCheck.reason, "error", 3500);
-e.target.value = '';
-return;
+      return false;
     }
   } else {
-    const maxSize = 50 * 1024 * 1024; // 50MB
-if (file.size > maxSize) {
+    const maxSize = 50 * 1024 * 1024;
+    if (file.size > maxSize) {
       showNotif("File too large (max 50MB). Upgrade to Pro for 100MB.", "error", 2500);
-e.target.value = '';
-return;
+      return false;
     }
   }
-const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const ext = (file.name?.split('.').pop() || '').toLowerCase();
   const dangerousExts = ['exe', 'bat', 'cmd', 'sh', 'vbs', 'msi', 'com', 'scr', 'ps1', 'jar', 'apk'];
-if (dangerousExts.includes(ext)) {
+  if (dangerousExts.includes(ext)) {
     showNotif("Executable files not supported for security", "error", 3000);
-return;
+    return false;
   }
-selectedFile = file;
-showAttachmentPreview(file);
-const isImg = file.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(ext);
-  const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'tgz'].includes(ext) || file.type?.includes('zip') || file.type?.includes('tar');
-  const notifMsg = isImg ? `Photo selected: ${file.name}` : isArchive ? `Folder archive selected: ${file.name}` : `Document selected: ${file.name}`;
-showNotif(notifMsg, "success", 1600);
-try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (e) { }
-});
+  return true;
+}
+
+async function preparePhotoFileForSend(file, { hd = false } = {}) {
+  if (!file || !isImageAttachmentFile(file)) return file;
+  const mime = (file.type || '').toLowerCase();
+  // Preserve animated GIFs and vector SVGs untouched
+  if (mime === 'image/gif' || mime === 'image/svg+xml' || /\.gif$/i.test(file.name || '') || /\.svg$/i.test(file.name || '')) {
+    return file;
+  }
+  const maxDim = hd ? 2560 : 1600;
+  const targetQuality = hd ? 0.92 : 0.84;
+  const maxDirectBytes = hd ? 3.5 * 1024 * 1024 : 900 * 1024;
+
+  return new Promise((resolve) => {
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w0 = img.naturalWidth || img.width || 0;
+        const h0 = img.naturalHeight || img.height || 0;
+        if (!w0 || !h0) {
+          URL.revokeObjectURL(objUrl);
+          resolve(file);
+          return;
+        }
+        // Keep original file if already within dimension & size limits
+        if (w0 <= maxDim && h0 <= maxDim && file.size <= maxDirectBytes) {
+          URL.revokeObjectURL(objUrl);
+          resolve(file);
+          return;
+        }
+        let w = w0;
+        let h = h0;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) {
+            h = Math.max(1, Math.round((h * maxDim) / w));
+            w = maxDim;
+          } else {
+            w = Math.max(1, Math.round((w * maxDim) / h));
+            h = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objUrl);
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const keepPng = mime === 'image/png' && file.size < 1.2 * 1024 * 1024;
+        const outMime = keepPng ? 'image/png' : 'image/jpeg';
+        canvas.toBlob((blob) => {
+          URL.revokeObjectURL(objUrl);
+          canvas.width = 0;
+          canvas.height = 0;
+          if (!blob || (blob.size >= file.size && w === w0 && h === h0)) {
+            resolve(file);
+            return;
+          }
+          const origName = file.name || 'photo.jpg';
+          const baseName = origName.replace(/\.[^/.]+$/, '') || 'photo';
+          const outExt = outMime === 'image/png' ? 'png' : 'jpg';
+          const outFile = new File([blob], `${baseName}.${outExt}`, {
+            type: outMime,
+            lastModified: Date.now()
+          });
+          resolve(outFile);
+        }, outMime, outMime === 'image/png' ? undefined : targetQuality);
+      } catch (_) {
+        try { URL.revokeObjectURL(objUrl); } catch (__) {}
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      resolve(file);
+    };
+    img.src = objUrl;
+  });
+}
+
+// =========================================================================
+// WHATSAPP-STYLE PHOTO PREVIEW & CAPTION COMPOSER CONTROLLER
+// =========================================================================
+const photoComposerState = {
+  items: [],
+  activeIndex: 0,
+  isOpen: false,
+  isHd: false,
+  isSending: false,
+  seededFromMainInput: false
+};
+
+function isPhotoComposerOpen() {
+  const modal = document.getElementById('photoComposerModal');
+  return Boolean(photoComposerState.isOpen && modal && modal.style.display !== 'none');
+}
+
+function syncPhotoComposerViewOnceUI() {
+  const voBtn = document.getElementById('photoComposerVoBtn');
+  const voPills = document.getElementById('photoComposerVoPills');
+  const isVo = Boolean(window.isAttachmentViewOnce);
+  const activeSec = String(window.attachmentViewOnceTimeout || 10);
+  if (voBtn) voBtn.classList.toggle('active', isVo);
+  if (voPills) {
+    voPills.classList.toggle('active', isVo);
+    voPills.style.display = isVo ? 'flex' : 'none';
+    voPills.querySelectorAll('.vo-time-chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.getAttribute('data-sec') === activeSec);
+    });
+  }
+  const legacyVoBtn = document.getElementById('btnToggleViewOnceAttachment');
+  if (legacyVoBtn) legacyVoBtn.classList.toggle('active', isVo);
+  const legacyVoPills = document.getElementById('voTimerPillSelect');
+  if (legacyVoPills) {
+    legacyVoPills.style.display = isVo ? 'flex' : 'none';
+    legacyVoPills.querySelectorAll('.vo-time-chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.getAttribute('data-sec') === activeSec);
+    });
+  }
+}
+
+function autoResizePhotoCaption() {
+  const captionInput = document.getElementById('photoComposerCaptionInput');
+  if (!captionInput) return;
+  captionInput.style.height = '36px';
+  const nextH = Math.min(Math.max(captionInput.scrollHeight, 36), 120);
+  captionInput.style.height = `${nextH}px`;
+}
+
+let _sharedChatPhotoStudio = null;
+function getSharedChatPhotoStudio() {
+  if (!_sharedChatPhotoStudio && typeof GlobalDropPhotoStudio === 'function') {
+    _sharedChatPhotoStudio = new GlobalDropPhotoStudio();
+  }
+  return _sharedChatPhotoStudio;
+}
+
+function syncPhotoComposerAltBadgeUI(item) {
+  const altBadge = document.getElementById('photoComposerAltBadge');
+  const altTextEl = document.getElementById('photoComposerAltBadgeText');
+  if (!altBadge) return;
+  const altStr = String(item?.altText || '').trim();
+  if (altStr) {
+    altBadge.classList.add('has-alt');
+    altBadge.title = `ALT: ${altStr} (Click to edit in Studio)`;
+    if (altTextEl) {
+      altTextEl.textContent = altStr.length > 42 ? `${altStr.slice(0, 42)}...` : altStr;
+    }
+  } else {
+    altBadge.classList.remove('has-alt');
+    altBadge.title = 'Add or edit ALT text in Photo Studio';
+    if (altTextEl) altTextEl.textContent = 'Add ALT';
+  }
+}
+
+function openPhotoComposerItemInStudio(item) {
+  if (!item) return;
+  const studio = getSharedChatPhotoStudio();
+  if (studio && typeof studio.open === 'function') {
+    studio.open({
+      file: item.file,
+      originalFile: item.originalFile || item.file,
+      editState: item.editState || null,
+      altText: item.altText || ''
+    }, (result) => {
+      if (!result || !result.file) return;
+      const updatedFile = result.file;
+      updatedFile._nexAltText = result.altText || '';
+      updatedFile._nexIsEdited = Boolean(result.isEdited);
+      updatedFile._nexIsGif = isGifFileOrAttachment(updatedFile);
+      if (item.previewUrl) {
+        try { URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+      }
+      item.file = updatedFile;
+      item.editState = result.editState || null;
+      item.altText = result.altText || '';
+      item.isEdited = Boolean(result.isEdited);
+      item.isGif = updatedFile._nexIsGif;
+      item.previewUrl = URL.createObjectURL(updatedFile);
+      item.name = updatedFile.name || item.name;
+      item.size = updatedFile.size || item.size;
+      item.width = 0;
+      item.height = 0;
+      renderPhotoComposer();
+      if (typeof showNotif === 'function') {
+        showNotif(result.isEdited ? 'Photo Studio edits applied!' : (item.altText ? 'ALT description updated!' : 'Photo updated!'), 'success', 1500);
+      }
+    });
+    return;
+  }
+  if (window.NexImageAnnotator && typeof window.NexImageAnnotator.open === 'function') {
+    window.NexImageAnnotator.open(item.file || item.previewUrl, (annotatedBlob) => {
+      const origName = item.name || 'photo.jpg';
+      const baseName = origName.replace(/\.[^/.]+$/, '') || 'photo';
+      const isPng = annotatedBlob.type?.includes('png');
+      const newExt = isPng ? 'png' : 'jpg';
+      const newFile = new File([annotatedBlob], `${baseName}_annotated.${newExt}`, {
+        type: annotatedBlob.type || 'image/jpeg',
+        lastModified: Date.now()
+      });
+      newFile._nexIsEdited = true;
+      newFile._nexAltText = item.altText || '';
+      if (item.previewUrl) {
+        try { URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+      }
+      item.file = newFile;
+      item.isEdited = true;
+      item.previewUrl = URL.createObjectURL(newFile);
+      item.name = newFile.name;
+      item.size = newFile.size;
+      item.width = 0;
+      item.height = 0;
+      renderPhotoComposer();
+      showNotif("Image annotated successfully!", "success", 1500);
+    });
+  } else {
+    showNotif("Photo Studio is still loading...", "info", 1500);
+  }
+}
+
+const chatGifDrawerState = {
+  isOpen: false,
+  source: 'chat',
+  query: '',
+  prevParent: null,
+  prevNextSibling: null,
+  floated: false
+};
+
+function closeChatGifDrawer() {
+  const drawer = document.getElementById('chatGifDrawer');
+  const btn = document.getElementById('chatGifBtn');
+  if (btn) btn.classList.remove('active');
+  chatGifDrawerState.isOpen = false;
+  if (!drawer) return;
+  drawer.style.display = 'none';
+  if (chatGifDrawerState.floated) {
+    drawer.style.removeProperty('position');
+    drawer.style.removeProperty('z-index');
+    drawer.style.removeProperty('left');
+    drawer.style.removeProperty('bottom');
+    drawer.style.removeProperty('transform');
+    drawer.style.removeProperty('width');
+    drawer.style.removeProperty('max-width');
+    drawer.style.removeProperty('margin-bottom');
+    if (chatGifDrawerState.prevParent) {
+      if (chatGifDrawerState.prevNextSibling && chatGifDrawerState.prevNextSibling.parentNode === chatGifDrawerState.prevParent) {
+        chatGifDrawerState.prevParent.insertBefore(drawer, chatGifDrawerState.prevNextSibling);
+      } else {
+        chatGifDrawerState.prevParent.appendChild(drawer);
+      }
+    }
+    chatGifDrawerState.floated = false;
+    chatGifDrawerState.prevParent = null;
+    chatGifDrawerState.prevNextSibling = null;
+  }
+}
+
+function renderChatGifGrid(searchTerm = '') {
+  const grid = document.getElementById('chatGifGrid');
+  if (!grid) return;
+  const term = String(searchTerm || '').trim().toLowerCase();
+  const catalog = typeof getOfflineCyberGifCatalog === 'function' ? getOfflineCyberGifCatalog() : [];
+  const filtered = term
+    ? catalog.filter((entry) => {
+        const label = String(entry.label || '').toLowerCase();
+        const kws = Array.isArray(entry.keywords) ? entry.keywords.join(' ').toLowerCase() : String(entry.keywords || '').toLowerCase();
+        return label.includes(term) || kws.includes(term);
+      })
+    : catalog;
+  grid.innerHTML = '';
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'grid-column: 1 / -1; text-align: center; color: #94a3b8; font-size: 12px; padding: 14px 8px;';
+    empty.textContent = 'No matching offline GIFs';
+    grid.appendChild(empty);
+    return;
+  }
+  filtered.forEach((entry) => {
+    const itemBtn = document.createElement('button');
+    itemBtn.type = 'button';
+    itemBtn.className = 'nex-chat-gif-item';
+    itemBtn.title = entry.label || 'GIF';
+    const img = document.createElement('img');
+    img.src = entry.dataUrl;
+    img.alt = entry.label || 'Cyber GIF';
+    img.loading = 'lazy';
+    const span = document.createElement('span');
+    span.textContent = entry.label || 'Cyber GIF';
+    itemBtn.appendChild(img);
+    itemBtn.appendChild(span);
+    itemBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      handleSelectedGifFromDrawer(entry);
+    });
+    grid.appendChild(itemBtn);
+  });
+}
+
+async function handleSelectedGifFromDrawer(entryOrFile) {
+  if (!entryOrFile) return;
+  let gifFile = entryOrFile instanceof File ? entryOrFile : (typeof createOfflineGifFile === 'function' ? createOfflineGifFile(entryOrFile) : null);
+  if (!gifFile) return;
+  gifFile._nexIsGif = true;
+  if (!(entryOrFile instanceof File) && entryOrFile.dataUrl) {
+    gifFile._nexOfflineDataUrl = entryOrFile.dataUrl;
+  }
+  const fromComposer = chatGifDrawerState.source === 'composer' && isPhotoComposerOpen();
+  closeChatGifDrawer();
+  if (fromComposer) {
+    openPhotoComposerWithFiles([gifFile], { append: photoComposerState.items.length > 0 });
+    return;
+  }
+  if (!currentChatUser) {
+    if (typeof showNotif === 'function') showNotif('Open a chat to send a GIF', 'info', 2000);
+    return;
+  }
+  await sendMessage(null, {
+    file: gifFile,
+    text: '',
+    isGif: true,
+    bypassThrottle: true
+  });
+}
+
+function openChatGifDrawer({ source = 'chat' } = {}) {
+  const drawer = document.getElementById('chatGifDrawer');
+  if (!drawer) return;
+  initChatGifDrawer();
+  chatGifDrawerState.source = source;
+  chatGifDrawerState.isOpen = true;
+  if (source === 'composer' && isPhotoComposerOpen()) {
+    if (!chatGifDrawerState.floated) {
+      chatGifDrawerState.prevParent = drawer.parentNode;
+      chatGifDrawerState.prevNextSibling = drawer.nextSibling;
+      document.body.appendChild(drawer);
+      chatGifDrawerState.floated = true;
+    }
+    drawer.style.position = 'fixed';
+    drawer.style.zIndex = '100075';
+    drawer.style.left = '50%';
+    drawer.style.bottom = '86px';
+    drawer.style.transform = 'translateX(-50%)';
+    drawer.style.width = 'min(94vw, 460px)';
+    drawer.style.maxWidth = 'min(94vw, 460px)';
+    drawer.style.marginBottom = '0';
+  }
+  drawer.style.display = 'flex';
+  const btn = document.getElementById('chatGifBtn');
+  if (btn && source === 'chat') btn.classList.add('active');
+  const searchInput = document.getElementById('chatGifSearch');
+  if (searchInput) {
+    searchInput.value = '';
+    chatGifDrawerState.query = '';
+  }
+  renderChatGifGrid('');
+}
+
+function initChatGifDrawer() {
+  const drawer = document.getElementById('chatGifDrawer');
+  if (!drawer || drawer.dataset.bound === 'true') return;
+  drawer.dataset.bound = 'true';
+
+  document.getElementById('chatGifCloseBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeChatGifDrawer();
+  });
+
+  const searchInput = document.getElementById('chatGifSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      chatGifDrawerState.query = searchInput.value || '';
+      renderChatGifGrid(chatGifDrawerState.query);
+    });
+  }
+
+  const uploadBtn = document.getElementById('chatGifUploadBtn');
+  const gifFileInput = document.getElementById('chatGifFileInput');
+  if (uploadBtn && gifFileInput) {
+    uploadBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      gifFileInput.click();
+    });
+    gifFileInput.addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!validateCandidateAttachmentFile(f)) return;
+      await handleSelectedGifFromDrawer(f);
+    });
+  }
+
+  const chatGifBtn = document.getElementById('chatGifBtn');
+  if (chatGifBtn && chatGifBtn.dataset.bound !== 'true') {
+    chatGifBtn.dataset.bound = 'true';
+    chatGifBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (chatGifDrawerState.isOpen && chatGifDrawerState.source === 'chat') {
+        closeChatGifDrawer();
+      } else {
+        openChatGifDrawer({ source: 'chat' });
+      }
+    });
+  }
+}
+
+function updatePhotoComposerMeta(item) {
+  const metaEl = document.getElementById('photoComposerMeta');
+  if (!metaEl || !item) return;
+  const dims = (item.width && item.height) ? ` • ${item.width}x${item.height}` : '';
+  const hdTag = photoComposerState.isHd ? ' • HD' : '';
+  const gifTag = item.isGif ? ' • GIF' : '';
+  const editTag = item.isEdited ? ' • Edited' : '';
+  const countTag = photoComposerState.items.length > 1
+    ? ` • ${photoComposerState.activeIndex + 1}/${photoComposerState.items.length}`
+    : '';
+  metaEl.textContent = `${item.name}${dims} • ${formatAttachmentBytes(item.size)}${gifTag}${editTag}${hdTag}${countTag}`;
+}
+
+function renderPhotoComposer() {
+  const modal = document.getElementById('photoComposerModal');
+  if (!modal) return;
+  const items = photoComposerState.items;
+  if (!items.length) {
+    closePhotoComposer({ restoreFocus: true });
+    return;
+  }
+  if (photoComposerState.activeIndex < 0 || photoComposerState.activeIndex >= items.length) {
+    photoComposerState.activeIndex = Math.max(0, Math.min(items.length - 1, photoComposerState.activeIndex));
+  }
+  const activeItem = items[photoComposerState.activeIndex];
+  setSelectedFileState(activeItem.file);
+
+  const recipientEl = document.getElementById('photoComposerRecipient');
+  if (recipientEl) {
+    const label = (typeof currentChatName !== 'undefined' && currentChatName)
+      || (typeof currentChatType !== 'undefined' && currentChatType === 'ai' ? 'Chronex AI' : '')
+      || (typeof currentChatUser !== 'undefined' && currentChatUser)
+      || 'Chat';
+    recipientEl.textContent = label;
+  }
+
+  const previewImg = document.getElementById('photoComposerPreviewImg');
+  if (previewImg) {
+    previewImg.onload = () => {
+      activeItem.width = previewImg.naturalWidth || 0;
+      activeItem.height = previewImg.naturalHeight || 0;
+      updatePhotoComposerMeta(activeItem);
+    };
+    if (previewImg.getAttribute('src') !== activeItem.previewUrl) {
+      previewImg.src = activeItem.previewUrl;
+    }
+    previewImg.alt = activeItem.altText || activeItem.name || 'Photo preview';
+    previewImg.style.cursor = 'pointer';
+    previewImg.title = 'Click to open Photo Studio (Crop, Annotate, Filter, ALT)';
+  }
+  updatePhotoComposerMeta(activeItem);
+  syncPhotoComposerAltBadgeUI(activeItem);
+
+  const hdBtn = document.getElementById('photoComposerHdBtn');
+  if (hdBtn) hdBtn.classList.toggle('active', photoComposerState.isHd);
+  syncPhotoComposerViewOnceUI();
+
+  const thumbStrip = document.getElementById('photoComposerThumbStrip');
+  if (thumbStrip) {
+    thumbStrip.innerHTML = '';
+    items.forEach((it, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `photo-composer-thumb-item${idx === photoComposerState.activeIndex ? ' active' : ''}`;
+      btn.title = it.name || `Photo ${idx + 1}`;
+      btn.setAttribute('aria-label', `Select photo ${idx + 1}`);
+      const img = document.createElement('img');
+      img.src = it.previewUrl;
+      img.alt = `Photo ${idx + 1}`;
+      btn.appendChild(img);
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        photoComposerState.activeIndex = idx;
+        renderPhotoComposer();
+      });
+      thumbStrip.appendChild(btn);
+    });
+  }
+
+  const sendBtn = document.getElementById('photoComposerSendBtn');
+  if (sendBtn) sendBtn.disabled = photoComposerState.isSending;
+}
+
+function openPhotoComposerWithFiles(files, { append = false } = {}) {
+  initPhotoComposer();
+  const modal = document.getElementById('photoComposerModal');
+  if (!modal) {
+    // Fallback if modal element is absent
+    const first = Array.isArray(files) ? files[0] : files;
+    if (first) {
+      setSelectedFileState(first);
+      showAttachmentPreview(first);
+      try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
+    }
+    return;
+  }
+
+  const fileArr = (Array.isArray(files) ? files : [files]).filter(Boolean);
+  if (!fileArr.length) return;
+
+  if (!append) {
+    photoComposerState.items.forEach((it) => {
+      if (it.previewUrl) {
+        try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+      }
+    });
+    photoComposerState.items = [];
+    photoComposerState.activeIndex = 0;
+    photoComposerState.isSending = false;
+  }
+
+  const firstNewIdx = photoComposerState.items.length;
+  fileArr.forEach((file) => {
+    photoComposerState.items.push({
+      id: `photo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      originalFile: file,
+      altText: String(file._nexAltText || ''),
+      editState: null,
+      isEdited: Boolean(file._nexIsEdited),
+      isGif: Boolean(file._nexIsGif || isGifFileOrAttachment(file)),
+      previewUrl: URL.createObjectURL(file),
+      name: file.name || `photo_${Date.now()}.jpg`,
+      size: file.size || 0,
+      width: 0,
+      height: 0
+    });
+  });
+
+  if (append) {
+    photoComposerState.activeIndex = firstNewIdx;
+  }
+
+  // Hide compact inline preview strip so it never duplicates behind the overlay
+  const inlinePreview = document.getElementById('attachment-preview');
+  if (inlinePreview) inlinePreview.style.display = 'none';
+  if (typeof window.closeAttachmentHub === 'function') window.closeAttachmentHub();
+
+  const mainInput = document.getElementById('message-input');
+  const captionInput = document.getElementById('photoComposerCaptionInput');
+  if (captionInput && !append) {
+    const mainDraft = mainInput ? mainInput.value : '';
+    captionInput.value = mainDraft;
+    photoComposerState.seededFromMainInput = Boolean(mainDraft.trim());
+    autoResizePhotoCaption();
+  }
+
+  modal.removeAttribute('data-nex-modal-closed');
+  modal.hidden = false;
+  modal.removeAttribute('hidden');
+  modal.inert = false;
+  modal.removeAttribute('inert');
+  modal.setAttribute('aria-hidden', 'false');
+  modal.style.setProperty('display', 'flex', 'important');
+  modal.classList.add('active');
+  photoComposerState.isOpen = true;
+
+  renderPhotoComposer();
+  try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
+  if (typeof updateSendButtons === 'function') updateSendButtons(true);
+
+  const focusCaption = () => {
+    const cap = document.getElementById('photoComposerCaptionInput');
+    if (cap && photoComposerState.isOpen) {
+      try {
+        cap.focus();
+        const len = cap.value.length;
+        cap.setSelectionRange(len, len);
+      } catch (_) {}
+    }
+  };
+  requestAnimationFrame(focusCaption);
+  setTimeout(focusCaption, 50);
+}
+
+function closePhotoComposer({ restoreFocus = true, clearMainDraft = false } = {}) {
+  const modal = document.getElementById('photoComposerModal');
+  if (modal) {
+    const activeEl = document.activeElement;
+    if (activeEl && modal.contains(activeEl)) {
+      try { activeEl.blur(); } catch (_) {}
+    }
+    modal.classList.remove('active', 'open', 'show');
+    modal.style.setProperty('display', 'none', 'important');
+    modal.setAttribute('aria-hidden', 'true');
+    modal.setAttribute('data-nex-modal-closed', 'true');
+    modal.hidden = true;
+    modal.setAttribute('hidden', '');
+    modal.inert = true;
+    modal.setAttribute('inert', '');
+  }
+
+  photoComposerState.items.forEach((it) => {
+    if (it.previewUrl) {
+      try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+    }
+  });
+  photoComposerState.items = [];
+  photoComposerState.activeIndex = 0;
+  photoComposerState.isOpen = false;
+  photoComposerState.isSending = false;
+  photoComposerState.seededFromMainInput = false;
+
+  const previewImg = document.getElementById('photoComposerPreviewImg');
+  if (previewImg) {
+    previewImg.onload = null;
+    previewImg.removeAttribute('src');
+  }
+  const thumbStrip = document.getElementById('photoComposerThumbStrip');
+  if (thumbStrip) thumbStrip.innerHTML = '';
+  const metaEl = document.getElementById('photoComposerMeta');
+  if (metaEl) metaEl.textContent = '';
+
+  const captionInput = document.getElementById('photoComposerCaptionInput');
+  if (captionInput) {
+    captionInput.value = '';
+    captionInput.style.height = '36px';
+  }
+
+  const sendBtn = document.getElementById('photoComposerSendBtn');
+  if (sendBtn) sendBtn.disabled = false;
+
+  if (clearMainDraft) {
+    const mainInput = document.getElementById('message-input');
+    if (mainInput) {
+      mainInput.value = '';
+      if (typeof window.adjustTextareaHeight === 'function') window.adjustTextareaHeight();
+    }
+  }
+
+  window.isAttachmentViewOnce = false;
+  syncPhotoComposerViewOnceUI();
+  setSelectedFileState(null);
+  const fileInput = document.getElementById('file-input');
+  if (fileInput) fileInput.value = '';
+  try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
+  if (typeof updateSendButtons === 'function') updateSendButtons(true);
+
+  if (restoreFocus) {
+    const mainInput = document.getElementById('message-input');
+    if (mainInput && !mainInput.disabled) {
+      requestAnimationFrame(() => {
+        try { mainInput.focus({ preventScroll: true }); } catch (_) {}
+      });
+    }
+  }
+}
+
+async function submitPhotoComposerSend() {
+  if (photoComposerState.isSending || photoComposerState.items.length === 0) return;
+  if (!currentChatUser) {
+    showNotif("[Error] Please select a chat first", "error");
+    return;
+  }
+  if (!myUID) {
+    const cachedUid = localStorage.getItem('auth_uid');
+    if (cachedUid) {
+      myUID = cachedUid;
+      window.myUID = cachedUid;
+    } else {
+      showNotif("[Error] Please log in first", "error");
+      return;
+    }
+  }
+
+  const sendBtn = document.getElementById('photoComposerSendBtn');
+  if (window.NexChatFileManager && typeof window.NexChatFileManager.checkUploadRateLimit === 'function') {
+    const rateCheck = window.NexChatFileManager.checkUploadRateLimit();
+    if (!rateCheck.allowed) {
+      photoComposerState.isSending = false;
+      if (sendBtn) sendBtn.disabled = false;
+      showNotif(rateCheck.reason, "error", 3500);
+      return;
+    }
+  }
+  const captionInput = document.getElementById('photoComposerCaptionInput');
+  const caption = (captionInput?.value || '').trim();
+  const itemsToSend = photoComposerState.items.map((it) => ({ ...it }));
+  const useHd = photoComposerState.isHd;
+  const voActive = Boolean(window.isAttachmentViewOnce);
+  const voTimeout = window.attachmentViewOnceTimeout || 10;
+
+  photoComposerState.isSending = true;
+  if (sendBtn) sendBtn.disabled = true;
+
+  let preparedFiles;
+  try {
+    preparedFiles = await Promise.all(
+      itemsToSend.map((it) => preparePhotoFileForSend(it.file, { hd: useHd }))
+    );
+  } catch (_) {
+    preparedFiles = itemsToSend.map((it) => it.file);
+  }
+
+  // Clear composer & main input (caption is now owned by this send)
+  closePhotoComposer({ restoreFocus: true, clearMainDraft: true });
+
+  for (let i = 0; i < preparedFiles.length; i++) {
+    const fileToSend = preparedFiles[i];
+    const sourceItem = itemsToSend[i] || {};
+    const itemCaption = i === 0 ? caption : '';
+    window.isAttachmentViewOnce = voActive;
+    window.attachmentViewOnceTimeout = voTimeout;
+    try {
+      await sendMessage(null, {
+        file: fileToSend,
+        text: itemCaption,
+        altText: sourceItem.altText || fileToSend?._nexAltText || '',
+        isGif: Boolean(sourceItem.isGif || fileToSend?._nexIsGif || isGifFileOrAttachment(fileToSend)),
+        isEdited: Boolean(sourceItem.isEdited || fileToSend?._nexIsEdited),
+        bypassThrottle: i > 0
+      });
+    } catch (err) {
+      console.error('[PhotoComposer] Send error:', err);
+      break;
+    }
+  }
+
+  window.isAttachmentViewOnce = false;
+  setSelectedFileState(null);
+  syncPhotoComposerViewOnceUI();
+  if (typeof updateSendButtons === 'function') updateSendButtons(true);
+}
+
+function handlePastedImagesFromEvent(e) {
+  const cd = e.clipboardData;
+  if (!cd) return false;
+  const imageFiles = [];
+  if (cd.items && cd.items.length) {
+    for (const item of cd.items) {
+      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+  }
+  if (!imageFiles.length && cd.files && cd.files.length) {
+    for (const f of cd.files) {
+      if (isImageAttachmentFile(f)) imageFiles.push(f);
+    }
+  }
+  if (!imageFiles.length) return false;
+
+  const validImages = [];
+  for (const rawFile of imageFiles) {
+    const ext = (rawFile.type?.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+    const namedFile = rawFile.name && rawFile.name !== 'image.png'
+      ? rawFile
+      : new File([rawFile], `pasted_photo_${Date.now()}_${validImages.length + 1}.${ext}`, {
+          type: rawFile.type || 'image/png',
+          lastModified: Date.now()
+        });
+    if (validateCandidateAttachmentFile(namedFile)) {
+      validImages.push(namedFile);
+    }
+  }
+  if (!validImages.length) {
+    e.preventDefault();
+    return true;
+  }
+
+  e.preventDefault();
+  openPhotoComposerWithFiles(validImages, { append: isPhotoComposerOpen() });
+  showNotif(
+    validImages.length > 1 ? `${validImages.length} pasted photos staged` : `Pasted photo ready`,
+    "success",
+    1600
+  );
+  return true;
+}
+
+function initPhotoComposer() {
+  const modal = document.getElementById('photoComposerModal');
+  if (!modal || modal.dataset.bound === 'true') return;
+  modal.dataset.bound = 'true';
+
+  document.getElementById('photoComposerCloseBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    closePhotoComposer({ restoreFocus: true });
+  });
+
+  document.getElementById('photoComposerDeleteItemBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (!photoComposerState.items.length) {
+      closePhotoComposer({ restoreFocus: true });
+      return;
+    }
+    const [removed] = photoComposerState.items.splice(photoComposerState.activeIndex, 1);
+    if (removed?.previewUrl) {
+      try { URL.revokeObjectURL(removed.previewUrl); } catch (_) {}
+    }
+    if (!photoComposerState.items.length) {
+      closePhotoComposer({ restoreFocus: true });
+      showNotif("Photo discarded", "info", 1200);
+    } else {
+      photoComposerState.activeIndex = Math.min(photoComposerState.activeIndex, photoComposerState.items.length - 1);
+      renderPhotoComposer();
+    }
+  });
+
+  document.getElementById('photoComposerAddMoreBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    const fi = document.getElementById('file-input');
+    if (fi) {
+      fi.accept = 'image/*';
+      fi.multiple = true;
+      fi.click();
+    }
+  });
+
+  document.getElementById('photoComposerVoBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    window.isAttachmentViewOnce = !window.isAttachmentViewOnce;
+    if (!window.attachmentViewOnceTimeout) window.attachmentViewOnceTimeout = 10;
+    syncPhotoComposerViewOnceUI();
+    if (window.isAttachmentViewOnce) {
+      showNotif(`View-Once active (${window.attachmentViewOnceTimeout}s timeout)`, "info", 1800);
+    }
+  });
+
+  document.getElementById('photoComposerVoPills')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.vo-time-chip');
+    if (!chip) return;
+    e.preventDefault();
+    window.attachmentViewOnceTimeout = parseInt(chip.getAttribute('data-sec'), 10) || 10;
+    syncPhotoComposerViewOnceUI();
+  });
+
+  document.getElementById('photoComposerHdBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    photoComposerState.isHd = !photoComposerState.isHd;
+    renderPhotoComposer();
+    showNotif(photoComposerState.isHd ? "HD photo quality enabled" : "Standard photo compression enabled", "info", 1400);
+  });
+
+  initChatGifDrawer();
+  const previewImgEl = document.getElementById('photoComposerPreviewImg');
+  if (previewImgEl && previewImgEl.dataset.studioBound !== 'true') {
+    previewImgEl.dataset.studioBound = 'true';
+    previewImgEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = photoComposerState.items[photoComposerState.activeIndex];
+      if (item) openPhotoComposerItemInStudio(item);
+    });
+  }
+
+  document.getElementById('photoComposerAltBadge')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const item = photoComposerState.items[photoComposerState.activeIndex];
+    if (item) openPhotoComposerItemInStudio(item);
+  });
+
+  document.getElementById('photoComposerGifBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openChatGifDrawer({ source: 'composer' });
+  });
+
+  document.getElementById('photoComposerAnnotateBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    const item = photoComposerState.items[photoComposerState.activeIndex];
+    if (!item) return;
+    openPhotoComposerItemInStudio(item);
+  });
+
+  const captionInput = document.getElementById('photoComposerCaptionInput');
+  if (captionInput) {
+    captionInput.addEventListener('input', autoResizePhotoCaption);
+    captionInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        submitPhotoComposerSend();
+      }
+    });
+    captionInput.addEventListener('paste', (e) => {
+      handlePastedImagesFromEvent(e);
+    });
+  }
+
+  document.getElementById('photoComposerSendBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    submitPhotoComposerSend();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isPhotoComposerOpen()) {
+      const gdStudio = document.getElementById('globalDropPhotoStudio');
+      const gdLightbox = document.getElementById('globalDropLightbox');
+      if ((gdStudio && gdStudio.classList.contains('is-open')) || (gdLightbox && gdLightbox.classList.contains('is-open'))) return;
+      if (chatGifDrawerState.isOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeChatGifDrawer();
+        return;
+      }
+      const annotator = document.getElementById('nex-image-annotator-modal');
+      if (annotator && annotator.style.display === 'flex') return;
+      e.preventDefault();
+      e.stopPropagation();
+      closePhotoComposer({ restoreFocus: true });
+    }
+  });
+}
+
+window.NexPhotoComposer = {
+  open: openPhotoComposerWithFiles,
+  close: closePhotoComposer,
+  isOpen: isPhotoComposerOpen
+};
+
+const attachBtnInit = document.getElementById("attach-btn");
+if (attachBtnInit && !attachBtnInit.dataset.bound) {
+  attachBtnInit.dataset.bound = 'true';
+  attachBtnInit.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const fi = document.getElementById("file-input");
+    if (fi) {
+      fi.accept = DEFAULT_FILE_INPUT_ACCEPT;
+      fi.multiple = true;
+      fi.click();
+    }
+  });
+}
+
+const mainFileInput = document.getElementById("file-input");
+if (mainFileInput) {
+  mainFileInput.multiple = true;
+  mainFileInput.addEventListener("change", (e) => {
+    const rawFiles = Array.from(e.target.files || []);
+    if (!rawFiles.length) return;
+
+    const validFiles = [];
+    for (const candidate of rawFiles) {
+      if (validateCandidateAttachmentFile(candidate)) {
+        validFiles.push(candidate);
+      }
+    }
+
+    // Always reset value & restore accept so selecting same file later still triggers change
+    e.target.value = '';
+    e.target.accept = DEFAULT_FILE_INPUT_ACCEPT;
+
+    if (!validFiles.length) return;
+
+    const imageFiles = validFiles.filter(isImageAttachmentFile);
+    if (imageFiles.length > 0) {
+      openPhotoComposerWithFiles(imageFiles, { append: isPhotoComposerOpen() });
+      const notifMsg = imageFiles.length > 1
+        ? `${imageFiles.length} photos selected`
+        : `Photo selected: ${imageFiles[0].name}`;
+      showNotif(notifMsg, "success", 1600);
+      return;
+    }
+
+    // Non-image file (video, audio, PDF, archive, document) -> compact inline attachment bar
+    const file = validFiles[0];
+    if (isPhotoComposerOpen()) closePhotoComposer({ restoreFocus: false });
+    setSelectedFileState(file);
+    showAttachmentPreview(file);
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'tgz'].includes(ext) || file.type?.includes('zip') || file.type?.includes('tar');
+    const notifMsg = isArchive ? `Folder archive selected: ${file.name}` : `Document selected: ${file.name}`;
+    showNotif(notifMsg, "success", 1600);
+    try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
+  });
+}
 function showAttachmentPreview(file) {
   const preview = document.getElementById("attachment-preview");
   const nameEl = document.getElementById("attachment-name");
@@ -13715,10 +15014,45 @@ else if (isSheet) typeLabel = "Spreadsheet";
         penBtn.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (!selectedFile && !currentAttachmentPreviewUrl) return;
-          if (window.NexImageAnnotator && typeof window.NexImageAnnotator.open === 'function') {
-            window.NexImageAnnotator.open(selectedFile || currentAttachmentPreviewUrl, (annotatedBlob, annotatedDataUrl) => {
-              const origName = selectedFile?.name || 'photo.jpg';
+          const curFile = getSelectedFileState();
+          if (!curFile && !currentAttachmentPreviewUrl) return;
+          const applyAnnotatedFile = (newFile, altText = '', isEdited = true) => {
+            if (altText) newFile._nexAltText = altText;
+            newFile._nexIsEdited = Boolean(isEdited);
+            newFile._nexIsGif = isGifFileOrAttachment(newFile);
+            setSelectedFileState(newFile);
+            if (currentAttachmentPreviewUrl) {
+              try { URL.revokeObjectURL(currentAttachmentPreviewUrl); } catch (_) {}
+            }
+            currentAttachmentPreviewUrl = URL.createObjectURL(newFile);
+            if (thumbEl) {
+              thumbEl.innerHTML = `<img src="${currentAttachmentPreviewUrl}" style="width: 38px; height: 38px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(0, 240, 118, 0.4);" alt="Preview">`;
+              thumbEl.style.display = "flex";
+            }
+            if (nameEl) {
+              nameEl.innerHTML = `<i class="fa-solid fa-paperclip" style="color: var(--accent-emerald);"></i> ${escape(newFile.name)}`;
+            }
+            if (badgeEl) {
+              const sizeMB = (newFile.size / (1024 * 1024)).toFixed(2);
+              const sizeText = newFile.size >= 1048576 ? `${sizeMB} MB` : `${Math.round(newFile.size / 1024)} KB`;
+              badgeEl.textContent = `Edited Photo • ${sizeText}`;
+            }
+            if (typeof showNotif === 'function') showNotif("Image updated in Photo Studio!", "success", 1500);
+            try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
+          };
+          const studio = getSharedChatPhotoStudio();
+          if (curFile && studio && typeof studio.open === 'function') {
+            studio.open({
+              file: curFile,
+              originalFile: curFile,
+              editState: null,
+              altText: curFile._nexAltText || ''
+            }, (result) => {
+              if (result && result.file) applyAnnotatedFile(result.file, result.altText || '', result.isEdited);
+            });
+          } else if (window.NexImageAnnotator && typeof window.NexImageAnnotator.open === 'function') {
+            window.NexImageAnnotator.open(curFile || currentAttachmentPreviewUrl, (annotatedBlob) => {
+              const origName = curFile?.name || 'photo.jpg';
               const baseName = origName.replace(/\.[^/.]+$/, '');
               const isPng = annotatedBlob.type?.includes('png');
               const newExt = isPng ? 'png' : 'jpg';
@@ -13726,25 +15060,7 @@ else if (isSheet) typeLabel = "Spreadsheet";
                 type: annotatedBlob.type || 'image/jpeg',
                 lastModified: Date.now()
               });
-              selectedFile = newFile;
-              if (currentAttachmentPreviewUrl) {
-                URL.revokeObjectURL(currentAttachmentPreviewUrl);
-              }
-              currentAttachmentPreviewUrl = URL.createObjectURL(newFile);
-              if (thumbEl) {
-                thumbEl.innerHTML = `<img src="${currentAttachmentPreviewUrl}" style="width: 38px; height: 38px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(0, 240, 118, 0.4);" alt="Preview">`;
-                thumbEl.style.display = "flex";
-              }
-              if (nameEl) {
-                nameEl.innerHTML = `<i class="fa-solid fa-paperclip" style="color: var(--accent-emerald);"></i> ${escape(newFile.name)}`;
-              }
-              if (badgeEl) {
-                const sizeMB = (newFile.size / (1024 * 1024)).toFixed(2);
-                const sizeText = newFile.size >= 1048576 ? `${sizeMB} MB` : `${Math.round(newFile.size / 1024)} KB`;
-                badgeEl.textContent = `Annotated Photo • ${sizeText}`;
-              }
-              if (typeof showNotif === 'function') showNotif("Image annotated successfully!", "success", 1500);
-              try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (e) {}
+              applyAnnotatedFile(newFile, curFile?._nexAltText || '', true);
             });
           }
         });
@@ -13763,8 +15079,8 @@ document.getElementById("remove-attachment")?.addEventListener("click", (e) => {
 removeAttachment(true);
 });
 function removeAttachment(notifyUser = false) {
-  const hadAttachment = Boolean(selectedFile || currentAttachmentPreviewUrl);
-  selectedFile = null;
+  const hadAttachment = Boolean(getSelectedFileState() || currentAttachmentPreviewUrl);
+  setSelectedFileState(null);
 window.isAttachmentViewOnce = false;
   const voToggleBtn = document.getElementById('btnToggleViewOnceAttachment');
 if (voToggleBtn) voToggleBtn.classList.remove('active');
@@ -13789,6 +15105,9 @@ if (notifyUser && hadAttachment) {
   showNotif("Attachment removed", "info", 1200);
 }
 try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (e) { }
+}
+if (typeof window !== 'undefined') {
+  window.clearAttachmentState = () => removeAttachment(false);
 }
 async function uploadFileToStorage(file, chatId, isGroup = false) {
   return new Promise((resolve, reject) => {
@@ -13822,6 +15141,54 @@ const r = circle ? (circle.r?.baseVal?.value || 18) : 18;
 if (modal) modal.style.display = 'flex';
       const isVideo = file.type?.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv'].includes(fileExt);
       const isImg = file.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(fileExt);
+      const isGifUpload = isGifFileOrAttachment(file);
+      const buildAttachmentPayload = (downloadURL, defaultType, extra = {}) => ({
+        fileName: file.name,
+        fileType: file.type || defaultType,
+        fileSize: file.size,
+        downloadURL,
+        ...(isGifUpload ? { isGif: true } : {}),
+        ...(file._nexAltText ? { altText: file._nexAltText } : {}),
+        ...(file._nexIsEdited ? { isEdited: true } : {}),
+        ...extra,
+        uploadedAt: serverTimestamp()
+      });
+      const finishAttachmentSuccess = (downloadURL, defaultType, toastMsg, extra = {}) => {
+        if (modal) modal.style.display = 'none';
+        if (toastMsg) showNotif(toastMsg, 'success', 2500);
+        if (window.broadcastUserAction) window.broadcastUserAction('idle');
+        resolve(buildAttachmentPayload(downloadURL, defaultType, extra));
+      };
+      const tryResolveOfflineGifFallback = () => {
+        if (!isGifUpload) return Promise.resolve(false);
+        if (file._nexOfflineDataUrl) {
+          finishAttachmentSuccess(file._nexOfflineDataUrl, 'image/gif', '', { isOfflineFallback: true });
+          return Promise.resolve(true);
+        }
+        if (file.size <= 512 * 1024) {
+          return new Promise((done) => {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              const dataUrl = String(ev.target?.result || '');
+              if (dataUrl.startsWith('data:')) {
+                finishAttachmentSuccess(dataUrl, 'image/gif', '', { isOfflineFallback: true });
+                done(true);
+              } else {
+                done(false);
+              }
+            };
+            reader.onerror = () => done(false);
+            reader.readAsDataURL(file);
+          });
+        }
+        return Promise.resolve(false);
+      };
+      if (isGifUpload && typeof navigator !== 'undefined' && navigator.onLine === false && (file._nexOfflineDataUrl || file.size <= 512 * 1024)) {
+        tryResolveOfflineGifFallback().then((handled) => {
+          if (!handled) reject(new Error('Offline GIF fallback unavailable'));
+        });
+        return;
+      }
       const uploadActionType = isVideo ? 'sending_video' : (isImg ? 'sending_photo' : 'sending_file');
       if (window.broadcastUserAction) window.broadcastUserAction(uploadActionType, chatId);
       const updateProgress = (progress, text) => {
@@ -13835,16 +15202,7 @@ if (isVideo) {
           folder: isGroup ? `groups/${chatId}` : `chats/${myUID}`,
 onProgress: updateProgress
         }).then((res) => {
-          if (modal) modal.style.display = 'none';
-showNotif(`Video uploaded successfully!`, 'success', 2500);
-if (window.broadcastUserAction) window.broadcastUserAction('idle');
-          resolve({
-            fileName: file.name,
-fileType: file.type || 'video/mp4',
-fileSize: file.size,
-downloadURL: res.secure_url || res.url,
-uploadedAt: serverTimestamp()
-          });
+          finishAttachmentSuccess(res.secure_url || res.url, 'video/mp4', 'Video uploaded successfully!');
         }).catch((cloudErr) => {
           console.warn('Cloudinary video upload warning, falling back to Media Blob:', cloudErr);
 fallbackToMediaBlob();
@@ -13857,16 +15215,7 @@ if (isImg) {
           folder: isGroup ? `groups/${chatId}` : `chats/${myUID}`,
 onProgress: updateProgress
         }).then((res) => {
-          if (modal) modal.style.display = 'none';
-showNotif(`Photo uploaded successfully!`, 'success', 2500);
-if (window.broadcastUserAction) window.broadcastUserAction('idle');
-          resolve({
-            fileName: file.name,
-fileType: file.type || 'image/jpeg',
-fileSize: file.size,
-downloadURL: res.secure_url || res.url,
-uploadedAt: serverTimestamp()
-          });
+          finishAttachmentSuccess(res.secure_url || res.url, 'image/jpeg', 'Photo uploaded successfully!');
         }).catch((cloudErr) => {
           console.warn('Cloudinary image upload warning, falling back to Media Blob:', cloudErr);
 fallbackToMediaBlob();
@@ -13883,16 +15232,7 @@ uid: myUID,
 access: 'public',
 onProgress: updateProgress
         }).then((res) => {
-          if (modal) modal.style.display = 'none';
-showNotif(`${file.name} uploaded successfully!`, 'success', 2500);
-if (window.broadcastUserAction) window.broadcastUserAction('idle');
-          resolve({
-            fileName: file.name,
-fileType: file.type || (fileExt === 'zip' ? 'application/zip' : 'application/octet-stream'),
-fileSize: file.size,
-downloadURL: res.url || res.downloadUrl,
-uploadedAt: serverTimestamp()
-          });
+          finishAttachmentSuccess(res.url || res.downloadUrl, fileExt === 'zip' ? 'application/zip' : 'application/octet-stream', `${file.name} uploaded successfully!`);
         }).catch((blobErr) => {
           console.warn('Media blob upload warning, falling back to storage:', blobErr);
 runFirebaseStorageUpload();
@@ -13909,7 +15249,8 @@ if (percentageEl) percentageEl.textContent = `${Math.round(progress)}%`;
 if (sizeEl) sizeEl.textContent = `${uploadedMB} / ${totalSizeMB} MB`;
 if (circle) circle.style.strokeDashoffset = dashOffset;
           },
-(error) => {
+async (error) => {
+            if (await tryResolveOfflineGifFallback()) return;
             console.error("? Error uploading file:", error);
 if (modal) modal.style.display = 'none';
 showNotif(`Upload failed: ${error.message}`, 'error');
@@ -13918,16 +15259,9 @@ reject(error);
 async () => {
             try {
               const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-if (modal) modal.style.display = 'none';
-showNotif(`${file.name} uploaded successfully`, 'success', 3000);
-resolve({
-                fileName: file.name,
-fileType: file.type || (fileExt === 'zip' ? 'application/zip' : fileExt === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
-fileSize: file.size,
-downloadURL: downloadURL,
-uploadedAt: serverTimestamp()
-              });
+              finishAttachmentSuccess(downloadURL, fileExt === 'zip' ? 'application/zip' : fileExt === 'pdf' ? 'application/pdf' : 'application/octet-stream', `${file.name} uploaded successfully`);
             } catch (error) {
+              if (await tryResolveOfflineGifFallback()) return;
               if (modal) modal.style.display = 'none';
 reject(error);
             }
@@ -16444,16 +17778,21 @@ const openModals = [
   ];
 for (const mId of openModals) {
     const el = document.getElementById(mId);
-if (el && (el.style.display === 'flex' || el.style.display === 'block' || el.classList.contains('open'))) {
+    if (el && (el.style.display === 'flex' || el.style.display === 'block' || el.classList.contains('open'))) {
       if (mId === 'statusViewerModal') {
-        if (typeof storyProgressTimer !== 'undefined') clearInterval(storyProgressTimer);
-        const video = document.getElementById('statusViewerVideo');
-if (video) video.pause();
+        if (typeof window.closeStatusViewerModal === 'function') {
+          window.closeStatusViewerModal();
+        } else {
+          if (typeof storyProgressTimer !== 'undefined') clearInterval(storyProgressTimer);
+          const video = document.getElementById('statusViewerVideo');
+          if (video) video.pause();
+        }
+      } else {
+        el.style.display = 'none';
+        el.classList.remove('open');
       }
-el.style.display = 'none';
-el.classList.remove('open');
-pushNavHistoryTrap();
-return true;
+      pushNavHistoryTrap();
+      return true;
     }
   }
 // Check any active generic cyber modal backdrops
@@ -18096,7 +19435,7 @@ try {
 if (!myUserDoc.exists()) return;
 // Telegram Privacy: Sync contacts without silently auto-adding senders
 window.myContacts = myUserDoc.data()?.contacts || [];
-if (typeof loadContacts === 'function') loadContacts();
+if (typeof safeLoadContacts === 'function') safeLoadContacts();
           } catch (err) {
             console.warn("Could not auto-add sender to contacts:", err);
           }
@@ -18122,8 +19461,8 @@ newMessages.push({ docId: c.doc.id, ...d });
 if (newMessages.length > 0 && typeof handleSelfAIReplies === 'function') {
                   handleSelfAIReplies(newMessages).catch(() => {});
                 }
-if (newSenders.size > 0 && typeof loadContacts === 'function') {
-                  loadContacts();
+if (newSenders.size > 0 && typeof safeLoadContacts === 'function') {
+                  safeLoadContacts();
                 }
               });
             } catch (_) {}
@@ -19187,48 +20526,42 @@ if (btn) {
 btn.style.cursor = 'not-allowed';
   }
 }
-// Status UI event listeners are cleanly managed in setupEventListeners()
-['click', 'touchstart'].forEach(evt => {
-  document.getElementById("closeStatusViewerBtn")?.addEventListener(evt, (e) => {
-    e.stopPropagation();
+// Status UI event listeners are cleanly managed via closeStatusViewerModal()
+document.getElementById("closeStatusViewerBtn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (typeof window.closeStatusViewerModal === 'function') {
+    window.closeStatusViewerModal({ popHistory: true });
+  } else {
     const modal = document.getElementById("statusViewerModal");
-if (modal) {
+    if (modal) {
       modal.classList.remove('active', 'open', 'status-held');
-modal.style.display = "none";
+      modal.style.display = "none";
     }
-if (typeof storyProgressTimer !== 'undefined') clearInterval(storyProgressTimer);
     const video = document.getElementById('statusViewerVideo');
-if (video) video.pause();
-  }, { passive: true });
-document.getElementById("statusViewerCloseIcon")?.addEventListener(evt, (e) => {
-    e.stopPropagation();
-    const modal = document.getElementById("statusViewerModal");
-if (modal) {
-      modal.classList.remove('active', 'open', 'status-held');
-modal.style.display = "none";
-    }
-if (typeof storyProgressTimer !== 'undefined') clearInterval(storyProgressTimer);
-    const video = document.getElementById('statusViewerVideo');
-if (video) video.pause();
-  }, { passive: true });
-});
-document.getElementById("closeStatusViewerBtn")?.addEventListener("click", () => {
-  const modal = document.getElementById("statusViewerModal");
-if (modal) {
-    modal.classList.remove('active', 'open', 'status-held');
-modal.style.display = "none";
+    if (video) video.pause();
   }
-const video = document.getElementById('statusViewerVideo');
-if (video) video.pause();
-try {
-    if (history.state && history.state.nexchatModal === 'statusViewer') {
-      history.back();
+});
+document.getElementById("statusViewerCloseIcon")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (typeof window.closeStatusViewerModal === 'function') {
+    window.closeStatusViewerModal({ popHistory: true });
+  } else {
+    const modal = document.getElementById("statusViewerModal");
+    if (modal) {
+      modal.classList.remove('active', 'open', 'status-held');
+      modal.style.display = "none";
     }
-  } catch (_) {}
+    const video = document.getElementById('statusViewerVideo');
+    if (video) video.pause();
+  }
 });
 document.getElementById("statusViewerModal")?.addEventListener("click", (e) => {
   if (e.target.id === "statusViewerModal") {
-    e.target.style.display = "none";
+    if (typeof window.closeStatusViewerModal === 'function') {
+      window.closeStatusViewerModal({ popHistory: true });
+    } else {
+      e.target.style.display = "none";
+    }
   }
 });
 try {
@@ -20209,6 +21542,7 @@ if (window.ChronexBriefEngine && window.ChronexBriefEngine.isActive) {
     }
 // Supabase Realtime Phoenix Channel subscription for Group (Sub-15ms broadcast sync)
 if (groupId) {
+      const groupLoadGen = chatSwitchGen;
       const groupRoomId = `group_${groupId}`;
       const activeGroupAtSub = groupId;
     const groupMemberIds = Array.isArray(window._currentGroupData?.members) ? window._currentGroupData.members : [];
@@ -20222,7 +21556,7 @@ subscribeToSupabaseRoom(groupRoomId, {
             return;
           }
           if (isSelfSupabaseUid(incoming.from, myUID)) return;
-          if (currentChatUser !== activeGroupAtSub || currentChatType !== 'group') return;
+          if (groupLoadGen !== chatSwitchGen || currentChatUser !== activeGroupAtSub || currentChatType !== 'group') return;
 // Optimistically insert into groupStore.getState().messages if not already present (sub-15ms group message render)
 const store = typeof groupStore !== 'undefined' ? groupStore : (typeof GroupChat !== 'undefined' && GroupChat.getStore ? GroupChat.getStore() : null);
 if (store) {
@@ -20274,7 +21608,7 @@ if (window.ChronexBriefEngine && window.ChronexBriefEngine.isActive) {
           }
         }
       }).then(unsub => {
-        if (currentChatUser !== activeGroupAtSub || currentChatType !== 'group') {
+        if (groupLoadGen !== chatSwitchGen || currentChatUser !== activeGroupAtSub || currentChatType !== 'group') {
           try { unsub(); } catch (_) {}
           return;
         }
@@ -20297,8 +21631,11 @@ console.error('Error loading group messages:', error);
 messagesDiv.innerHTML = `<p style="color: #ff6b6b; padding: 20px; text-align: center;">Error loading messages: ${error.message}</p>`;
   }
 }
-async function sendGroupMessage(groupId, text, attachment) {
+async function sendGroupMessage(groupId, text, attachment, expectedChatGen = null) {
   if ((!text || !text.trim()) && !attachment) return;
+  if (expectedChatGen !== null && (expectedChatGen !== chatSwitchGen || currentChatUser !== groupId || currentChatType !== 'group')) {
+    return;
+  }
 // [FORTRESS AI Cloud Defender: Group Message Ingress Guard]
 if (text && window.fortressGuard) {
     const inspection = window.fortressGuard(text, 'Group Chat');
@@ -20923,21 +22260,33 @@ try {
     const rawAvatar = activeUser.photoURL || (typeof myProfilePic !== 'undefined' ? myProfilePic : '') || 'logo.jpg';
     const safeAvatar = (typeof rawAvatar === 'string' && rawAvatar.length <= 2048) ? rawAvatar : 'logo.jpg';
     const now = Date.now();
-    const expiresAtMs = now + 24 * 60 * 60 * 1000; // Strictly 24 hours from creation
-const statusData = {
+    const expiresAtMs = Math.round(now + 24 * 60 * 60 * 1000); // Strictly 24 hours from creation
+    const attachedMusic = window.statusMusicPickerEngine ? window.statusMusicPickerEngine.getSelectedMusic() : null;
+    const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
+    const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
+    const resolvedType = mediaType ? (mediaType.startsWith('image/') ? 'image' : (mediaType.startsWith('video/') ? 'video' : 'text')) : (imageUrl ? 'image' : 'text');
+    const trimmerPayload = (resolvedType === 'video' && window.NexTransmitterTrimmer) ? window.NexTransmitterTrimmer.getTrimmingPayload() : null;
+    const statusData = {
       userId: activeUser.uid,
-username: activeUser.displayName || myUsername || 'User',
-profilePic: safeAvatar,
-content: textContent || '',
-type: mediaType ? (mediaType.startsWith('image/') ? 'image' : (mediaType.startsWith('video/') ? 'video' : 'text')) : (imageUrl ? 'image' : 'text'),
-mediaType: mediaType || (imageUrl ? 'image/jpeg' : null),
-imageUrl: imageUrl || null,
-expiresAt: new Date(expiresAtMs),
-expiresAtMs: expiresAtMs,
-createdAt: serverTimestamp(),
-createdAtMs: now,
-timestamp: serverTimestamp()
+      username: String(activeUser.displayName || myUsername || 'User').slice(0, 100),
+      profilePic: safeAvatar,
+      privacyMode: selectedPrivacy,
+      duration: trimmerPayload ? Math.max(1, Math.min(86400, trimmerPayload.duration || selectedDuration)) : selectedDuration,
+      content: String(textContent || '').slice(0, 10000),
+      type: resolvedType,
+      mediaType: mediaType ? String(mediaType).slice(0, 100) : (imageUrl ? 'image/jpeg' : null),
+      imageUrl: imageUrl || null,
+      mediaUrl: imageUrl || null,
+      musicTrack: attachedMusic || null,
+      expiresAt: new Date(expiresAtMs),
+      expiresAtMs: expiresAtMs,
+      createdAt: serverTimestamp(),
+      createdAtMs: now,
+      timestamp: serverTimestamp()
     };
+    if (trimmerPayload) {
+      statusDocApplyTrimmerFields(statusData, trimmerPayload);
+    }
 let statusRef;
     try {
       statusRef = await addDoc(collection(db, 'statuses'), statusData);
@@ -20968,10 +22317,87 @@ showNotif('Failed to post status: ' + error.message, 'error');
 // State for full-screen WhatsApp Story Viewer
 // Top-level hoisted status media state
 let selectedStatusMediaFile = null; // Top-level hoisted
+let _composerPreviewObjectUrl = null;
 let selectedStatusGradient = 'linear-gradient(135deg, #090d16, #111b27)';
 let selectedStatusFilter = 'none';
 let selectedStatusFont = 'sans';
 let selectedStatusAlign = 'center';
+
+function statusDocApplyTrimmerFields(targetDoc, trimmerPayload) {
+  if (!targetDoc || !trimmerPayload) return targetDoc;
+  if (typeof trimmerPayload.isMuted === 'boolean') {
+    targetDoc.isMuted = trimmerPayload.isMuted;
+  }
+  if (trimmerPayload.mode === 'TRIM' || trimmerPayload.isTrimmed) {
+    targetDoc.mode = 'TRIM';
+    targetDoc.trimStart = Math.max(0, Math.min(86400, Number(trimmerPayload.startTime) || 0));
+    targetDoc.trimEnd = Math.max(targetDoc.trimStart, Math.min(86400, Number(trimmerPayload.endTime) || 0));
+    const dur = Math.max(1, Math.min(86400, Number(trimmerPayload.duration) || Math.round(targetDoc.trimEnd - targetDoc.trimStart) || 1));
+    targetDoc.timeWindow = {
+      start: targetDoc.trimStart,
+      end: targetDoc.trimEnd,
+      duration: dur
+    };
+    targetDoc.duration = dur;
+  }
+  return targetDoc;
+}
+
+function applyComposerMediaFile(file) {
+  if (!file) return;
+  const dropZone = document.getElementById('statusMediaDropZone');
+  const previewBox = document.getElementById('statusMediaPreviewBox');
+  const dropPlaceholder = document.getElementById('statusDropPlaceholder');
+  const imgPreview = document.getElementById('statusModalImgPreview');
+  const videoPreview = document.getElementById('statusModalVideoPreview');
+  const manualTrimBtn = document.getElementById('statusManualTrimBtn');
+
+  if (_composerPreviewObjectUrl) {
+    try { URL.revokeObjectURL(_composerPreviewObjectUrl); } catch (_) {}
+    _composerPreviewObjectUrl = null;
+  }
+  selectedStatusMediaFile = file;
+  const fileUrl = URL.createObjectURL(file);
+  _composerPreviewObjectUrl = fileUrl;
+
+  if (dropPlaceholder) dropPlaceholder.style.display = 'none';
+  if (previewBox) previewBox.style.display = 'block';
+  if (dropZone) dropZone.classList.add('has-preview');
+
+  if (file.type.startsWith('video/')) {
+    if (imgPreview) {
+      imgPreview.style.display = 'none';
+      imgPreview.src = '';
+    }
+    if (videoPreview) {
+      videoPreview.style.display = 'block';
+      videoPreview.style.filter = selectedStatusFilter;
+      videoPreview.src = fileUrl;
+    }
+    if (window.NexTransmitterTrimmer) {
+      window.NexTransmitterTrimmer.activateTrimmer(file, undefined, videoPreview);
+    }
+    if (manualTrimBtn) manualTrimBtn.style.display = 'none';
+  } else {
+    if (window.NexTransmitterTrimmer) {
+      window.NexTransmitterTrimmer.hideTrimmer();
+    }
+    if (videoPreview) {
+      videoPreview.pause();
+      videoPreview.style.display = 'none';
+      videoPreview.src = '';
+    }
+    if (imgPreview) {
+      imgPreview.style.display = 'block';
+      imgPreview.style.filter = selectedStatusFilter;
+      imgPreview.src = fileUrl;
+    }
+    if (manualTrimBtn) manualTrimBtn.style.display = 'none';
+  }
+  if (window.statusMusicPickerEngine?.onVideoFrameUpdated) {
+    window.statusMusicPickerEngine.onVideoFrameUpdated();
+  }
+}
 function validateStatusMediaDuration(file, callback) {
   if (!file) return callback(true);
 if (!file.type.startsWith('video/') && !file.type.startsWith('audio/')) {
@@ -21062,32 +22488,17 @@ openCreateStatusModal('media');
 const fileInput = document.getElementById('statusImageInput');
 if (fileInput && !fileInput.dataset.hasListener) {
       fileInput.dataset.hasListener = 'true';
-fileInput.addEventListener('change', (e) => {
+      fileInput.addEventListener('change', (e) => {
         const file = e.target.files?.[0];
-if (file) {
-          validateStatusMediaDuration(file, (isValid) => {
-            if (!isValid) {
-              fileInput.value = '';
-return;
-            }
-openCreateStatusModal('media');
-selectedStatusMediaFile = file;
-          const fileUrl = URL.createObjectURL(file);
-          const dropPlaceholder = document.getElementById('statusDropPlaceholder');
-          const previewBox = document.getElementById('statusMediaPreviewBox');
-          const imgPreview = document.getElementById('statusModalImgPreview');
-          const videoPreview = document.getElementById('statusModalVideoPreview');
-if (dropPlaceholder) dropPlaceholder.style.display = 'none';
-if (previewBox) previewBox.style.display = 'block';
-if (file.type.startsWith('video/')) {
-            if (imgPreview) imgPreview.style.display = 'none';
-if (videoPreview) { videoPreview.style.display = 'block'; videoPreview.src = fileUrl; }
-          } else {
-            if (videoPreview) { videoPreview.pause(); videoPreview.style.display = 'none'; }
-if (imgPreview) { imgPreview.style.display = 'block'; imgPreview.src = fileUrl; }
+        if (!file) return;
+        validateStatusMediaDuration(file, (isValid) => {
+          if (!isValid) {
+            fileInput.value = '';
+            return;
           }
-          });
-        }
+          openCreateStatusModal('media');
+          applyComposerMediaFile(file);
+        });
       });
     }
 const fabCamera = document.getElementById('statusFabCamera');
@@ -21355,41 +22766,333 @@ if (typeof updateNavUpdatesBeacon === 'function') {
     console.error('[NEX-STATUS] Failed to load status feed:', error);
   }
 }
+function _formatViewerMusicTime(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function _getViewerMusicSynth() {
+  if (!window._nexViewerMusicSynth) {
+    if (typeof window.NexChillSynthPlayer === 'function') {
+      window._nexViewerMusicSynth = new window.NexChillSynthPlayer({
+        onTimeUpdate: (t) => _syncViewerMusicProgressUI(t),
+        onStateChange: (st) => {
+          if (!window._nexViewerUsingSynth) return;
+          if (st === 'blocked') {
+            window._nexViewerAudioBlocked = true;
+          } else if (st === 'playing') {
+            window._nexViewerAudioBlocked = false;
+          }
+          _syncViewerAudioControlsUI();
+        }
+      });
+    } else {
+      // Minimal inline Web Audio chill fallback if status-music-picker.js has not registered yet
+      window._nexViewerMusicSynth = {
+        playing: false,
+        muted: false,
+        volume: 0.75,
+        clipStart: 0,
+        clipEnd: 30,
+        currentTime: 0,
+        _ctx: null,
+        _gain: null,
+        _osc: null,
+        _timer: 0,
+        setBounds(a, b) {
+          this.clipStart = Math.max(0, Number(a) || 0);
+          this.clipEnd = Math.max(this.clipStart + 1, Number(b) || 30);
+          if (this.currentTime < this.clipStart || this.currentTime >= this.clipEnd) this.currentTime = this.clipStart;
+        },
+        setVolume(v) {
+          this.volume = Math.max(0, Math.min(1, Number(v)));
+          if (this._gain && this._ctx) this._gain.gain.value = this.muted ? 0 : this.volume * 0.25;
+        },
+        setMuted(m) {
+          this.muted = Boolean(m);
+          this.setVolume(this.volume);
+        },
+        seek(sec) {
+          this.currentTime = Math.max(this.clipStart, Math.min(this.clipEnd, Number(sec) || this.clipStart));
+          _syncViewerMusicProgressUI(this.currentTime);
+        },
+        play(startAt) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return Promise.resolve(false);
+          if (!this._ctx) {
+            this._ctx = new AC();
+            this._gain = this._ctx.createGain();
+            this._gain.connect(this._ctx.destination);
+          }
+          if (typeof startAt === 'number') this.currentTime = Math.max(this.clipStart, Math.min(this.clipEnd, startAt));
+          this.setVolume(this.volume);
+          const begin = () => {
+            if (this._ctx.state !== 'running') {
+              window._nexViewerAudioBlocked = true;
+              _syncViewerAudioControlsUI();
+              return false;
+            }
+            if (!this._osc) {
+              this._osc = this._ctx.createOscillator();
+              this._osc.type = 'triangle';
+              this._osc.frequency.value = 220;
+              this._osc.connect(this._gain);
+              this._osc.start();
+            }
+            this.playing = true;
+            window._nexViewerAudioBlocked = false;
+            clearInterval(this._timer);
+            this._timer = setInterval(() => {
+              if (!this.playing) return;
+              this.currentTime += 0.1;
+              if (this.currentTime >= this.clipEnd - 0.05) this.currentTime = this.clipStart;
+              _syncViewerMusicProgressUI(this.currentTime);
+            }, 100);
+            _syncViewerAudioControlsUI();
+            return true;
+          };
+          if (this._ctx.state === 'running') return Promise.resolve(begin());
+          return this._ctx.resume().then(begin).catch(() => {
+            window._nexViewerAudioBlocked = true;
+            _syncViewerAudioControlsUI();
+            return false;
+          });
+        },
+        pause() {
+          clearInterval(this._timer);
+          this.playing = false;
+          if (this._osc) { try { this._osc.stop(); this._osc.disconnect(); } catch (_) {} this._osc = null; }
+          _syncViewerAudioControlsUI();
+        },
+        stop() {
+          this.pause();
+          this.currentTime = this.clipStart;
+        }
+      };
+    }
+  }
+  return window._nexViewerMusicSynth;
+}
+
+function _startViewerSynthFallback(clipStart, clipEnd, targetVol) {
+  window._nexViewerUsingSynth = true;
+  const synth = _getViewerMusicSynth();
+  synth.loop = true;
+  synth.setBounds(clipStart, clipEnd);
+  synth.setVolume(targetVol);
+  synth.setMuted(Boolean(window._nexViewerMusicMuted));
+  return synth.play(clipStart).then((ok) => {
+    if (!ok) {
+      window._nexViewerAudioBlocked = true;
+    } else {
+      window._nexViewerAudioBlocked = false;
+    }
+    _syncViewerAudioControlsUI();
+    return ok;
+  });
+}
+
+function _syncViewerMusicProgressUI(overrideTime = null) {
+  const currentSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+  const track = currentSlide?.musicTrack;
+  if (!track) return;
+  const clipStart = Math.max(0, Number(track.startSec || 0));
+  const clipEnd = Math.max(clipStart + 1, Number(track.endSec || 30));
+  const musicEl = window._nexStatusViewerAudioEl;
+  const rawCur = (overrideTime !== null && isFinite(overrideTime))
+    ? overrideTime
+    : (window._nexViewerUsingSynth
+      ? (window._nexViewerMusicSynth?.currentTime ?? clipStart)
+      : (musicEl && isFinite(musicEl.currentTime) ? musicEl.currentTime : clipStart));
+  const cur = Math.max(clipStart, Math.min(clipEnd, rawCur));
+  const rangeEl = document.getElementById('statusViewerMusicProgress');
+  if (rangeEl) {
+    rangeEl.min = String(clipStart);
+    rangeEl.max = String(clipEnd);
+    rangeEl.value = String(cur);
+  }
+  const timeEl = document.getElementById('statusViewerMusicTime');
+  if (timeEl) {
+    timeEl.textContent = `${_formatViewerMusicTime(cur)} / ${_formatViewerMusicTime(clipEnd)}`;
+  }
+}
+
+function _syncViewerAudioControlsUI() {
+  const currentSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+  const video = document.getElementById('statusViewerVideo');
+  const musicEl = window._nexStatusViewerAudioEl;
+  const isVideoSlide = Boolean(
+    currentSlide &&
+    (currentSlide.mediaType === 'video' || /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(currentSlide.mediaUrl || '')) &&
+    currentSlide.mediaUrl
+  );
+  const hasMusic = Boolean(currentSlide?.musicTrack && (currentSlide.musicTrack.previewUrl || currentSlide.musicTrack.trackName));
+
+  const musicMuted = Boolean(window._nexViewerMusicMuted || (!window._nexViewerUsingSynth && musicEl?.muted));
+  const videoMuted = isVideoSlide && video ? Boolean(video.muted) : true;
+  const musicPlaying = Boolean(
+    hasMusic &&
+    !musicMuted &&
+    !isStoryPaused &&
+    (window._nexViewerUsingSynth ? window._nexViewerMusicSynth?.playing : (musicEl && !musicEl.paused))
+  );
+
+  const muteBtn = document.getElementById('statusViewerMuteBtn');
+  if (muteBtn) {
+    if (isVideoSlide || hasMusic) {
+      muteBtn.style.display = 'flex';
+      const anyAudible = (isVideoSlide && !videoMuted) || (hasMusic && !musicMuted);
+      muteBtn.innerHTML = anyAudible ? '<i class="fa-solid fa-volume-high"></i>' : '<i class="fa-solid fa-volume-xmark"></i>';
+    } else {
+      muteBtn.style.display = 'none';
+    }
+  }
+
+  const sticker = document.getElementById('statusViewerMusicStickerBadge');
+  if (sticker) {
+    const discIcon = sticker.querySelector('.music-sticker-disc-icon i');
+    if (discIcon) {
+      discIcon.classList.toggle('fa-spin', musicPlaying);
+    }
+  }
+
+  const unmutePromptBtn = document.getElementById('statusViewerUnmutePromptBtn');
+  if (unmutePromptBtn) {
+    const shouldShowPrompt = Boolean(window._nexViewerAudioBlocked && (hasMusic || (isVideoSlide && !currentSlide.isMuted)));
+    unmutePromptBtn.style.display = shouldShowPrompt ? 'inline-flex' : 'none';
+  }
+
+  const sheet = document.getElementById('statusViewerMusicSheet');
+  if (sheet) {
+    sheet.style.display = (hasMusic && window._nexViewerMusicSheetOpen) ? 'flex' : 'none';
+    if (hasMusic) {
+      const sheetArt = document.getElementById('statusViewerMusicSheetArt');
+      const sheetTitle = document.getElementById('statusViewerMusicSheetTitle');
+      const sheetArtist = document.getElementById('statusViewerMusicSheetArtist');
+      if (sheetArt) sheetArt.src = currentSlide.musicTrack.artworkUrl || 'logo.jpg';
+      if (sheetTitle) sheetTitle.textContent = currentSlide.musicTrack.trackName || 'Soundtrack';
+      if (sheetArtist) sheetArtist.textContent = currentSlide.musicTrack.artistName || 'Artist';
+    }
+  }
+
+  const sheetPlayBtn = document.getElementById('statusViewerMusicPlayBtn');
+  if (sheetPlayBtn) {
+    const activePlay = window._nexViewerUsingSynth
+      ? Boolean(window._nexViewerMusicSynth?.playing)
+      : Boolean(musicEl && !musicEl.paused);
+    sheetPlayBtn.innerHTML = activePlay ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>';
+  }
+
+  const musicMuteBtn = document.getElementById('statusViewerMusicMuteBtn');
+  if (musicMuteBtn) {
+    musicMuteBtn.classList.toggle('is-muted', musicMuted);
+    musicMuteBtn.setAttribute('aria-pressed', String(musicMuted));
+    musicMuteBtn.innerHTML = `<i class="fa-solid fa-music"></i> <span>Music: ${musicMuted ? 'Off' : 'On'}</span>`;
+  }
+
+  const videoMuteBtn = document.getElementById('statusViewerVideoMuteBtn');
+  if (videoMuteBtn) {
+    videoMuteBtn.style.display = isVideoSlide ? 'inline-flex' : 'none';
+    videoMuteBtn.classList.toggle('is-muted', videoMuted);
+    videoMuteBtn.setAttribute('aria-pressed', String(videoMuted));
+    videoMuteBtn.innerHTML = `<i class="fa-solid fa-film"></i> <span>Video Audio: ${videoMuted ? 'Off' : 'On'}</span>`;
+  }
+
+  _syncViewerMusicProgressUI();
+}
+
+function _unlockAndPlayViewerAudio() {
+  const currentSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+  if (!currentSlide) return;
+  window._nexViewerAudioBlocked = false;
+  const video = document.getElementById('statusViewerVideo');
+  const isVideoSlide = Boolean(
+    (currentSlide.mediaType === 'video' || /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(currentSlide.mediaUrl || '')) &&
+    currentSlide.mediaUrl
+  );
+  if (isVideoSlide && video && !currentSlide.isMuted) {
+    video.muted = false;
+    if (video.paused && !isStoryPaused) {
+      video.play().catch(() => {});
+    }
+  }
+  const hasMusic = Boolean(currentSlide.musicTrack && (currentSlide.musicTrack.previewUrl || currentSlide.musicTrack.trackName));
+  if (hasMusic) {
+    window._nexViewerMusicMuted = false;
+    window._nexViewerMusicUserPaused = false;
+    if (window._nexViewerUsingSynth) {
+      const synth = _getViewerMusicSynth();
+      synth.setMuted(false);
+      if (!synth.playing && !isStoryPaused) {
+        synth.play(synth.currentTime);
+      }
+    } else {
+      const musicAudio = window._nexStatusViewerAudioEl;
+      if (musicAudio && musicAudio.src) {
+        musicAudio.muted = false;
+        if (musicAudio.paused && !isStoryPaused) {
+          musicAudio.play().then(() => {
+            window._nexViewerAudioBlocked = false;
+            _syncViewerAudioControlsUI();
+          }).catch(() => {});
+        }
+      }
+    }
+  }
+  _syncViewerAudioControlsUI();
+}
+
 function viewStatusGroup(groupIndex) {
   if (!activeStoriesList || activeStoriesList.length === 0) return;
-currentStoryGroupIndex = Math.max(0, Math.min(groupIndex, activeStoriesList.length - 1));
-currentStorySlideIndex = 0;
+  currentStoryGroupIndex = Math.max(0, Math.min(groupIndex, activeStoriesList.length - 1));
+  currentStorySlideIndex = 0;
   // Ensure creator music preview does not overlap Status Viewer
   try { window.statusMusicPickerEngine?.stopPreviewPlayback(); } catch (_) {}
-  // Synchronously prime/unlock singleton viewer audio inside user tap gesture (critical for iOS WebKit)
+  window._nexViewerMusicMuted = false;
+  window._nexViewerMusicSheetOpen = false;
+  window._nexViewerAudioBlocked = false;
+  window._nexViewerUsingSynth = false;
+  window._nexViewerMusicUserPaused = false;
+  try { window._nexViewerMusicSynth?.stop(); } catch (_) {}
+
+  // ALWAYS prime/unlock singleton viewer audio synchronously inside user tap gesture (even when Slide 1 has music)
   const firstSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[0];
-  if (!firstSlide?.musicTrack?.previewUrl) {
-    try {
-      let viewerAudio = window._nexStatusViewerAudioEl || document.getElementById('statusViewerMusicAudioEl');
-      if (!viewerAudio) {
-        viewerAudio = new Audio();
-        viewerAudio.id = 'statusViewerMusicAudioEl';
-        viewerAudio.preload = 'auto';
-        viewerAudio.playsInline = true;
-        viewerAudio.setAttribute('playsinline', '');
-        viewerAudio.setAttribute('webkit-playsinline', '');
-        if (document.body && viewerAudio.parentNode !== document.body) {
-          document.body.appendChild(viewerAudio);
-        }
-        window._nexStatusViewerAudioEl = viewerAudio;
+  try {
+    let viewerAudio = window._nexStatusViewerAudioEl || document.getElementById('statusViewerMusicAudioEl');
+    if (!viewerAudio) {
+      viewerAudio = new Audio();
+      viewerAudio.id = 'statusViewerMusicAudioEl';
+      viewerAudio.preload = 'auto';
+      viewerAudio.playsInline = true;
+      viewerAudio.setAttribute('playsinline', '');
+      viewerAudio.setAttribute('webkit-playsinline', '');
+      if (document.body && viewerAudio.parentNode !== document.body) {
+        document.body.appendChild(viewerAudio);
       }
-      if (!viewerAudio.dataset.iosUnlocked) {
-        viewerAudio.dataset.iosUnlocked = 'true';
-        viewerAudio.muted = true;
-        viewerAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-        const p = viewerAudio.play();
-        if (p && typeof p.then === 'function') {
-          p.then(() => { try { viewerAudio.pause(); viewerAudio.muted = false; } catch (_) {} }).catch(() => {});
-        }
+      window._nexStatusViewerAudioEl = viewerAudio;
+    }
+    const firstHasMusicUrl = Boolean(firstSlide?.musicTrack?.previewUrl);
+    if (firstHasMusicUrl) {
+      viewerAudio.dataset.iosUnlocked = 'true';
+      viewerAudio.muted = false;
+    } else if (!viewerAudio.dataset.iosUnlocked) {
+      viewerAudio.dataset.iosUnlocked = 'true';
+      viewerAudio._nexActiveMusicSlide = false;
+      viewerAudio.muted = true;
+      viewerAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      const p = viewerAudio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (!viewerAudio._nexActiveMusicSlide) {
+            try { viewerAudio.pause(); viewerAudio.muted = false; } catch (_) {}
+          }
+        }).catch(() => {});
       }
-    } catch (_) {}
-  }
-showCurrentStorySlide();
+    }
+  } catch (_) {}
+  showCurrentStorySlide();
 }
 window.viewStatusGroup = viewStatusGroup;
 window.showCurrentStorySlide = showCurrentStorySlide;
@@ -21452,8 +23155,14 @@ const audioStage = document.getElementById('statusViewerAudioStage');
   const codeStage = document.getElementById('statusViewerCodeStage');
   const interactiveContainer = document.getElementById('statusViewerInteractiveContainer');
 cleanupStorySlide();
+window._nexViewerAudioBlocked = false;
+window._nexViewerUsingSynth = false;
+window._nexViewerMusicUserPaused = false;
+try { window._nexViewerMusicSynth?.stop(); } catch (_) {}
+
 // WhatsApp-Style Background Music Track Playback & Floating Sticker
-if (currentSlide.musicTrack && currentSlide.musicTrack.previewUrl) {
+const hasMusicTrack = Boolean(currentSlide.musicTrack && (currentSlide.musicTrack.previewUrl || currentSlide.musicTrack.trackName));
+if (hasMusicTrack) {
   try {
     try { window.statusMusicPickerEngine?.stopPreviewPlayback(); } catch (_) {}
     let musicAudio = window._nexStatusViewerAudioEl || document.getElementById('statusViewerMusicAudioEl');
@@ -21471,55 +23180,65 @@ if (currentSlide.musicTrack && currentSlide.musicTrack.previewUrl) {
     musicAudio.setAttribute('webkit-playsinline', '');
     window._nexStatusViewerAudioEl = musicAudio;
 
-    const targetUrl = currentSlide.musicTrack.previewUrl;
+    const targetUrl = currentSlide.musicTrack.previewUrl || '';
     const clipStart = Math.max(0, Number(currentSlide.musicTrack.startSec || 0));
     const clipEnd = Math.max(clipStart + 1, Number(currentSlide.musicTrack.endSec || 30));
+    const slideIdToken = currentSlide.id || currentStorySlideIndex;
+    const savedVol = Number(currentSlide.musicTrack.volume);
+    const targetVol = (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1)
+      ? savedVol
+      : (currentSlide.mediaType === 'video' ? 0.55 : 0.85);
 
     if (musicAudio._nexViewerClipHandler) {
       try { musicAudio.removeEventListener('timeupdate', musicAudio._nexViewerClipHandler); } catch (_) {}
     }
+    musicAudio._nexLastLoopSeekMs = 0;
     musicAudio._nexViewerClipHandler = () => {
-      if (musicAudio.currentTime >= clipEnd - 0.06) {
-        try { musicAudio.currentTime = clipStart; } catch (_) {}
+      if (window._nexViewerUsingSynth) return;
+      if (!musicAudio.seeking && musicAudio.currentTime >= clipEnd - 0.06) {
+        const tNow = Date.now();
+        if (tNow - (musicAudio._nexLastLoopSeekMs || 0) > 250) {
+          musicAudio._nexLastLoopSeekMs = tNow;
+          try { musicAudio.currentTime = clipStart; } catch (_) {}
+        }
       }
+      _syncViewerMusicProgressUI();
     };
     musicAudio.addEventListener('timeupdate', musicAudio._nexViewerClipHandler);
 
     musicAudio.onerror = async () => {
+      if (musicAudio._nexTargetSlideId !== slideIdToken) return;
       const mTrack = currentSlide.musicTrack;
       if (mTrack && !mTrack._nexViewerRecovered && window.statusMusicPickerEngine?.resolveFreshPreviewUrl) {
         mTrack._nexViewerRecovered = true;
         const freshUrl = await window.statusMusicPickerEngine.resolveFreshPreviewUrl(mTrack);
-        if (freshUrl && musicAudio._nexTargetSlideId === (currentSlide.id || currentStorySlideIndex)) {
+        if (freshUrl && musicAudio._nexTargetSlideId === slideIdToken) {
           musicAudio.src = freshUrl;
-          musicAudio.play().catch(() => {});
+          musicAudio.play().then(() => {
+            window._nexViewerAudioBlocked = false;
+            _syncViewerAudioControlsUI();
+          }).catch((playErr) => {
+            if (playErr?.name === 'NotAllowedError') {
+              window._nexViewerAudioBlocked = true;
+              _syncViewerAudioControlsUI();
+            } else {
+              mTrack._nexStreamDead = true;
+              _startViewerSynthFallback(clipStart, clipEnd, targetVol);
+            }
+          });
+          return;
         }
       }
+      if (mTrack) mTrack._nexStreamDead = true;
+      _startViewerSynthFallback(clipStart, clipEnd, targetVol);
     };
 
-    const isSameSrc = musicAudio.src === targetUrl || musicAudio._nexRawTargetUrl === targetUrl;
-    musicAudio._nexTargetSlideId = currentSlide.id || currentStorySlideIndex;
-    musicAudio._nexRawTargetUrl = targetUrl;
-    if (!isSameSrc) {
-      musicAudio.pause();
-      musicAudio.src = targetUrl;
-    }
-    if (clipStart > 0 && musicAudio.readyState >= 1) {
-      try { musicAudio.currentTime = clipStart; } catch (_) {}
-    } else if (musicAudio.readyState >= 1 && !isSameSrc) {
-      try { musicAudio.currentTime = clipStart; } catch (_) {}
-    }
-    if (clipStart > 0) {
-      const applyStartOnce = () => {
-        try { musicAudio.currentTime = clipStart; } catch (_) {}
-        musicAudio.removeEventListener('loadedmetadata', applyStartOnce);
-      };
-      musicAudio.addEventListener('loadedmetadata', applyStartOnce);
-    }
-
-    musicAudio.volume = currentSlide.mediaType === 'video' ? 0.55 : 0.85;
-    // Never mute attached background music just because original video mic audio was muted
-    musicAudio.muted = false;
+    musicAudio._nexActiveMusicSlide = true;
+    musicAudio._nexTargetSlideId = slideIdToken;
+    musicAudio._nexClipStart = clipStart;
+    musicAudio._nexClipEnd = clipEnd;
+    musicAudio.volume = targetVol;
+    musicAudio.muted = Boolean(window._nexViewerMusicMuted);
     musicAudio.loop = true;
     window._statusViewerMusicAudio = musicAudio;
 
@@ -21532,81 +23251,131 @@ if (currentSlide.musicTrack && currentSlide.musicTrack.previewUrl) {
         sticker.className = 'status-viewer-music-sticker-badge';
         stage.appendChild(sticker);
       }
+      const safeTrackTitle = typeof escape === 'function' ? escape(currentSlide.musicTrack.trackName || 'Soundtrack') : (currentSlide.musicTrack.trackName || 'Soundtrack');
+      const safeArtistName = typeof escape === 'function' ? escape(currentSlide.musicTrack.artistName || 'Artist') : (currentSlide.musicTrack.artistName || 'Artist');
+      const safeArtUrl = getValidImageSrc(currentSlide.musicTrack.artworkUrl || 'logo.jpg', 'logo.jpg');
       sticker.innerHTML = `
-        <div class="music-sticker-disc-icon"><i class="fa-solid fa-compact-disc fa-spin"></i></div>
-        <img src="${currentSlide.musicTrack.artworkUrl || 'logo.jpg'}" class="music-sticker-art" alt="Track Art" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');">
+        <div class="music-sticker-disc-icon"><i class="fa-solid fa-compact-disc"></i></div>
+        <img src="${safeArtUrl}" class="music-sticker-art" alt="Track Art" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');">
         <div class="music-sticker-info">
-          <span class="music-sticker-title">${currentSlide.musicTrack.trackName || 'Soundtrack'}</span>
-          <span class="music-sticker-artist">${currentSlide.musicTrack.artistName || 'Artist'}</span>
+          <span class="music-sticker-title">${safeTrackTitle}</span>
+          <span class="music-sticker-artist">${safeArtistName}</span>
         </div>
       `;
       sticker.style.display = 'flex';
       sticker.style.cursor = 'pointer';
-      sticker.title = 'Tap to play/pause music';
+      sticker.title = 'Tap to open music controls';
       if (!sticker.dataset.tapToggleBound) {
         sticker.dataset.tapToggleBound = 'true';
         sticker.addEventListener('click', (e) => {
           e.stopPropagation();
-          const el = window._nexStatusViewerAudioEl;
-          if (!el || !el.src) return;
-          const discIcon = sticker.querySelector('.music-sticker-disc-icon i');
-          if (el.paused) {
-            el.muted = false;
-            el.play().then(() => {
-              if (discIcon) discIcon.classList.add('fa-spin');
-              const mb = document.getElementById('statusViewerMuteBtn');
-              if (mb) mb.innerHTML = '<i class="fa-solid fa-volume-high"></i>';
-            }).catch(() => {});
+          if (window._nexViewerAudioBlocked) {
+            _unlockAndPlayViewerAudio();
+            window._nexViewerMusicSheetOpen = true;
           } else {
-            el.pause();
-            if (discIcon) discIcon.classList.remove('fa-spin');
+            window._nexViewerMusicSheetOpen = !window._nexViewerMusicSheetOpen;
           }
+          _syncViewerAudioControlsUI();
         });
       }
     }
 
-    const targetVol = currentSlide.mediaType === 'video' ? 0.55 : 0.85;
-    const discIcon = sticker?.querySelector('.music-sticker-disc-icon i');
-    musicAudio._nexPendingPlay = true;
-    const playPromise = musicAudio.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-      playPromise.then(() => {
-        musicAudio._nexPendingPlay = false;
-        if (clipStart > 0 && Math.abs(musicAudio.currentTime - clipStart) > 0.35 && musicAudio.currentTime < clipStart) {
-          try { musicAudio.currentTime = clipStart; } catch (_) {}
-        }
-        if (discIcon) discIcon.classList.add('fa-spin');
-        if (!musicAudio.muted && !document.body.classList.contains('nex-low-end')) {
-          if (musicAudio._nexFadeRaf) cancelAnimationFrame(musicAudio._nexFadeRaf);
-          const startVol = Math.min(targetVol, 0.05);
-          musicAudio.volume = startVol;
-          const t0 = performance.now();
-          const ramp = (now) => {
-            if (musicAudio.paused || musicAudio.muted) { musicAudio._nexFadeRaf = 0; return; }
-            const p = Math.min(1, (now - t0) / 180);
-            musicAudio.volume = startVol + (targetVol - startVol) * (1 - Math.pow(1 - p, 3));
-            musicAudio._nexFadeRaf = p < 1 ? requestAnimationFrame(ramp) : 0;
-          };
-          musicAudio._nexFadeRaf = requestAnimationFrame(ramp);
-        }
-      }).catch(err => {
-        musicAudio._nexPendingPlay = false;
-        if (err?.name !== 'AbortError') {
-          console.warn('[STATUS MUSIC] Playback notice:', err.message);
-          if (discIcon) discIcon.classList.remove('fa-spin');
-        }
-      });
+    if (currentSlide.musicTrack._nexStreamDead || !targetUrl) {
+      try { musicAudio.pause(); } catch (_) {}
+      _startViewerSynthFallback(clipStart, clipEnd, targetVol);
     } else {
-      musicAudio._nexPendingPlay = false;
+      const isSameSrc = musicAudio.src === targetUrl || musicAudio._nexRawTargetUrl === targetUrl;
+      musicAudio._nexRawTargetUrl = targetUrl;
+      if (!isSameSrc) {
+        musicAudio.pause();
+        musicAudio.src = targetUrl;
+      }
+      if (musicAudio.readyState >= 1 && (!isSameSrc || clipStart > 0)) {
+        try { musicAudio.currentTime = clipStart; } catch (_) {}
+      }
+      if (clipStart > 0) {
+        const applyStartOnce = () => {
+          try { musicAudio.currentTime = clipStart; } catch (_) {}
+          musicAudio.removeEventListener('loadedmetadata', applyStartOnce);
+        };
+        musicAudio.addEventListener('loadedmetadata', applyStartOnce);
+      }
+
+      musicAudio._nexPendingPlay = true;
+      const playPromise = musicAudio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(() => {
+          musicAudio._nexPendingPlay = false;
+          if (musicAudio._nexTargetSlideId !== slideIdToken) return;
+          if (clipStart > 0 && Math.abs(musicAudio.currentTime - clipStart) > 0.35 && musicAudio.currentTime < clipStart) {
+            try { musicAudio.currentTime = clipStart; } catch (_) {}
+          }
+          window._nexViewerAudioBlocked = false;
+          if (!musicAudio.muted && !document.body.classList.contains('nex-low-end')) {
+            if (musicAudio._nexFadeRaf) cancelAnimationFrame(musicAudio._nexFadeRaf);
+            const safeTargetVol = Math.max(0, Math.min(1, Number.isFinite(Number(targetVol)) ? Number(targetVol) : 0.85));
+            const startVol = Math.min(safeTargetVol, 0.05);
+            musicAudio.volume = startVol;
+            let t0 = null;
+            const ramp = (nowTs) => {
+              if (musicAudio.paused || musicAudio.muted || window._nexViewerUsingSynth) { musicAudio._nexFadeRaf = 0; return; }
+              if (t0 === null) t0 = nowTs;
+              const p = Math.max(0, Math.min(1, (nowTs - t0) / 180));
+              const nextVol = startVol + (safeTargetVol - startVol) * (1 - Math.pow(1 - p, 3));
+              musicAudio.volume = Math.max(0, Math.min(1, Number.isFinite(nextVol) ? nextVol : safeTargetVol));
+              musicAudio._nexFadeRaf = p < 1 ? requestAnimationFrame(ramp) : 0;
+            };
+            musicAudio._nexFadeRaf = requestAnimationFrame(ramp);
+          }
+          _syncViewerAudioControlsUI();
+        }).catch(async (err) => {
+          musicAudio._nexPendingPlay = false;
+          if (err?.name === 'AbortError' || musicAudio._nexTargetSlideId !== slideIdToken) return;
+          console.warn('[STATUS MUSIC] Playback notice:', err.message);
+          if (err?.name === 'NotAllowedError') {
+            window._nexViewerAudioBlocked = true;
+            _syncViewerAudioControlsUI();
+          } else {
+            const mTrack = currentSlide.musicTrack;
+            const freshUrl = (!mTrack._nexViewerRecovered && window.statusMusicPickerEngine?.resolveFreshPreviewUrl)
+              ? await window.statusMusicPickerEngine.resolveFreshPreviewUrl(mTrack)
+              : '';
+            if (musicAudio._nexTargetSlideId !== slideIdToken) return;
+            if (freshUrl) {
+              mTrack._nexViewerRecovered = true;
+              musicAudio.src = freshUrl;
+              musicAudio.play().then(() => {
+                window._nexViewerAudioBlocked = false;
+                _syncViewerAudioControlsUI();
+              }).catch((playErr) => {
+                if (playErr?.name === 'NotAllowedError') {
+                  window._nexViewerAudioBlocked = true;
+                  _syncViewerAudioControlsUI();
+                } else {
+                  mTrack._nexStreamDead = true;
+                  _startViewerSynthFallback(clipStart, clipEnd, targetVol);
+                }
+              });
+            } else {
+              mTrack._nexStreamDead = true;
+              _startViewerSynthFallback(clipStart, clipEnd, targetVol);
+            }
+          }
+        });
+      } else {
+        musicAudio._nexPendingPlay = false;
+      }
     }
   } catch (mErr) {
     console.warn('[STATUS MUSIC] Setup error:', mErr.message);
   }
 } else {
   if (window._nexStatusViewerAudioEl) {
+    window._nexStatusViewerAudioEl._nexActiveMusicSlide = false;
     try { window._nexStatusViewerAudioEl.pause(); } catch (_) {}
   }
   window._statusViewerMusicAudio = null;
+  window._nexViewerMusicSheetOpen = false;
   const existingMusicBadge = document.getElementById('statusViewerMusicStickerBadge');
   if (existingMusicBadge) existingMusicBadge.style.display = 'none';
 }
@@ -21621,7 +23390,6 @@ if (currentSlide.mediaType === 'audio' && currentSlide.mediaUrl) {
 if (video) { video.pause(); video.style.display = 'none'; }
 if (textSlide) textSlide.style.display = 'none';
 if (codeStage) codeStage.style.display = 'none';
-if (muteBtn) muteBtn.style.display = 'none';
 if (audioStage) {
       audioStage.style.display = 'flex';
       const canvas = document.getElementById('statusAudioSpectrumCanvas');
@@ -21640,7 +23408,6 @@ if (typeof nextStorySlide === 'function') nextStorySlide();
 if (video) { video.pause(); video.style.display = 'none'; }
 if (textSlide) textSlide.style.display = 'none';
 if (audioStage) audioStage.style.display = 'none';
-if (muteBtn) muteBtn.style.display = 'none';
 if (codeStage && window.NexStatusEliteSuite) {
       window.NexStatusEliteSuite.renderCodeSlide(currentSlide, codeStage);
     }
@@ -21651,7 +23418,10 @@ if (img) img.style.display = 'none';
 if (textSlide) textSlide.style.display = 'none';
 if (video) {
       video.style.display = 'block';
-      video.muted = true;
+      video.autoplay = false;
+      video.removeAttribute('autoplay');
+      // Respect currentSlide.isMuted independently instead of unconditionally forcing muted=true
+      video.muted = Boolean(currentSlide.isMuted);
       video.playsInline = true;
       video.setAttribute('playsinline', '');
       video.setAttribute('webkit-playsinline', '');
@@ -21659,39 +23429,24 @@ if (video) {
       const winStart = (currentSlide.timeWindow?.start != null)
         ? currentSlide.timeWindow.start
         : (typeof currentSlide.trimStart === 'number' ? currentSlide.trimStart : 0);
-video.src = currentSlide.mediaUrl;
-if (winStart > 0) {
+      video.src = currentSlide.mediaUrl;
+      if (winStart > 0) {
         const seekOnReady = () => {
           try { video.currentTime = winStart; } catch (_) {}
           video.removeEventListener('loadedmetadata', seekOnReady);
         };
-video.addEventListener('loadedmetadata', seekOnReady);
-if (video.readyState >= 1) {
+        video.addEventListener('loadedmetadata', seekOnReady);
+        if (video.readyState >= 1) {
           try { video.currentTime = winStart; } catch (_) {}
         }
       }
-    }
-    if (muteBtn) {
-      const hasMusic = Boolean(currentSlide.musicTrack && currentSlide.musicTrack.previewUrl);
-      muteBtn.style.display = 'flex';
-      const musicAud = window._nexStatusViewerAudioEl;
-      const audible = (video && !video.muted) || (hasMusic && musicAud && !musicAud.muted);
-      muteBtn.innerHTML = audible ? '<i class="fa-solid fa-volume-high"></i>' : '<i class="fa-solid fa-volume-xmark"></i>';
     }
   } else if (currentSlide.mediaUrl && isValidImageUrl(currentSlide.mediaUrl)) {
     if (audioStage) audioStage.style.display = 'none';
     if (codeStage) codeStage.style.display = 'none';
     if (video) { video.pause(); video.style.display = 'none'; }
-    if (muteBtn) {
-      const hasMusic = Boolean(currentSlide.musicTrack && currentSlide.musicTrack.previewUrl);
-      muteBtn.style.display = hasMusic ? 'flex' : 'none';
-      if (hasMusic) {
-        const ma = window._nexStatusViewerAudioEl;
-        muteBtn.innerHTML = (ma && ma.muted) ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
-      }
-    }
     if (textSlide) textSlide.style.display = 'none';
-if (img) {
+    if (img) {
       img.style.display = 'block';
       img.style.filter = currentSlide.filter || 'none';
       img.src = getValidImageSrc(currentSlide.mediaUrl, 'logo.jpg');
@@ -21700,16 +23455,8 @@ if (img) {
     if (audioStage) audioStage.style.display = 'none';
     if (codeStage) codeStage.style.display = 'none';
     if (video) video.style.display = 'none';
-    if (muteBtn) {
-      const hasMusic = Boolean(currentSlide.musicTrack && currentSlide.musicTrack.previewUrl);
-      muteBtn.style.display = hasMusic ? 'flex' : 'none';
-      if (hasMusic) {
-        const ma = window._nexStatusViewerAudioEl;
-        muteBtn.innerHTML = (ma && ma.muted) ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
-      }
-    }
     if (img) img.style.display = 'none';
-if (textSlide) {
+    if (textSlide) {
       textSlide.style.display = 'flex';
       textSlide.textContent = currentSlide.caption || 'No content';
       textSlide.style.background = currentSlide.gradient || 'linear-gradient(135deg, #090d16, #111b27)';
@@ -21725,6 +23472,7 @@ if (textSlide) {
       textSlide.style.textAlign = currentSlide.textAlign || 'center';
     }
   }
+_syncViewerAudioControlsUI();
 // Interactive Widgets Sticker Overlay (Polls & AMAs)
   if (interactiveContainer && window.NexStatusEliteSuite) {
     window.NexStatusEliteSuite.renderInteractiveWidgets(currentSlide, interactiveContainer);
@@ -21821,6 +23569,12 @@ pFrag.appendChild(seg);
 if (pauseBtn) {
     pauseBtn.innerHTML = '<i class="fa-solid fa-pause"></i>';
   }
+modal.removeAttribute('hidden');
+modal.hidden = false;
+modal.removeAttribute('inert');
+modal.inert = false;
+modal.removeAttribute('data-nex-modal-closed');
+modal.setAttribute('aria-hidden', 'false');
 modal.classList.add('active', 'open');
 modal.style.display = 'flex';
 try {
@@ -21873,6 +23627,78 @@ if (window.NexStatusAudioStudio) {
     window.NexStatusAudioStudio.stopPlayback();
   }
 }
+function closeStatusViewerModal(options = {}) {
+  if (window._isClosingStatusViewer) return;
+  window._isClosingStatusViewer = true;
+  try {
+    cleanupStorySlide();
+    [window._statusViewerMusicAudio, window._nexStatusViewerAudioEl, document.getElementById('statusViewerMusicAudioEl')].forEach((aEl) => {
+      if (aEl) {
+        try {
+          aEl._nexActiveMusicSlide = false;
+          aEl._nexPendingPlay = false;
+          if (aEl._nexFadeRaf) {
+            cancelAnimationFrame(aEl._nexFadeRaf);
+            aEl._nexFadeRaf = 0;
+          }
+          aEl.pause();
+          if (aEl.readyState >= 1) aEl.currentTime = 0;
+        } catch (_) {}
+      }
+    });
+    window._statusViewerMusicAudio = null;
+    try { window._nexViewerMusicSynth?.stop(); } catch (_) {}
+    window._nexViewerUsingSynth = false;
+    window._nexViewerAudioBlocked = false;
+    window._nexViewerMusicSheetOpen = false;
+    window._nexViewerMusicUserPaused = false;
+
+    const musicBadge = document.getElementById('statusViewerMusicStickerBadge');
+    if (musicBadge) {
+      musicBadge.style.display = 'none';
+    }
+    const musicSheet = document.getElementById('statusViewerMusicSheet');
+    if (musicSheet) {
+      musicSheet.style.display = 'none';
+    }
+    const unmutePromptBtn = document.getElementById('statusViewerUnmutePromptBtn');
+    if (unmutePromptBtn) {
+      unmutePromptBtn.style.display = 'none';
+    }
+
+    const modal = document.getElementById('statusViewerModal');
+    if (modal && !options.skipDomHide) {
+      modal.classList.remove('active', 'open', 'status-held');
+      modal.style.display = 'none';
+    }
+
+    const video = document.getElementById('statusViewerVideo');
+    if (video) {
+      try {
+        video.pause();
+        video.currentTime = 0;
+        video.removeAttribute('src');
+        video.load();
+      } catch (_) {}
+    }
+
+    if (window.NexStatusEliteSuite) {
+      window.NexStatusEliteSuite.closeViewersDrawer();
+    }
+
+    if (options.popHistory) {
+      try {
+        if (history.state && history.state.nexchatModal === 'statusViewer') {
+          history.back();
+        }
+      } catch (_) {}
+    }
+  } finally {
+    window._isClosingStatusViewer = false;
+  }
+}
+window.closeStatusViewerModal = closeStatusViewerModal;
+
 function setStoryPaused(paused) {
   isStoryPaused = !!paused;
 const pauseBtn = document.getElementById('statusViewerPauseBtn');
@@ -21913,20 +23739,24 @@ window.NexStatusAudioStudio.startViewerSpectrumAnimation();
       }
     }
   }
-// 3. Attached background music pause / resume
-if (currentSlide.musicTrack && currentSlide.musicTrack.previewUrl && window._nexStatusViewerAudioEl) {
-    const musicEl = window._nexStatusViewerAudioEl;
-    const sticker = document.getElementById('statusViewerMusicStickerBadge');
-    const discIcon = sticker?.querySelector('.music-sticker-disc-icon i');
-    if (isStoryPaused) {
-      try { musicEl.pause(); } catch (_) {}
-      if (discIcon) discIcon.classList.remove('fa-spin');
-    } else if (!musicEl.muted) {
-      musicEl.play().then(() => {
-        if (discIcon) discIcon.classList.add('fa-spin');
-      }).catch(() => {});
+// 3. Attached background music pause / resume (supports both <audio> and offline synth fallback)
+if (currentSlide.musicTrack && (currentSlide.musicTrack.previewUrl || currentSlide.musicTrack.trackName)) {
+    if (window._nexViewerUsingSynth && window._nexViewerMusicSynth) {
+      if (isStoryPaused) {
+        window._nexViewerMusicSynth.pause();
+      } else if (!window._nexViewerMusicMuted && !window._nexViewerMusicUserPaused) {
+        window._nexViewerMusicSynth.play(window._nexViewerMusicSynth.currentTime);
+      }
+    } else if (window._nexStatusViewerAudioEl) {
+      const musicEl = window._nexStatusViewerAudioEl;
+      if (isStoryPaused) {
+        try { musicEl.pause(); } catch (_) {}
+      } else if (!musicEl.muted && !window._nexViewerMusicMuted && !window._nexViewerMusicUserPaused) {
+        musicEl.play().catch(() => {});
+      }
     }
   }
+  _syncViewerAudioControlsUI();
 }
 function setupViewerControls() {
   const modal = document.getElementById('statusViewerModal');
@@ -21940,38 +23770,9 @@ function setupViewerControls() {
   const muteBtn = document.getElementById('statusViewerMuteBtn');
   const deleteBtn = document.getElementById('statusViewerDeleteBtn');
   const stage = document.getElementById('statusViewerStage');
-const closeViewer = () => {
-    cleanupStorySlide();
-    [window._statusViewerMusicAudio, window._nexStatusViewerAudioEl].forEach((aEl) => {
-      if (aEl) {
-        try {
-          aEl.pause();
-          if (aEl.readyState >= 1) aEl.currentTime = 0;
-        } catch (_) {}
-      }
-    });
-    window._statusViewerMusicAudio = null;
-    const musicBadge = document.getElementById('statusViewerMusicStickerBadge');
-    if (musicBadge) {
-      musicBadge.remove();
-    }
-    if (modal) {
-      modal.classList.remove('active', 'open', 'status-held');
-      modal.style.display = 'none';
-    }
-    const video = document.getElementById('statusViewerVideo');
-    if (video) {
-      video.pause();
-      video.currentTime = 0;
-      video.removeAttribute('src');
-      video.load();
-    }
-    if (window.NexStatusEliteSuite) {
-      window.NexStatusEliteSuite.closeViewersDrawer();
-    }
-  };
-if (closeBtn) closeBtn.onclick = closeViewer;
-if (closeIcon) closeIcon.onclick = closeViewer;
+
+if (closeBtn) closeBtn.onclick = (e) => { if (e) e.stopPropagation(); closeStatusViewerModal({ popHistory: true }); };
+if (closeIcon) closeIcon.onclick = (e) => { if (e) e.stopPropagation(); closeStatusViewerModal({ popHistory: true }); };
 if (tapPrev) {
     tapPrev.onclick = (e) => {
       e.stopPropagation();
@@ -21992,46 +23793,185 @@ pauseBtn.onclick = (e) => {
 setStoryPaused(!isStoryPaused);
     };
   }
-// Video & Background Music Sound Toggle
+// Video & Background Music Sound Toggle (keeps video audio vs music track independent!)
 if (muteBtn && !muteBtn.dataset.hasListener) {
     muteBtn.dataset.hasListener = 'true';
-muteBtn.onclick = (e) => {
+    muteBtn.onclick = (e) => {
       e.stopPropagation();
       const video = document.getElementById('statusViewerVideo');
       const musicEl = window._nexStatusViewerAudioEl;
       const currentSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
-      const hasVideo = currentSlide?.mediaType === 'video' && video;
-      const hasMusic = Boolean(currentSlide?.musicTrack?.previewUrl && musicEl);
+      const hasVideo = Boolean((currentSlide?.mediaType === 'video' || /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(currentSlide?.mediaUrl || '')) && video);
+      const hasMusic = Boolean(currentSlide?.musicTrack && (currentSlide.musicTrack.previewUrl || currentSlide.musicTrack.trackName));
 
-      let isMutedNow = true;
+      if (window._nexViewerAudioBlocked) {
+        _unlockAndPlayViewerAudio();
+        return;
+      }
+
       if (hasVideo) {
+        // Toggle original video audio independently — never force background music muted!
         video.muted = !video.muted;
-        isMutedNow = video.muted;
-        if (hasMusic) {
-          musicEl.muted = video.muted;
+        if (!video.muted && video.paused && !isStoryPaused) {
+          video.play().catch(() => {});
+        }
+      } else if (hasMusic) {
+        window._nexViewerMusicMuted = !window._nexViewerMusicMuted;
+        if (window._nexViewerUsingSynth && window._nexViewerMusicSynth) {
+          window._nexViewerMusicSynth.setMuted(window._nexViewerMusicMuted);
+          if (!window._nexViewerMusicMuted && !window._nexViewerMusicSynth.playing && !isStoryPaused) {
+            window._nexViewerMusicSynth.play(window._nexViewerMusicSynth.currentTime);
+          }
+        } else if (musicEl) {
+          musicEl.muted = window._nexViewerMusicMuted;
           if (!musicEl.muted && musicEl.paused && !isStoryPaused) {
             musicEl.play().catch(() => {});
           }
         }
-      } else if (hasMusic) {
-        musicEl.muted = !musicEl.muted;
-        isMutedNow = musicEl.muted;
-        const discIcon = document.querySelector('#statusViewerMusicStickerBadge .music-sticker-disc-icon i');
-        if (!musicEl.muted) {
-          if (musicEl.paused && !isStoryPaused) {
-            musicEl.play().then(() => {
-              if (discIcon) discIcon.classList.add('fa-spin');
-            }).catch(() => {});
-          } else if (discIcon) {
-            discIcon.classList.add('fa-spin');
-          }
-        } else if (discIcon) {
-          discIcon.classList.remove('fa-spin');
-        }
       }
-      muteBtn.innerHTML = isMutedNow ? '<i class="fa-solid fa-volume-xmark"></i>' : '<i class="fa-solid fa-volume-high"></i>';
+      _syncViewerAudioControlsUI();
     };
   }
+
+// Interactive Viewer Music Sheet & Unmute Prompt Controls
+const unmutePromptBtn = document.getElementById('statusViewerUnmutePromptBtn');
+if (unmutePromptBtn && !unmutePromptBtn.dataset.bound) {
+  unmutePromptBtn.dataset.bound = 'true';
+  unmutePromptBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    _unlockAndPlayViewerAudio();
+  });
+}
+
+const musicSheetCloseBtn = document.getElementById('statusViewerMusicSheetCloseBtn');
+if (musicSheetCloseBtn && !musicSheetCloseBtn.dataset.bound) {
+  musicSheetCloseBtn.dataset.bound = 'true';
+  musicSheetCloseBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window._nexViewerMusicSheetOpen = false;
+    _syncViewerAudioControlsUI();
+  });
+}
+
+const sheetPlayBtn = document.getElementById('statusViewerMusicPlayBtn');
+if (sheetPlayBtn && !sheetPlayBtn.dataset.bound) {
+  sheetPlayBtn.dataset.bound = 'true';
+  sheetPlayBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (window._nexViewerAudioBlocked) {
+      _unlockAndPlayViewerAudio();
+      return;
+    }
+    if (window._nexViewerUsingSynth && window._nexViewerMusicSynth) {
+      const synth = window._nexViewerMusicSynth;
+      if (synth.playing) {
+        window._nexViewerMusicUserPaused = true;
+        synth.pause();
+      } else {
+        window._nexViewerMusicUserPaused = false;
+        window._nexViewerMusicMuted = false;
+        synth.setMuted(false);
+        synth.play(synth.currentTime);
+      }
+    } else if (window._nexStatusViewerAudioEl) {
+      const el = window._nexStatusViewerAudioEl;
+      if (el.paused) {
+        window._nexViewerMusicUserPaused = false;
+        window._nexViewerMusicMuted = false;
+        el.muted = false;
+        el.play().then(() => {
+          window._nexViewerAudioBlocked = false;
+          _syncViewerAudioControlsUI();
+        }).catch(() => {});
+      } else {
+        window._nexViewerMusicUserPaused = true;
+        el.pause();
+      }
+    }
+    _syncViewerAudioControlsUI();
+  });
+}
+
+const sheetProgress = document.getElementById('statusViewerMusicProgress');
+if (sheetProgress && !sheetProgress.dataset.bound) {
+  sheetProgress.dataset.bound = 'true';
+  sheetProgress.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const currentSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+    const clipStart = Math.max(0, Number(currentSlide?.musicTrack?.startSec || 0));
+    const clipEnd = Math.max(clipStart + 1, Number(currentSlide?.musicTrack?.endSec || 30));
+    const target = Math.max(clipStart, Math.min(clipEnd, Number(e.target.value) || clipStart));
+    if (window._nexViewerUsingSynth && window._nexViewerMusicSynth) {
+      window._nexViewerMusicSynth.seek(target);
+    } else if (window._nexStatusViewerAudioEl && window._nexStatusViewerAudioEl.readyState >= 1) {
+      try { window._nexStatusViewerAudioEl.currentTime = target; } catch (_) {}
+    }
+    _syncViewerMusicProgressUI(target);
+  });
+}
+
+const sheetMusicMuteBtn = document.getElementById('statusViewerMusicMuteBtn');
+if (sheetMusicMuteBtn && !sheetMusicMuteBtn.dataset.bound) {
+  sheetMusicMuteBtn.dataset.bound = 'true';
+  sheetMusicMuteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window._nexViewerMusicMuted = !window._nexViewerMusicMuted;
+    if (window._nexViewerUsingSynth && window._nexViewerMusicSynth) {
+      window._nexViewerMusicSynth.setMuted(window._nexViewerMusicMuted);
+      if (!window._nexViewerMusicMuted && !window._nexViewerMusicSynth.playing && !isStoryPaused) {
+        window._nexViewerMusicSynth.play(window._nexViewerMusicSynth.currentTime);
+      }
+    } else if (window._nexStatusViewerAudioEl) {
+      const el = window._nexStatusViewerAudioEl;
+      el.muted = window._nexViewerMusicMuted;
+      if (!el.muted && el.paused && !isStoryPaused && !window._nexViewerMusicUserPaused && el.src) {
+        el.play().then(() => {
+          window._nexViewerAudioBlocked = false;
+          _syncViewerAudioControlsUI();
+        }).catch(() => {});
+      }
+    }
+    _syncViewerAudioControlsUI();
+  });
+}
+
+const sheetVideoMuteBtn = document.getElementById('statusViewerVideoMuteBtn');
+if (sheetVideoMuteBtn && !sheetVideoMuteBtn.dataset.bound) {
+  sheetVideoMuteBtn.dataset.bound = 'true';
+  sheetVideoMuteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const video = document.getElementById('statusViewerVideo');
+    if (!video) return;
+    video.muted = !video.muted;
+    if (!video.muted && video.paused && !isStoryPaused) {
+      video.play().catch(() => {});
+    }
+    _syncViewerAudioControlsUI();
+  });
+}
+
+// MutationObserver watching #statusViewerModal attribute changes (covers Escape in nex-mobile-audit-runtime.js & external sweeps)
+if (modal && !modal.dataset.closeObserverBound && typeof MutationObserver !== 'undefined') {
+  modal.dataset.closeObserverBound = 'true';
+  const closeObs = new MutationObserver(() => {
+    if (window._isClosingStatusViewer) return;
+    const isHiddenNow = (
+      modal.style.display === 'none' ||
+      modal.hidden ||
+      modal.hasAttribute('hidden') ||
+      modal.getAttribute('aria-hidden') === 'true' ||
+      modal.getAttribute('data-nex-modal-closed') === 'true'
+    );
+    if (isHiddenNow) {
+      closeStatusViewerModal({ skipDomHide: true });
+    }
+  });
+  closeObs.observe(modal, {
+    attributes: true,
+    attributeFilter: ['style', 'hidden', 'aria-hidden', 'data-nex-modal-closed', 'class']
+  });
+}
+
 // Delete status update (Own status)
 if (deleteBtn && !deleteBtn.dataset.hasListener) {
     deleteBtn.dataset.hasListener = 'true';
@@ -22049,7 +23989,7 @@ if (currentGrp.slides.length > 0) {
           currentStorySlideIndex = Math.min(currentStorySlideIndex, currentGrp.slides.length - 1);
 showCurrentStorySlide();
         } else {
-          closeViewer();
+          closeStatusViewerModal();
         }
 if (typeof loadStatusFeed === 'function') loadStatusFeed();
       } catch (err) {
@@ -22065,6 +24005,7 @@ if (stage && !stage.dataset.hasHoldListener) {
     let swipeStartX = 0;
     let swipeStartY = 0;
     let isSwipingStage = false;
+    let didHoldPause = false;
     let activeAxis = null;
     const resetStageTransform = () => {
       stage.style.transition = 'transform 300ms cubic-bezier(0.22, 1.35, 0.36, 1), opacity 220ms ease';
@@ -22073,15 +24014,19 @@ if (stage && !stage.dataset.hasHoldListener) {
       setTimeout(() => { stage.style.transition = ''; stage.style.willChange = 'auto'; }, 310);
     };
     const onHoldStart = (e) => {
-      if (e.target.closest('button, input, textarea')) return;
+      if (e.target.closest('button, input, textarea, select, label, a, .status-tap-zone, #statusViewerMusicStickerBadge, #statusViewerMusicSheet, #statusViewerUnmutePromptBtn, #statusViewerInteractiveContainer, #statusViewersDrawer')) return;
       isSwipingStage = true;
+      didHoldPause = false;
       activeAxis = null;
       swipeStartX = e.clientX || 0;
       swipeStartY = e.clientY || 0;
       clearTimeout(holdTimer);
-      setStoryPaused(true);
       holdTimer = setTimeout(() => {
-        if (isSwipingStage && !activeAxis && modal) modal.classList.add('status-held');
+        if (isSwipingStage && !activeAxis) {
+          didHoldPause = true;
+          setStoryPaused(true);
+          if (modal) modal.classList.add('status-held');
+        }
       }, 180);
     };
     const onStageMove = (e) => {
@@ -22111,12 +24056,14 @@ if (stage && !stage.dataset.hasHoldListener) {
       const dy = ((e && e.clientY) || swipeStartY) - swipeStartY;
       if (activeAxis === 'y' && dy > 88) {
         activeAxis = null;
+        didHoldPause = false;
         resetStageTransform();
-        closeViewer();
+        closeStatusViewerModal();
         return;
       }
       if (activeAxis === 'x' && Math.abs(dx) > 60) {
         activeAxis = null;
+        didHoldPause = false;
         resetStageTransform();
         if (dx < 0 && currentStoryGroupIndex < activeStoriesList.length - 1) {
           currentStoryGroupIndex++;
@@ -22133,7 +24080,10 @@ if (stage && !stage.dataset.hasHoldListener) {
       }
       activeAxis = null;
       resetStageTransform();
-      setStoryPaused(false);
+      if (didHoldPause) {
+        didHoldPause = false;
+        setStoryPaused(false);
+      }
     };
     stage.style.touchAction = 'none';
     stage.addEventListener('pointerdown', onHoldStart);
@@ -22155,7 +24105,7 @@ prevStorySlide();
 nextStorySlide();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-closeViewer();
+closeStatusViewerModal({ popHistory: true });
       } else if (e.key === ' ') {
         e.preventDefault();
 setStoryPaused(!isStoryPaused);
@@ -22210,7 +24160,17 @@ sendReply();
   }
 }
 function startStoryProgress() {
-  cleanupStorySlide();
+  // Note: showCurrentStorySlide() already ran cleanupStorySlide() before initiating video/voice/music media!
+  if (storyProgressRafId) {
+    cancelAnimationFrame(storyProgressRafId);
+    storyProgressRafId = 0;
+  }
+  if (storyProgressTimer) {
+    clearInterval(storyProgressTimer);
+    clearTimeout(storyProgressTimer);
+    storyProgressTimer = null;
+  }
+  storyProgressValue = 0;
   isStoryPaused = false;
   const pauseBtn = document.getElementById('statusViewerPauseBtn');
   if (pauseBtn) {
@@ -22222,9 +24182,9 @@ function startStoryProgress() {
   if (!currentSlide) return;
 
   // Keep background music uninterrupted if already primed & pending from showCurrentStorySlide
-  if (currentSlide.musicTrack && currentSlide.musicTrack.previewUrl) {
+  if (currentSlide.musicTrack && currentSlide.musicTrack.previewUrl && !window._nexViewerUsingSynth) {
     const musicAudio = window._nexStatusViewerAudioEl;
-    if (musicAudio && musicAudio.paused && !musicAudio.muted && !musicAudio._nexPendingPlay) {
+    if (musicAudio && musicAudio.paused && !musicAudio.muted && !musicAudio._nexPendingPlay && !window._nexViewerMusicUserPaused) {
       musicAudio.play().catch(() => {});
     }
   }
@@ -22268,8 +24228,14 @@ storyProgressTimer = setTimeout(() => {
         nextStorySlide();
       }, 3000);
     };
-video.play().catch(err => {
+    video.play().catch(err => {
       console.warn('[STATUS VIEWER] Autoplay deferred:', err);
+      if (err?.name === 'NotAllowedError' && !video.muted) {
+        window._nexViewerAudioBlocked = true;
+        video.muted = true;
+        video.play().catch(() => {});
+        _syncViewerAudioControlsUI();
+      }
     });
 return;
   }
@@ -22355,27 +24321,12 @@ if (typeof updateNavUpdatesBeacon === 'function') {
         updateNavUpdatesBeacon(hasRemaining);
       }
     } catch (_) {}
-if (currentStoryGroupIndex < activeStoriesList.length - 1) {
+    if (currentStoryGroupIndex < activeStoriesList.length - 1) {
       currentStoryGroupIndex++;
-currentStorySlideIndex = 0;
-showCurrentStorySlide();
+      currentStorySlideIndex = 0;
+      showCurrentStorySlide();
     } else {
-      // Close viewer
-const modal = document.getElementById('statusViewerModal');
-if (modal) {
-        modal.classList.remove('active', 'open', 'status-held');
-modal.style.display = 'none';
-      }
-const video = document.getElementById('statusViewerVideo');
-if (video) {
-        video.pause();
-video.currentTime = 0;
-video.removeAttribute('src');
-video.load();
-      }
-if (window.NexStatusEliteSuite) {
-        window.NexStatusEliteSuite.closeViewersDrawer();
-      }
+      closeStatusViewerModal({ popHistory: true });
     }
   }
 }
@@ -22407,10 +24358,19 @@ function closeCreateStatusModal() {
   if (!modal) return;
   modal.style.display = 'none';
   document.body.style.overflow = '';
+  if (_composerPreviewObjectUrl) {
+    try { URL.revokeObjectURL(_composerPreviewObjectUrl); } catch (_) {}
+    _composerPreviewObjectUrl = null;
+  }
   selectedStatusMediaFile = null;
   selectedStatusFilter = 'none';
   selectedStatusFont = 'sans';
   selectedStatusAlign = 'center';
+  const slideDurationSel = document.getElementById('statusSlideDurationSelect');
+  if (slideDurationSel) {
+    slideDurationSel.value = '7';
+    delete slideDurationSel.dataset.nexUserModified;
+  }
 if (window.NexTransmitterTrimmer) {
     window.NexTransmitterTrimmer.hideTrimmer();
   }
@@ -22620,6 +24580,10 @@ if (dropZone && !dropZone.dataset.clickBound) {
     if (!file) return;
     validateStatusMediaDuration(file, (isValid) => {
       if (!isValid) {
+        if (_composerPreviewObjectUrl) {
+          try { URL.revokeObjectURL(_composerPreviewObjectUrl); } catch (_) {}
+          _composerPreviewObjectUrl = null;
+        }
         selectedStatusMediaFile = null;
         if (dropZone) dropZone.classList.remove('has-preview');
         if (fileInput) fileInput.value = '';
@@ -22630,45 +24594,15 @@ if (dropZone && !dropZone.dataset.clickBound) {
         if (manualTrimBtn) manualTrimBtn.style.display = 'none';
         return;
       }
-      selectedStatusMediaFile = file;
-      const fileUrl = URL.createObjectURL(file);
-      if (dropPlaceholder) dropPlaceholder.style.display = 'none';
-      if (previewBox) previewBox.style.display = 'block';
-      if (dropZone) dropZone.classList.add('has-preview');
-      if (file.type.startsWith('video/')) {
-        if (imgPreview) {
-          imgPreview.style.display = 'none';
-          imgPreview.src = '';
-        }
-        if (videoPreview) {
-          videoPreview.style.display = 'block';
-          videoPreview.style.filter = selectedStatusFilter;
-          videoPreview.src = fileUrl;
-        }
-        if (window.NexTransmitterTrimmer) {
-          window.NexTransmitterTrimmer.activateTrimmer(file, undefined, videoPreview);
-        }
-        if (manualTrimBtn) manualTrimBtn.style.display = 'none';
-      } else {
-        if (window.NexTransmitterTrimmer) {
-          window.NexTransmitterTrimmer.hideTrimmer();
-        }
-        if (videoPreview) {
-          videoPreview.pause();
-          videoPreview.style.display = 'none';
-          videoPreview.src = '';
-        }
-        if (imgPreview) {
-          imgPreview.style.display = 'block';
-          imgPreview.style.filter = selectedStatusFilter;
-          imgPreview.src = fileUrl;
-        }
-        if (manualTrimBtn) manualTrimBtn.style.display = 'none';
-      }
+      applyComposerMediaFile(file);
     });
   });
   removeBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (_composerPreviewObjectUrl) {
+      try { URL.revokeObjectURL(_composerPreviewObjectUrl); } catch (_) {}
+      _composerPreviewObjectUrl = null;
+    }
     selectedStatusMediaFile = null;
     if (dropZone) dropZone.classList.remove('has-preview');
     if (window.NexTransmitterTrimmer) window.NexTransmitterTrimmer.hideTrimmer();
@@ -22678,6 +24612,9 @@ if (dropZone && !dropZone.dataset.clickBound) {
     if (videoPreview) { videoPreview.pause(); videoPreview.src = ''; videoPreview.style.filter = 'none'; }
     if (imgPreview) { imgPreview.src = ''; imgPreview.style.filter = 'none'; }
     if (manualTrimBtn) manualTrimBtn.style.display = 'none';
+    if (window.statusMusicPickerEngine?.onVideoFrameUpdated) {
+      window.statusMusicPickerEngine.onVideoFrameUpdated();
+    }
   });
 document.querySelectorAll('.gradient-swatch').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -22839,30 +24776,31 @@ const effectiveUid = activeUser.uid;
 const rawProfilePic = activeUser.photoURL || (typeof myProfilePic !== 'undefined' ? myProfilePic : '') || 'logo.jpg';
 const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.length <= 2048) ? rawProfilePic : 'logo.jpg';
       const attachedMusic = window.statusMusicPickerEngine ? window.statusMusicPickerEngine.getSelectedMusic() : null;
-      const selectedDuration = parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7;
-      const selectedPrivacy = document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts';
+      const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
+      const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
+      const resolvedMediaType = activeTab === 'audio' ? 'audio' : (activeTab === 'code' ? 'code' : (isMedia ? (fileType.startsWith('video/') ? 'video' : 'image') : 'text'));
       const statusDoc = {
         duration: selectedDuration,
         privacyMode: selectedPrivacy,
         userId: effectiveUid,
-username: activeUser.displayName || myUsername || 'User',
-profilePic: safeProfilePic,
-content: contentText || '',
-imageUrl: uploadedUrl || null,
-mediaUrl: uploadedUrl || null,
-musicTrack: attachedMusic || null,
-mediaType: activeTab === 'audio' ? 'audio' : (activeTab === 'code' ? 'code' : (isMedia ? (fileType.startsWith('video/') ? 'video' : 'image') : 'text')),
-filter: isMedia ? selectedStatusFilter : 'none',
-fontFamily: activeTab === 'text' ? selectedStatusFont : null,
-textAlign: activeTab === 'text' ? selectedStatusAlign : null,
-gradient: activeTab === 'text' ? selectedStatusGradient : null,
-codeContent: activeTab === 'code' ? codeContent : null,
-codeLanguage: activeTab === 'code' ? codeLang : null,
-timestamp: serverTimestamp(),
-createdAt: serverTimestamp(),
-createdAtMs: now,
-expiresAt: new Date(expiresAtMs),
-expiresAtMs: Math.round(expiresAtMs)
+        username: String(activeUser.displayName || myUsername || 'User').slice(0, 100),
+        profilePic: safeProfilePic,
+        content: String(contentText || '').slice(0, 10000),
+        imageUrl: uploadedUrl || null,
+        mediaUrl: uploadedUrl || null,
+        musicTrack: attachedMusic || null,
+        mediaType: resolvedMediaType,
+        filter: String(isMedia ? selectedStatusFilter : 'none').slice(0, 100),
+        fontFamily: activeTab === 'text' ? String(selectedStatusFont || '').slice(0, 100) : null,
+        textAlign: activeTab === 'text' ? String(selectedStatusAlign || '').slice(0, 50) : null,
+        gradient: activeTab === 'text' ? String(selectedStatusGradient || '').slice(0, 500) : null,
+        codeContent: activeTab === 'code' ? String(codeContent || '').slice(0, 20000) : null,
+        codeLanguage: activeTab === 'code' ? String(codeLang || '').slice(0, 50) : null,
+        timestamp: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        createdAtMs: now,
+        expiresAt: new Date(expiresAtMs),
+        expiresAtMs: Math.round(expiresAtMs)
       };
 if (db) {
         const writeStatusDoc = async (payload) => {
@@ -22877,7 +24815,9 @@ if (db) {
           }
         };
         const trimmerPayload = window.NexTransmitterTrimmer?.getTrimmingPayload();
-        if (trimmerPayload?.isMuted) {
+        if (resolvedMediaType === 'video') {
+          statusDoc.isMuted = Boolean(trimmerPayload ? trimmerPayload.isMuted : (window.statusMusicPickerEngine?.videoVolume === 0));
+        } else if (trimmerPayload?.isMuted) {
           statusDoc.isMuted = true;
         }
 if (trimmerPayload && trimmerPayload.mode === 'CHAIN' && trimmerPayload.parts && trimmerPayload.parts.length > 0) {
@@ -23136,15 +25076,7 @@ applySettings(savedSettings);
     console.log("No saved settings found, using defaults");
   }
 initializeEmojiPicker();
-document.getElementById("poll-btn")?.addEventListener("click", (e) => {
-    e.preventDefault();
-if (currentChatType === 'group') {
-      const pollModal = document.getElementById("pollModal");
-if (pollModal) pollModal.style.display = "block";
-    } else {
-      showNotif("Polls are only available in group chats", "info");
-    }
-  });
+// #poll-btn click is bound once via GroupChat.showPollModal above
 document.getElementById("pollForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
 const questionInput = document.getElementById("pollQuestion");
@@ -23308,9 +25240,6 @@ const text = textInput.value;
 await handleStatusPost(text, file);
   });
 // [MENU BTN]: Single-source listener handled by window.toggleChatOptionsMenu
-document.getElementById('attach-btn')?.addEventListener('click', () => {
-    document.getElementById('file-input')?.click();
-  });
 document.getElementById('closeSettingsBtn')?.addEventListener('click', () => {
     const settingsModal = document.getElementById('settingsModal');
 if (settingsModal) settingsModal.style.display = 'none';
@@ -23328,19 +25257,23 @@ showNotif(" Logout error: " + err.message, "error");
   });
 // logout-btn is cleanly handled by primary logoutUser listener to avoid duplicate triggers
 console.log("? All header button listeners attached");
-const sendBtn = document.querySelector(".send-btn");
+const sendBtn = document.getElementById('sendBtn') || document.querySelector(".send-btn");
   const audioSendBtn = document.getElementById('audio-send-btn');
-if (sendBtn) {
+if (sendBtn && !sendBtn.dataset.bound) {
+    sendBtn.dataset.bound = 'true';
     sendBtn.addEventListener("click", (e) => {
       console.log("?? Send button clicked");
-e.preventDefault();
-sendMessage(e);
+      e.preventDefault();
+      e.stopPropagation();
+      sendMessage(e);
     });
   }
-if (audioSendBtn) {
+if (audioSendBtn && !audioSendBtn.dataset.bound) {
+    audioSendBtn.dataset.bound = 'true';
     audioSendBtn.addEventListener('click', (e) => {
       e.preventDefault();
-sendMessage(e);
+      e.stopPropagation();
+      sendMessage(e);
     });
   }
 // High-Speed Cached DOM Registry for 0ms Input Response
@@ -23348,24 +25281,24 @@ let cachedInputElements = null;
   let lastHasTextState = null;
   let lastHasFileState = null;
 function getCachedInputElements() {
-    if (!cachedInputElements) {
+    if (!cachedInputElements || !cachedInputElements.input?.isConnected || !cachedInputElements.sendBtn?.isConnected) {
       const input = document.getElementById('message-input');
-cachedInputElements = {
+      cachedInputElements = {
         input,
-sendBtn: document.getElementById('sendBtn') || document.querySelector('.send-btn'),
-audioRecBtn: document.getElementById('audio-record-btn'),
-audioSendBtn: document.getElementById('audio-send-btn'),
-inlinePolishBtn: document.getElementById('aiPolishInputBtn'),
-form: document.getElementById('message-form') || (input ? input.closest('form') : null)
+        sendBtn: document.getElementById('sendBtn') || document.querySelector('.send-btn'),
+        audioRecBtn: document.getElementById('audio-record-btn'),
+        audioSendBtn: document.getElementById('audio-send-btn'),
+        inlinePolishBtn: document.getElementById('aiPolishInputBtn'),
+        form: document.getElementById('message-form') || (input ? input.closest('form') : null)
       };
     }
-return cachedInputElements;
+    return cachedInputElements;
   }
 function updateSendButtons(force = false) {
     const el = getCachedInputElements();
     const input = el.input || document.getElementById('message-input');
     const hasText = Boolean(input && input.value.trim().length > 0);
-    const hasFile = Boolean(typeof selectedFile !== 'undefined' && selectedFile);
+    const hasFile = Boolean(getSelectedFileState()) && !isPhotoComposerOpen();
 // Guard: Skip redundant DOM recalculations if state has not transitioned
 if (!force && hasText === lastHasTextState && hasFile === lastHasFileState) {
       return;
@@ -23375,36 +25308,54 @@ lastHasFileState = hasFile;
 const form = el.form;
 if (form) {
       form.classList.toggle('has-text', hasText);
-form.classList.toggle('has-draft', hasText);
+      form.classList.toggle('has-draft', hasText);
+      form.classList.toggle('has-attachment', hasFile);
     }
 const inlinePolishBtn = el.inlinePolishBtn;
 if (inlinePolishBtn) {
       inlinePolishBtn.classList.toggle('visible', hasText);
-inlinePolishBtn.style.setProperty('display', hasText ? 'inline-flex' : 'none', 'important');
+      inlinePolishBtn.style.setProperty('display', hasText ? 'inline-flex' : 'none', 'important');
     }
 const sendBtn = el.sendBtn;
     const audioSendBtn = el.audioSendBtn;
     const audioRecBtn = el.audioRecBtn;
 if (hasFile || hasText) {
-      if (sendBtn) sendBtn.style.display = 'flex';
-if (audioSendBtn) audioSendBtn.style.display = 'none';
-if (audioRecBtn) audioRecBtn.style.display = 'none';
+      if (sendBtn) {
+        sendBtn.style.setProperty('display', 'flex', 'important');
+        sendBtn.style.removeProperty('width');
+        sendBtn.style.removeProperty('min-width');
+        sendBtn.style.removeProperty('max-width');
+        sendBtn.style.removeProperty('height');
+        sendBtn.style.removeProperty('min-height');
+        sendBtn.style.removeProperty('position');
+        if (!window._sendThrottled && !sendBtn.classList.contains('slow-mode-locked')) {
+          sendBtn.style.removeProperty('opacity');
+          sendBtn.style.removeProperty('pointer-events');
+        }
+      }
+      if (audioSendBtn) audioSendBtn.style.setProperty('display', 'none', 'important');
+      if (audioRecBtn) audioRecBtn.style.setProperty('display', 'none', 'important');
     } else {
-      if (sendBtn) sendBtn.style.display = 'none';
-if (audioSendBtn) audioSendBtn.style.display = 'none';
-if (audioRecBtn) audioRecBtn.style.display = 'flex';
+      if (sendBtn) sendBtn.style.setProperty('display', 'none', 'important');
+      if (audioSendBtn) audioSendBtn.style.setProperty('display', 'none', 'important');
+      if (audioRecBtn) audioRecBtn.style.setProperty('display', 'flex', 'important');
     }
   }
-document.addEventListener('selectedFileChanged', () => updateSendButtons());
+if (typeof window !== 'undefined') {
+  window.updateSendButtons = updateSendButtons;
+}
+document.addEventListener('selectedFileChanged', () => updateSendButtons(true));
 const cameraBtn = document.getElementById('camera-btn');
 if (cameraBtn && !cameraBtn.dataset.bound) {
     cameraBtn.dataset.bound = 'true';
 cameraBtn.addEventListener('click', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       const fileInput = document.getElementById('file-input');
 if (fileInput) {
         fileInput.accept = "image/*,video/*";
-fileInput.click();
+        fileInput.multiple = true;
+        fileInput.click();
       }
     });
   }
@@ -23428,7 +25379,7 @@ const autoResize = () => {
         const text = messageInput.value;
         const len = text.length;
         if (len === 0) {
-          if (lastAssignedHeight !== 44) {
+          if (lastAssignedHeight !== 44 || messageInput.style.height !== '44px') {
             messageInput.style.setProperty('height', '44px', 'important');
             lastAssignedHeight = 44;
           }
@@ -23704,13 +25655,16 @@ hideSlashMenu();
 return;
         }
       }
-if (e.key === 'Enter' && !e.shiftKey) {
+if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         const form = document.getElementById('message-form');
 if (form) {
           form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
         }
       }
+    });
+    messageInput.addEventListener('paste', (e) => {
+      handlePastedImagesFromEvent(e);
     });
 document.addEventListener('click', (e) => {
       if (slashMenu && !slashMenu.contains(e.target) && e.target !== messageInput) {
@@ -23721,7 +25675,8 @@ messageInput.addEventListener('blur', () => {
       clearTypingStatus().catch(() => {});
     });
   }
-setTimeout(() => updateSendButtons(), 200);
+updateSendButtons(true);
+setTimeout(() => updateSendButtons(true), 200);
 const messagesArea = document.getElementById('messages-area');
   const scrollDownBtn = document.getElementById('chatScrollDownBtn');
 if (messagesArea && scrollDownBtn) {
@@ -23815,20 +25770,90 @@ setupWhatsAppLockedChatsPullToReveal();
 const bindChatListDelegation = (listEl) => {
     if (!listEl || listEl._hasMasterChatDelegation) return;
 listEl._hasMasterChatDelegation = true;
+listEl._hasChatDelegation = true;
+listEl._suppressNextClickUntil = 0;
+let longPressTimer = null;
+let pressStartX = 0;
+let pressStartY = 0;
+
 listEl.addEventListener('click', (e) => {
       if (e._nexChatHandled) return;
-      if (e.target.closest('.chat-menu-btn, button, input, textarea, a')) return;
+      if (listEl._suppressNextClickUntil && Date.now() < listEl._suppressNextClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const item = e.target.closest('.chat-item, .chat-list-item');
+      const menuBtn = e.target.closest('.chat-menu-btn');
+      if (menuBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const chatId = item?.getAttribute('data-chat-id');
+        if (chatId && typeof showChatContextMenu === 'function') {
+          showChatContextMenu(e, chatId);
+        }
+        return;
+      }
+      if (e.target.closest('button, input, textarea, a')) return;
 if (!item) return;
       const uid = item.getAttribute('data-chat-id');
 if (!uid) return;
       e._nexChatHandled = true;
       const type = item.getAttribute('data-chat-type') || (uid === 'chronex-ai' ? 'ai' : (item.classList.contains('group-item') ? 'group' : 'direct'));
+      if (type === 'ai' && myUID && typeof chronexAI !== 'undefined' && typeof chronexAI.setUserId === 'function') {
+        chronexAI.setUserId(myUID);
+      }
       const name = item.getAttribute('data-name') || item.querySelector('.chat-name')?.textContent?.trim() || item.querySelector('h4')?.textContent?.trim() || 'User';
-      const pic = item.querySelector('img.chat-avatar')?.src || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg');
+      const pic = item.querySelector('img.chat-avatar')?.src || (type === 'group' ? (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg') : (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg'));
 openChat(uid, name, pic, type);
     });
+
+listEl.addEventListener('contextmenu', (e) => {
+      const item = e.target.closest('.chat-item, .chat-list-item');
+      const chatId = item?.getAttribute('data-chat-id');
+      if (!chatId || chatId === 'chronex-ai') return;
+      e.preventDefault();
+      if (typeof showChatContextMenu === 'function') showChatContextMenu(e, chatId);
+    });
+
+listEl.addEventListener('touchstart', (event) => {
+      const item = event.target.closest('.chat-item, .chat-list-item');
+      const chatId = item?.getAttribute('data-chat-id');
+      if (!chatId || chatId === 'chronex-ai' || event.target.closest('.chat-menu-btn')) return;
+      if (longPressTimer) clearTimeout(longPressTimer);
+      pressStartX = event.touches?.[0]?.clientX || 0;
+      pressStartY = event.touches?.[0]?.clientY || 0;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        listEl._suppressNextClickUntil = Date.now() + 380;
+        const touchEvent = new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: pressStartX,
+          clientY: pressStartY
+        });
+        if (typeof showChatContextMenu === 'function') showChatContextMenu(touchEvent, chatId);
+      }, 600);
+    }, { passive: true });
+
+listEl.addEventListener('touchmove', (event) => {
+      if (!longPressTimer) return;
+      const curX = event.touches?.[0]?.clientX || 0;
+      const curY = event.touches?.[0]?.clientY || 0;
+      if (Math.abs(curX - pressStartX) > 10 || Math.abs(curY - pressStartY) > 10) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    }, { passive: true });
+
+listEl.addEventListener('touchend', () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    }, { passive: true });
   };
+window._bindChatListDelegation = bindChatListDelegation;
 bindChatListDelegation(document.getElementById('contactList'));
 bindChatListDelegation(document.getElementById('groupsList'));
 bindChatListDelegation(document.getElementById('archivedList'));
@@ -24183,21 +26208,36 @@ if (tokenCountEl && mobileTokenBadge) {
     const updateBadge = () => {
       const isLoading = tokenCountEl.classList.contains('token-balance-skeleton') || tokenCountEl.getAttribute('data-balance-state') === 'loading';
       if (isLoading) {
-        mobileTokenBadge.classList.add('token-balance-skeleton');
-        mobileTokenBadge.setAttribute('data-balance-state', 'loading');
-        mobileTokenBadge.textContent = '—';
+        if (!mobileTokenBadge.classList.contains('token-balance-skeleton')) {
+          mobileTokenBadge.classList.add('token-balance-skeleton');
+        }
+        if (mobileTokenBadge.getAttribute('data-balance-state') !== 'loading') {
+          mobileTokenBadge.setAttribute('data-balance-state', 'loading');
+        }
+        if (mobileTokenBadge.textContent !== '—') mobileTokenBadge.textContent = '—';
       } else {
         mobileTokenBadge.classList.remove('token-balance-skeleton');
-        mobileTokenBadge.setAttribute('data-balance-state', 'ready');
-        mobileTokenBadge.textContent = tokenCountEl.textContent || '0';
+        if (mobileTokenBadge.getAttribute('data-balance-state') !== 'ready') {
+          mobileTokenBadge.setAttribute('data-balance-state', 'ready');
+        }
+        const nextText = tokenCountEl.textContent || '0';
+        if (mobileTokenBadge.textContent !== nextText) mobileTokenBadge.textContent = nextText;
       }
     };
     const observer = new MutationObserver(updateBadge);
-observer.observe(tokenCountEl, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-balance-state'] });
+observer.observe(tokenCountEl, { childList: true, characterData: true, subtree: false, attributes: true, attributeFilter: ['class', 'data-balance-state'] });
 updateBadge();
   }
 }
 function showChatDetailView() {
+  if (typeof window.hideGlobalDrop === 'function') {
+    try { window.hideGlobalDrop(); } catch (_) {}
+  }
+  const globalDropContainerEl = document.getElementById('globalDropContainer');
+  if (globalDropContainerEl) {
+    globalDropContainerEl.style.setProperty('display', 'none', 'important');
+    globalDropContainerEl.classList.add('hidden');
+  }
   const isMobile = typeof window !== 'undefined' && (window.innerWidth <= 899 || document.body.classList.contains('mobile-preview'));
   const sections = isMobile
 ? ['chatListView', 'statusContainer', 'groupsContainer', 'announcementsContainer', 'callHistoryContainer']
@@ -24488,9 +26528,67 @@ if (!window.NexTokenRain) {
   };
 }
 console.log("? Functions exposed to global window");
+let _loadGroupsGen = 0;
+const _contactUserProfileCache = new Map();
+const CONTACT_USER_CACHE_TTL_MS = 45000;
+
+function _resolveListTimestampMs(t) {
+  if (!t) return 0;
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (typeof t.toDate === 'function') return t.toDate().getTime();
+  if (t instanceof Date) return t.getTime();
+  if (typeof t === 'number' && !Number.isNaN(t)) return t;
+  if (typeof t === 'string') {
+    const parsed = Date.parse(t);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+}
+
+function _formatCompactListTime(rawTime) {
+  const ms = _resolveListTimestampMs(rawTime);
+  if (!ms) return '';
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return '';
+  const diffMs = Math.max(0, Date.now() - ms);
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+  if (diffMins < 1) return 'Now';
+  if (diffMins < 60) return `${diffMins}m`;
+  if (diffHours < 24) return `${diffHours}h`;
+  if (diffDays < 7) return `${diffDays}d`;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function _isValidChatAvatarUrl(pic) {
+  return Boolean(
+    pic &&
+    typeof pic === 'string' &&
+    !pic.startsWith('blob:') &&
+    (pic.startsWith('http://') ||
+      pic.startsWith('https://') ||
+      pic.startsWith('data:image/') ||
+      pic.startsWith('/') ||
+      pic.startsWith('./') ||
+      /\.(?:jpg|png|webp|svg)$/i.test(pic))
+  );
+}
+
+function _buildSafeAvatarHtml(pic, initialChar, { imgClass = 'chat-avatar', placeholderStyle = '' } = {}) {
+  const safeInit = escapeHtml(String(initialChar || 'U').charAt(0).toUpperCase());
+  if (_isValidChatAvatarUrl(pic)) {
+    const safePic = escapeHtml(pic);
+    return `<img src="${safePic}" class="${imgClass}" loading="eager" decoding="async" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}"><div class="chat-avatar avatar-placeholder hidden" style="display:none !important;${placeholderStyle}">${safeInit}</div>`;
+  }
+  return `<div class="chat-avatar avatar-placeholder" style="display:flex !important;${placeholderStyle}">${safeInit}</div>`;
+}
+
 async function loadGroups() {
   const groupsList = document.getElementById("groupsList");
 if (!groupsList || !myUID) return;
+window._bindChatListDelegation?.(groupsList);
+const runGen = ++_loadGroupsGen;
 try {
     const q = query(
       collection(db, "groups"),
@@ -24499,140 +26597,98 @@ orderBy("lastMessageTime", "desc"),
 limit(10)
     );
 const snapshot = await getDocs(q);
+if (runGen !== _loadGroupsGen) return;
 if (snapshot.empty) {
-      groupsList.innerHTML = `<li class="empty-state"><p>No groups yet</p></li>`;
+      if (!groupsList.querySelector('li.empty-state') || groupsList.children.length !== 1) {
+        groupsList.innerHTML = `<li class="empty-state"><p>No groups yet</p></li>`;
+      }
 return;
     }
-groupsList.innerHTML = "";
-snapshot.forEach(async docSnap => {
-      const group = docSnap.data();
+groupsList.querySelectorAll('li.empty-state').forEach(el => el.remove());
+const existingById = new Map();
+groupsList.querySelectorAll('li[data-chat-id]').forEach(el => {
+  const id = el.getAttribute('data-chat-id');
+  if (id) existingById.set(id, el);
+});
+const desiredNodes = [];
+snapshot.forEach(docSnap => {
+      const group = docSnap.data() || {};
       const groupId = docSnap.id;
-      const cleanGrpName = cleanChatDisplayName(group.name || 'Group', true);
-      const existingGrp = groupsList.querySelector(`li[data-chat-id="${CSS.escape(groupId)}"]`);
-if (existingGrp) existingGrp.remove();
-const li = document.createElement("li");
-li.className = "chat-list-item group-item";
-li.setAttribute('data-chat-id', groupId);
-let lastMessage = group.lastMessage || "No messages yet";
-      let lastMessageTime = "";
-      let unreadCount = 0;
-try {
-        if (group.lastMessageTime) {
-          const date = group.lastMessageTime.toDate ? group.lastMessageTime.toDate() : new Date(group.lastMessageTime);
-          const now = new Date();
-          const diffMs = now - date;
-          const diffMins = Math.floor(diffMs / 60000);
-          const diffHours = Math.floor(diffMs / 3600000);
-          const diffDays = Math.floor(diffMs / 86400000);
-if (diffMins < 1) {
-            lastMessageTime = "Now";
-          } else if (diffMins < 60) {
-            lastMessageTime = `${diffMins}m`;
-          } else if (diffHours < 24) {
-            lastMessageTime = `${diffHours}h`;
-          } else if (diffDays < 7) {
-            lastMessageTime = `${diffDays}d`;
-          } else {
-            lastMessageTime = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-          }
-        }
-if (lastMessage && lastMessage.length > 40) {
-          lastMessage = lastMessage.substring(0, 40) + "...";
-        }
-// Accurate group unread count derived directly without O(N) query overhead
-unreadCount = (group.unreadCounts && group.unreadCounts[myUID]) || (group.unreadBy && group.unreadBy[myUID]) || 0;
-      } catch (e) {
-        console.log("Error loading group message preview:", e);
+      if (!groupId) return;
+      const rawGroupName = group.name || 'Group';
+      const cleanGrpName = cleanChatDisplayName(rawGroupName, true);
+      let lastMessage = group.lastMessage || "No messages yet";
+      if (lastMessage && lastMessage.length > 40) {
+        lastMessage = lastMessage.substring(0, 40) + "...";
       }
-const unreadBadgeHTML = unreadCount > 0 ? `<span class="unread-badge">${unreadCount > 99 ? '99+' : unreadCount}</span>` : '';
-const groupPic = group.profilePic || group.groupPic || group.icon || group.photoURL || '';
-      const groupInit = (group.name || 'G').charAt(0).toUpperCase();
-      const isGroupPicValid = groupPic && typeof groupPic === 'string' &&
-!groupPic.startsWith('blob:') &&
-(groupPic.startsWith('http://') || groupPic.startsWith('https://') || groupPic.startsWith('data:image/') || groupPic.startsWith('/') || groupPic.startsWith('./') || groupPic.endsWith('.jpg') || groupPic.endsWith('.png') || groupPic.endsWith('.webp') || groupPic.endsWith('.svg'));
-let avatarHtml;
-if (isGroupPicValid) {
-        const safeGroupPic = escapeHtml(groupPic);
-avatarHtml = `<img src="${safeGroupPic}" class="chat-avatar group-avatar" style="object-fit:cover;" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}"><div class="chat-avatar avatar-placeholder hidden" style="display:none !important;">${groupInit}</div>`;
-      } else {
-        avatarHtml = `<div class="chat-avatar avatar-placeholder" style="display:flex !important;">${groupInit}</div>`;
-      }
-li.innerHTML = `
+      const lastMessageTime = group.lastMessageTime ? _formatCompactListTime(group.lastMessageTime) : '';
+      const unreadCount = (group.unreadCounts && group.unreadCounts[myUID]) || (group.unreadBy && group.unreadBy[myUID]) || 0;
+      const unreadBadgeHTML = unreadCount > 0 ? `<span class="unread-badge">${unreadCount > 99 ? '99+' : unreadCount}</span>` : '';
+      const groupPic = group.profilePic || group.groupPic || group.icon || group.photoURL || '';
+      const groupInit = (rawGroupName || 'G').charAt(0).toUpperCase();
+      const rowSig = `${cleanGrpName}|${groupPic}|${lastMessage}|${lastMessageTime}|${unreadCount}`;
+      let li = existingById.get(groupId);
+      if (li) {
+        existingById.delete(groupId);
+        if (li.dataset.rowSig !== rowSig || li.dataset.boundGroup !== 'true') {
+          li.dataset.rowSig = rowSig;
+          li.dataset.boundGroup = 'true';
+          li.setAttribute('data-chat-type', 'group');
+          li.setAttribute('data-name', cleanGrpName);
+          const avatarHtml = _buildSafeAvatarHtml(groupPic, groupInit, { imgClass: 'chat-avatar group-avatar' });
+          li.innerHTML = `
 <div class="chat-avatar-container">${avatarHtml}</div>
 <div class="chat-item-content ${unreadCount > 0 ? 'unread' : ''}">
 <div class="chat-item-header">
-<span class="chat-name">${escape(group.name)}</span>
+<span class="chat-name">${escape(rawGroupName)}</span>
 <span class="chat-type-pill">GROUP</span>
 </div>
 <p class="chat-preview">${escape(lastMessage)}</p>
 </div>
 <div class="chat-time-container">
-<span class="chat-item-time">${lastMessageTime}</span>
+<span class="chat-item-time">${escape(lastMessageTime)}</span>
 ${unreadBadgeHTML}
 </div>
 <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 `;
-let groupLongPressTimer = null;
-      let groupTouchMoved = false;
-      let groupLongPressFired = false;
-      li.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (groupLongPressFired) {
-          groupLongPressFired = false;
-return;
         }
-openChat(groupId, group.name, groupPic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg'), 'group');
-      });
-li.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-if (typeof showChatContextMenu === 'function') showChatContextMenu(e, groupId);
-      });
-li.addEventListener("touchstart", (event) => {
-        groupTouchMoved = false;
-groupLongPressFired = false;
-groupLongPressTimer = setTimeout(() => {
-          if (!groupTouchMoved) {
-            groupLongPressFired = true;
-            const touchEvent = new MouseEvent('contextmenu', {
-              clientX: event.touches?.[0]?.clientX || 0,
-clientY: event.touches?.[0]?.clientY || 0
-            });
-if (typeof showChatContextMenu === 'function') showChatContextMenu(touchEvent, groupId);
-          }
-        }, 600);
-      }, { passive: true });
-li.addEventListener("touchmove", () => {
-        groupTouchMoved = true;
-if (groupLongPressTimer) {
-          clearTimeout(groupLongPressTimer);
-groupLongPressTimer = null;
-        }
-      }, { passive: true });
-li.addEventListener("touchend", () => {
-        if (groupLongPressTimer) {
-          clearTimeout(groupLongPressTimer);
-groupLongPressTimer = null;
-        }
-      }, { passive: true });
-const menuBtn = li.querySelector(".chat-menu-btn");
-if (menuBtn) {
-        let menuBtnTouchMoved = false;
-menuBtn.addEventListener("touchstart", () => { menuBtnTouchMoved = false; });
-menuBtn.addEventListener("touchmove", () => { menuBtnTouchMoved = true; });
-menuBtn.addEventListener("click", (e) => {
-          if (menuBtnTouchMoved) {
-            menuBtnTouchMoved = false;
-return;
-          }
-e.stopPropagation();
-if (typeof showChatContextMenu === 'function') showChatContextMenu(e, groupId);
-        });
+      } else {
+        li = document.createElement("li");
+        li.className = "chat-list-item group-item";
+        li.setAttribute('data-chat-id', groupId);
+        li.setAttribute('data-chat-type', 'group');
+        li.setAttribute('data-name', cleanGrpName);
+        li.dataset.boundGroup = 'true';
+        li.dataset.rowSig = rowSig;
+        const avatarHtml = _buildSafeAvatarHtml(groupPic, groupInit, { imgClass: 'chat-avatar group-avatar' });
+        li.innerHTML = `
+<div class="chat-avatar-container">${avatarHtml}</div>
+<div class="chat-item-content ${unreadCount > 0 ? 'unread' : ''}">
+<div class="chat-item-header">
+<span class="chat-name">${escape(rawGroupName)}</span>
+<span class="chat-type-pill">GROUP</span>
+</div>
+<p class="chat-preview">${escape(lastMessage)}</p>
+</div>
+<div class="chat-time-container">
+<span class="chat-item-time">${escape(lastMessageTime)}</span>
+${unreadBadgeHTML}
+</div>
+<button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+`;
       }
-groupsList.appendChild(li);
+      desiredNodes.push(li);
     });
+existingById.forEach(stale => stale.remove());
+for (let i = 0; i < desiredNodes.length; i++) {
+  const node = desiredNodes[i];
+  if (groupsList.children[i] !== node) {
+    groupsList.insertBefore(node, groupsList.children[i] || null);
+  }
+}
   } catch (err) {
     console.error("Groups error", err);
-if (err.message.includes("index")) console.warn("Index missing for groups query");
+if (err?.message?.includes("index")) console.warn("Index missing for groups query");
   }
 }
 // ══════════════════════════════════════════════════════════════════════
@@ -24759,8 +26815,10 @@ if (firstChat && firstChat !== existingLi) {
 existingLi.classList.add('new-message-arrived');
 setTimeout(() => existingLi.classList.remove('new-message-arrived'), 2500);
 } else {
-      // If contact is not yet rendered in DOM, trigger loadContacts to render it at the top
-if (typeof loadContacts === 'function') {
+      // If contact is not yet rendered in DOM, trigger debounced safeLoadContacts to render it at the top
+if (typeof safeLoadContacts === 'function') {
+        safeLoadContacts();
+      } else if (typeof loadContacts === 'function') {
         loadContacts().catch(console.warn);
       }
     }
@@ -24913,11 +26971,70 @@ if (msgs && msgs.length > 0) {
   }
 }
 window.preWarmRecentChatsFromIndexedDB = preWarmRecentChatsFromIndexedDB;
+function _getCachedOrEmptyContactListPrev() {
+  const map = new Map();
+  if (Array.isArray(window.loadedContactData)) {
+    window.loadedContactData.forEach((item) => {
+      if (item && item.uid) map.set(item.uid, item);
+    });
+  }
+  return map;
+}
+
+async function _fetchMessagesResilientDirection(messagesRef, fieldName, uid) {
+  try {
+    return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("timestamp", "desc"), limit(50)));
+  } catch (_) {
+    try {
+      return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("time", "desc"), limit(50)));
+    } catch (__) {
+      return await getDocs(query(messagesRef, where(fieldName, "==", uid), limit(150)));
+    }
+  }
+}
+
+async function _fetchContactProfilesBatched(uids, batchSize = 10) {
+  const now = Date.now();
+  const profileMap = new Map();
+  const missingUids = [];
+  for (let i = 0; i < uids.length; i++) {
+    const uid = uids[i];
+    const cached = _contactUserProfileCache.get(uid);
+    if (cached && (now - cached.fetchedAt) < CONTACT_USER_CACHE_TTL_MS) {
+      profileMap.set(uid, cached.data);
+    } else {
+      missingUids.push(uid);
+    }
+  }
+  for (let i = 0; i < missingUids.length; i += batchSize) {
+    const chunk = missingUids.slice(i, i + batchSize);
+    const results = await Promise.all(
+      chunk.map(async (uid) => {
+        try {
+          const userDoc = await getDoc(doc(db, "users", uid));
+          const userData = userDoc.exists() ? (userDoc.data() || null) : null;
+          _contactUserProfileCache.set(uid, { data: userData, fetchedAt: Date.now() });
+          return [uid, userData];
+        } catch (err) {
+          console.error("Error loading contact", uid, err);
+          return [uid, null];
+        }
+      })
+    );
+    results.forEach(([uid, data]) => {
+      if (data) profileMap.set(uid, data);
+    });
+  }
+  return profileMap;
+}
+
 async function loadContacts() {
   setupGlobalIncomingMessageListener();
   const contactList = document.getElementById("contactList");
 if (!contactList || !myUID) return;
-let chronexLi = null;
+window._bindChatListDelegation?.(contactList);
+const runGen = ++_loadContactsGen;
+let chronexLi = contactList.querySelector('li[data-chat-id="chronex-ai"]');
 // Zero-latency instant hydration: append cached contacts without duplicates
 try {
     const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
@@ -24935,7 +27052,7 @@ cachedLi.setAttribute('data-chat-type', 'direct');
 cachedLi.setAttribute('data-name', data.name);
 cachedLi.innerHTML = `
 <div class="chat-avatar-container" style="position: relative;">
-<img src="${data.pic || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg')}" class="chat-avatar" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');">
+<img src="${escapeHtml(data.pic || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg'))}" class="chat-avatar" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');">
 </div>
 <div class="chat-item-content">
 <div class="chat-item-header">
@@ -24944,10 +27061,6 @@ cachedLi.innerHTML = `
 <p class="chat-preview">${escape(data.lastMessageSnippet || 'Open chat...')}</p>
 </div>
 `;
-cachedLi.addEventListener("click", (e) => {
-            e.stopPropagation();
-            openChat(data.uid, data.name, data.pic, "direct");
-          });
 contactList.appendChild(cachedLi);
         }
       });
@@ -24957,11 +27070,12 @@ try {
     if (typeof contactsListener === 'function') {
       try { contactsListener(); } catch (e) {  }
     }
-const tempContainer = document.createElement("div");
+if (!chronexLi) {
 chronexLi = document.createElement("li");
 chronexLi.className = "chat-list-item chat-item chronex-ai-item";
 chronexLi.setAttribute('data-chat-id', 'chronex-ai');
 chronexLi.setAttribute('data-chat-type', 'ai');
+chronexLi.setAttribute('data-name', 'Chronex AI');
 chronexLi.innerHTML = `
 <div class="chat-avatar-container" style="position: relative;">
 <img src="chronex-ai.jpg" class="chat-avatar" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366; box-shadow: 0 0 12px rgba(37, 211, 102, 0.3);">
@@ -24984,12 +27098,9 @@ chronexLi.innerHTML = `
 </div>
 <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 `;
-chronexLi.addEventListener("click", (e) => {
-      e.stopPropagation();
-if (myUID) chronexAI.setUserId(myUID);
-openChat("chronex-ai", "Chronex AI", "chronex-ai.jpg", "ai");
-    });
+}
 const myUserDoc = await getDoc(doc(db, "users", myUID));
+if (runGen !== _loadContactsGen) return;
     const myUserData = myUserDoc.exists() ? (myUserDoc.data() || {}) : {};
     let rawContacts = myUserData.contacts || [];
     const archivedChats = myUserData.archivedChats || [];
@@ -25010,202 +27121,131 @@ window.NexLockedChats.updateLockedChatsBadge();
 const vanishedChats = (window.NexChatVanish && typeof window.NexChatVanish.getVanishedChatsForFilter === 'function')
 ? window.NexChatVanish.getVanishedChatsForFilter()
 : [];
+const excludedSet = new Set([...archivedChats, ...lockedChats, ...deletedChats, ...vanishedChats]);
+const latestByPartner = new Map();
+const unreadByPartner = new Map();
 let top10Contacts = [];
 try {
       const messagesRef = collection(db, "messages");
-// Resilient Query: Try indexed query with timestamp desc; if composite index missing, fallback to single-field query
-let snapIn, snapOut;
-try {
-        const qIn = query(messagesRef, where("to", "==", myUID), orderBy("timestamp", "desc"), limit(50));
-snapIn = await getDocs(qIn);
-      } catch (inErr) {
-        try {
-          const qInTime = query(messagesRef, where("to", "==", myUID), orderBy("time", "desc"), limit(50));
-snapIn = await getDocs(qInTime);
-        } catch (_) {
-          const qInFallback = query(messagesRef, where("to", "==", myUID), limit(150));
-snapIn = await getDocs(qInFallback);
-        }
-      }
-try {
-        const qOut = query(messagesRef, where("from", "==", myUID), orderBy("timestamp", "desc"), limit(50));
-snapOut = await getDocs(qOut);
-      } catch (outErr) {
-        try {
-          const qOutTime = query(messagesRef, where("from", "==", myUID), orderBy("time", "desc"), limit(50));
-snapOut = await getDocs(qOutTime);
-        } catch (_) {
-          const qOutFallback = query(messagesRef, where("from", "==", myUID), limit(150));
-snapOut = await getDocs(qOutFallback);
-        }
-      }
+      const [snapIn, snapOut, unreadSnap] = await Promise.all([
+        _fetchMessagesResilientDirection(messagesRef, "to", myUID),
+        _fetchMessagesResilientDirection(messagesRef, "from", myUID),
+        getDocs(query(messagesRef, where("to", "==", myUID), where("read", "==", false), limit(200))).catch(() => null)
+      ]);
+if (runGen !== _loadContactsGen) return;
 const partnerMap = new Map();
+const recordMessageForPartner = (partnerId, d) => {
+  if (!partnerId || partnerId === myUID || partnerId === 'chronex-ai') return;
+  const rawTime = d.timestamp || d.time || d.createdAt;
+  const ts = _resolveListTimestampMs(rawTime);
+  const existingLatest = latestByPartner.get(partnerId);
+  if (!existingLatest || ts >= existingLatest.ts) {
+    latestByPartner.set(partnerId, { latestMsg: d, latestTime: rawTime, ts });
+  }
+  if (!excludedSet.has(partnerId)) {
+    if (!partnerMap.has(partnerId) || ts > partnerMap.get(partnerId)) {
+      partnerMap.set(partnerId, ts);
+    }
+  }
+};
 snapIn.forEach(docSnap => {
-        const d = docSnap.data();
-if (d.from && d.from !== myUID) {
-          if (!archivedChats.includes(d.from) && !lockedChats.includes(d.from) && !deletedChats.includes(d.from) && !vanishedChats.includes(d.from)) {
-            const ts = d.timestamp?.toMillis ? d.timestamp.toMillis() : (d.time?.toMillis ? d.time.toMillis() : (d.timestamp instanceof Date ? d.timestamp.getTime() : (d.time instanceof Date ? d.time.getTime() : 0)));
-if (!partnerMap.has(d.from) || ts > partnerMap.get(d.from)) partnerMap.set(d.from, ts);
-          }
-        }
-      });
+  const d = docSnap.data();
+  if (d && d.from) {
+    recordMessageForPartner(d.from, d);
+    if (!unreadSnap && d.read === false && d.from !== myUID) {
+      unreadByPartner.set(d.from, (unreadByPartner.get(d.from) || 0) + 1);
+    }
+  }
+});
 snapOut.forEach(docSnap => {
-        const d = docSnap.data();
-if (d.to && d.to !== myUID) {
-          if (!archivedChats.includes(d.to) && !lockedChats.includes(d.to) && !deletedChats.includes(d.to) && !vanishedChats.includes(d.to)) {
-            const ts = d.timestamp?.toMillis ? d.timestamp.toMillis() : (d.time?.toMillis ? d.time.toMillis() : (d.timestamp instanceof Date ? d.timestamp.getTime() : (d.time instanceof Date ? d.time.getTime() : 0)));
-if (!partnerMap.has(d.to) || ts > partnerMap.get(d.to)) partnerMap.set(d.to, ts);
-          }
-        }
-      });
-// Keep up to 40 recent partners so fresh incoming chats are NEVER dropped
+  const d = docSnap.data();
+  if (d && d.to) {
+    recordMessageForPartner(d.to, d);
+  }
+});
+if (unreadSnap && typeof unreadSnap.forEach === 'function') {
+  unreadSnap.forEach(docSnap => {
+    const d = docSnap.data();
+    if (d && d.from && d.from !== myUID) {
+      unreadByPartner.set(d.from, (unreadByPartner.get(d.from) || 0) + 1);
+    }
+  });
+}
 top10Contacts = Array.from(partnerMap.entries())
 .sort((a, b) => b[1] - a[1])
 .map(e => e[0])
 .filter(uid => uid !== 'chronex-ai')
 .slice(0, 50);
-// Append any other saved contacts not already in recent chats
+const topSet = new Set(top10Contacts);
 const otherContacts = [...rawContacts].reverse().filter(uid =>
-!top10Contacts.includes(uid) &&
-uid !== 'chronex-ai' &&
-!archivedChats.includes(uid) &&
-!lockedChats.includes(uid) &&
-!deletedChats.includes(uid) &&
-!vanishedChats.includes(uid)
-      );
+  !topSet.has(uid) &&
+  uid !== 'chronex-ai' &&
+  !excludedSet.has(uid)
+);
 top10Contacts.push(...otherContacts);
     } catch (err) {
       console.warn("Recent conversations optimization notice, using simplified list:", err);
-top10Contacts = [...rawContacts].reverse().filter(uid => !archivedChats.includes(uid) && !lockedChats.includes(uid) && !deletedChats.includes(uid) && !vanishedChats.includes(uid)).slice(0, 20);
+top10Contacts = [...rawContacts].reverse().filter(uid => !excludedSet.has(uid)).slice(0, 20);
     }
-const myContacts = top10Contacts.filter(uid => typeof uid === 'string' && uid.trim().length > 0 && uid !== myUID && uid !== 'null' && uid !== 'undefined');
-const batchSize = 10;
-    let contactDataList = [];
-for (let i = 0; i < myContacts.length; i += batchSize) {
-      const batch = myContacts.slice(i, i + batchSize);
-      const batchPromises = batch.map(async (uid) => {
-        if (!uid || typeof uid !== 'string' || !uid.trim() || uid === myUID || uid === 'null' || uid === 'undefined') return null;
-try {
-          const userDoc = await getDoc(doc(db, "users", uid.trim()));
-if (!userDoc.exists()) return null;
-const user = userDoc.data();
-          const name = user.username || user.name || "User";
-          const pic = user.profilePic || null;
-          const isVerified = Boolean(user.isVerified || user.verified || user.isNexVerified || (user.verificationBadge && user.verificationBadge !== 'NONE'));
-          const verificationBadge = user.verificationBadge || (isVerified ? 'VERIFIED' : null);
-const messagesRef = collection(db, "messages");
-const lastMsgPromise = (async () => {
-            let snap1 = { empty: true, docs: [] };
-            let snap2 = { empty: true, docs: [] };
-try {
-              const q1 = query(messagesRef, where("to", "==", uid), where("from", "==", myUID), orderBy("timestamp", "desc"), limit(1));
-snap1 = await getDocs(q1);
-            } catch (_) {
-              try {
-                const q1Fb = query(messagesRef, where("to", "==", uid), where("from", "==", myUID), limit(10));
-snap1 = await getDocs(q1Fb);
-              } catch (_) {}
-            }
-try {
-              const q2 = query(messagesRef, where("from", "==", uid), where("to", "==", myUID), orderBy("timestamp", "desc"), limit(1));
-snap2 = await getDocs(q2);
-            } catch (_) {
-              try {
-                const q2Fb = query(messagesRef, where("from", "==", uid), where("to", "==", myUID), limit(10));
-snap2 = await getDocs(q2Fb);
-              } catch (_) {}
-            }
-let latestMsg = null;
-            let latestTime = null;
-const getMs = (t) => {
-              if (!t) return 0;
-if (typeof t.toMillis === 'function') return t.toMillis();
-if (typeof t.toDate === 'function') return t.toDate().getTime();
-if (t instanceof Date) return t.getTime();
-if (typeof t === 'number') return t;
-return 0;
-            };
-if (!snap1.empty) {
-              snap1.docs.forEach(d => {
-                const data = d.data();
-                const t = data.timestamp || data.time;
-if (!latestMsg || getMs(t) > getMs(latestTime)) {
-                  latestMsg = data;
-latestTime = t;
-                }
-              });
-            }
-if (!snap2.empty) {
-              snap2.docs.forEach(d => {
-                const data = d.data();
-                const t = data.timestamp || data.time;
-if (!latestMsg || getMs(t) > getMs(latestTime)) {
-                  latestMsg = data;
-latestTime = t;
-                }
-              });
-            }
-// Also check Supabase for latest message
-if (typeof fetchSupabaseRoomMessages === 'function') {
-              try {
-                const supaMsgs = await fetchSupabaseRoomMessages(buildRoomId(myUID, uid), 1);
-if (Array.isArray(supaMsgs) && supaMsgs.length > 0) {
-                  const sMsg = supaMsgs[0];
-                  const sTime = sMsg.time || sMsg.createdAt;
-if (!latestMsg || getMs(sTime) > getMs(latestTime)) {
-                    latestMsg = sMsg;
-latestTime = sTime;
-                  }
-                }
-              } catch (_) {}
-            }
-return { latestMsg, latestTime };
-          })();
-const unreadPromise = (async () => {
-            try {
-              return await getDocs(query(messagesRef, where("from", "==", uid), where("to", "==", myUID), where("read", "==", false)));
-            } catch (_) {
-              return { size: 0, empty: true, docs: [] };
-            }
-          })();
-const [msgData, unreadSnap] = await Promise.all([lastMsgPromise, unreadPromise]);
-          const { latestMsg, latestTime } = msgData;
-          const unreadCount = unreadSnap.size;
-return {
-            uid,
-name,
-pic,
-latestMsg,
-latestTime,
-unreadCount,
-isVerified,
-verificationBadge,
-online: user.online === true,
-lastSeen: user.lastSeen || null
-          };
-        } catch (e) {
-          console.error("Error loading contact", uid, e);
-return null;
-        }
-      });
-const batchResults = await Promise.all(batchPromises);
-contactDataList.push(...batchResults.filter(r => r !== null));
+const myContacts = Array.from(new Set(
+  top10Contacts
+    .filter(uid => typeof uid === 'string' && uid.trim().length > 0 && uid !== myUID && uid !== 'null' && uid !== 'undefined')
+    .map(uid => uid.trim())
+));
+const profileMap = await _fetchContactProfilesBatched(myContacts, 10);
+if (runGen !== _loadContactsGen) return;
+const prevContactByUid = _getCachedOrEmptyContactListPrev();
+const contactDataList = [];
+myContacts.forEach((uid) => {
+  const user = profileMap.get(uid);
+  if (!user) return;
+  const name = user.username || user.name || "User";
+  const pic = user.profilePic || null;
+  const isVerified = Boolean(user.isVerified || user.verified || user.isNexVerified || (user.verificationBadge && user.verificationBadge !== 'NONE'));
+  const verificationBadge = user.verificationBadge || (isVerified ? 'VERIFIED' : null);
+  let msgInfo = latestByPartner.get(uid);
+  if (!msgInfo) {
+    const memMsgs = typeof getCachedDirectChatMessages === 'function' ? getCachedDirectChatMessages(myUID, uid) : null;
+    if (Array.isArray(memMsgs) && memMsgs.length > 0) {
+      const m = memMsgs[memMsgs.length - 1];
+      const t = m.timestamp || m.time || m.createdAt;
+      msgInfo = { latestMsg: m, latestTime: t, ts: _resolveListTimestampMs(t) };
+    } else if (prevContactByUid.get(uid)?.latestMsg) {
+      const prev = prevContactByUid.get(uid);
+      msgInfo = { latestMsg: prev.latestMsg, latestTime: prev.latestTime, ts: _resolveListTimestampMs(prev.latestTime) };
     }
-contactDataList.sort((a, b) => {
-      const timeA = a.latestTime?.toDate ? a.latestTime.toDate() : (a.latestTime ? new Date(a.latestTime) : new Date(0));
-      const timeB = b.latestTime?.toDate ? b.latestTime.toDate() : (b.latestTime ? new Date(b.latestTime) : new Date(0));
-return timeB - timeA;
-    });
-const existingChronex = contactList.querySelector('li[data-chat-id="chronex-ai"]');
-if (!existingChronex) {
+  }
+  contactDataList.push({
+    ...user,
+    uid,
+    name,
+    pic,
+    latestMsg: msgInfo ? msgInfo.latestMsg : null,
+    latestTime: msgInfo ? msgInfo.latestTime : null,
+    unreadCount: unreadByPartner.get(uid) || 0,
+    isVerified,
+    verificationBadge,
+    online: user.online === true,
+    lastSeen: user.lastSeen || null
+  });
+});
+contactDataList.sort((a, b) => _resolveListTimestampMs(b.latestTime) - _resolveListTimestampMs(a.latestTime));
+if (contactList.firstElementChild !== chronexLi) {
   contactList.prepend(chronexLi);
 }
 window.loadedContactData = contactDataList;
 try {
       localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(contactDataList.slice(0, 10)));
     } catch (_) {}
+const existingDirectById = new Map();
+contactList.querySelectorAll('li[data-chat-id]').forEach((el) => {
+  const id = el.getAttribute('data-chat-id');
+  if (!id || id === 'chronex-ai') return;
+  if (el.classList.contains('group-item') || el.getAttribute('data-chat-type') === 'group' || el.classList.contains('local-chat') || el.dataset.localChat === 'true') return;
+  existingDirectById.set(id, el);
+});
 const seenContactIds = new Set();
-let insertAnchor = (contactList.querySelector('li[data-chat-id="chronex-ai"]') || chronexLi).nextSibling;
+let insertAnchor = chronexLi.nextSibling;
 contactDataList.forEach(data => {
       const { uid, name, pic, latestMsg, latestTime, unreadCount, isVerified, verificationBadge, online, lastSeen } = data;
 if (!uid || seenContactIds.has(uid)) return;
@@ -25221,13 +27261,10 @@ if (data.isDeveloper) {
         userVerifiedBadgeHtml += renderDeveloperBadgeHtml(data, true);
       }
 const isContactOnline = isUserStrictlyOnline({ online, lastSeen });
-const isPicValid = pic && typeof pic === 'string' &&
-!pic.startsWith('blob:') &&
-(pic.startsWith('http://') || pic.startsWith('https://') || pic.startsWith('data:image/') || pic.startsWith('/') || pic.startsWith('./') || pic.endsWith('.jpg') || pic.endsWith('.png') || pic.endsWith('.webp') || pic.endsWith('.svg'));
-const safePic = escapeHtml(pic || '');
-      let avatar = isPicValid
-? `<img src="${safePic}" class="chat-avatar" loading="eager" decoding="async" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}">` + `<div class="chat-avatar avatar-placeholder hidden" style="display:none !important; background:#202c33; color:#e9edef; align-items:center; justify-content:center; font-weight:700; border-radius:50%;">${name.charAt(0).toUpperCase()}</div>`
-: `<div class="chat-avatar avatar-placeholder" style="background:#202c33; color:#e9edef; display:flex !important; align-items:center; justify-content:center; font-weight:700; border-radius:50%;">${name.charAt(0).toUpperCase()}</div>`;
+const avatar = _buildSafeAvatarHtml(pic, name.charAt(0), {
+  imgClass: 'chat-avatar',
+  placeholderStyle: 'background:#202c33; color:#e9edef; align-items:center; justify-content:center; font-weight:700; border-radius:50%;'
+});
 let lastMessageSnippet = "No messages yet";
       let lastMessageTime = "";
       let deliveryTickHtml = "";
@@ -25260,50 +27297,41 @@ lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${prefix}${e
           lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${isFromMe ? "You: " : ""}Attachment</span>`;
         }
 if (latestTime) {
-          const date = latestTime.toDate ? latestTime.toDate() : new Date(latestTime);
-          const now = new Date();
-          const diffMs = now - date;
-          const diffMins = Math.floor(diffMs / 60000);
-          const diffHours = Math.floor(diffMs / 3600000);
-          const diffDays = Math.floor(diffMs / 86400000);
-if (date && !isNaN(date.getTime())) {
-            if (diffMins < 1) lastMessageTime = "Now";
-else if (diffMins < 60) lastMessageTime = `${diffMins}m`;
-else if (diffHours < 24) lastMessageTime = `${diffHours}h`;
-else if (diffDays < 7) lastMessageTime = `${diffDays}d`;
-else lastMessageTime = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-          } else {
-            lastMessageTime = "";
-          }
+          lastMessageTime = _formatCompactListTime(latestTime);
         }
       }
 const unreadBadgeHTML = unreadCount > 0 ? `<div class="unread-badge" title="${unreadCount} unread">${unreadCount > 99 ? '99+' : unreadCount}</div>` : '';
-const rowSig = `${name}|${pic || ''}|${lastMessageSnippet}|${lastMessageTime}|${unreadCount}|${isContactOnline ? '1' : '0'}`;
-const existingEl = contactList.querySelector(`li[data-chat-id="${CSS.escape(uid)}"]`);
-if (existingEl && existingEl.dataset.boundDirect === 'true') {
-  if (existingEl.dataset.rowSig !== rowSig) {
-    existingEl.dataset.rowSig = rowSig;
-    const previewEl = existingEl.querySelector('.chat-preview');
+const rowSig = `${name}|${pic || ''}|${lastMessageSnippet}|${lastMessageTime}|${unreadCount}|${isContactOnline ? '1' : '0'}|${isUserVerified ? '1' : '0'}`;
+let li = existingDirectById.get(uid);
+if (li) {
+  existingDirectById.delete(uid);
+}
+if (li && li.dataset.boundDirect === 'true') {
+  if (li.dataset.rowSig !== rowSig) {
+    li.dataset.rowSig = rowSig;
+    li.setAttribute('data-chat-type', 'direct');
+    li.setAttribute('data-name', name);
+    const previewEl = li.querySelector('.chat-preview');
     if (previewEl && previewEl.innerHTML !== lastMessageSnippet) previewEl.innerHTML = lastMessageSnippet;
-    const timeEl = existingEl.querySelector('.chat-item-time');
+    const timeEl = li.querySelector('.chat-item-time');
     if (timeEl) {
       if (timeEl.textContent !== lastMessageTime) timeEl.textContent = lastMessageTime;
       timeEl.classList.toggle('unread', unreadCount > 0);
     }
-    const contentEl = existingEl.querySelector('.chat-item-content');
+    const contentEl = li.querySelector('.chat-item-content');
     if (contentEl) contentEl.classList.toggle('unread', unreadCount > 0);
-    const beaconEl = existingEl.querySelector('.chat-online-beacon');
+    const beaconEl = li.querySelector('.chat-online-beacon');
     if (beaconEl) {
       beaconEl.classList.toggle('is-online', isContactOnline);
       beaconEl.style.setProperty('display', isContactOnline ? 'block' : 'none', 'important');
     }
-    const timeContainer = existingEl.querySelector('.chat-time-container');
+    const timeContainer = li.querySelector('.chat-time-container');
     if (timeContainer) {
       const oldBadge = timeContainer.querySelector('.unread-badge');
       if (unreadCount > 0) {
         const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
         if (oldBadge) {
-          oldBadge.textContent = badgeText;
+          if (oldBadge.textContent !== badgeText) oldBadge.textContent = badgeText;
         } else {
           const nb = document.createElement('div');
           nb.className = 'unread-badge';
@@ -25316,16 +27344,19 @@ if (existingEl && existingEl.dataset.boundDirect === 'true') {
       }
     }
   }
-  if (existingEl !== insertAnchor) {
-    contactList.insertBefore(existingEl, insertAnchor);
+  if (li !== insertAnchor) {
+    contactList.insertBefore(li, insertAnchor);
   }
-  insertAnchor = existingEl.nextSibling;
+  insertAnchor = li.nextSibling;
   return;
 }
-if (existingEl) existingEl.remove();
-const li = document.createElement("li");
-li.className = "chat-list-item chat-item";
-li.setAttribute('data-chat-id', uid);
+if (!li) {
+  li = document.createElement("li");
+  li.className = "chat-list-item chat-item";
+  li.setAttribute('data-chat-id', uid);
+}
+li.setAttribute('data-chat-type', 'direct');
+li.setAttribute('data-name', name);
 li.dataset.boundDirect = 'true';
 li.dataset.rowSig = rowSig;
 li.innerHTML = `
@@ -25346,71 +27377,17 @@ ${unreadBadgeHTML}
 </div>
 <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 `;
-let longPressTimer = null;
-      let touchMoved = false;
-      let longPressFired = false;
-li.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (longPressFired) {
-          longPressFired = false;
-return;
-        }
-openChat(uid, name, pic, "direct");
-      });
-li.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-if (typeof showChatContextMenu === 'function') showChatContextMenu(e, uid);
-      });
-li.addEventListener("touchstart", (event) => {
-        touchMoved = false;
-longPressFired = false;
-longPressTimer = setTimeout(() => {
-          if (!touchMoved) {
-            longPressFired = true;
-            const touchEvent = new MouseEvent('contextmenu', {
-              clientX: event.touches?.[0]?.clientX || 0,
-clientY: event.touches?.[0]?.clientY || 0
-            });
-if (typeof showChatContextMenu === 'function') showChatContextMenu(touchEvent, uid);
-          }
-        }, 600);
-      }, { passive: true });
-li.addEventListener("touchmove", () => {
-        touchMoved = true;
-if (longPressTimer) {
-          clearTimeout(longPressTimer);
-longPressTimer = null;
-        }
-      }, { passive: true });
-li.addEventListener("touchend", () => {
-        if (longPressTimer) {
-          clearTimeout(longPressTimer);
-longPressTimer = null;
-        }
-      }, { passive: true });
-const menuBtn = li.querySelector(".chat-menu-btn");
-if (menuBtn) {
-        let menuBtnTouchMoved = false;
-menuBtn.addEventListener("touchstart", () => { menuBtnTouchMoved = false; }, { passive: true });
-menuBtn.addEventListener("touchmove", () => { menuBtnTouchMoved = true; }, { passive: true });
-menuBtn.addEventListener("click", (e) => {
-          if (menuBtnTouchMoved) {
-            menuBtnTouchMoved = false;
-return;
-          }
-e.stopPropagation();
-if (typeof showChatContextMenu === 'function') showChatContextMenu(e, uid);
-        });
-      }
 contactList.insertBefore(li, insertAnchor);
 insertAnchor = li.nextSibling;
     });
+existingDirectById.forEach(staleEl => staleEl.remove());
 // Update Bottom Nav Chats Unread Badge Pill
 const totalUnreadCount = contactDataList.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
 updateNavChatsBadge(totalUnreadCount);
 try {
-      await appendGroupsToContactList(contactList);
+      await appendGroupsToContactList(contactList, runGen);
     } catch (_) {}
+if (runGen !== _loadContactsGen) return;
 if (typeof window.syncLocalChatsToDOM === 'function') {
       window.syncLocalChatsToDOM();
     }
@@ -25424,21 +27401,6 @@ if (window.NexArchivedChats.isExpanded) {
 if (window.NexLockedChats) {
       window.NexLockedChats.updateLockedChatsBadge();
     }
-// Master event delegation on contactList ensuring zero missed clicks on mobile & desktop
-if (!contactList._hasChatDelegation) {
-      contactList._hasChatDelegation = true;
-contactList.addEventListener('click', (e) => {
-        if (e.target.closest('.chat-menu-btn, button, input, textarea, a')) return;
-        const item = e.target.closest('.chat-item, .chat-list-item');
-if (!item) return;
-        const uid = item.getAttribute('data-chat-id');
-if (!uid) return;
-        const type = item.getAttribute('data-chat-type') || (uid === 'chronex-ai' ? 'ai' : (item.classList.contains('group-item') ? 'group' : 'direct'));
-        const name = item.querySelector('.chat-name')?.textContent?.trim() || item.querySelector('h4')?.textContent?.trim() || 'User';
-        const pic = item.querySelector('img.chat-avatar')?.src || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg');
-openChat(uid, name, pic, type);
-      });
-    }
 } catch (err) {
     console.error("Contacts error", err);
 if (typeof window.syncLocalChatsToDOM === "function") {
@@ -25446,8 +27408,9 @@ if (typeof window.syncLocalChatsToDOM === "function") {
     }
   }
 }
-async function appendGroupsToContactList(contactList) {
+async function appendGroupsToContactList(contactList, expectedLoadGen = null) {
   if (!contactList || !myUID) return 0;
+window._bindChatListDelegation?.(contactList);
 try {
     let snapshot;
 try {
@@ -25467,7 +27430,16 @@ limit(20)
       );
 snapshot = await getDocs(simpleQuery);
     }
-if (snapshot.empty) return 0;
+if (expectedLoadGen !== null && expectedLoadGen !== _loadContactsGen) return 0;
+const existingGroupById = new Map();
+contactList.querySelectorAll('li.group-item[data-chat-id]').forEach((el) => {
+  const id = el.getAttribute('data-chat-id');
+  if (id) existingGroupById.set(id, el);
+});
+if (snapshot.empty) {
+  existingGroupById.forEach((stale) => stale.remove());
+  return 0;
+}
 let groupCount = 0;
     const seenGroupIds = new Set();
     const seenGroupNames = new Set();
@@ -25483,28 +27455,22 @@ const rawName = group.name || 'Group';
       const nameKey = cleanName.toLowerCase();
 if (seenGroupNames.has(nameKey)) return;
 seenGroupNames.add(nameKey);
-// Deduplicate DOM: Remove any pre-existing element with this groupId to prevent duplicates
-const existing = contactList.querySelector(`li[data-chat-id="${CSS.escape(groupId)}"]`);
-if (existing) existing.remove();
 const gInit = (cleanName || 'G').charAt(0).toUpperCase();
       let lastMessage = group.lastMessage || 'No messages yet';
 if (lastMessage.length > 40) lastMessage = lastMessage.substring(0, 40) + '...';
       const lastMessageTime = group.lastMessageTime ? formatChatTimestamp(group.lastMessageTime) : '';
 const gPic = group.profilePic || group.groupPic || group.icon || group.photoURL || '';
-      const isGPicValid = gPic && typeof gPic === 'string' &&
-!gPic.startsWith('blob:') &&
-(gPic.startsWith('http://') || gPic.startsWith('https://') || gPic.startsWith('data:image/') || gPic.startsWith('/') || gPic.startsWith('./') || gPic.endsWith('.jpg') || gPic.endsWith('.png') || gPic.endsWith('.webp') || gPic.endsWith('.svg'));
-let avatarHtml;
-if (isGPicValid) {
-        avatarHtml = `<img src="${gPic}" class="chat-avatar group-avatar" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}"><div class="chat-avatar avatar-placeholder hidden" style="display:none !important;">${gInit}</div>`;
-      } else {
-        avatarHtml = `<div class="chat-avatar avatar-placeholder" style="display:flex !important;">${gInit}</div>`;
-      }
-const li = document.createElement('li');
-li.className = 'chat-list-item chat-item group-item';
-li.setAttribute('data-chat-id', groupId);
-li.setAttribute('data-chat-type', 'group');
-li.innerHTML = `
+const rowSig = `${cleanName}|${gPic}|${lastMessage}|${lastMessageTime}`;
+let li = existingGroupById.get(groupId);
+if (li) {
+  existingGroupById.delete(groupId);
+  if (li.dataset.rowSig !== rowSig || li.dataset.boundGroupItem !== 'true') {
+    li.dataset.rowSig = rowSig;
+    li.dataset.boundGroupItem = 'true';
+    li.setAttribute('data-chat-type', 'group');
+    li.setAttribute('data-name', cleanName);
+    const avatarHtml = _buildSafeAvatarHtml(gPic, gInit, { imgClass: 'chat-avatar group-avatar' });
+    li.innerHTML = `
 <div class="chat-avatar-container" style="position: relative;">
 ${avatarHtml}
 <span class="group-avatar-indicator" title="Group"><i class="fa-solid fa-users"></i></span>
@@ -25520,16 +27486,37 @@ ${avatarHtml}
 </div>
 <button class="chat-menu-btn" title="Group options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 `;
-li.addEventListener('click', () => {
-        openChat(groupId, cleanName, gPic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg'), 'group');
-      });
-li.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-if (typeof showChatContextMenu === 'function') showChatContextMenu(e, groupId);
-      });
+  }
+} else {
+  const avatarHtml = _buildSafeAvatarHtml(gPic, gInit, { imgClass: 'chat-avatar group-avatar' });
+  li = document.createElement('li');
+  li.className = 'chat-list-item chat-item group-item';
+  li.setAttribute('data-chat-id', groupId);
+  li.setAttribute('data-chat-type', 'group');
+  li.setAttribute('data-name', cleanName);
+  li.dataset.boundGroupItem = 'true';
+  li.dataset.rowSig = rowSig;
+  li.innerHTML = `
+<div class="chat-avatar-container" style="position: relative;">
+${avatarHtml}
+<span class="group-avatar-indicator" title="Group"><i class="fa-solid fa-users"></i></span>
+</div>
+<div class="chat-item-content">
+<div class="chat-item-header">
+<span class="chat-name">${escape(cleanName)}</span>
+</div>
+<p class="chat-preview"><span class="preview-text">${escape(lastMessage)}</span></p>
+</div>
+<div class="chat-time-container">
+<span class="chat-item-time">${escape(lastMessageTime)}</span>
+</div>
+<button class="chat-menu-btn" title="Group options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+`;
+}
 contactList.appendChild(li);
 groupCount += 1;
     });
+existingGroupById.forEach((stale) => stale.remove());
 return groupCount;
   } catch (err) {
     console.error('Error loading groups into chat list:', err);
@@ -25605,7 +27592,9 @@ await Promise.all(batchOps);
       }
     }
 showNotif("Chat deleted successfully", "success");
-if (typeof loadContacts === 'function') {
+if (typeof safeLoadContacts === 'function') {
+      safeLoadContacts();
+    } else if (typeof loadContacts === 'function') {
       loadContacts();
     }
 if (currentChatUser === chatId) {
@@ -27016,7 +29005,8 @@ if (!/[.!?]$/.test(instant)) instant += '.';
 messageInput.value = instant;
 messageInput.style.borderColor = 'var(--accent-primary, #00ff66)';
 setTimeout(() => { if (messageInput) messageInput.style.borderColor = ''; }, 1200);
-if (sendBtn) sendBtn.style.display = 'flex';
+if (typeof updateSendButtons === 'function') updateSendButtons(true);
+else if (sendBtn) sendBtn.style.setProperty('display', 'flex', 'important');
 if (typeof playCyberSfx === 'function') playCyberSfx('chime');
 if (typeof showNotif === 'function') showNotif('Draft Auto-Corrected Instantly [0ms]', 'success', 1800);
 // TIER 2: Fast Asynchronous AI Polish in background (never blocks UI)
@@ -27138,7 +29128,12 @@ function initAttachmentHubActions() {
 if (!hub) return;
 const actions = {
     hubActionFile: () => {
-      document.getElementById('file-input')?.click();
+      const fi = document.getElementById('file-input');
+      if (fi) {
+        fi.accept = DEFAULT_FILE_INPUT_ACCEPT;
+        fi.multiple = true;
+        fi.click();
+      }
     },
 hubActionAirDrop: () => {
       if (window.NexAirDropMesh) window.NexAirDropMesh.openRadar();
@@ -27420,7 +29415,9 @@ bindTrigger('statusFabText', 'text');
 if (typeof document !== 'undefined') {
   const initPolishedFeatures = () => {
     initAttachmentHubActions();
-initStatusPostingTriggers();
+    initPhotoComposer();
+    initChatGifDrawer();
+    initStatusPostingTriggers();
 const inlinePolish = document.getElementById('aiPolishInputBtn');
 if (inlinePolish && !inlinePolish.dataset.bound) {
       inlinePolish.dataset.bound = 'true';
@@ -27481,9 +29478,8 @@ gestureContainer.addEventListener('touchend', () => {
     isTrackingPull = false;
   }, { passive: true });
 // Auto-collapse when user scrolls down through active conversations
-scrollTarget.addEventListener('scroll', () => {
+const onPullRevealScroll = rafThrottle(() => {
     const currentScrollTop = scrollTarget.scrollTop;
-    const isMobile = window.innerWidth <= 899 || document.body.classList.contains('mobile-preview');
 // Retract system action rows as soon as user begins scrolling down
 if (currentScrollTop > 14) {
       if (systemRows.classList.contains('revealed')) {
@@ -27495,7 +29491,8 @@ if (searchContainer && searchContainer.classList.contains('collapsed')) {
       searchContainer.classList.remove('collapsed');
     }
 lastScrollTop = Math.max(0, currentScrollTop);
-  }, { passive: true });
+  });
+scrollTarget.addEventListener('scroll', onPullRevealScroll, { passive: true });
 // Mouse wheel support for desktop / laptop trackpad
 scrollTarget.addEventListener('wheel', (e) => {
     if (scrollTarget.scrollTop <= 0 && e.deltaY < -12) {
@@ -27523,7 +29520,9 @@ if (new URLSearchParams(window.location.search).get('revealed') === 'true') {
 }
 // Re-render contact list whenever Vanish state changes (reveal, conceal, vanish, unvanish)
 window.addEventListener('nex:vanish:stateChanged', () => {
-  if (typeof loadContacts === 'function') {
+  if (typeof safeLoadContacts === 'function') {
+    safeLoadContacts();
+  } else if (typeof loadContacts === 'function') {
     loadContacts();
   }
 });
@@ -27715,23 +29714,7 @@ gyroBound = true;
     });
   }
 // 9. Adaptive Performance Tier (Low-End Zero-Blur vs High-End Android Liquid Glass Presets)
-  const applyDisplayTierClasses = () => {
-    const isLowHardware = (typeof navigator !== 'undefined') && (
-      (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
-    );
-    const savedLowEnd = localStorage.getItem('nex_low_end_mode');
-    const savedGlass = localStorage.getItem('nex_liquid_glass_fx');
-    const glassPreset = localStorage.getItem('nex_glass_preset') || 'material';
-    const lowEndActive = savedLowEnd !== null ? (savedLowEnd === 'true') : Boolean(isLowHardware);
-    const glassActive = !lowEndActive && (savedGlass !== 'false');
-    if (document.body) {
-      document.body.classList.toggle('nex-low-end', lowEndActive);
-      document.body.classList.toggle('nex-liquid-glass', glassActive);
-      document.body.dataset.glassPreset = glassPreset;
-    }
-    return { lowEndActive, glassActive, glassPreset };
-  };
+  const applyDisplayTierClasses = () => applyLowEndTierClasses();
   const { lowEndActive: initLowEnd, glassActive: initGlass, glassPreset: initPreset } = applyDisplayTierClasses();
   const chkGlass = document.getElementById('chkLiquidGlassFx');
   const chkLowEnd = document.getElementById('chkLowEndFastMode');
@@ -27743,7 +29726,7 @@ gyroBound = true;
       const nextPreset = selGlassPreset.value || 'material';
       localStorage.setItem('nex_glass_preset', nextPreset);
       localStorage.setItem('nex_liquid_glass_fx', 'true');
-      localStorage.setItem('nex_low_end_mode', 'false');
+      setLowEndPreference(false);
       if (chkGlass) chkGlass.checked = true;
       if (chkLowEnd) chkLowEnd.checked = false;
       applyDisplayTierClasses();
@@ -27760,9 +29743,9 @@ gyroBound = true;
       localStorage.setItem('nex_liquid_glass_fx', enabled ? 'true' : 'false');
       if (enabled && chkLowEnd && chkLowEnd.checked) {
         chkLowEnd.checked = false;
-        localStorage.setItem('nex_low_end_mode', 'false');
+        setLowEndPreference(false);
       } else if (enabled && localStorage.getItem('nex_low_end_mode') === null) {
-        localStorage.setItem('nex_low_end_mode', 'false');
+        setLowEndPreference(false);
       }
       applyDisplayTierClasses();
       if (typeof showNotif === 'function') {
@@ -27775,7 +29758,7 @@ gyroBound = true;
     chkLowEnd.checked = initLowEnd;
     chkLowEnd.addEventListener('change', () => {
       const enabled = chkLowEnd.checked;
-      localStorage.setItem('nex_low_end_mode', enabled ? 'true' : 'false');
+      setLowEndPreference(enabled);
       if (enabled && chkGlass && chkGlass.checked) {
         chkGlass.checked = false;
         localStorage.setItem('nex_liquid_glass_fx', 'false');
@@ -27792,23 +29775,10 @@ window.setupCyberLabDisplayPanel = setupCyberLabDisplayPanel;
 if (typeof document !== 'undefined') {
   const applyBootTier = () => {
     try {
-      const isLowHw = (typeof navigator !== 'undefined') && (
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
-      );
-      const savedLow = localStorage.getItem('nex_low_end_mode');
-      const savedGlass = localStorage.getItem('nex_liquid_glass_fx');
-      const preset = localStorage.getItem('nex_glass_preset') || 'material';
-      const lowActive = savedLow !== null ? (savedLow === 'true') : Boolean(isLowHw);
-      const glassActive = !lowActive && (savedGlass !== 'false');
       if (typeof applyBubbleTheme === 'function') {
         applyBubbleTheme(localStorage.getItem('nex_bubble_theme') || 'telegram-glass');
       }
-      if (document.body) {
-        document.body.classList.toggle('nex-low-end', lowActive);
-        document.body.classList.toggle('nex-liquid-glass', glassActive);
-        document.body.dataset.glassPreset = preset;
-      }
+      applyLowEndTierClasses();
       if (document.readyState !== 'loading') {
         setupCyberLabDisplayPanel();
         if (typeof initChatExperienceStudio === 'function') initChatExperienceStudio();

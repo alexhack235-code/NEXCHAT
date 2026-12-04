@@ -712,32 +712,35 @@ class ChronexAI {
 
     const prompt = `Rewrite this draft into a clear, natural, high-clarity professional message. Return ONLY the rewritten text without quotes, markdown, or commentary:\n"${rawText}"`;
 
-    // 1. Fast Vercel Edge Serverless Gateway (/api/ai) with aggressive 2.2s timeout
+    // 1. Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai) with aggressive 2.2s timeout
     if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
-      try {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timeoutTimer = controller ? setTimeout(() => controller.abort(), 2200) : null;
+      for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
+        try {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutTimer = controller ? setTimeout(() => controller.abort(), 2200) : null;
 
-        const serverResp = await fetch('/api/ai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: prompt, history: [] }),
-          signal: controller?.signal
-        });
+          const serverResp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: prompt, prompt, history: [] }),
+            signal: controller?.signal
+          });
 
-        if (timeoutTimer) clearTimeout(timeoutTimer);
+          if (timeoutTimer) clearTimeout(timeoutTimer);
 
-        if (serverResp.ok) {
-          const serverData = await serverResp.json();
-          if (serverData?.success && serverData?.response) {
-            const clean = serverData.response.replace(/^["']|["']$/g, '').trim();
-            if (clean && clean.length > 0) {
-              this.cacheResponse(cacheKey, clean);
-              return clean;
+          if (serverResp.ok) {
+            const serverData = await serverResp.json();
+            const replyText = serverData?.reply || serverData?.response || serverData?.text;
+            if (replyText && typeof replyText === 'string' && !replyText.includes('ChronEX AI Service Notice')) {
+              const clean = replyText.replace(/^["']|["']$/g, '').trim();
+              if (clean && clean.length > 0) {
+                this.cacheResponse(cacheKey, clean);
+                return clean;
+              }
             }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
     }
 
     // 2. Direct client-side Gemini Flash Lite call with short timeout (2000ms)
@@ -791,9 +794,9 @@ class ChronexAI {
       return null;
     }
 
-    // 1. Try Vercel Serverless Gateway (/api/chat & /api/ai) if running over HTTP/HTTPS
+    // 1. Try Vercel Serverless Gateway (/api/chat, /api/gemini, /api/ai) if running over HTTP/HTTPS
     if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
-      for (const endpoint of ['/api/chat', '/api/ai']) {
+      for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
         try {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const timeoutTimer = controller ? setTimeout(() => controller.abort(), 12000) : null;
@@ -819,8 +822,8 @@ class ChronexAI {
           if (serverResp.ok) {
             const serverData = await serverResp.json();
             const textReply = serverData?.reply || serverData?.response || serverData?.text;
-            if (serverData?.success && textReply && typeof textReply === 'string' && textReply.trim().length > 0) {
-              if (!textReply.includes('neural uplink is currently recalibrating')) {
+            if (textReply && typeof textReply === 'string' && textReply.trim().length > 0) {
+              if (!textReply.includes('neural uplink is currently recalibrating') && !textReply.includes('ChronEX AI Service Notice')) {
                 console.log(` Chronex AI: Response received from ${endpoint}`);
                 return textReply;
               }

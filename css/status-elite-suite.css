@@ -28,7 +28,15 @@
   justify-content: center;
   padding: 24px;
   background: radial-gradient(circle at center, #0f1c24 0%, #060913 100%);
-  z-index: 10;
+  z-index: 42;
+  pointer-events: none;
+}
+
+.status-audio-visualizer-card,
+#statusViewerMoodRippleMount {
+  position: relative;
+  z-index: 45;
+  pointer-events: auto;
 }
 
 .status-audio-visualizer-card {
@@ -72,6 +80,10 @@
   border: 2px dashed rgba(0, 255, 136, 0.5);
   animation: statusAudioSpin 12s linear infinite;
   z-index: 1;
+}
+
+body.nex-low-end .status-audio-pulse-ring {
+  animation: none !important;
 }
 
 @keyframes statusAudioSpin {
@@ -144,10 +156,14 @@
   justify-content: center;
   padding: 24px;
   background: radial-gradient(circle at center, #0a1017 0%, #040609 100%);
-  z-index: 10;
+  z-index: 42;
+  pointer-events: none;
 }
 
 .status-code-window-card {
+  position: relative;
+  z-index: 45;
+  pointer-events: auto;
   width: 100%;
   max-width: 440px;
   background: rgba(10, 15, 23, 0.94);
@@ -226,12 +242,17 @@
 /* 4. Interactive Overlay Widgets (Polls & AMAs) */
 .status-viewer-interactive-container {
   position: absolute;
-  bottom: 110px;
+  bottom: clamp(188px, 24dvh, 232px);
   left: 20px;
   right: 20px;
   display: flex;
   justify-content: center;
-  z-index: 15;
+  z-index: 48;
+  pointer-events: none;
+}
+
+.status-poll-card,
+.status-ama-card {
   pointer-events: auto;
 }
 
@@ -348,6 +369,7 @@
 
 .status-ama-input {
   flex: 1;
+  min-height: 44px;
   background: rgba(0, 0, 0, 0.4);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 7px;
@@ -355,6 +377,7 @@
   font-size: 12px;
   padding: 6px 10px;
   outline: none;
+  box-sizing: border-box;
 }
 
 .status-ama-input:focus {
@@ -366,23 +389,27 @@
   color: #040609;
   border: none;
   border-radius: 7px;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 /* ==========================================================================
    5. SLIDE-UP VIEWERS ANALYTICS DRAWER (LUXURY OBSIDIAN GLASSMORPHISM)
    ========================================================================== */
+#statusViewersDrawer,
 .status-viewers-drawer {
   position: fixed;
   inset: 0;
-  z-index: 100000;
+  z-index: 100000 !important;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -411,7 +438,8 @@
   border-top: 1px solid rgba(0, 255, 136, 0.35);
   box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.85), 0 0 30px rgba(0, 255, 136, 0.12);
   border-radius: 24px 24px 0 0;
-  max-height: 75vh;
+  max-height: min(75dvh, 75vh);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   display: flex;
   flex-direction: column;
   animation: statusDrawerSlideUp 0.32s cubic-bezier(0.16, 1, 0.3, 1);
@@ -806,24 +834,30 @@
 }
 
 /* ==========================================================================
-   STATUS CREATION STUDIO (WORLD-CLASS OBSIDIAN GLASSMORPHISM)
+   STATUS CREATION STUDIO (WHATSAPP-STYLE FULL-SCREEN 100VW x 100DVH CANVAS)
    ========================================================================== */
 #createStatusModal,
+#createStatusModal.status-studio-modal,
 .status-studio-modal {
   position: fixed !important;
   inset: 0 !important;
   z-index: 10050 !important;
-  background: rgba(3, 6, 12, 0.85) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #000000 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: 0 !important;
   display: flex;
   flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
-  max-height: 100dvh !important;
-  height: 100dvh !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
   overflow: hidden !important;
-  padding: 16px !important;
   box-sizing: border-box !important;
   user-select: none !important;
 }
@@ -834,60 +868,70 @@
   flex-direction: column !important;
 }
 
-#createStatusModal .status-studio-card,
+#createStatusModal > .status-studio-card,
+#createStatusModal .modal-content.status-studio-card,
 .status-studio-card {
-  width: 100% !important;
-  max-width: 490px !important;
-  max-height: min(94vh, calc(100dvh - 32px)) !important;
-  height: auto !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
   min-height: 0 !important;
-  background: linear-gradient(180deg, #0e1520 0%, #070b12 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 26px !important;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 255, 136, 0.2), 0 0 40px rgba(0, 255, 136, 0.08) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #000000 !important;
+  color: #f8fafc !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
   position: relative !important;
-  animation: studioCardEnter 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  animation: none !important;
   box-sizing: border-box !important;
 }
 
-@keyframes studioCardEnter {
-  from { opacity: 0; transform: scale(0.96) translateY(12px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
-}
-
 /* Studio Header */
+#createStatusModal .status-studio-header,
 .status-studio-header {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
-  padding: 16px 20px 14px 20px !important;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) 16px 8px 16px !important;
+  min-height: 52px !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-  background: rgba(14, 21, 32, 0.8) !important;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.78) 100%) !important;
   flex-shrink: 0 !important;
   width: 100% !important;
+  position: relative !important;
+  z-index: 40 !important;
   box-sizing: border-box !important;
+}
+
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaDropZone.has-preview) .status-studio-subtitle,
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: block"]) .status-studio-subtitle,
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: flex"]) .status-studio-subtitle {
+  display: none !important;
 }
 
 .status-studio-header-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .status-studio-badge-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
   background: linear-gradient(135deg, rgba(0, 255, 136, 0.2), rgba(0, 212, 255, 0.15));
   border: 1px solid rgba(0, 255, 136, 0.4);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #00ff88;
-  font-size: 16px;
+  font-size: 15px;
   box-shadow: 0 0 16px rgba(0, 255, 136, 0.25);
   flex-shrink: 0;
 }
@@ -896,14 +940,15 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .status-studio-title {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 16.5px;
+  font-size: 16px;
   font-weight: 700;
-  color: #ffffff;
+  color: #ffffff !important;
   letter-spacing: -0.2px;
 }
 
@@ -914,9 +959,9 @@
 }
 
 .status-studio-close-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f1f5f9;
   width: 44px;
   height: 44px;
   min-width: 44px;
@@ -932,18 +977,19 @@
 }
 
 .status-studio-close-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
-  transform: scale(1.08);
+  transform: scale(1.06);
 }
 
 /* Studio Segmented Tabs */
+#createStatusModal .status-studio-tabs,
 .status-studio-tabs {
   display: flex !important;
   align-items: center !important;
   gap: 8px !important;
-  padding: 8px 28px 8px 16px !important;
-  background: rgba(8, 12, 18, 0.6) !important;
+  padding: 6px 28px 6px 14px !important;
+  background: rgba(0, 0, 0, 0.88) !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
   flex-shrink: 0 !important;
   width: 100% !important;
@@ -977,7 +1023,7 @@
   border-radius: 10px !important;
   cursor: pointer !important;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-  background: rgba(255, 255, 255, 0.03) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
   border: 1px solid transparent !important;
   color: #cbd5e1 !important;
   box-sizing: border-box !important;
@@ -989,50 +1035,76 @@
 }
 
 .status-studio-tab-btn:hover {
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.1) !important;
   color: #f1f5f9 !important;
 }
 
 .status-studio-tab-btn.active {
-  background: rgba(0, 255, 136, 0.14) !important;
-  border-color: rgba(0, 255, 136, 0.4) !important;
+  background: rgba(0, 255, 136, 0.15) !important;
+  border-color: rgba(0, 255, 136, 0.45) !important;
   color: #00ff88 !important;
   box-shadow: 0 0 16px rgba(0, 255, 136, 0.2) !important;
 }
 
-/* Studio Scrollable Body */
+/* Studio Body */
 #createStatusModal .status-studio-body,
 .status-studio-body {
-  flex: 1 1 auto !important;
+  flex: 1 1 0% !important;
   min-height: 0 !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   -webkit-overflow-scrolling: touch !important;
-  padding: 16px 20px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
   max-width: 100%;
+  background: #000000 !important;
   box-sizing: border-box;
 }
 
-/* TAB 1: Media Dropzone & Preview */
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaDropZone.has-preview) .status-studio-body,
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: block"]) .status-studio-body,
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: flex"]) .status-studio-body {
+  padding: 0 !important;
+  gap: 0 !important;
+  overflow: hidden !important;
+}
+
+#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+#statusTabTextPane:not([style*="display: none"]):not([style*="display:none"]),
+#statusTabAudioPane:not([style*="display: none"]):not([style*="display:none"]),
+#statusTabCodePane:not([style*="display: none"]):not([style*="display:none"]) {
+  width: 100%;
+  max-width: min(620px, 100%);
+  margin: 0 auto;
+}
+
+/* TAB 1: Media Dropzone & Full-Bleed Uncropped Preview */
 .status-studio-dropzone {
   border: 1.5px dashed rgba(0, 255, 136, 0.35);
   border-radius: 22px;
-  padding: 24px 16px;
+  padding: 28px 20px;
   text-align: center;
   cursor: pointer;
-  background: radial-gradient(circle at 50% 35%, rgba(0, 255, 136, 0.08), rgba(6, 10, 16, 0.95));
+  background: radial-gradient(circle at 50% 35%, rgba(0, 255, 136, 0.08), rgba(6, 10, 16, 0.96));
   transition: transform 0.25s ease, opacity 0.25s ease, background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
   position: relative;
   width: 100%;
-  max-width: 310px;
-  margin: 0 auto;
-  aspect-ratio: 9 / 16;
-  max-height: calc(88vh - 220px);
-  min-height: 380px;
+  max-width: min(540px, 100%);
+  margin: auto;
+  aspect-ratio: auto;
+  min-height: 260px;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1040,21 +1112,46 @@
   box-sizing: border-box;
 }
 
-.status-studio-dropzone.has-preview {
+.status-studio-dropzone.has-preview,
+#statusMediaDropZone:has(#statusMediaPreviewBox[style*="display: block"]),
+#statusMediaDropZone:has(#statusMediaPreviewBox[style*="display: flex"]) {
   border: none !important;
+  border-radius: 0 !important;
   padding: 0 !important;
-  background: transparent !important;
+  margin: 0 !important;
+  background: #000000 !important;
   box-shadow: none !important;
   cursor: default !important;
   aspect-ratio: auto !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
   min-height: 0 !important;
-  max-height: none !important;
+  max-height: 100% !important;
+  flex: 1 1 0% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
 }
 
 .status-studio-dropzone:not(.has-preview):hover {
   border-color: #00ff88;
   background: radial-gradient(circle at 50% 35%, rgba(0, 255, 136, 0.12), rgba(8, 14, 22, 0.98));
   box-shadow: 0 0 24px rgba(0, 255, 136, 0.16);
+}
+
+#statusMediaPreviewBox:not([style*="display: none"]):not([style*="display:none"]) {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  position: relative !important;
+  overflow: hidden !important;
+  background: #000000 !important;
 }
 
 .status-drop-placeholder {
@@ -1099,7 +1196,7 @@
   margin: 0;
   font-size: 12px;
   color: #94a3b8;
-  max-width: 240px;
+  max-width: 280px;
   line-height: 1.4;
 }
 
@@ -1112,7 +1209,8 @@
   color: #00ff88;
   font-size: 12.5px;
   font-weight: 700;
-  padding: 7px 18px;
+  padding: 9px 20px;
+  min-height: 44px;
   border-radius: 99px;
   margin-top: 8px;
   cursor: pointer;
@@ -1152,53 +1250,65 @@
   background: rgba(0, 255, 136, 0.1);
 }
 
-/* Studio 9:16 Portrait Preview Card */
+/* Studio Full-Bleed Uncropped Media Stage */
 .status-studio-preview-card {
-  position: relative;
-  width: 100%;
-  max-width: 310px;
-  margin: 0 auto;
-  aspect-ratio: 9 / 16;
-  max-height: calc(88vh - 220px);
-  min-height: 380px;
-  background: #000000;
-  border-radius: 22px;
-  overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 255, 136, 0.25), 0 0 30px rgba(0, 255, 136, 0.1);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  position: relative !important;
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  aspect-ratio: auto !important;
+  background: #000000 !important;
+  border-radius: 0 !important;
+  overflow: hidden !important;
+  border: none !important;
+  box-shadow: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
 }
 
 .status-studio-preview-media {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  background: #06090e;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: contain !important;
+  background: #000000 !important;
   display: block;
 }
 
 .status-preview-overlay-top {
   position: absolute;
   top: 10px;
-  left: 10px;
-  right: 10px;
-  max-width: calc(100% - 20px);
+  left: 12px;
+  right: 12px;
+  max-width: calc(100% - 24px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   z-index: 25;
-  pointer-events: auto;
+  pointer-events: none;
   box-sizing: border-box;
 }
 
+.status-preview-overlay-top > * {
+  pointer-events: auto;
+}
+
 .status-preview-tool-btn {
-  background: rgba(10, 16, 26, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 16, 26, 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   color: #f1f5f9;
   border-radius: 99px;
   padding: 8px 14px;
@@ -1213,18 +1323,18 @@
   flex-shrink: 0;
   max-width: 100%;
   transition: transform 0.18s cubic-bezier(0.22, 1.35, 0.36, 1), background 0.18s ease;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
 }
 
 .status-preview-tool-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.22);
   color: #ffffff;
-  transform: translateY(-1px) scale(1.05);
+  transform: translateY(-1px) scale(1.04);
 }
 
 .status-preview-tool-btn.danger {
   color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.35);
+  border-color: rgba(239, 68, 68, 0.4);
 }
 
 .status-preview-tool-btn.danger:hover {
@@ -1232,18 +1342,23 @@
   color: #ffffff;
 }
 
-/* Filter Presets Bar */
+/* Filter Presets Bar (Compact dock strip below media so native <video controls> remain clickable) */
 .status-filter-presets-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background: linear-gradient(180deg, transparent 0%, rgba(6, 10, 16, 0.95) 40%, #060a10 100%);
-  padding: 18px 10px 10px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  z-index: 10;
+  position: relative !important;
+  bottom: auto !important;
+  left: auto !important;
+  right: auto !important;
+  flex-shrink: 0 !important;
+  width: 100% !important;
+  background: rgba(6, 10, 16, 0.96) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+  padding: 6px 12px !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px !important;
+  z-index: 20 !important;
+  box-sizing: border-box !important;
 }
 
 .status-filter-bar-title {
@@ -1253,7 +1368,8 @@
   color: #00ff88;
   letter-spacing: 0.5px;
   text-align: left;
-  padding-left: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-filter-chips-scroll {
@@ -1262,8 +1378,10 @@
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-bottom: 2px;
+  padding-bottom: 0;
   padding-right: 24px;
+  flex: 1 1 auto;
+  min-width: 0;
   mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 24px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 24px), transparent 100%);
 }
@@ -1279,8 +1397,8 @@
   font-size: 12px;
   font-weight: 700;
   min-height: 44px;
-  padding: 8px 14px;
-  border-radius: 12px;
+  padding: 6px 14px;
+  border-radius: 9999px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1305,18 +1423,31 @@
 /* Caption Capsule */
 .status-caption-input-box {
   width: 100%;
-  margin-top: 10px;
+  max-width: min(620px, 100%);
+  margin: 10px auto 0 auto;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaDropZone.has-preview) .status-caption-input-box,
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: block"]) .status-caption-input-box,
+#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: flex"]) .status-caption-input-box {
+  max-width: 100% !important;
+  margin: 0 !important;
+  padding: 6px 12px !important;
+  background: rgba(5, 8, 13, 0.98) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.06) !important;
 }
 
 .status-caption-input-inner {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 48px;
-  background: rgba(14, 21, 32, 0.9);
+  min-height: 46px;
+  background: rgba(14, 21, 32, 0.92);
   border: 1px solid rgba(0, 255, 136, 0.3);
-  border-radius: 14px;
-  padding: 4px 14px;
+  border-radius: 9999px;
+  padding: 2px 14px;
   box-sizing: border-box;
   transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
@@ -1335,7 +1466,7 @@
 
 .status-caption-field {
   width: 100%;
-  min-height: 44px;
+  min-height: 42px;
   line-height: 1.4;
   background: transparent;
   border: none;
@@ -1359,12 +1490,12 @@
 
 /* TAB 2: Text Story / Typography Studio */
 .status-studio-text-canvas {
-  border-radius: 22px;
-  aspect-ratio: 9 / 16;
+  border-radius: 20px;
+  aspect-ratio: auto;
   width: 100%;
-  max-width: 310px;
-  max-height: calc(88vh - 240px);
-  min-height: 380px;
+  max-width: min(540px, 100%);
+  max-height: none;
+  min-height: 260px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1737,20 +1868,19 @@
 
 /* Studio Pinned Footer */
 .status-studio-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 20;
+  position: relative;
+  z-index: 40;
   width: 100%;
   max-width: 100%;
-  padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px)) 16px;
+  padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)) 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(10, 16, 24, 0.96);
+  background: rgba(6, 9, 14, 0.98);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   box-sizing: border-box;
 }
 
@@ -1788,9 +1918,10 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  max-width: 100%;
+  max-width: min(760px, 100%);
+  margin: 0 auto;
   box-sizing: border-box;
 }
 
@@ -1802,6 +1933,11 @@
   gap: 8px;
   width: 100%;
   max-width: 100%;
+}
+
+.status-audience-pill-select-wrap,
+.status-duration-pill-select-wrap {
+  min-height: 36px;
 }
 
 .status-audience-pill {
@@ -1840,6 +1976,7 @@
 
 .status-studio-btn-group {
   display: flex;
+  flex-direction: row;
   align-items: stretch;
   gap: 10px;
   width: 100%;
@@ -1848,14 +1985,14 @@
 }
 
 .status-cancel-btn {
-  flex: 1 1 0%;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: 92px;
   min-height: 44px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #cbd5e1;
   padding: 10px 16px;
-  border-radius: 12px;
+  border-radius: 9999px;
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
@@ -1869,20 +2006,20 @@
 }
 
 .status-cancel-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
 }
 
 .status-publish-btn,
 .share-status-btn {
-  flex: 1.5 1 0% !important;
+  flex: 1 1 0% !important;
   min-width: 0 !important;
   min-height: 44px !important;
   background: linear-gradient(135deg, #00ff88, #00d4ff) !important;
   color: #070b12 !important;
   border: none !important;
   padding: 10px 18px !important;
-  border-radius: 12px !important;
+  border-radius: 9999px !important;
   font-size: 14px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
@@ -1899,7 +2036,7 @@
 
 .status-publish-btn:hover,
 .share-status-btn:hover {
-  transform: translateY(-2px) scale(1.02) !important;
+  transform: translateY(-2px) scale(1.01) !important;
   box-shadow: 0 0 28px rgba(0, 255, 136, 0.6) !important;
 }
 
@@ -1913,15 +2050,16 @@
   #createStatusModal,
   .status-studio-modal {
     padding: 0 !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
   }
   #createStatusModal .status-studio-card,
   .status-studio-card {
-    width: 100% !important;
+    width: 100vw !important;
     max-width: 100vw !important;
-    height: 100% !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
     min-height: 0 !important;
@@ -1931,50 +2069,50 @@
   }
   #createStatusModal .status-studio-header,
   .status-studio-header {
-    padding: 10px 14px !important;
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) 12px 6px 12px !important;
     flex-shrink: 0 !important;
   }
   #createStatusModal .status-studio-body,
   .status-studio-body {
-    flex: 1 1 auto !important;
+    flex: 1 1 0% !important;
     min-height: 0 !important;
-    overflow-y: auto !important;
-    padding: 10px 14px !important;
+    padding: 10px 12px !important;
+  }
+  #createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaDropZone.has-preview) .status-studio-body,
+  #createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: block"]) .status-studio-body,
+  #createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: flex"]) .status-studio-body {
+    padding: 0 !important;
+    overflow: hidden !important;
   }
   #createStatusModal .status-studio-footer,
   .status-studio-footer {
     flex-shrink: 0 !important;
-    position: sticky !important;
-    bottom: 0 !important;
-    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)) 14px !important;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 12px !important;
     gap: 8px !important;
   }
   .status-studio-btn-group {
-    flex-direction: column-reverse;
+    flex-direction: row !important;
     width: 100%;
     gap: 8px;
   }
-  .status-cancel-btn,
-  .status-publish-btn,
-  .share-status-btn {
-    flex: none !important;
-    width: 100% !important;
-    max-width: 100% !important;
+  .status-cancel-btn {
+    flex: 0 0 auto !important;
+    min-width: 84px !important;
     min-height: 44px !important;
   }
-  .status-studio-dropzone {
-    max-width: 290px;
-    max-height: calc(100dvh - 300px);
-    min-height: 220px;
+  .status-publish-btn,
+  .share-status-btn {
+    flex: 1 1 0% !important;
+    min-height: 44px !important;
   }
-  .status-studio-preview-card {
-    max-width: 290px;
-    max-height: calc(100dvh - 300px);
+  .status-studio-dropzone:not(.has-preview) {
+    max-width: 100%;
+    max-height: none;
     min-height: 220px;
   }
   .status-studio-text-canvas {
-    max-width: 290px;
-    max-height: calc(100dvh - 300px);
+    max-width: 100%;
+    max-height: none;
     min-height: 220px;
   }
 }
@@ -2515,20 +2653,33 @@
 
 .status-video-top-trimmer-bar {
   width: 100%;
-  max-width: 480px;
-  margin: 0 auto 12px auto;
-  background: rgba(10, 16, 24, 0.92);
+  max-width: 100%;
+  margin: 0;
+  background: rgba(10, 16, 24, 0.94);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(0, 255, 136, 0.28);
-  border-radius: 14px;
-  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid rgba(0, 255, 136, 0.28);
+  border-radius: 0;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 26;
   box-sizing: border-box;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 20px rgba(0, 255, 136, 0.1);
   animation: trimmerBarSlideDown 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (min-width: 720px) {
+  .status-video-top-trimmer-bar {
+    max-width: 760px;
+    margin: 6px auto 0 auto;
+    border: 1px solid rgba(0, 255, 136, 0.28);
+    border-radius: 14px;
+  }
 }
 
 @keyframes trimmerBarSlideDown {
@@ -2538,9 +2689,10 @@
 
 .trimmer-top-controls-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   width: 100%;
 }
 
@@ -2551,8 +2703,10 @@
 }
 
 .status-trimmer-tool-btn {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.08);
   border: 1.5px solid rgba(0, 255, 136, 0.4);
@@ -2562,6 +2716,7 @@
   justify-content: center;
   font-size: 14px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
   box-shadow: 0 0 10px rgba(0, 255, 136, 0.15);
 }
@@ -2844,19 +2999,25 @@
    ============================================================================= */
 .status-attached-music-sticker {
   position: absolute;
-  bottom: 74px;
-  left: 10px;
-  right: 10px;
-  max-width: calc(100% - 20px);
-  background: rgba(11, 20, 26, 0.94);
-  border: 1px solid rgba(0, 255, 102, 0.45);
-  border-radius: 30px;
+  top: 62px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: fit-content;
+  min-width: min(240px, calc(100% - 24px));
+  max-width: min(380px, calc(100% - 24px));
+  background: rgba(11, 20, 26, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(0, 255, 102, 0.5);
+  border-radius: 9999px;
   padding: 6px 10px 6px 8px;
   display: flex;
   align-items: center;
   gap: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 14px rgba(0, 255, 102, 0.22);
-  z-index: 20;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), 0 0 18px rgba(0, 255, 102, 0.22);
+  z-index: 30;
   cursor: pointer;
   animation: musicStickerPop 0.25s cubic-bezier(0.22, 1.35, 0.36, 1);
   overflow: hidden;
@@ -2864,7 +3025,7 @@
 }
 
 .status-attached-music-sticker:hover {
-  border-color: rgba(0, 255, 102, 0.8);
+  border-color: rgba(0, 255, 102, 0.85);
 }
 
 .music-sticker-title-row {
@@ -2922,21 +3083,51 @@
   flex-shrink: 0;
 }
 
-/* Interactive Music Status & Video Time-Frame Studio Panel */
+/* Interactive Music Status & Video Time-Frame Studio Panel (Floating Sheet above bottom dock) */
 .status-music-control-panel {
-  width: 100%;
-  max-width: 340px;
-  margin: 10px auto 0 auto;
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  bottom: 64px;
+  width: min(440px, calc(100% - 20px));
+  max-width: calc(100% - 20px);
+  max-height: min(56dvh, calc(100% - 76px), 430px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  z-index: 35;
   background: rgba(9, 15, 24, 0.96);
-  border: 1px solid rgba(0, 255, 102, 0.35);
-  border-radius: 16px;
-  padding: 12px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(0, 255, 102, 0.42);
+  border-radius: 18px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.85), 0 0 24px rgba(0, 255, 102, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   box-sizing: border-box;
   animation: musicStickerPop 0.2s ease-out;
+}
+
+.music-ctrl-volume-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+.music-ctrl-volume-grid .music-ctrl-slider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.music-ctrl-volume-grid .music-ctrl-slider-label i {
+  color: #00ff66;
+  font-size: 11px;
 }
 
 .music-ctrl-header {
@@ -3065,7 +3256,8 @@
   width: 100%;
   accent-color: #00ff66;
   cursor: pointer;
-  height: 5px;
+  min-height: 32px;
+  margin: 0;
 }
 
 .music-ctrl-timeframe-box {
@@ -3627,4 +3819,392 @@
   background: #00ff66;
   color: #000;
   box-shadow: 0 0 10px rgba(0, 255, 102, 0.4);
+}
+
+/* =============================================================================
+   FULL-SCREEN WHATSAPP STATUS VIEWER & INTERACTIVE MUSIC SHEET
+   Pure #000000 OLED canvas (immune to Light Mode), uncropped media, z-index 99990
+   ============================================================================= */
+#statusViewerModal,
+#statusViewerModal.status-viewer-modal {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: #000000 !important;
+  color: #f8fafc !important;
+  z-index: 99990 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+#statusViewerModal:is(.active, .open, .show, [style*="display: flex"], [style*="display:flex"]):not([style*="display: none"]):not([style*="display:none"]):not([hidden]):not([aria-hidden="true"]):not([inert]):not([data-nex-modal-closed="true"]) {
+  display: flex !important;
+  flex-direction: column !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+#statusViewerModal .status-viewer-scrim-top {
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 14px !important;
+  box-sizing: border-box !important;
+  pointer-events: none !important;
+  z-index: 50 !important;
+}
+
+#statusViewerModal .status-viewer-top-bar {
+  gap: 8px !important;
+  pointer-events: auto !important;
+}
+
+#statusViewerModal .status-viewer-user-info {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+#statusViewerModal .status-viewer-name {
+  max-width: min(50vw, 280px) !important;
+}
+
+#statusViewerModal .status-viewer-sub-row {
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  flex-wrap: nowrap !important;
+}
+
+#statusViewerModal .status-expires-text {
+  white-space: nowrap !important;
+}
+
+#statusViewerModal .status-viewer-top-actions {
+  flex-shrink: 0 !important;
+  gap: 6px !important;
+}
+
+@media (max-width: 520px) {
+  #statusViewerModal .status-viewer-scrim-top {
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 12px !important;
+    gap: 8px !important;
+  }
+  #statusViewerModal .status-viewer-top-bar {
+    gap: 6px !important;
+  }
+  #statusViewerModal .status-viewer-user-info {
+    gap: 6px !important;
+  }
+  #statusViewerModal .status-viewer-icon-btn {
+    width: 30px !important;
+    height: 30px !important;
+    font-size: 13px !important;
+    flex-shrink: 0 !important;
+  }
+  #statusViewerModal .status-viewer-avatar-wrap {
+    width: 32px !important;
+    height: 32px !important;
+  }
+  #statusViewerModal .status-viewer-name {
+    max-width: 100% !important;
+    min-width: 48px !important;
+    font-size: 13.5px !important;
+  }
+  #statusViewerModal .status-viewer-sub-row {
+    font-size: 10px !important;
+    gap: 4px !important;
+  }
+  #statusViewerModal #statusViewerCountdownBadge {
+    padding: 3px 7px !important;
+    font-size: 10.5px !important;
+    margin-right: 0 !important;
+    flex-shrink: 0 !important;
+  }
+  #statusViewerModal .status-viewer-top-actions {
+    gap: 4px !important;
+  }
+}
+
+#statusViewerModal .status-viewer-media-stage,
+#statusViewerStage {
+  flex: 1 1 0% !important;
+  position: relative !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  background: #000000 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+}
+
+#statusViewerImage,
+#statusViewerVideo,
+#statusViewerModal .status-media-content {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: contain !important;
+  background: #000000 !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+
+/* Floating Viewer Music Sticker Badge (Above .status-tap-zone z-index: 40) */
+#statusViewerMusicStickerBadge,
+.status-viewer-music-sticker-badge {
+  position: absolute !important;
+  top: calc(env(safe-area-inset-top, 0px) + 84px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  margin-inline: auto !important;
+  width: fit-content !important;
+  min-width: min(210px, calc(100vw - 28px)) !important;
+  max-width: min(350px, calc(100vw - 28px)) !important;
+  z-index: 60 !important;
+  pointer-events: auto !important;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 9999px;
+  background: rgba(11, 20, 26, 0.9);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(0, 255, 102, 0.5);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 18px rgba(0, 255, 102, 0.22);
+  cursor: pointer;
+  overflow: hidden;
+  box-sizing: border-box;
+  animation: musicStickerPop 0.25s cubic-bezier(0.22, 1.35, 0.36, 1);
+  transition: border-color 0.18s ease, transform 0.18s ease, opacity 0.2s ease;
+}
+
+#statusViewerMusicStickerBadge:hover,
+.status-viewer-music-sticker-badge:hover {
+  border-color: #00ff66;
+  transform: scale(1.02);
+}
+
+/* Tap-to-Hear / Unmute Prompt Pill */
+#statusViewerUnmutePromptBtn,
+.status-viewer-unmute-prompt {
+  position: absolute !important;
+  top: calc(env(safe-area-inset-top, 0px) + 134px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  margin-inline: auto !important;
+  width: fit-content !important;
+  max-width: calc(100vw - 32px) !important;
+  min-height: 44px !important;
+  padding: 8px 16px !important;
+  border-radius: 9999px !important;
+  z-index: 56 !important;
+  pointer-events: auto !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(6, 20, 14, 0.92);
+  border: 1.5px solid #00ff88;
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.78), 0 0 18px rgba(0, 255, 136, 0.32);
+  transition: transform 0.18s ease, background-color 0.18s ease, opacity 0.2s ease;
+}
+
+#statusViewerUnmutePromptBtn i,
+.status-viewer-unmute-prompt i {
+  color: #00ff88;
+}
+
+#statusViewerUnmutePromptBtn:hover,
+.status-viewer-unmute-prompt:hover {
+  background: rgba(0, 255, 136, 0.24);
+  transform: scale(1.03);
+}
+
+/* Interactive Viewer Music & Audio Mixer Sheet (Zero -modal class, Zero aria-modal) */
+#statusViewerMusicSheet,
+.status-viewer-music-sheet {
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  margin-inline: auto !important;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 178px) !important;
+  width: min(370px, calc(100vw - 24px)) !important;
+  max-width: calc(100vw - 24px) !important;
+  max-height: calc(100% - 260px) !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+  z-index: 56 !important;
+  pointer-events: auto !important;
+  background: rgba(10, 16, 26, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(0, 255, 102, 0.42);
+  border-radius: 18px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.85), 0 0 24px rgba(0, 255, 102, 0.18);
+  box-sizing: border-box;
+  animation: musicStickerPop 0.2s ease-out;
+  transition: opacity 0.2s ease;
+}
+
+.viewer-music-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.viewer-music-sheet-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.viewer-music-sheet-art {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  flex-shrink: 0;
+}
+
+.viewer-music-sheet-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.viewer-music-sheet-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viewer-music-sheet-artist {
+  font-size: 12px;
+  color: #00ff88;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viewer-music-sheet-close {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.viewer-music-sheet-player-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.viewer-music-sheet-play-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 255, 102, 0.45);
+  background: rgba(0, 255, 102, 0.18);
+  color: #00ff66;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.viewer-music-sheet-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  accent-color: #00ff66;
+  cursor: pointer;
+}
+
+.viewer-music-sheet-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.viewer-music-sheet-channels-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.viewer-music-channel-btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viewer-music-channel-btn.is-muted,
+.viewer-music-channel-btn[aria-pressed="true"] {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.status-viewer-modal.status-held :is(.status-viewer-music-sticker-badge, #statusViewerMusicSheet, #statusViewerUnmutePromptBtn) {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }

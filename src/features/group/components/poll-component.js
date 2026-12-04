@@ -10,7 +10,7 @@
  */
 
 import {
-  doc, getDoc, addDoc, updateDoc, collection, serverTimestamp, arrayUnion, arrayRemove, increment
+  doc, getDoc, addDoc, updateDoc, runTransaction, collection, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 
 /**
@@ -80,12 +80,15 @@ export async function createPoll(db, groupId, creatorId, question, optionTexts) 
     throw new Error('At least 2 non-empty options are required');
   }
 
-  // Create poll document
+  const cleanQuestion = question.trim().slice(0, 300);
+
+  // Create poll document (compliant with firestore.rules:1643-1653)
   const pollRef = await addDoc(collection(db, 'groupPolls'), {
-    question: question.trim(),
+    question: cleanQuestion,
     options,
     totalVotes: 0,
     creatorId,
+    createdBy: creatorId,
     groupId,
     createdAt: serverTimestamp(),
     closed: false
@@ -95,20 +98,29 @@ export async function createPoll(db, groupId, creatorId, question, optionTexts) 
   const msgRef = await addDoc(collection(db, 'groupMessages'), {
     groupId,
     from: creatorId,
-    text: ` Poll: ${question.trim()}`,
+    senderId: creatorId,
+    text: `Poll: ${cleanQuestion}`,
     timestamp: serverTimestamp(),
     isPoll: true,
     pollId: pollRef.id,
     edited: false,
-    read: false,
+    readBy: [creatorId],
+    reactions: [],
     mentionedUserIds: []
   });
+
+  // Update group lastMessage non-blockingly
+  updateDoc(doc(db, 'groups', groupId), {
+    lastMessage: `Poll: ${cleanQuestion}`,
+    lastMessageTime: serverTimestamp()
+  }).catch(() => {});
 
   return { pollId: pollRef.id, messageId: msgRef.id };
 }
 
 /**
- * Vote on a poll option
+ * Vote on a poll option atomically via Firestore transaction.
+ * Updates the full options array and totalVotes per firestore.rules:1654-1667.
  * @param {Object} db - Firestore database instance
  * @param {string} pollId - Poll document ID
  * @param {number} optionIndex - Index of the option to vote for
@@ -119,58 +131,45 @@ export async function votePoll(db, pollId, optionIndex, uid) {
   if (!pollId || !uid) throw new Error('Poll ID and UID are required');
 
   const pollRef = doc(db, 'groupPolls', pollId);
-  const pollSnap = await getDoc(pollRef);
-
-  if (!pollSnap.exists()) {
-    throw new Error('Poll not found');
-  }
-
-  const pollData = pollSnap.data();
-
-  if (pollData.closed) {
-    throw new Error('This poll is closed');
-  }
-
-  if (optionIndex < 0 || optionIndex >= pollData.options.length) {
-    throw new Error('Invalid option index');
-  }
-
-  // Check if user already voted on this option
-  const currentOption = pollData.options[optionIndex];
-  const alreadyVoted = currentOption.voters && currentOption.voters.includes(uid);
-
-  // Check if user voted on another option (switch vote)
-  let previousOptionIndex = -1;
-  for (let i = 0; i < pollData.options.length; i++) {
-    if (i !== optionIndex && pollData.options[i].voters && pollData.options[i].voters.includes(uid)) {
-      previousOptionIndex = i;
-      break;
+  await runTransaction(db, async (tx) => {
+    const pollSnap = await tx.get(pollRef);
+    if (!pollSnap.exists()) {
+      throw new Error('Poll not found');
     }
-  }
 
-  // Build update
-  const updates = {};
-
-  if (alreadyVoted) {
-    // Remove vote
-    updates[`options.${optionIndex}.voters`] = arrayRemove(uid);
-    updates[`options.${optionIndex}.votes`] = increment(-1);
-    updates.totalVotes = increment(-1);
-  } else {
-    // Add vote
-    updates[`options.${optionIndex}.voters`] = arrayUnion(uid);
-    updates[`options.${optionIndex}.votes`] = increment(1);
-
-    if (previousOptionIndex >= 0) {
-      // Switch vote - remove from previous
-      updates[`options.${previousOptionIndex}.voters`] = arrayRemove(uid);
-      updates[`options.${previousOptionIndex}.votes`] = increment(-1);
-    } else {
-      updates.totalVotes = increment(1);
+    const pollData = pollSnap.data() || {};
+    if (pollData.closed) {
+      throw new Error('This poll is closed');
     }
-  }
 
-  await updateDoc(pollRef, updates);
+    const rawOptions = Array.isArray(pollData.options) ? pollData.options : [];
+    if (optionIndex < 0 || optionIndex >= rawOptions.length) {
+      throw new Error('Invalid option index');
+    }
+
+    const options = rawOptions.map((opt) => {
+      const voters = Array.isArray(opt?.voters) ? [...new Set(opt.voters.filter(Boolean))] : [];
+      return {
+        text: String(opt?.text || ''),
+        voters,
+        votes: voters.length
+      };
+    });
+
+    const alreadyVoted = options[optionIndex].voters.includes(uid);
+    for (let i = 0; i < options.length; i++) {
+      options[i].voters = options[i].voters.filter((v) => v !== uid);
+      options[i].votes = options[i].voters.length;
+    }
+
+    if (!alreadyVoted) {
+      options[optionIndex].voters.push(uid);
+      options[optionIndex].votes = options[optionIndex].voters.length;
+    }
+
+    const totalVotes = options.reduce((sum, opt) => sum + opt.votes, 0);
+    tx.update(pollRef, { options, totalVotes });
+  });
 }
 
 /**
@@ -301,13 +300,16 @@ export function renderPoll(pollId, pollData, currentUid, db, onVote) {
  */
 export function createPollModal(onSubmit, onClose) {
   const modal = document.createElement('div');
-  modal.classList.add('nex-poll-modal');
+  modal.classList.add('nex-poll-modal', 'open');
+  modal.style.display = 'flex';
+  modal.style.opacity = '1';
+  modal.style.pointerEvents = 'auto';
   modal.innerHTML = `
     <div class="nex-poll-modal-backdrop"></div>
     <div class="nex-poll-modal-content">
       <div class="nex-poll-modal-header">
         <h3><i class="fa-solid fa-chart-bar"></i> Create Poll</h3>
-        <button class="nex-poll-modal-close"><i class="fa-solid fa-xmark"></i></button>
+        <button type="button" class="nex-poll-modal-close"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="nex-poll-modal-body">
         <div class="nex-poll-field">
@@ -320,14 +322,15 @@ export function createPollModal(onSubmit, onClose) {
             <input type="text" class="nex-poll-option-input" placeholder="Option 1" maxlength="100">
             <input type="text" class="nex-poll-option-input" placeholder="Option 2" maxlength="100">
           </div>
-          <button class="nex-poll-add-option-btn">
+          <button type="button" class="nex-poll-add-option-btn">
             <i class="fa-solid fa-plus"></i> Add Option
           </button>
         </div>
+        <div class="nex-poll-modal-error" style="display:none;color:#ff6b6b;font-size:12px;margin-top:8px;"></div>
       </div>
       <div class="nex-poll-modal-footer">
-        <button class="nex-poll-cancel-btn">Cancel</button>
-        <button class="nex-poll-submit-btn">Create Poll</button>
+        <button type="button" class="nex-poll-cancel-btn">Cancel</button>
+        <button type="button" class="nex-poll-submit-btn">Create Poll</button>
       </div>
     </div>
   `;
@@ -339,15 +342,28 @@ export function createPollModal(onSubmit, onClose) {
   const addOptionBtn = modal.querySelector('.nex-poll-add-option-btn');
   const optionsContainer = modal.querySelector('.nex-poll-options-inputs');
   const questionInput = modal.querySelector('.nex-poll-question-input');
+  const errorEl = modal.querySelector('.nex-poll-modal-error');
+
+  let isSubmitting = false;
+  let isClosed = false;
+
+  const onEsc = (e) => {
+    if (e.key === 'Escape') close();
+  };
 
   const close = () => {
+    if (isClosed) return;
+    isClosed = true;
+    document.removeEventListener('keydown', onEsc);
     modal.classList.add('closing');
+    modal.classList.remove('open');
     setTimeout(() => {
       modal.remove();
       if (onClose) onClose();
-    }, 300);
+    }, 220);
   };
 
+  document.addEventListener('keydown', onEsc);
   backdrop.addEventListener('click', close);
   closeBtn.addEventListener('click', close);
   cancelBtn.addEventListener('click', close);
@@ -369,7 +385,13 @@ export function createPollModal(onSubmit, onClose) {
     }
   });
 
-  submitBtn.addEventListener('click', () => {
+  submitBtn.addEventListener('click', async () => {
+    if (isSubmitting) return;
+    if (errorEl) {
+      errorEl.style.display = 'none';
+      errorEl.textContent = '';
+    }
+
     const question = questionInput.value.trim();
     const optionInputs = optionsContainer.querySelectorAll('.nex-poll-option-input');
     const options = Array.from(optionInputs)
@@ -379,19 +401,37 @@ export function createPollModal(onSubmit, onClose) {
     if (!question) {
       questionInput.classList.add('error');
       questionInput.focus();
+      if (errorEl) {
+        errorEl.textContent = 'Please enter a poll question.';
+        errorEl.style.display = 'block';
+      }
       return;
     }
 
     if (options.length < 2) {
-      alert('Please add at least 2 options');
+      if (errorEl) {
+        errorEl.textContent = 'Please add at least 2 options.';
+        errorEl.style.display = 'block';
+      }
       return;
     }
 
+    isSubmitting = true;
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Creating...';
 
-    onSubmit(question, options);
-    close();
+    try {
+      await onSubmit(question, options);
+      close();
+    } catch (err) {
+      isSubmitting = false;
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = 'Create Poll';
+      if (errorEl) {
+        errorEl.textContent = err?.message || 'Could not create poll.';
+        errorEl.style.display = 'block';
+      }
+    }
   });
 
   return modal;
@@ -409,7 +449,6 @@ export function showPollModal(onSubmit, onClose) {
   document.body.appendChild(modal);
 
   requestAnimationFrame(() => {
-    modal.classList.add('open');
     modal.querySelector('.nex-poll-question-input')?.focus();
   });
 

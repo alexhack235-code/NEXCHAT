@@ -741,7 +741,9 @@
       // Attach duration to file
       voiceFile.duration = durationSec;
 
-      if (typeof window.selectedFile !== 'undefined') {
+      if (typeof window.setSelectedFileState === 'function') {
+        window.setSelectedFileState(voiceFile);
+      } else {
         window.selectedFile = voiceFile;
       }
 

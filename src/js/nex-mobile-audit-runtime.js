@@ -13,6 +13,8 @@
  * =============================================================================
  */
 
+import './low-end-perf.js';
+
 const MODAL_ROOT_SELECTOR = [
   '.modal',
   '.cyber-hub-modal',
@@ -60,6 +62,8 @@ const IGNORED_MODAL_CLASSES = [
   'vc-modal-card', 'vc-modal-header', 'vc-modal-title', 'vc-modal-body',
   'nex-bc-modal', 'nex-bc-modal-header', 'nex-bc-modal-body',
   'nex-cr-modal-window', 'nex-cr-modal-header', 'nex-cr-modal-close', 'nex-cr-modal-body',
+  'nex-poll-modal-backdrop', 'nex-poll-modal-content', 'nex-poll-modal-header',
+  'nex-poll-modal-close', 'nex-poll-modal-body', 'nex-poll-modal-footer',
   'nex-mood-composer-shell', 'nex-mood-player-shell',
   'nex-gv-picker-card', 'nex-gv-picker-header'
 ];
@@ -356,7 +360,7 @@ class NexMobileAuditRuntimeController {
     // Exclude decorative/non-overlay sub-elements inside another modal
     const parentModal = el.parentElement?.closest(
       '.modal, .cyber-hub-modal, .nextgen-modal-overlay, .nex-ext-modal-backdrop, .channels-modal-overlay, ' +
-      '.vc-modal-backdrop, .nex-bc-modal-backdrop, .nex-cr-modal-backdrop, .nex-mood-modal-backdrop, .nex-gv-picker-backdrop'
+      '.vc-modal-backdrop, .nex-bc-modal-backdrop, .nex-cr-modal-backdrop, .nex-poll-modal, .nex-mood-modal-backdrop, .nex-gv-picker-backdrop'
     );
     if (parentModal && parentModal !== el && el.id !== 'statusMusicPickerModal') {
       return false;
@@ -594,39 +598,55 @@ class NexMobileAuditRuntimeController {
     setTimeout(() => this.sweepAllModals(), 350);
     setTimeout(() => this.sweepAllModals(), 1100);
 
-    const observer = new MutationObserver((mutations) => {
-      if (this.isCoordinatingModals) return;
+    const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #contactList, #groupsList, #globalDropStreamList, #announcementsFeed';
+    const pendingSubtreeNodes = new Set();
+    const pendingAttrTargets = new Map();
+    let flushRafId = 0;
 
-      for (const m of mutations) {
-        if (m.type === 'childList') {
-          m.addedNodes.forEach((node) => {
-            if (node.nodeType !== 1) return;
-            const candidates = this.isModalRoot(node)
-              ? [node]
-              : Array.from(node.querySelectorAll?.(MODAL_ROOT_SELECTOR) || []).filter((c) => this.isModalRoot(c));
-            candidates.forEach((modalEl) => {
-              if (this.isModalVisuallyOpen(modalEl)) {
-                this.enforceSingleModalFor(modalEl);
-              } else if (!this.isModalAlreadyClosed(modalEl)) {
-                this.runWithModalCoordination(() => this.markModalClosed(modalEl));
-              }
-            });
-          });
-          m.removedNodes.forEach((node) => {
-            if (node.nodeType === 1 && node.id === 'statusMusicPickerModal' && this.suspendedStatusParent) {
-              this.suspendedStatusParent = false;
-              const statusModal = document.getElementById('createStatusModal');
-              if (statusModal) this.enforceSingleModalFor(statusModal);
-            }
-          });
-          continue;
+    const handleModalCandidate = (modalEl) => {
+      if (!modalEl || !modalEl.isConnected || !this.isModalRoot(modalEl)) return;
+      if (this.isModalVisuallyOpen(modalEl)) {
+        this.enforceSingleModalFor(modalEl);
+      } else if (!this.isModalAlreadyClosed(modalEl)) {
+        this.runWithModalCoordination(() => this.markModalClosed(modalEl));
+      }
+    };
+
+    const flushPendingModalMutations = () => {
+      flushRafId = 0;
+      if (this.isCoordinatingModals) {
+        pendingSubtreeNodes.clear();
+        pendingAttrTargets.clear();
+        return;
+      }
+
+      if (pendingSubtreeNodes.size > 0) {
+        const nodes = Array.from(pendingSubtreeNodes);
+        pendingSubtreeNodes.clear();
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          if (!node || !node.isConnected || node.nodeType !== 1) continue;
+          if (this.isModalRoot(node)) {
+            handleModalCandidate(node);
+            continue;
+          }
+          if (!node.firstElementChild) continue;
+          const nested = node.querySelectorAll(MODAL_ROOT_SELECTOR);
+          for (let j = 0; j < nested.length; j++) {
+            handleModalCandidate(nested[j]);
+          }
         }
+      }
 
-        if (m.type === 'attributes' && this.isModalRoot(m.target)) {
-          const el = m.target;
-          if (this.didMutationOpenModal(el, m)) {
+      if (pendingAttrTargets.size > 0) {
+        const entries = Array.from(pendingAttrTargets.entries());
+        pendingAttrTargets.clear();
+        for (let i = 0; i < entries.length; i++) {
+          const [el, mutation] = entries[i];
+          if (!el || !el.isConnected || !this.isModalRoot(el)) continue;
+          if (this.didMutationOpenModal(el, mutation)) {
             this.enforceSingleModalFor(el);
-          } else if (this.didMutationCloseModal(el, m)) {
+          } else if (this.didMutationCloseModal(el, mutation)) {
             if (!this.isModalAlreadyClosed(el)) {
               this.runWithModalCoordination(() => this.markModalClosed(el));
             }
@@ -637,6 +657,58 @@ class NexMobileAuditRuntimeController {
             }
           }
         }
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (flushRafId) return;
+      flushRafId = requestAnimationFrame(flushPendingModalMutations);
+    };
+
+    const observer = new MutationObserver((mutations) => {
+      if (this.isCoordinatingModals) return;
+      let needsFlush = false;
+
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (m.type === 'childList') {
+          const added = m.addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            const node = added[j];
+            if (!node || node.nodeType !== 1) continue;
+            if (NON_MODAL_TAGS.has(node.tagName)) continue;
+            if (node.closest && node.closest(FAST_IGNORE_NODE_SELECTOR) && !this.isModalRoot(node)) continue;
+            if (this.isModalRoot(node)) {
+              handleModalCandidate(node);
+            } else if (node.firstElementChild) {
+              pendingSubtreeNodes.add(node);
+              needsFlush = true;
+            }
+          }
+          const removed = m.removedNodes;
+          for (let j = 0; j < removed.length; j++) {
+            const node = removed[j];
+            if (node && node.nodeType === 1 && node.id === 'statusMusicPickerModal' && this.suspendedStatusParent) {
+              this.suspendedStatusParent = false;
+              const statusModal = document.getElementById('createStatusModal');
+              if (statusModal) this.enforceSingleModalFor(statusModal);
+            }
+          }
+          continue;
+        }
+
+        if (m.type === 'attributes') {
+          const el = m.target;
+          if (!el || el.nodeType !== 1 || NON_MODAL_TAGS.has(el.tagName)) continue;
+          if (!el.matches?.(MODAL_ROOT_SELECTOR) && el.getAttribute?.('aria-modal') !== 'true') continue;
+          if (!this.isModalRoot(el)) continue;
+          pendingAttrTargets.set(el, m);
+          needsFlush = true;
+        }
+      }
+
+      if (needsFlush) {
+        scheduleFlush();
       }
     });
 
@@ -652,6 +724,12 @@ class NexMobileAuditRuntimeController {
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
+      const studioOverlay = document.getElementById('globalDropPhotoStudio');
+      const lightboxOverlay = document.getElementById('globalDropLightbox');
+      if ((studioOverlay && studioOverlay.style.display && studioOverlay.style.display !== 'none') ||
+          (lightboxOverlay && lightboxOverlay.style.display && lightboxOverlay.style.display !== 'none')) {
+        return;
+      }
       const chatMenu = document.getElementById('chatOptionsMenu');
       if (chatMenu && chatMenu.style.display && chatMenu.style.display !== 'none' && !chatMenu.hidden) {
         if (typeof window.closeChatOptionsMenu === 'function') window.closeChatOptionsMenu();
@@ -976,11 +1054,20 @@ class NexMobileAuditRuntimeController {
       checkDispatchesState();
     };
 
+    let checkDispatchesRaf = 0;
+    const scheduleDispatchesCheck = () => {
+      if (checkDispatchesRaf) return;
+      checkDispatchesRaf = requestAnimationFrame(() => {
+        checkDispatchesRaf = 0;
+        checkDispatchesState();
+      });
+    };
+
     this._checkDispatchesState = checkDispatchesState;
     checkDispatchesState();
 
     const containerEl = document.getElementById('announcementsContainer');
-    obs = new MutationObserver(() => checkDispatchesState());
+    obs = new MutationObserver(scheduleDispatchesCheck);
     if (containerEl) {
       obs.observe(containerEl, {
         childList: true,

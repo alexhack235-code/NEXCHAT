@@ -2731,7 +2731,12 @@ class NexThemeStudio {
       'cyberpunk': { primary: '#00f3ff', cyan: '#00f3ff', surface: '#0a0e1c', app: '#050711' },
       'solaris': { primary: '#ffd700', cyan: '#f59e0b', surface: '#141005', app: '#0a0802' },
       'phantom': { primary: '#e2e8f0', cyan: '#94a3b8', surface: '#0f172a', app: '#020617' },
-      'crimson': { primary: '#ff0055', cyan: '#ff3366', surface: '#1a060a', app: '#0d0205' }
+      'crimson': { primary: '#ff0055', cyan: '#ff3366', surface: '#1a060a', app: '#0d0205' },
+      'ios-frosted': { primary: '#0a84ff', cyan: '#5ac8fa', surface: '#eef5fc', app: '#e2ecf8' },
+      'arctic-aurora': { primary: '#d946ef', cyan: '#22d3ee', surface: '#130b29', app: '#080414' },
+      'abyssal-teal': { primary: '#14b8a6', cyan: '#38bdf8', surface: '#062026', app: '#021216' },
+      'velvet-rose': { primary: '#f43f5e', cyan: '#fb7185', surface: '#1f0b14', app: '#100409' },
+      'solar-amber': { primary: '#f59e0b', cyan: '#fde047', surface: '#1d1204', app: '#0e0802' }
     };
 
     this.init();

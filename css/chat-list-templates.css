@@ -1536,8 +1536,9 @@ html body:is(.light-mode, .light-theme, [class*="light-theme-"]) .chatlist-templ
   color: var(--nex-theme-text, #0f172a) !important;
 }
 
-/* Low-end zero-blur surface fallbacks for glass templates */
+/* Low-end zero-blur surface & shadow fallbacks for all templates */
 html body.nex-low-end:is(
+  [data-chatlist-template="glass-studio"],
   [data-chatlist-template="aurora-bento"],
   [data-chatlist-template="neon-dock"],
   [data-chatlist-template="apple-liquid-refraction"],
@@ -1545,18 +1546,35 @@ html body.nex-low-end:is(
   [data-chatlist-template="apple-dynamic-dock"]
 ) #contactList .chat-item,
 html body.nex-low-end:is(
+  [data-chatlist-template="glass-studio"],
   [data-chatlist-template="aurora-bento"],
   [data-chatlist-template="neon-dock"],
   [data-chatlist-template="apple-liquid-refraction"],
   [data-chatlist-template="apple-spatial-vision"],
   [data-chatlist-template="apple-dynamic-dock"]
-) #contactList .chat-list-item {
+) #contactList .chat-list-item,
+html body.nex-low-end[data-chatlist-template] #groupsList .chat-list-item,
+html body.nex-low-end[data-chatlist-template] #archivedList .chat-item {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: var(--nex-theme-card, #151b2a) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+html body.nex-low-end[data-chatlist-template] #contactList .chat-item,
+html body.nex-low-end[data-chatlist-template] #contactList .chat-list-item,
+html body.nex-low-end[data-chatlist-template] #contactList .unread-badge,
+html body.nex-low-end[data-chatlist-template] #contactList .chat-avatar,
+html body.nex-low-end[data-chatlist-template] #chatListTemplateBar .chatlist-template-pill.active,
+html body.nex-low-end[data-chatlist-template] .chatlist-template-card {
+  box-shadow: none !important;
+  transition: none !important;
 }
 
 html body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]):is(
+  [data-chatlist-template="glass-studio"],
   [data-chatlist-template="aurora-bento"],
   [data-chatlist-template="neon-dock"],
   [data-chatlist-template="apple-liquid-refraction"],
@@ -1564,6 +1582,7 @@ html body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]):is(
   [data-chatlist-template="apple-dynamic-dock"]
 ) #contactList .chat-item,
 html body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]):is(
+  [data-chatlist-template="glass-studio"],
   [data-chatlist-template="aurora-bento"],
   [data-chatlist-template="neon-dock"],
   [data-chatlist-template="apple-liquid-refraction"],
@@ -1571,6 +1590,7 @@ html body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]):is(
   [data-chatlist-template="apple-dynamic-dock"]
 ) #contactList .chat-list-item {
   background: var(--nex-theme-surface, #ffffff) !important;
+  background-image: none !important;
 }
 
 /* Live Preview Stage Template Mirroring */

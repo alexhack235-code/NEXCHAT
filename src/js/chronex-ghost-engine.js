@@ -341,12 +341,8 @@ export class ChronexGhostEngine {
     const tone = this.config.tone;
     const directives = (this.config.customDirectives || '').trim();
 
-    // Attempt Gemini Flash API inference
+    // Attempt Backend Gateway first, then BYOK Gemini Flash API inference
     try {
-      const pool = resolvedGeminiPool || (typeof window !== 'undefined' ? window.geminiKeyPool : null);
-      const totalKeys = pool ? pool.getTotalKeys() : (resolvedDefaultKeys.length || 1);
-      const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-
       let systemToneInstruction = '';
       if (tone === 'cyber') {
         systemToneInstruction = 'You are the ChronEX Ghost Digital Twin of the user in NEXCHAT. Tone: High-tech cyberpunk tactical operative. Direct, analytical, brief, confident. Maximum 2 concise sentences. Strictly zero emojis.';
@@ -371,7 +367,38 @@ Inbound transmission from ${senderName}:
 
 Write a short, natural auto-reply speaking on behalf of the user who is temporarily away. Strictly zero Unicode emojis. Plain text only.`;
 
-      for (let attempt = 0; attempt < Math.max(1, totalKeys); attempt++) {
+      // 1. Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai)
+      if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
+        for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
+          try {
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+            const serverRes = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ message: prompt, prompt }),
+              signal: controller?.signal
+            });
+            if (timer) clearTimeout(timer);
+            if (serverRes.ok) {
+              const data = await serverRes.json();
+              const reply = data?.reply || data?.response || data?.text;
+              if (reply && typeof reply === 'string' && reply.trim() && !reply.includes('ChronEX AI Service Notice')) {
+                return this.sanitizeReplyText(reply.trim());
+              }
+            }
+          } catch (_) {
+            // Try next backend endpoint
+          }
+        }
+      }
+
+      // 2. Client-side BYOK Gemini Key Pool fallback (only when browser keys are configured)
+      const pool = resolvedGeminiPool || (typeof window !== 'undefined' ? window.geminiKeyPool : null);
+      const totalKeys = pool ? pool.getTotalKeys() : resolvedDefaultKeys.length;
+      const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+
+      for (let attempt = 0; attempt < totalKeys; attempt++) {
         const keyInfo = pool?.getNextKey?.();
         const apiKey = keyInfo?.key || (resolvedDefaultKeys.length ? resolvedDefaultKeys[0] : '');
         if (!apiKey) break;
@@ -401,7 +428,8 @@ Write a short, natural auto-reply speaking on behalf of the user who is temporar
                 return this.sanitizeReplyText(reply.trim());
               }
             } else if (res.status === 429 || res.status === 503) {
-              pool?.reportRateLimit?.(apiKey);
+              pool?.markCooldown?.(apiKey, 60000);
+              break;
             }
           } catch (_) {
             // Try next model or key

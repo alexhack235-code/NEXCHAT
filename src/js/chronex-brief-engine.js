@@ -623,36 +623,40 @@ ${preparedLines.map(p => p.line).join('\n')}`;
 
       let summaryText = '';
 
-      // 1. Try Vercel Edge Serverless Gateway (/api/ai) first (fastest, shared pro keys)
+      // 1. Try Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai) first
       if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
-        try {
-          const timeoutMs = preparedLines.length > 200 ? 12000 : 6000;
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutMs);
-          const serverRes = await fetch('/api/ai', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: prompt }),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-          if (serverRes.ok) {
-            const data = await serverRes.json();
-            if (data && data.response && data.response.trim()) {
-              summaryText = data.response.trim();
+        const timeoutMs = preparedLines.length > 200 ? 12000 : 6000;
+        for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            const serverRes = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ message: prompt, prompt }),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+            if (serverRes.ok) {
+              const data = await serverRes.json();
+              const text = data?.reply || data?.response || data?.text;
+              if (text && typeof text === 'string' && text.trim() && !text.includes('ChronEX AI Service Notice')) {
+                summaryText = text.trim();
+                break;
+              }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
       }
 
-      // 2. Client-side Multi-Key Pool Fallback
+      // 2. Client-side Multi-Key Pool Fallback (BYOK only when keys exist)
       if (!summaryText) {
         const pool = geminiKeyPool;
-        const totalKeys = pool ? pool.getTotalKeys() : 1;
+        const totalKeys = pool ? pool.getTotalKeys() : 0;
         const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
         const fallbackTimeoutMs = preparedLines.length > 200 ? 12000 : 6000;
 
-        for (let attempt = 0; attempt < Math.max(1, totalKeys); attempt++) {
+        for (let attempt = 0; attempt < totalKeys; attempt++) {
           const keyInfo = pool?.getNextKey?.();
           const apiKey = keyInfo?.key || (typeof DEFAULT_GEMINI_KEYS !== 'undefined' ? DEFAULT_GEMINI_KEYS[0] : '');
           if (!apiKey) break;

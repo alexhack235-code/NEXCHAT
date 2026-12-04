@@ -38,10 +38,16 @@ import {
   getUserProfile
 } from './group-message-service.js';
 
+import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
+
 import {
   createGroup,
   getGroup,
   updateGroupInfo,
+  setGroupAnnouncement,
+  setGroupTopic,
+  getGroupAnnouncementText,
+  getGroupTopicText,
   deleteGroup,
   addMembers,
   removeMember,
@@ -71,10 +77,10 @@ import {
 } from './group-service.js';
 
 // ============ CACHE ============
-import { initCache, pruneOldMessages } from './group-cache.js';
+import { initCache, pruneOldMessages, cacheGroup } from './group-cache.js';
 
 // ============ PERMISSIONS ============
-import { getUserRole, hasPermission, PERMISSIONS, checkSlowMode, getRoleLabel, getRoleBadgeColor } from './group-permissions.js';
+import { getUserRole, hasPermission, PERMISSIONS, checkSlowMode, canSendMessage, getRoleLabel, getRoleBadgeColor } from './group-permissions.js';
 
 // ============ COMPONENTS ============
 import { VirtualScroller } from './components/virtual-scroller.js';
@@ -83,7 +89,9 @@ import {
   renderSystemMessage,
   cleanupPollListenersInElement,
   cleanupDisconnectedPollListeners,
-  cleanupAllPollListeners
+  cleanupAllPollListeners,
+  cleanupExpiredMessageTimersInElement,
+  cleanupAllExpiredMessageTimers
 } from './components/message-bubble.js';
 import { insertDateSeparators, createDateSeparator } from './components/date-separator.js';
 import { insertUnreadDivider, createUnreadDivider } from './components/unread-divider.js';
@@ -108,8 +116,14 @@ let _typingBroadcaster = null;
 let _pinnedBar = null;
 let _container = null;
 let _inputElement = null;
+let _boundInputElement = null;
+let _onInputTypingHandler = null;
+let _groupMetaUnsubscribe = null;
+let _groupOpenSeq = 0;
 let _initialized = false;
 let _storeUnsubs = [];
+let _slowModePillInterval = null;
+const _dismissedAnnouncements = new Set();
 
 /**
  * Initialize the group chat system
@@ -144,16 +158,24 @@ async function init() {
  * @param {Function} [options.onNotify] - (message, type) => void — notification callback
  */
 async function open(groupId, messagesContainer, options = {}) {
+  const seq = ++_groupOpenSeq;
   if (!_initialized) await init();
+  if (seq !== _groupOpenSeq) return;
 
-  // Clean up previous
-  close();
+  // Clean up previous session without invalidating this open() sequence
+  _cleanupActiveSession();
 
   _container = messagesContainer;
   _inputElement = options.inputElement;
 
   const currentUid = options.currentUid || (await _getCurrentUid());
-  const onNotify = options.onNotify || (() => {});
+  if (seq !== _groupOpenSeq) return;
+
+  const onNotify = options.onNotify || ((msg, type) => {
+    if (typeof window !== 'undefined' && typeof window.showNotif === 'function') {
+      window.showNotif(msg, type);
+    }
+  });
 
   // Pre-seed store with cached messages for 0ms instant mount
   const initialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
@@ -176,13 +198,14 @@ async function open(groupId, messagesContainer, options = {}) {
       const state = groupStore.getState();
       if (state.hasOlderMessages && !state.isLoadingOlder) {
         const older = await loadOlderMessages();
+        if (seq !== _groupOpenSeq) return;
         if (older.length > 0) {
           const processed = _processMessages(groupStore.getState().messages, currentUid);
-          _scroller.setItems(processed);
+          _scroller?.setItems(processed);
         }
-        _scroller.finishLoadMore();
+        _scroller?.finishLoadMore();
       } else {
-        _scroller.finishLoadMore();
+        _scroller?.finishLoadMore();
       }
     },
     onBottomReached: () => {
@@ -197,6 +220,7 @@ async function open(groupId, messagesContainer, options = {}) {
 
   // Initialize read receipt observer (debounced batched Firestore commits)
   _readObserver = createReadObserver(messagesContainer, async (messageIds) => {
+    if (seq !== _groupOpenSeq) return;
     try {
       const ids = Array.isArray(messageIds) ? messageIds : [messageIds];
       if (ids.length > 0) await batchMarkAsRead(ids, currentUid, db);
@@ -221,35 +245,42 @@ async function open(groupId, messagesContainer, options = {}) {
     _typingIndicator = createTypingIndicator(options.typingContainer);
   }
 
-  // Initialize typing broadcaster
+  // Initialize typing broadcaster with tracked listener so close() cleanly removes it
   if (_inputElement) {
     _typingBroadcaster = createTypingBroadcaster(
       () => {
-        try { broadcastTyping(true); } catch(e) {}
+        try { broadcastTyping(true); } catch (e) {}
       },
       () => {
-        try { broadcastTyping(false); } catch(e) {}
+        try { broadcastTyping(false); } catch (e) {}
       }
     );
 
-    _inputElement.addEventListener('input', () => _typingBroadcaster?.handleInput());
+    _boundInputElement = _inputElement;
+    _onInputTypingHandler = () => _typingBroadcaster?.handleInput();
+    _boundInputElement.addEventListener('input', _onInputTypingHandler);
   }
+
+  // Bind group header pills + announcement controls once
+  _bindGroupHeaderControls(onNotify);
 
   // Subscribe to store changes
   const msgSub = groupStore.subscribe('messages', (messages) => {
+    if (seq !== _groupOpenSeq) return;
     if (_scroller && messages) {
       const processed = _processMessages(messages, currentUid);
       _scroller.setItems(processed);
       requestAnimationFrame(() => cleanupDisconnectedPollListeners());
     }
     const pinned = groupStore.getState().pinnedMessages;
-    if (_pinnedBar && pinned && pinned.length > 0) {
+    if (pinned && pinned.length > 0) {
       _updatePinnedBar(pinned, options);
     }
   });
   _storeUnsubs.push(msgSub);
 
   _storeUnsubs.push(groupStore.subscribe('members', (members) => {
+    if (seq !== _groupOpenSeq) return;
     if (!_scroller || !_scroller._rendered || !members || members.size === 0) return;
     _scroller._rendered.querySelectorAll('.nex-msg-wrapper[data-sender-id]').forEach((wrapper) => {
       const uid = wrapper.dataset.senderId;
@@ -292,28 +323,66 @@ async function open(groupId, messagesContainer, options = {}) {
         }
       }
     });
+    const currentGroup = groupStore.getState().currentGroup;
+    if (currentGroup) {
+      _syncGroupMetaPills(currentGroup, currentUid);
+    }
   }));
 
   _storeUnsubs.push(groupStore.subscribe('typingUsers', (typingUsers) => {
-    if (_typingIndicator && typingUsers) {
-      const members = groupStore.getState().members;
-      const names = typingUsers
-        .filter(uid => uid !== currentUid)
-        .map(uid => {
-          const profile = members?.get(uid);
-          return profile?.username || 'Someone';
-        });
-      _typingIndicator.update(names);
-    }
+    if (seq !== _groupOpenSeq || !_typingIndicator || !typingUsers) return;
+    const members = groupStore.getState().members;
+    const typers = typingUsers
+      .filter((uid) => {
+        if (!uid) return false;
+        if (uid === currentUid) return false;
+        if (typeof window !== 'undefined' && window.isSameSupabaseUid && window.isSameSupabaseUid(uid, currentUid)) return false;
+        return true;
+      })
+      .map((uid) => {
+        const profile = members?.get(uid);
+        return {
+          uid,
+          username: profile?.displayName || profile?.username || 'Someone',
+          avatar: profile?.avatar || ''
+        };
+      });
+    _typingIndicator.update(typers);
   }));
 
   _storeUnsubs.push(groupStore.subscribe('pinnedMessages', (pinned) => {
+    if (seq !== _groupOpenSeq) return;
     if (pinned && pinned.length > 0) {
       _updatePinnedBar(pinned, options);
-    } else if (_pinnedBar) {
-      hidePinnedBar(_pinnedBar);
+    } else {
+      _hidePinnedMessageHost();
     }
   }));
+
+  _storeUnsubs.push(groupStore.subscribe('currentGroup', (group) => {
+    if (seq !== _groupOpenSeq || !group || group.id !== groupId) return;
+    _syncGroupMetaPills(group, currentUid);
+    _syncGroupAnnouncementBar(group, currentUid);
+  }));
+
+  _storeUnsubs.push(groupStore.subscribe('slowModeCooldownEnd', () => {
+    if (seq !== _groupOpenSeq) return;
+    const group = groupStore.getState().currentGroup;
+    if (group) _syncGroupMetaPills(group, currentUid);
+  }));
+
+  // Bridge external multi-typer events (e.g. from presence.js / chat.js) cleanly into typing-indicator.js
+  if (typeof window !== 'undefined') {
+    const onExternalTyping = (ev) => {
+      if (seq !== _groupOpenSeq || !_typingIndicator) return;
+      const detail = ev?.detail || {};
+      if (detail.groupId && detail.groupId !== groupId) return;
+      const typers = Array.isArray(detail.typers) ? detail.typers : [];
+      _typingIndicator.update(typers);
+    };
+    window.addEventListener('nex:group-typing-update', onExternalTyping);
+    _storeUnsubs.push(() => window.removeEventListener('nex:group-typing-update', onExternalTyping));
+  }
 
   // Load group chat messages and metadata concurrently
   try {
@@ -321,19 +390,56 @@ async function open(groupId, messagesContainer, options = {}) {
       openGroupChat(groupId),
       getGroup(groupId)
     ]);
+    if (seq !== _groupOpenSeq || groupStore.getState().currentGroupId !== groupId) return;
+
     if (group) {
+      const normalizedGroup = { id: groupId, ...group };
       groupStore.setState({
-        currentGroup: group,
-        pinnedMessages: group.settings?.pinnedMessages || group.pinnedMessages || []
+        currentGroup: normalizedGroup,
+        pinnedMessages: normalizedGroup.settings?.pinnedMessages || normalizedGroup.pinnedMessages || []
       });
+      _syncGroupMetaPills(normalizedGroup, currentUid);
+      _syncGroupAnnouncementBar(normalizedGroup, currentUid);
     }
   } catch (e) {
+    if (seq !== _groupOpenSeq) return;
     console.warn('[GroupChat] Failed to load group metadata:', e);
+  }
+
+  if (seq !== _groupOpenSeq || groupStore.getState().currentGroupId !== groupId) return;
+
+  // Live listener for group metadata (announcement, topic, slowmode, whoCanSend, pinnedMessages, member count)
+  try {
+    _groupMetaUnsubscribe = onSnapshot(doc(db, 'groups', groupId), (snap) => {
+      if (seq !== _groupOpenSeq || groupStore.getState().currentGroupId !== groupId || !snap.exists()) return;
+      const freshGroup = { id: snap.id, ...snap.data() };
+      cacheGroup(freshGroup).catch(() => {});
+      groupStore.setState({
+        currentGroup: freshGroup,
+        pinnedMessages: freshGroup.settings?.pinnedMessages || freshGroup.pinnedMessages || []
+      });
+      if (typeof window !== 'undefined') {
+        window._currentGroupData = freshGroup;
+        window._currentGroupId = groupId;
+        if (typeof window.applyGroupChatRestrictions === 'function') {
+          try { window.applyGroupChatRestrictions(freshGroup, groupId); } catch (_) {}
+        }
+        window.dispatchEvent(new CustomEvent('nex:group-meta-updated', { detail: { groupId, group: freshGroup } }));
+      }
+    }, (err) => {
+      console.warn('[GroupChat] Group metadata listener notice:', err?.message || err);
+    });
+  } catch (_) {}
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nex:group-chat-opened', { detail: { groupId } }));
   }
 
   // Scroll to bottom after initial load
   requestAnimationFrame(() => {
-    _scroller?.scrollToBottom(false);
+    if (seq === _groupOpenSeq) {
+      _scroller?.scrollToBottom(false);
+    }
   });
 
   // Trigger Auto-Translate on load for Group Chat
@@ -375,7 +481,59 @@ async function send(params = {}) {
   const msgId = await sendMessage(params);
   hideReplyPreview();
 
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nex:group-message-sent', {
+      detail: { groupId: params.groupId, messageId: msgId }
+    }));
+  }
+
   return msgId;
+}
+
+/**
+ * Create a quick poll in the active group (respecting whoCanSend / mute status).
+ * @param {string} question
+ * @param {string[]} options
+ * @param {string|null} [targetGroupId=null]
+ * @returns {Promise<{ pollId: string, messageId: string }>}
+ */
+async function createQuickPoll(question, options, targetGroupId = null) {
+  const state = groupStore.getState();
+  const groupId = targetGroupId || state.currentGroupId || (typeof window !== 'undefined' ? window.currentChatUser : null);
+  const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' ? window.myUID : '') || '';
+
+  if (!groupId || !currentUid) {
+    throw new Error('Open a group chat to create a poll');
+  }
+
+  let groupData = state.currentGroup;
+  if (!groupData || groupData.id !== groupId) {
+    groupData = await getGroup(groupId);
+  }
+  if (groupData && !canSendMessage(groupData, currentUid)) {
+    throw new Error('Only group admins can create polls here');
+  }
+
+  const res = await createPoll(db, groupId, currentUid, question, options);
+  requestAnimationFrame(() => {
+    _scroller?.scrollToBottom(true);
+  });
+  return res;
+}
+
+/**
+ * Open the Quick Poll creation modal wired to createQuickPoll.
+ * @param {Function} [onCreated]
+ */
+function openQuickPollModal(onCreated) {
+  return showPollModal(async (question, options) => {
+    const res = await createQuickPoll(question, options);
+    if (typeof window !== 'undefined' && typeof window.showNotif === 'function') {
+      window.showNotif('Poll created!', 'success', 1800);
+    }
+    if (typeof onCreated === 'function') onCreated(res);
+    return res;
+  });
 }
 
 /**
@@ -386,12 +544,26 @@ async function loadOlder() {
   return loadOlderMessages();
 }
 
-/**
- * Close the group chat — clean up everything
- */
-function close() {
+function _cleanupActiveSession() {
   cleanupAllPollListeners();
+  cleanupAllExpiredMessageTimers();
   closeGroupChat();
+
+  if (_slowModePillInterval) {
+    clearInterval(_slowModePillInterval);
+    _slowModePillInterval = null;
+  }
+
+  if (_groupMetaUnsubscribe) {
+    try { _groupMetaUnsubscribe(); } catch (_) {}
+    _groupMetaUnsubscribe = null;
+  }
+
+  if (_boundInputElement && _onInputTypingHandler) {
+    try { _boundInputElement.removeEventListener('input', _onInputTypingHandler); } catch (_) {}
+  }
+  _boundInputElement = null;
+  _onInputTypingHandler = null;
 
   if (_scroller) {
     _scroller.destroy();
@@ -418,7 +590,14 @@ function close() {
     _typingBroadcaster = null;
   }
 
-  _pinnedBar = null;
+  if (_pinnedBar) {
+    hidePinnedBar(_pinnedBar);
+    _pinnedBar.remove();
+    _pinnedBar = null;
+  }
+  _hidePinnedMessageHost();
+  _hideGroupHeaderBars();
+
   _container = null;
   _inputElement = null;
 
@@ -428,6 +607,17 @@ function close() {
   }
 
   groupStore.resetState();
+}
+
+/**
+ * Close the group chat — clean up everything and invalidate in-flight opens
+ */
+function close() {
+  _groupOpenSeq++;
+  _cleanupActiveSession();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nex:group-chat-closed'));
+  }
 }
 
 // ============ INTERNAL HELPERS ============
@@ -506,6 +696,7 @@ function _processMessages(messages, currentUid) {
  */
 function _renderItem(item, element, currentUid, options = {}) {
   cleanupPollListenersInElement(element);
+  cleanupExpiredMessageTimersInElement(element);
   element.innerHTML = '';
 
   if (item.type === 'date-separator') {
@@ -652,39 +843,398 @@ function _renderItem(item, element, currentUid, options = {}) {
   }
 }
 
+function _hidePinnedMessageHost() {
+  if (typeof document === 'undefined') return;
+  const dedicatedHost = document.getElementById('groupPinnedMessageBar');
+  if (dedicatedHost) {
+    dedicatedHost.style.display = 'none';
+  }
+}
+
+function _hideGroupHeaderBars() {
+  if (typeof document === 'undefined') return;
+  const pillsBar = document.getElementById('groupMetaPillsBar');
+  if (pillsBar) pillsBar.style.display = 'none';
+  const annBar = document.getElementById('groupAnnouncementBar');
+  if (annBar) annBar.style.display = 'none';
+  const annEditor = document.getElementById('groupAnnouncementEditor');
+  if (annEditor) annEditor.style.display = 'none';
+}
+
+function _openAnnouncementEditorUI() {
+  if (typeof document === 'undefined') return;
+  const state = groupStore.getState();
+  const group = state.currentGroup;
+  if (!group) return;
+  const annBar = document.getElementById('groupAnnouncementBar');
+  const editor = document.getElementById('groupAnnouncementEditor');
+  const input = document.getElementById('groupAnnouncementInput');
+  if (annBar) annBar.style.display = 'flex';
+  if (editor) editor.style.display = 'flex';
+  if (input) {
+    input.value = getGroupAnnouncementText(group);
+    input.focus();
+  }
+}
+
+function _bindGroupHeaderControls(onNotify) {
+  if (typeof document === 'undefined') return;
+
+  const editBtn = document.getElementById('groupAnnouncementEditBtn');
+  const closeBtn = document.getElementById('groupAnnouncementCloseBtn');
+  const saveBtn = document.getElementById('groupAnnouncementSaveBtn');
+  const cancelBtn = document.getElementById('groupAnnouncementCancelBtn');
+  const editor = document.getElementById('groupAnnouncementEditor');
+  const input = document.getElementById('groupAnnouncementInput');
+  const annBar = document.getElementById('groupAnnouncementBar');
+
+  const closeEditor = () => {
+    if (editor) editor.style.display = 'none';
+    const state = groupStore.getState();
+    const uid = auth.currentUser?.uid || (typeof window !== 'undefined' ? window.myUID : '') || '';
+    if (state.currentGroup) {
+      _syncGroupAnnouncementBar(state.currentGroup, uid);
+    }
+  };
+
+  if (editBtn && editBtn.dataset.groupAnnBound !== '1') {
+    editBtn.dataset.groupAnnBound = '1';
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      _openAnnouncementEditorUI();
+    });
+  }
+
+  if (cancelBtn && cancelBtn.dataset.groupAnnBound !== '1') {
+    cancelBtn.dataset.groupAnnBound = '1';
+    cancelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeEditor();
+    });
+  }
+
+  if (saveBtn && saveBtn.dataset.groupAnnBound !== '1') {
+    saveBtn.dataset.groupAnnBound = '1';
+    saveBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const state = groupStore.getState();
+      const groupId = state.currentGroupId;
+      if (!groupId || !input) return;
+      saveBtn.disabled = true;
+      try {
+        const nextText = await setGroupAnnouncement(groupId, input.value);
+        if (nextText) {
+          _dismissedAnnouncements.delete(`${groupId}:${nextText}`);
+        }
+        if (editor) editor.style.display = 'none';
+        onNotify(nextText ? 'Group announcement updated' : 'Group announcement cleared', 'success');
+      } catch (err) {
+        onNotify(err?.message || 'Could not update announcement', 'error');
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+  }
+
+  if (closeBtn && closeBtn.dataset.groupAnnBound !== '1') {
+    closeBtn.dataset.groupAnnBound = '1';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const state = groupStore.getState();
+      const group = state.currentGroup;
+      if (!group) return;
+      const text = getGroupAnnouncementText(group).trim();
+      if (text) {
+        _dismissedAnnouncements.add(`${group.id}:${text}`);
+      }
+      if (editor) editor.style.display = 'none';
+      if (annBar) annBar.style.display = 'none';
+    });
+  }
+
+  const topicPill = document.getElementById('groupTopicPill');
+  if (topicPill && topicPill.dataset.groupTopicBound !== '1') {
+    topicPill.dataset.groupTopicBound = '1';
+    topicPill.addEventListener('click', () => {
+      const state = groupStore.getState();
+      const group = state.currentGroup;
+      const uid = auth.currentUser?.uid || (typeof window !== 'undefined' ? window.myUID : '') || '';
+      if (!group || !uid) return;
+      const role = getUserRole(group, uid);
+      const isStaff = role === 'creator' || role === 'admin' || role === 'moderator';
+      if (!isStaff) {
+        const topic = getGroupTopicText(group);
+        if (topic) onNotify(`Topic: ${topic}`, 'info');
+        return;
+      }
+      // Toggle inline topic input inside #groupTopicPill without blocking prompt()
+      if (topicPill.querySelector('.nex-inline-topic-input')) return;
+      const topicTextEl = document.getElementById('groupTopicText');
+      const currentTopic = getGroupTopicText(group);
+      if (topicTextEl) topicTextEl.style.display = 'none';
+      const inlineInput = document.createElement('input');
+      inlineInput.type = 'text';
+      inlineInput.className = 'nex-inline-topic-input';
+      inlineInput.value = currentTopic;
+      inlineInput.maxLength = 160;
+      inlineInput.placeholder = 'Enter group topic...';
+      inlineInput.style.cssText = 'background:rgba(0,0,0,0.45);border:1px solid rgba(0,255,102,0.45);color:#fff;border-radius:6px;padding:2px 6px;font-size:11px;min-width:130px;outline:none;';
+      topicPill.appendChild(inlineInput);
+      inlineInput.focus();
+      inlineInput.select();
+
+      let done = false;
+      const commit = async (save) => {
+        if (done) return;
+        done = true;
+        const val = inlineInput.value;
+        inlineInput.remove();
+        if (topicTextEl) topicTextEl.style.display = '';
+        if (!save || val.trim() === currentTopic) return;
+        try {
+          await setGroupTopic(group.id, val);
+          onNotify(val.trim() ? 'Group topic updated' : 'Group topic cleared', 'success');
+        } catch (err) {
+          onNotify(err?.message || 'Could not update topic', 'error');
+        }
+      };
+
+      inlineInput.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') { ev.preventDefault(); commit(true); }
+        if (ev.key === 'Escape') { ev.preventDefault(); commit(false); }
+      });
+      inlineInput.addEventListener('blur', () => commit(true));
+      inlineInput.addEventListener('click', (ev) => ev.stopPropagation());
+    });
+  }
+}
+
+function _syncGroupAnnouncementBar(group, currentUid) {
+  if (typeof document === 'undefined' || !group) return;
+  const bar = document.getElementById('groupAnnouncementBar');
+  if (!bar) return;
+
+  const textEl = document.getElementById('groupAnnouncementText');
+  const metaEl = document.getElementById('groupAnnouncementMeta');
+  const editBtn = document.getElementById('groupAnnouncementEditBtn');
+  const editor = document.getElementById('groupAnnouncementEditor');
+
+  const announcement = getGroupAnnouncementText(group).trim();
+  const role = getUserRole(group, currentUid);
+  const canEdit = role === 'creator' || role === 'admin' || role === 'moderator';
+  const dismissed = announcement && _dismissedAnnouncements.has(`${group.id}:${announcement}`);
+  const editorOpen = editor && editor.style.display !== 'none';
+
+  if (editBtn) {
+    editBtn.style.display = canEdit ? 'inline-flex' : 'none';
+  }
+
+  if (!announcement && !editorOpen) {
+    bar.style.display = 'none';
+    return;
+  }
+  if (dismissed && !editorOpen) {
+    bar.style.display = 'none';
+    return;
+  }
+
+  if (textEl) textEl.textContent = announcement || 'No announcement yet';
+  if (metaEl) {
+    const byUid = group.settings?.announcementBy || group.announcementBy || '';
+    const members = groupStore.getState().members;
+    const authorName = byUid ? (members?.get(byUid)?.username || '') : '';
+    metaEl.textContent = authorName ? `Notice · ${authorName}` : 'Pinned Notice';
+  }
+  bar.style.display = 'flex';
+}
+
+function _syncGroupMetaPills(group, currentUid) {
+  if (typeof document === 'undefined' || !group) return;
+  const pillsBar = document.getElementById('groupMetaPillsBar');
+  const role = getUserRole(group, currentUid);
+  const isStaff = role === 'creator' || role === 'admin' || role === 'moderator';
+
+  const topic = getGroupTopicText(group);
+  const slowModeConfig = group.slowMode || (group.slowModeSeconds > 0 ? { enabled: true, cooldownSeconds: group.slowModeSeconds } : null) || group.settings?.slowMode;
+  const slowSec = Number(slowModeConfig?.cooldownSeconds || group.slowModeSeconds || 0);
+  const slowActive = !!(slowSec > 0 && (slowModeConfig?.enabled !== false));
+  const whoCanSend = group.whoCanSend || group.settings?.whoCanSend || 'all';
+
+  const memberIds = Array.isArray(group.members) ? Array.from(new Set(group.members.filter(Boolean))) : [];
+  const totalCount = memberIds.length;
+  const membersMap = groupStore.getState().members;
+  let activeCount = 0;
+  if (membersMap && membersMap.size > 0) {
+    const now = Date.now();
+    for (const uid of memberIds) {
+      if (uid === currentUid) {
+        activeCount++;
+        continue;
+      }
+      const p = membersMap.get(uid);
+      if (p && (p.online === true || p.isOnline === true || (typeof p.lastSeen === 'number' && now - p.lastSeen < 300000))) {
+        activeCount++;
+      }
+    }
+  }
+  if (totalCount > 0 && activeCount === 0) activeCount = 1;
+
+  if (pillsBar) {
+    pillsBar.style.display = 'flex';
+
+    const topicPill = document.getElementById('groupTopicPill');
+    const topicText = document.getElementById('groupTopicText');
+    if (topicPill && topicText) {
+      if (topic) {
+        topicText.textContent = topic;
+        topicPill.title = isStaff ? `Topic: ${topic} (Tap to edit)` : `Topic: ${topic}`;
+        topicPill.style.display = 'inline-flex';
+      } else if (isStaff) {
+        topicText.textContent = 'Add topic';
+        topicPill.title = 'Tap to set group topic';
+        topicPill.style.display = 'inline-flex';
+      } else {
+        topicPill.style.display = 'none';
+      }
+    }
+
+    const slowPill = document.getElementById('groupSlowModePill');
+    const slowText = document.getElementById('groupSlowModeText');
+    if (slowPill && slowText) {
+      if (slowActive) {
+        const cooldownEnd = groupStore.getState().slowModeCooldownEnd;
+        const remSec = (!isStaff && cooldownEnd && cooldownEnd > Date.now())
+          ? Math.ceil((cooldownEnd - Date.now()) / 1000)
+          : 0;
+        slowText.textContent = remSec > 0 ? `Slowmode ${slowSec}s (${remSec}s)` : `Slowmode ${slowSec}s`;
+        slowPill.style.display = 'inline-flex';
+        if (remSec > 0 && !_slowModePillInterval) {
+          _slowModePillInterval = setInterval(() => {
+            const cur = groupStore.getState().currentGroup;
+            const end = groupStore.getState().slowModeCooldownEnd;
+            if (!cur || !end || end <= Date.now()) {
+              clearInterval(_slowModePillInterval);
+              _slowModePillInterval = null;
+            }
+            if (cur) _syncGroupMetaPills(cur, currentUid);
+          }, 1000);
+        }
+      } else {
+        slowPill.style.display = 'none';
+        if (_slowModePillInterval) {
+          clearInterval(_slowModePillInterval);
+          _slowModePillInterval = null;
+        }
+      }
+    }
+
+    const whoPill = document.getElementById('groupWhoCanSendPill');
+    const whoText = document.getElementById('groupWhoCanSendText');
+    if (whoPill && whoText) {
+      if (whoCanSend === 'admins') {
+        whoText.textContent = 'Admins Only';
+        whoPill.style.display = 'inline-flex';
+      } else if (whoCanSend === 'verified') {
+        whoText.textContent = 'Verified Only';
+        whoPill.style.display = 'inline-flex';
+      } else {
+        whoPill.style.display = 'none';
+      }
+    }
+
+    const activePill = document.getElementById('groupActiveMembersPill');
+    const activeText = document.getElementById('groupActiveMembersCount');
+    if (activePill && activeText) {
+      activeText.textContent = `${totalCount} ${totalCount === 1 ? 'member' : 'members'} · ${activeCount} active`;
+      activePill.style.display = 'inline-flex';
+    }
+
+    // Staff shortcut pill to pin/edit announcement even when none is set yet
+    let noticeBtn = document.getElementById('groupQuickNoticeBtn');
+    if (!noticeBtn && isStaff && document.getElementById('groupAnnouncementBar')) {
+      noticeBtn = document.createElement('button');
+      noticeBtn.type = 'button';
+      noticeBtn.id = 'groupQuickNoticeBtn';
+      noticeBtn.className = 'nex-group-meta-pill is-action';
+      noticeBtn.title = 'Pin or edit group announcement';
+      noticeBtn.innerHTML = '<i class="fa-solid fa-bullhorn"></i><span>Notice</span>';
+      noticeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        _openAnnouncementEditorUI();
+      });
+      pillsBar.appendChild(noticeBtn);
+    }
+    if (noticeBtn) {
+      noticeBtn.style.display = isStaff ? 'inline-flex' : 'none';
+    }
+  }
+
+  // Keep header subtitle synced cleanly with active members count when inside this group
+  if (typeof window !== 'undefined' && window.currentChatType === 'group' && window.currentChatUser === group.id) {
+    const statusTextEl = document.getElementById('statusText');
+    const activeChatStatusEl = document.getElementById('activeChatStatus');
+    const subtitle = `${totalCount} ${totalCount === 1 ? 'member' : 'members'} · ${activeCount} active`;
+    if (statusTextEl && statusTextEl.textContent !== subtitle) {
+      statusTextEl.textContent = subtitle;
+    }
+    if (activeChatStatusEl && activeChatStatusEl.textContent !== subtitle) {
+      activeChatStatusEl.textContent = subtitle;
+    }
+  }
+}
+
 /**
- * Update the pinned messages bar
+ * Update the pinned messages bar (never mounted inside NexPinboardMatrix's #pinnedMessagesBar)
  * @param {Array} pinnedMessageIds
  * @param {Object} options
  */
-function _updatePinnedBar(pinnedMessageIds, options) {
-  const container = options.pinnedBarContainer || _container?.parentElement;
-  if (!container) return;
+function _updatePinnedBar(pinnedMessageIds, options = {}) {
+  if (typeof document === 'undefined') return;
+  const dedicatedHost = document.getElementById('groupPinnedMessageBar');
+  const messagesArea = _container || document.getElementById('messages-area');
+  const fallbackParent = messagesArea?.parentElement || (options.pinnedBarContainer && options.pinnedBarContainer.id !== 'pinnedMessagesBar' ? options.pinnedBarContainer : null);
+  if (!dedicatedHost && !fallbackParent) return;
 
   // Resolve pinned message texts from store
   const messages = groupStore.getState().messages;
-  const pinnedMessages = pinnedMessageIds
+  const pinnedMessages = (pinnedMessageIds || [])
     .map(id => messages.find(m => m.id === id))
     .filter(Boolean)
     .map(m => ({
       id: m.id,
-      text: m.text || ' Attachment',
+      text: m.text || (m.attachment?.isGif ? 'GIF' : 'Attachment'),
       senderName: getUserProfile(m.from)?.username || 'Unknown'
     }));
 
-  if (pinnedMessages.length === 0) return;
-
-  if (!_pinnedBar) {
-    _pinnedBar = createPinnedBar(pinnedMessages, (messageId) => {
-      _scroller?.scrollToItem(messageId);
-    }, () => {
-      hidePinnedBar(_pinnedBar);
-    });
-    container.insertBefore(_pinnedBar, container.firstChild);
-  } else {
-    updatePinnedBar(_pinnedBar, pinnedMessages, 0, (msgId) => { _scroller?.scrollToItem(msgId); }, () => { hidePinnedBar(_pinnedBar); });
+  if (pinnedMessages.length === 0) {
+    if (_pinnedBar) hidePinnedBar(_pinnedBar);
+    _hidePinnedMessageHost();
+    return;
   }
 
+  const onJump = (messageId) => {
+    _scroller?.scrollToItem(messageId);
+  };
+  const onDismiss = () => {
+    hidePinnedBar(_pinnedBar);
+    _hidePinnedMessageHost();
+  };
+
+  if (!_pinnedBar) {
+    _pinnedBar = createPinnedBar(pinnedMessages, onJump, onDismiss);
+    if (dedicatedHost) {
+      dedicatedHost.replaceChildren(_pinnedBar);
+    } else if (messagesArea && messagesArea.parentElement === fallbackParent) {
+      fallbackParent.insertBefore(_pinnedBar, messagesArea);
+    } else {
+      fallbackParent.insertBefore(_pinnedBar, fallbackParent.firstChild);
+    }
+  } else {
+    updatePinnedBar(_pinnedBar, pinnedMessages, 0, onJump, onDismiss);
+  }
+
+  if (dedicatedHost) dedicatedHost.style.display = 'block';
   showPinnedBar(_pinnedBar);
 }
 
@@ -716,6 +1266,11 @@ export const GroupChat = {
   createGroup,
   getGroup,
   updateGroupInfo,
+  setGroupAnnouncement,
+  setGroupTopic,
+  getGroupAnnouncementText,
+  getGroupTopicText,
+  openAnnouncementEditor: _openAnnouncementEditorUI,
   deleteGroup,
 
   // Member management
@@ -770,6 +1325,8 @@ export const GroupChat = {
 
   // Polls
   createPoll,
+  createQuickPoll,
+  openQuickPollModal,
   votePoll,
   closePoll,
   renderPoll,

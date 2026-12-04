@@ -6,6 +6,15 @@
  * @module typing-indicator
  */
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
  * Create the typing indicator DOM element
  * @param {HTMLElement} container - Parent element to append to
@@ -13,7 +22,7 @@
  */
 export function createTypingIndicator(container) {
   const element = document.createElement('div');
-  element.classList.add('nex-typing-indicator');
+  element.classList.add('nex-typing-indicator', 'nex-typing-multi-pill');
   element.style.display = 'none';
 
   element.innerHTML = `
@@ -28,69 +37,103 @@ export function createTypingIndicator(container) {
   const textEl = element.querySelector('.nex-typing-text');
   let hideTimeout = null;
 
+  const ensureMounted = () => {
+    if (container && !container.contains(element)) {
+      container.innerHTML = '';
+      container.appendChild(element);
+    }
+  };
+
   if (container) {
-    container.appendChild(element);
+    ensureMounted();
   }
 
   return {
     element,
 
     /**
-     * Show the typing indicator with user names
-     * @param {string[]} usernames - Array of usernames currently typing
+     * Show the typing indicator with user names or { username, avatar } objects
+     * @param {Array<string|{username:string, avatar?:string}>} typers
      */
-    show(usernames) {
-      if (!usernames || usernames.length === 0) {
+    show(typers) {
+      if (!typers || typers.length === 0) {
         this.hide();
         return;
       }
 
       clearTimeout(hideTimeout);
+      ensureMounted();
+
+      const normalized = typers
+        .map((t) => typeof t === 'string' ? { username: t, avatar: '' } : { username: t?.username || t?.name || 'Member', avatar: t?.avatar || '' })
+        .filter((t) => t.username);
+
+      if (normalized.length === 0) {
+        this.hide();
+        return;
+      }
 
       if (stackEl) {
-        stackEl.innerHTML = usernames.slice(0, 3).map((u) => {
-          const ch = String(u || 'M').trim().charAt(0).toUpperCase() || 'M';
+        stackEl.innerHTML = normalized.slice(0, 3).map((u) => {
+          const ch = escapeHtml(String(u.username || 'M').trim().charAt(0).toUpperCase() || 'M');
+          const hasImg = u.avatar && u.avatar !== 'favicon.png' && u.avatar !== 'logo.jpg' && u.avatar !== 'default-avatar.png';
+          if (hasImg) {
+            return `<span class="nex-typing-mini-avatar has-img"><img src="${escapeHtml(u.avatar)}" alt="${escapeHtml(u.username)}" style="width:100%;height:100%;border-radius:50%;object-fit:cover;"></span>`;
+          }
           return `<span class="nex-typing-mini-avatar">${ch}</span>`;
         }).join('');
       }
 
       let text;
-      if (usernames.length === 1) {
-        text = `${usernames[0]} typing...`;
-      } else if (usernames.length === 2) {
-        text = `${usernames[0]} & ${usernames[1]} typing...`;
+      if (normalized.length === 1) {
+        text = `${normalized[0].username} typing...`;
+      } else if (normalized.length === 2) {
+        text = `${normalized[0].username} & ${normalized[1].username} typing...`;
       } else {
-        text = `${usernames[0]} + ${usernames.length - 1} others typing...`;
+        text = `${normalized[0].username}, ${normalized[1].username} + ${normalized.length - 2} typing...`;
       }
 
       textEl.textContent = text;
       element.style.display = 'inline-flex';
       element.style.visibility = 'visible';
       element.classList.add('visible');
+
+      if (container) {
+        container.style.display = 'inline-flex';
+        container.style.visibility = 'visible';
+        container.style.height = 'auto';
+        container.style.overflow = 'visible';
+        container.classList.add('visible', 'is-multi-typer');
+      }
     },
 
     /**
      * Hide the typing indicator
      */
     hide() {
+      clearTimeout(hideTimeout);
       element.classList.remove('visible');
       hideTimeout = setTimeout(() => {
         element.style.display = 'none';
-      }, 300);
+        if (container && container.contains(element)) {
+          container.style.visibility = 'hidden';
+          container.classList.remove('visible', 'is-multi-typer');
+        }
+      }, 240);
     },
 
     /**
      * Update typing users and auto-hide after timeout
-     * @param {string[]} usernames
+     * @param {Array<string|{username:string, avatar?:string}>} typers
      * @param {number} [autoHideMs=5000]
      */
-    update(usernames, autoHideMs = 5000) {
-      if (!usernames || usernames.length === 0) {
+    update(typers, autoHideMs = 5000) {
+      if (!typers || typers.length === 0) {
         this.hide();
         return;
       }
 
-      this.show(usernames);
+      this.show(typers);
 
       clearTimeout(hideTimeout);
       hideTimeout = setTimeout(() => {
@@ -103,6 +146,10 @@ export function createTypingIndicator(container) {
      */
     destroy() {
       clearTimeout(hideTimeout);
+      if (container && container.contains(element)) {
+        container.style.visibility = 'hidden';
+        container.classList.remove('visible', 'is-multi-typer');
+      }
       element.remove();
     }
   };

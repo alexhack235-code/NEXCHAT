@@ -14,6 +14,124 @@ const reactionIconMap = {
 };
 
 const _activePollSubscriptions = new Set();
+const _expiringCountdownEntries = new Set();
+let _expiringSweeperId = null;
+
+function _toDate(val) {
+  if (!val) return null;
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  if (typeof val.toDate === 'function') {
+    const d = val.toDate();
+    return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+  }
+  if (typeof val.toMillis === 'function') {
+    const ms = val.toMillis();
+    return Number.isFinite(ms) ? new Date(ms) : null;
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) return new Date(val);
+  if (typeof val === 'object') {
+    const sec = typeof val.seconds === 'number' ? val.seconds : val._seconds;
+    if (typeof sec === 'number' && Number.isFinite(sec)) {
+      return new Date(sec * 1000);
+    }
+  }
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isFinite(parsed) ? new Date(parsed) : null;
+  }
+  return null;
+}
+
+function _formatCountdownRemaining(remainingMs) {
+  const remSec = Math.floor(remainingMs / 1000);
+  const remMin = Math.floor(remSec / 60);
+  const remHours = Math.floor(remMin / 60);
+  const remDays = Math.floor(remHours / 24);
+  if (remDays > 0) return remDays + 'd ' + (remHours % 24) + 'h';
+  if (remHours > 0) return remHours + 'h ' + (remMin % 60) + 'm';
+  if (remMin > 0) {
+    const s = remSec % 60;
+    return remMin + 'm ' + (s < 10 ? '0' : '') + s + 's';
+  }
+  return remSec + 's';
+}
+
+function _tickExpiringCountdownEntry(entry, nowMs) {
+  if (!entry || !entry.expireDiv) return false;
+  if (entry.expireDiv.isConnected) {
+    entry.wasConnected = true;
+  } else if (entry.wasConnected) {
+    return false;
+  }
+
+  const remainingMs = entry.expMs - nowMs;
+  if (remainingMs <= 0) {
+    entry.expireDiv.innerHTML = '<i class="fa-solid fa-fire-burner"></i> <span>Message expired</span>';
+    entry.wrapper.classList.add('ephemeral-dissolve');
+    setTimeout(() => {
+      if (entry.wrapper.parentNode) entry.wrapper.parentNode.removeChild(entry.wrapper);
+    }, 600);
+    return false;
+  }
+
+  if (entry.timerVal) entry.timerVal.textContent = _formatCountdownRemaining(remainingMs);
+  if (entry.progressFill) {
+    const pct = Math.max(0, Math.min(100, (remainingMs / entry.totalDurationMs) * 100));
+    entry.progressFill.style.width = pct + '%';
+    if (pct < 20 || remainingMs < 60000) {
+      entry.expireDiv.classList.add('critical-urgency');
+    }
+  }
+  return true;
+}
+
+function _ensureExpiringSweeper() {
+  if (_expiringSweeperId !== null || _expiringCountdownEntries.size === 0) return;
+  _expiringSweeperId = setInterval(() => {
+    if (_expiringCountdownEntries.size === 0) {
+      clearInterval(_expiringSweeperId);
+      _expiringSweeperId = null;
+      return;
+    }
+    const nowMs = Date.now();
+    for (const entry of Array.from(_expiringCountdownEntries)) {
+      const keep = _tickExpiringCountdownEntry(entry, nowMs);
+      if (!keep) _expiringCountdownEntries.delete(entry);
+    }
+    if (_expiringCountdownEntries.size === 0) {
+      clearInterval(_expiringSweeperId);
+      _expiringSweeperId = null;
+    }
+  }, 1000);
+}
+
+/**
+ * Release expiring countdown timers nested inside rootEl.
+ * @param {HTMLElement} rootEl
+ */
+export function cleanupExpiredMessageTimersInElement(rootEl) {
+  if (!rootEl) return;
+  for (const entry of Array.from(_expiringCountdownEntries)) {
+    if (entry.wrapper === rootEl || entry.expireDiv === rootEl || rootEl.contains(entry.expireDiv)) {
+      _expiringCountdownEntries.delete(entry);
+    }
+  }
+  if (_expiringCountdownEntries.size === 0 && _expiringSweeperId !== null) {
+    clearInterval(_expiringSweeperId);
+    _expiringSweeperId = null;
+  }
+}
+
+/**
+ * Stop all active expiring countdown timers and clear the shared sweeper.
+ */
+export function cleanupAllExpiredMessageTimers() {
+  _expiringCountdownEntries.clear();
+  if (_expiringSweeperId !== null) {
+    clearInterval(_expiringSweeperId);
+    _expiringSweeperId = null;
+  }
+}
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -294,28 +412,11 @@ export function getSenderColor(idOrName) {
  * @returns {string}
  */
 export function formatTimestamp(timestamp) {
-  if (!timestamp) return '';
-  let date;
-  if (timestamp instanceof Date) {
-    date = timestamp;
-  } else if (timestamp.toDate && typeof timestamp.toDate === 'function') {
-    date = timestamp.toDate();
-  } else if (typeof timestamp === 'number') {
-    date = new Date(timestamp);
-  } else {
-    return '';
-  }
-
-  const now = new Date();
-  const isToday = date.getDate() === now.getDate() && date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-  
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  const isYesterday = date.getDate() === yesterday.getDate() && date.getMonth() === yesterday.getMonth() && date.getFullYear() === yesterday.getFullYear();
+  const date = _toDate(timestamp);
+  if (!date) return '';
 
   const timeOptions = { hour: 'numeric', minute: '2-digit', hour12: true };
-  const timeStr = date.toLocaleTimeString([], timeOptions).toLowerCase();
-  return timeStr;
+  return date.toLocaleTimeString([], timeOptions).toLowerCase();
 }
 
 /**
@@ -644,8 +745,12 @@ export function renderMessageBubble(message, container, options = {}) {
       const att = message.attachment || {};
       const type = att.fileType || (isSticker ? 'sticker' : '');
 
+      const attUrl = att.downloadURL || att.url || att.fileUrl || '';
+      const isImageAtt = (type && type.startsWith('image/')) || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp|heic)([?#].*)?$/i.test(attUrl || att.fileName || '');
+      const isGifAtt = type === 'image/gif' || /^data:image\/gif/i.test(attUrl) || /\.gif([?#].*)?$/i.test(att.fileName || attUrl || '') || !!att.isGif;
+
       if (isSticker) {
-        const stickerSrc = att.downloadURL || att.url || att.fileUrl || message.imageUrl || message.stickerUrl || '';
+        const stickerSrc = attUrl || message.imageUrl || message.stickerUrl || '';
         const altText = att.fileName || 'Sticker';
         if (typeof window.createCyberStickerElement === 'function') {
           attDiv.appendChild(window.createCyberStickerElement(stickerSrc, altText, options.isOwn, att));
@@ -663,13 +768,86 @@ export function renderMessageBubble(message, container, options = {}) {
           stkWrap.appendChild(stkImg);
           attDiv.appendChild(stkWrap);
         }
-      } else if (type && type.startsWith('image/')) {
+      } else if (isImageAtt) {
+        const altText = String(att.altText || att.alt || message.altText || '').trim().slice(0, 400);
+        const mediaWrap = document.createElement('div');
+        mediaWrap.className = 'nex-attachment-media-wrap' + (isGifAtt ? ' is-gif-wrap' : '');
+        mediaWrap.style.cssText = 'position: relative; display: inline-block; max-width: 100%; border-radius: 10px; overflow: hidden; background: rgba(0, 0, 0, 0.25);';
+
         const img = document.createElement('img');
-        img.src = (att.downloadURL || att.url || att.fileUrl || "");
-        img.className = 'nex-attachment-img';
-        img.style.cssText = 'max-width: 100%; max-height: 320px; object-fit: cover; border-radius: 8px; display: block;';
+        img.src = attUrl;
+        img.alt = altText || att.fileName || (isGifAtt ? 'Animated GIF' : 'Photo attachment');
+        img.className = 'nex-attachment-img' + (isGifAtt ? ' is-gif-attachment' : '');
+        img.style.cssText = isGifAtt
+          ? 'max-width: 280px; width: 100%; max-height: 280px; object-fit: contain; border-radius: 10px; display: block; cursor: pointer;'
+          : 'max-width: 100%; max-height: 320px; object-fit: cover; border-radius: 10px; display: block; cursor: pointer;';
         img.loading = 'lazy';
-        attDiv.appendChild(img);
+        img.decoding = 'async';
+
+        img.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof window !== 'undefined' && typeof window.openMediaLightbox === 'function') {
+            window.openMediaLightbox({
+              type: 'image',
+              url: attUrl,
+              title: altText || att.fileName || (isGifAtt ? 'Animated GIF' : 'Photo Attachment'),
+              altText
+            });
+          } else if (typeof window !== 'undefined' && window.GlobalDropLightbox && typeof window.GlobalDropLightbox.open === 'function') {
+            window.GlobalDropLightbox.open([{ type: 'image', url: attUrl, alt: altText }], 0);
+          }
+        });
+
+        img.onerror = () => {
+          img.style.display = 'none';
+          if (!mediaWrap.querySelector('.nex-img-fallback')) {
+            const fb = document.createElement('div');
+            fb.className = 'nex-img-fallback';
+            fb.style.cssText = 'padding: 18px 14px; text-align: center; color: #94a3b8; font-size: 12px; display: flex; flex-direction: column; align-items: center; gap: 6px;';
+            fb.innerHTML = '<i class="fa-solid fa-image" style="font-size: 20px; opacity: 0.65;"></i><span>Image unavailable</span>';
+            mediaWrap.appendChild(fb);
+          }
+        };
+
+        mediaWrap.appendChild(img);
+
+        if (isGifAtt) {
+          const gifBadge = document.createElement('span');
+          gifBadge.className = 'nex-msg-gif-badge';
+          gifBadge.textContent = 'GIF';
+          gifBadge.setAttribute('aria-label', 'Animated GIF');
+          mediaWrap.appendChild(gifBadge);
+        }
+
+        if (altText) {
+          const altBadge = document.createElement('button');
+          altBadge.type = 'button';
+          altBadge.className = 'nex-msg-alt-badge';
+          altBadge.textContent = 'ALT';
+          altBadge.title = altText;
+          altBadge.setAttribute('aria-label', `Image description: ${altText}`);
+          altBadge.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            let popover = mediaWrap.querySelector('.nex-msg-alt-popover');
+            if (popover) {
+              popover.remove();
+              return;
+            }
+            popover = document.createElement('div');
+            popover.className = 'nex-msg-alt-popover';
+            popover.style.cssText = 'position: absolute; left: 8px; right: 8px; bottom: 34px; z-index: 6; background: rgba(11, 20, 26, 0.94); border: 1px solid rgba(0, 255, 102, 0.35); color: #e9edef; font-size: 11.5px; line-height: 1.35; padding: 7px 10px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.45);';
+            popover.textContent = altText;
+            popover.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              popover.remove();
+            });
+            mediaWrap.appendChild(popover);
+          });
+          mediaWrap.appendChild(altBadge);
+        }
+
+        attDiv.appendChild(mediaWrap);
       } else if (type && type.startsWith('video/')) {
         const vid = document.createElement('video');
         vid.src = (att.downloadURL || att.url || att.fileUrl || "");
@@ -808,7 +986,10 @@ export function renderMessageBubble(message, container, options = {}) {
 
       if (options.onTickClick) {
         tickSpan.style.cursor = 'pointer';
-        tickSpan.addEventListener('click', () => options.onTickClick(message.id));
+        tickSpan.addEventListener('click', (e) => {
+          e.stopPropagation();
+          options.onTickClick(message);
+        });
       }
       metaRow.appendChild(tickSpan);
     }
@@ -846,69 +1027,45 @@ export function renderMessageBubble(message, container, options = {}) {
       }
     }
 
-    // Disappearing / Ephemeral Countdown
+    // Disappearing / Ephemeral Countdown (managed by single shared sweeper)
     if (message.expiresAt) {
-      const expDate = message.expiresAt.toDate ? message.expiresAt.toDate() : new Date(message.expiresAt);
-      const expireDiv = document.createElement('div');
-      expireDiv.className = 'nex-msg-expires disappearing-countdown-badge';
-      expireDiv.innerHTML = `
-        <div class="ghost-countdown-content">
-          <i class="fa-solid fa-clock-rotate-left fa-spin-pulse"></i>
-          <span class="ghost-countdown-label">Disappears in</span>
-          <span class="ghost-timer-sec disappear-timer-val">Calculating...</span>
-        </div>
-        <div class="disappear-progress-bar">
-          <div class="disappear-progress-fill"></div>
-        </div>
-      `;
-      contentArea.appendChild(expireDiv);
+      const expDate = _toDate(message.expiresAt);
+      if (expDate) {
+        const expireDiv = document.createElement('div');
+        expireDiv.className = 'nex-msg-expires disappearing-countdown-badge';
+        expireDiv.innerHTML = `
+          <div class="ghost-countdown-content">
+            <i class="fa-solid fa-clock-rotate-left fa-spin-pulse"></i>
+            <span class="ghost-countdown-label">Disappears in</span>
+            <span class="ghost-timer-sec disappear-timer-val">Calculating...</span>
+          </div>
+          <div class="disappear-progress-bar">
+            <div class="disappear-progress-fill"></div>
+          </div>
+        `;
+        contentArea.appendChild(expireDiv);
 
-      const timerVal = expireDiv.querySelector('.disappear-timer-val');
-      const progressFill = expireDiv.querySelector('.disappear-progress-fill');
-      const createdAtMs = message.createdAt?.toDate ? message.createdAt.toDate().getTime() : (message.time?.toDate ? message.time.toDate().getTime() : Date.now() - 60000);
-      const totalDurationMs = Math.max(1000, expDate.getTime() - createdAtMs);
+        const timerVal = expireDiv.querySelector('.disappear-timer-val');
+        const progressFill = expireDiv.querySelector('.disappear-progress-fill');
+        const createdDate = _toDate(message.createdAt) || _toDate(message.time) || _toDate(message.timestamp);
+        const createdAtMs = createdDate ? createdDate.getTime() : (Date.now() - 60000);
+        const expMs = expDate.getTime();
+        const totalDurationMs = Math.max(1000, expMs - createdAtMs);
 
-      const updateCountdown = () => {
-        const remainingMs = expDate.getTime() - Date.now();
-        if (remainingMs <= 0) {
-          clearInterval(intervalId);
-          expireDiv.innerHTML = '<i class="fa-solid fa-fire-burner"></i> <span>Message expired</span>';
-          wrapper.classList.add('ephemeral-dissolve');
-          setTimeout(() => {
-            if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
-          }, 600);
-          return;
+        const entry = {
+          wrapper,
+          expireDiv,
+          timerVal,
+          progressFill,
+          expMs,
+          totalDurationMs,
+          wasConnected: false
+        };
+        if (_tickExpiringCountdownEntry(entry, Date.now())) {
+          _expiringCountdownEntries.add(entry);
+          _ensureExpiringSweeper();
         }
-
-        const remSec = Math.floor(remainingMs / 1000);
-        const remMin = Math.floor(remSec / 60);
-        const remHours = Math.floor(remMin / 60);
-        const remDays = Math.floor(remHours / 24);
-
-        let formatted = '';
-        if (remDays > 0) {
-          formatted = remDays + 'd ' + (remHours % 24) + 'h';
-        } else if (remHours > 0) {
-          formatted = remHours + 'h ' + (remMin % 60) + 'm';
-        } else if (remMin > 0) {
-          const s = remSec % 60;
-          formatted = remMin + 'm ' + (s < 10 ? '0' : '') + s + 's';
-        } else {
-          formatted = remSec + 's';
-        }
-
-        if (timerVal) timerVal.textContent = formatted;
-        if (progressFill) {
-          const pct = Math.max(0, Math.min(100, (remainingMs / totalDurationMs) * 100));
-          progressFill.style.width = pct + '%';
-          if (pct < 20 || remainingMs < 60000) {
-            expireDiv.classList.add('critical-urgency');
-          }
-        }
-      };
-
-      updateCountdown();
-      const intervalId = setInterval(updateCountdown, 1000);
+      }
     }
 
     wrapper.appendChild(contentArea);

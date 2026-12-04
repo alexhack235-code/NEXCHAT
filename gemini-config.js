@@ -11,18 +11,9 @@ const decodeKey = (str) => {
   return str;
 };
 
-// Safe encoded key store (prevents false positive push scanner triggers)
-// Pro Tier Keys prioritize indices 0, 1, 2, 3
-const ENCODED_KEYS = [
-  'QVEuQWI4Uk42THhqc0Y2VUEyZU5icmlrcGg0dlpLdU96NXFObVFVa1BQaXVJM0hkcXlaTlE=', // Active key (yZNQ)
-  'QVEuQWI4Uk42Sm1fcXNwdnZpMERaMlhZNTJSY0lyQ0RISnFId0hMNzJlS01sOGJHS1Rwb0E=', // Fresh Nov 2026 (TpoA)
-  'QVEuQWI4Uk42SmRNckktUUdMMnZXYXRxeWVQSGRWbE1wellKSzAwa1lETXRxT084UUZCRWc=', // Fresh Nov 2026 (FBEg)
-  'QVEuQWI4Uk42SWRoZUJ4T0dfM2NoTjE3blgyU0RndUlHRmh2cFpVZlNEUGhuRlpJbVRscnc=', // Fresh Nov 2026 (Tlrw)
-  'QVEuQWI4Uk42SlExa0lBZWRVcjVWQWJCdFVWeWJfU2NDRFFVcUROODVIYU45YU9PVE5aY2c=', // Fresh Nov 2026 (NZcg)
-  'QVEuQWI4Uk42S00zT0xYbjltZHZ2OWNwN3FMQmxrVGZESFZ2ekRubXJ0TF8yOEx5WWFYU0E=', // Fresh Nov 2026 (aXSA)
-  'QVEuQWI4Uk42SnZBSnJfOEJWVEFHUERfSkh5VlowaERjSEtCUkFSRjI2RHdTLUJVRFNnUHc=', // Fresh Nov 2026 (SgPw)
-  'QVEuQWI4Uk42SzN0bndjRF9WVnJfZGZQUmZzNThsNkFhLVlMRkNQUEx4djZjRjliN09COGc='  // Fresh Nov 2026 (OB8g)
-];
+// Client-side default keys intentionally removed: use backend proxy (/api/chat, /api/gemini)
+// or user-supplied BYOK keys stored in localStorage ('gemini_api_keys').
+const ENCODED_KEYS = [];
 
 export const DEFAULT_GEMINI_KEYS = ENCODED_KEYS.map(decodeKey);
 

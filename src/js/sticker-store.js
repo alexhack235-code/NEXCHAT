@@ -1464,7 +1464,11 @@
         window.dispatchStickerMessage(stickerUrl, stickerName, stickerMeta);
       } else if (typeof window.sendMessage === 'function') {
         // Fallback: Set attachment as sticker
-        window.selectedFile = null;
+        if (typeof window.setSelectedFileState === 'function') {
+          window.setSelectedFileState(null);
+        } else {
+          window.selectedFile = null;
+        }
         const input = document.getElementById('message-input');
         if (input) input.value = '';
         

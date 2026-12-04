@@ -204,14 +204,16 @@ export function createMentionAutocomplete(input, options = {}) {
     }
   }
 
-  // Attach listeners
-  input.addEventListener('input', handleInput);
-  input.addEventListener('keydown', handleKeyDown);
-  document.addEventListener('click', (e) => {
+  function handleDocumentClick(e) {
     if (!dropdown?.contains(e.target) && e.target !== input) {
       hideDropdown();
     }
-  });
+  }
+
+  // Attach listeners
+  input.addEventListener('input', handleInput);
+  input.addEventListener('keydown', handleKeyDown);
+  document.addEventListener('click', handleDocumentClick);
 
   return {
     /**
@@ -220,6 +222,7 @@ export function createMentionAutocomplete(input, options = {}) {
     destroy() {
       input.removeEventListener('input', handleInput);
       input.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('click', handleDocumentClick);
       if (dropdown) dropdown.remove();
     },
 

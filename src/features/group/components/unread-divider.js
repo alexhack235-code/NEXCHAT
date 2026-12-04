@@ -87,7 +87,7 @@ export function insertUnreadDivider(messages, currentUid) {
   result.splice(boundaryIndex, 0, {
     type: 'unread-divider',
     count: unreadCount,
-    id: `unread-div-${Date.now()}` // Unique ID
+    id: 'unread-div-boundary'
   });
 
   return result;

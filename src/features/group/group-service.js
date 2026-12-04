@@ -1,7 +1,104 @@
 import { doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, deleteField } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 import { db, auth } from '../../../firebase-config.js';
 import { getUserRole, hasPermission, PERMISSIONS } from './group-permissions.js';
-import { cacheGroup, getCachedGroup } from './group-cache.js';
+import { cacheGroup, getCachedGroup, cacheUserProfile, getCachedUserProfiles } from './group-cache.js';
+import { groupStore } from './group-store.js';
+
+const MEMBER_FETCH_BATCH_SIZE = 15;
+
+/**
+ * Resolves a group object from in-memory store or Firestore for synchronous permission checks.
+ * @param {string} groupId
+ * @returns {Promise<Object|null>}
+ */
+async function resolveGroupForPermission(groupId) {
+  if (!groupId) return null;
+  const state = groupStore?.getState?.();
+  if (state?.currentGroup && (state.currentGroup.id === groupId || state.currentGroupId === groupId)) {
+    return state.currentGroup;
+  }
+  if (typeof window !== 'undefined' && window._currentGroupData && (window._currentGroupData.id === groupId || window._currentGroupId === groupId)) {
+    return window._currentGroupData;
+  }
+  return getGroup(groupId);
+}
+
+/**
+ * Normalizes a group announcement string across top-level & moderator-editable settings.announcement.
+ * @param {Object|null} groupData
+ * @returns {string}
+ */
+export function getGroupAnnouncementText(groupData) {
+  if (!groupData || typeof groupData !== 'object') return '';
+  if (groupData.settings && typeof groupData.settings.announcement === 'string') {
+    return groupData.settings.announcement;
+  }
+  return typeof groupData.announcement === 'string' ? groupData.announcement : '';
+}
+
+/**
+ * Normalizes a group topic string across top-level topic, settings.topic, and description.
+ * @param {Object|null} groupData
+ * @returns {string}
+ */
+export function getGroupTopicText(groupData) {
+  if (!groupData || typeof groupData !== 'object') return '';
+  if (groupData.settings && typeof groupData.settings.topic === 'string' && groupData.settings.topic.trim()) {
+    return groupData.settings.topic.trim();
+  }
+  if (typeof groupData.topic === 'string' && groupData.topic.trim()) {
+    return groupData.topic.trim();
+  }
+  return typeof groupData.description === 'string' ? groupData.description.trim() : '';
+}
+
+/**
+ * Fetches user profiles in bounded parallel batches, consulting IDB cache first.
+ * @param {string[]} uids
+ * @returns {Promise<Map<string, Object>>}
+ */
+async function fetchUserProfilesBatched(uids) {
+  const uniqueUids = Array.from(new Set((uids || []).filter(Boolean).map(String)));
+  const profileMap = new Map();
+  if (uniqueUids.length === 0) return profileMap;
+
+  try {
+    const cached = await getCachedUserProfiles(uniqueUids);
+    if (cached instanceof Map) {
+      for (const [uid, prof] of cached.entries()) {
+        if (prof) profileMap.set(uid, prof);
+      }
+    }
+  } catch (_) {}
+
+  const missingUids = uniqueUids.filter((uid) => !profileMap.has(uid));
+  for (let i = 0; i < missingUids.length; i += MEMBER_FETCH_BATCH_SIZE) {
+    const batch = missingUids.slice(i, i + MEMBER_FETCH_BATCH_SIZE);
+    await Promise.allSettled(
+      batch.map(async (uid) => {
+        try {
+          const userSnap = await Promise.race([
+            getDoc(doc(db, 'users', uid)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+          ]);
+          if (userSnap && userSnap.exists()) {
+            const udata = userSnap.data() || {};
+            const profile = {
+              uid,
+              username: udata.username || udata.displayName || udata.name || 'Unknown User',
+              displayName: udata.displayName || udata.name || udata.username || 'Unknown User',
+              avatar: udata.profilePicUrl || udata.profilePic || udata.photoURL || null
+            };
+            profileMap.set(uid, profile);
+            cacheUserProfile(uid, profile).catch(() => {});
+          }
+        } catch (_) {}
+      })
+    );
+  }
+
+  return profileMap;
+}
 
 /**
  * GroupService - Firestore CRUD operations for group management
@@ -91,21 +188,20 @@ export async function getGroup(groupId) {
   try {
     const groupRef = doc(db, 'groups', groupId);
     const groupSnap = await getDoc(groupRef);
-    
+
     if (groupSnap.exists()) {
       const groupData = { id: groupSnap.id, ...groupSnap.data() };
-      cacheGroup(groupId, groupData);
+      cacheGroup(groupData).catch(() => {});
       return groupData;
     }
-    
-    // Fallback to cache if network fails (assuming cacheGroup handles getting cache)
-    const cached = getCachedGroup(groupId);
+
+    const cached = await getCachedGroup(groupId);
     if (cached) return cached;
-    
+
     return null;
   } catch (error) {
     console.error(`Error fetching group ${groupId}:`, error);
-    const cached = getCachedGroup(groupId);
+    const cached = await getCachedGroup(groupId);
     if (cached) return cached;
     throw error;
   }
@@ -123,7 +219,8 @@ export async function updateGroupInfo(groupId, updates) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_SETTINGS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_SETTINGS);
     if (!hasPerm) throw new Error('Insufficient permissions to update group info');
 
     // [FORTRESS AI Cloud Defender: Update Group Info Guard]
@@ -135,6 +232,10 @@ export async function updateGroupInfo(groupId, updates) {
       if (updates.description) {
         const check = window.fortressGuard(updates.description, 'Group Update Description');
         if (!check.safe) throw new Error('Group description contains prohibited content: ' + check.threats.join(', '));
+      }
+      if (updates.topic) {
+        const check = window.fortressGuard(updates.topic, 'Group Update Topic');
+        if (!check.safe) throw new Error('Group topic contains prohibited content: ' + check.threats.join(', '));
       }
     }
 
@@ -150,6 +251,118 @@ export async function updateGroupInfo(groupId, updates) {
 }
 
 /**
+ * Update group pinned announcement (Creator, Admin, or Moderator).
+ * Moderators write to settings.announcement per firestore.rules:1465-1467;
+ * Creator/Admin write both announcement and settings.announcement.
+ * @param {string} groupId
+ * @param {string} announcementText
+ * @returns {Promise<string>} Normalized announcement string
+ */
+export async function setGroupAnnouncement(groupId, announcementText = '') {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('Not authenticated');
+  if (!groupId) throw new Error('Group ID is required');
+
+  const groupData = await resolveGroupForPermission(groupId);
+  if (!groupData) throw new Error('Group not found');
+
+  const role = getUserRole(groupData, currentUser.uid);
+  if (role !== 'creator' && role !== 'admin' && role !== 'moderator') {
+    throw new Error('Only group creator, admins, or moderators can edit announcements');
+  }
+
+  const cleanText = String(announcementText || '').trim().slice(0, 500);
+  if (cleanText && window.fortressGuard) {
+    const check = window.fortressGuard(cleanText, 'Group Announcement');
+    if (!check.safe) throw new Error('Announcement contains prohibited content: ' + check.threats.join(', '));
+  }
+
+  const nowMs = Date.now();
+  const payload = {
+    'settings.announcement': cleanText,
+    'settings.announcementBy': currentUser.uid,
+    'settings.announcementUpdatedAt': nowMs,
+    updatedAt: serverTimestamp()
+  };
+  if (role === 'creator' || role === 'admin') {
+    payload.announcement = cleanText;
+    payload.announcementBy = currentUser.uid;
+    payload.announcementUpdatedAt = serverTimestamp();
+  }
+
+  await updateDoc(doc(db, 'groups', groupId), payload);
+
+  // Optimistic local store + cache sync
+  const nextSettings = {
+    ...(groupData.settings || {}),
+    announcement: cleanText,
+    announcementBy: currentUser.uid,
+    announcementUpdatedAt: nowMs
+  };
+  const updatedGroup = {
+    ...groupData,
+    id: groupId,
+    ...(role === 'creator' || role === 'admin' ? { announcement: cleanText, announcementBy: currentUser.uid, announcementUpdatedAt: nowMs } : {}),
+    settings: nextSettings
+  };
+  cacheGroup(updatedGroup).catch(() => {});
+  const state = groupStore?.getState?.();
+  if (state && state.currentGroupId === groupId) {
+    groupStore.setState({ currentGroup: updatedGroup });
+  }
+  return cleanText;
+}
+
+/**
+ * Update group topic string (Creator, Admin, or Moderator).
+ * @param {string} groupId
+ * @param {string} topicText
+ * @returns {Promise<string>}
+ */
+export async function setGroupTopic(groupId, topicText = '') {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('Not authenticated');
+  if (!groupId) throw new Error('Group ID is required');
+
+  const groupData = await resolveGroupForPermission(groupId);
+  if (!groupData) throw new Error('Group not found');
+
+  const role = getUserRole(groupData, currentUser.uid);
+  if (role !== 'creator' && role !== 'admin' && role !== 'moderator') {
+    throw new Error('Only group staff can update the topic');
+  }
+
+  const cleanTopic = String(topicText || '').trim().slice(0, 200);
+  if (cleanTopic && window.fortressGuard) {
+    const check = window.fortressGuard(cleanTopic, 'Group Topic');
+    if (!check.safe) throw new Error('Group topic contains prohibited content: ' + check.threats.join(', '));
+  }
+
+  const payload = {
+    'settings.topic': cleanTopic,
+    updatedAt: serverTimestamp()
+  };
+  if (role === 'creator' || role === 'admin') {
+    payload.topic = cleanTopic;
+  }
+
+  await updateDoc(doc(db, 'groups', groupId), payload);
+
+  const updatedGroup = {
+    ...groupData,
+    id: groupId,
+    ...(role === 'creator' || role === 'admin' ? { topic: cleanTopic } : {}),
+    settings: { ...(groupData.settings || {}), topic: cleanTopic }
+  };
+  cacheGroup(updatedGroup).catch(() => {});
+  const state = groupStore?.getState?.();
+  if (state && state.currentGroupId === groupId) {
+    groupStore.setState({ currentGroup: updatedGroup });
+  }
+  return cleanTopic;
+}
+
+/**
  * Delete a group and all its messages
  * Only creator or superAdmin can do this.
  * @param {string} groupId
@@ -160,7 +373,8 @@ export async function deleteGroup(groupId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const role = await getUserRole(groupId, currentUser.uid);
+    const groupData = await resolveGroupForPermission(groupId);
+    const role = getUserRole(groupData, currentUser.uid);
     if (role !== 'creator' && role !== 'superAdmin') {
       throw new Error('Only the creator can delete the group');
     }
@@ -204,10 +418,10 @@ export async function addMembers(groupId, uids) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
+    const groupCheck = await getGroup(groupId);
+    const hasPerm = hasPermission(groupCheck, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions to add members');
 
-    const groupCheck = await getGroup(groupId);
     const existingCount = (groupCheck?.members || []).length;
     const MAX_GROUP_MEMBERS = 100;
     if (existingCount + uids.length > MAX_GROUP_MEMBERS) {
@@ -218,17 +432,16 @@ export async function addMembers(groupId, uids) {
     const updates = {
       members: arrayUnion(...uids)
     };
-    
+
     // Add default role 'member' to new users
-    const group = await getGroup(groupId);
-    if (group) {
-       for (const uid of uids) {
-           if (!group.roles || !group.roles[uid]) {
-               updates[`roles.${uid}`] = 'member';
-           }
-       }
+    if (groupCheck) {
+      for (const uid of uids) {
+        if (!groupCheck.roles || !groupCheck.roles[uid]) {
+          updates[`roles.${uid}`] = 'member';
+        }
+      }
     }
-    
+
     await updateDoc(groupRef, updates);
   } catch (error) {
     console.error('Error adding members:', error);
@@ -249,11 +462,12 @@ export async function removeMember(groupId, uid) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions to remove members');
 
-    const targetRole = await getUserRole(groupId, uid);
-    const myRole = await getUserRole(groupId, currentUser.uid);
+    const targetRole = getUserRole(groupData, uid);
+    const myRole = getUserRole(groupData, currentUser.uid);
 
     if (targetRole === 'creator') throw new Error('Cannot remove the creator');
     if (myRole === 'moderator' && (targetRole === 'admin' || targetRole === 'moderator')) {
@@ -293,7 +507,8 @@ export async function leaveGroup(groupId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const role = await getUserRole(groupId, currentUser.uid);
+    const groupData = await resolveGroupForPermission(groupId);
+    const role = getUserRole(groupData, currentUser.uid);
     if (role === 'creator') throw new Error('Creator cannot leave, must delete or transfer group');
 
     const groupRef = doc(db, 'groups', groupId);
@@ -309,7 +524,7 @@ export async function leaveGroup(groupId) {
 }
 
 /**
- * Get resolved member list with profiles and roles
+ * Get resolved member list with profiles and roles (batched parallel fetch + cache)
  * @param {string} groupId
  * @returns {Promise<Array<{ uid, username, avatar, role, roleLabel, roleBadgeColor }>>}
  */
@@ -318,10 +533,9 @@ export async function getGroupMembers(groupId) {
     const group = await getGroup(groupId);
     if (!group) throw new Error('Group not found');
 
-    const memberIds = group.members || [];
+    const memberIds = Array.from(new Set((group.members || []).filter(Boolean)));
     if (memberIds.length === 0) return [];
 
-    const membersInfo = [];
     const roleLabels = {
       creator: { label: 'Creator', color: '#ff4d4d' },
       admin: { label: 'Admin', color: '#ff9900' },
@@ -329,37 +543,21 @@ export async function getGroupMembers(groupId) {
       member: { label: 'Member', color: '#888888' }
     };
 
-    // Need to fetch user profiles (assume users collection exists)
-    for (const uid of memberIds) {
-      const userRef = doc(db, 'users', uid);
-      const userSnap = await getDoc(userRef);
-      
-      const role = await getUserRole(groupId, uid);
+    const profiles = await fetchUserProfilesBatched(memberIds);
+
+    return memberIds.map((uid) => {
+      const profile = profiles.get(String(uid));
+      const role = getUserRole(group, uid);
       const rInfo = roleLabels[role] || roleLabels['member'];
-
-      if (userSnap.exists()) {
-        const udata = userSnap.data();
-        membersInfo.push({
-          uid,
-          username: udata.username || udata.displayName || 'Unknown User',
-          avatar: udata.profilePic || udata.photoURL || null,
-          role,
-          roleLabel: rInfo.label,
-          roleBadgeColor: rInfo.color
-        });
-      } else {
-        membersInfo.push({
-          uid,
-          username: 'Unknown User',
-          avatar: null,
-          role,
-          roleLabel: rInfo.label,
-          roleBadgeColor: rInfo.color
-        });
-      }
-    }
-
-    return membersInfo;
+      return {
+        uid,
+        username: profile?.username || profile?.displayName || 'Unknown User',
+        avatar: profile?.avatar || null,
+        role,
+        roleLabel: rInfo.label,
+        roleBadgeColor: rInfo.color
+      };
+    });
   } catch (error) {
     console.error('Error getting group members:', error);
     throw error;
@@ -380,7 +578,8 @@ export async function promoteToModerator(groupId, uid) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_ROLES);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_ROLES);
     if (!hasPerm) throw new Error('Insufficient permissions to manage roles');
 
     const groupRef = doc(db, 'groups', groupId);
@@ -408,7 +607,8 @@ export async function promoteToAdmin(groupId, uid) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const role = await getUserRole(groupId, currentUser.uid);
+    const groupData = await resolveGroupForPermission(groupId);
+    const role = getUserRole(groupData, currentUser.uid);
     if (role !== 'creator') throw new Error('Only the creator can promote to admin');
 
     const groupRef = doc(db, 'groups', groupId);
@@ -436,8 +636,9 @@ export async function demoteToMember(groupId, uid) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const myRole = await getUserRole(groupId, currentUser.uid);
-    const targetRole = await getUserRole(groupId, uid);
+    const groupData = await resolveGroupForPermission(groupId);
+    const myRole = getUserRole(groupData, currentUser.uid);
+    const targetRole = getUserRole(groupData, uid);
 
     if (targetRole === 'creator') throw new Error('Cannot demote creator');
     if (targetRole === 'admin' && myRole !== 'creator') throw new Error('Only creator can demote admins');
@@ -661,10 +862,11 @@ export async function muteMember(groupId, uid, durationMinutes = 60) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MUTE_MEMBERS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MUTE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions to mute');
 
-    const targetRole = await getUserRole(groupId, uid);
+    const targetRole = getUserRole(groupData, uid);
     if (targetRole === 'creator' || targetRole === 'admin') {
       throw new Error('Cannot mute admins or creators');
     }
@@ -693,7 +895,8 @@ export async function unmuteMember(groupId, uid) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MUTE_MEMBERS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MUTE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions to unmute');
 
     const groupRef = doc(db, 'groups', groupId);
@@ -769,7 +972,7 @@ export async function submitJoinRequest(groupId) {
 }
 
 /**
- * Get pending join requests for a group
+ * Get pending join requests for a group (batched parallel user lookup)
  * @param {string} groupId
  * @returns {Promise<Array<{ id, userId, username, avatar, requestedAt }>>}
  */
@@ -778,7 +981,8 @@ export async function getPendingJoinRequests(groupId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions to view requests');
 
     const q = query(
@@ -787,30 +991,20 @@ export async function getPendingJoinRequests(groupId) {
       where('status', '==', 'pending')
     );
     const snap = await getDocs(q);
-    
-    const requests = [];
-    for (const docSnap of snap.docs) {
-      const data = docSnap.data();
-      const userRef = doc(db, 'users', data.userId);
-      const userSnap = await getDoc(userRef);
-      
-      let username = 'Unknown User', avatar = null;
-      if (userSnap.exists()) {
-        const udata = userSnap.data();
-        username = udata.username || udata.displayName || 'Unknown User';
-        avatar = udata.profilePic || udata.photoURL || null;
-      }
-      
-      requests.push({
-        id: docSnap.id,
+
+    const requestDocs = snap.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }));
+    const profiles = await fetchUserProfilesBatched(requestDocs.map((d) => d.userId));
+
+    return requestDocs.map((data) => {
+      const profile = profiles.get(String(data.userId));
+      return {
+        id: data.id,
         userId: data.userId,
-        username,
-        avatar,
+        username: profile?.username || profile?.displayName || 'Unknown User',
+        avatar: profile?.avatar || null,
         requestedAt: data.requestedAt
-      });
-    }
-    
-    return requests;
+      };
+    });
   } catch (error) {
     console.error('Error getting join requests:', error);
     throw error;
@@ -829,7 +1023,8 @@ export async function acceptJoinRequest(requestId, groupId, userId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions');
 
     // Add to members
@@ -856,7 +1051,8 @@ export async function declineJoinRequest(requestId) {
     if (!reqSnap.exists()) throw new Error('Request not found');
     
     const data = reqSnap.data();
-    const hasPerm = await hasPermission(data.groupId, auth.currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
+    const groupData = await resolveGroupForPermission(data.groupId);
+    const hasPerm = hasPermission(groupData, auth.currentUser.uid, PERMISSIONS.MANAGE_MEMBERS);
     if (!hasPerm) throw new Error('Insufficient permissions');
     
     await updateDoc(reqRef, { status: 'declined' });
@@ -879,11 +1075,11 @@ export async function pinMessage(groupId, messageId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.PIN_MESSAGE);
-    if (!hasPerm) throw new Error('Insufficient permissions to pin messages');
-
     const group = await getGroup(groupId);
     if (!group) throw new Error('Group not found');
+
+    const hasPerm = hasPermission(group, currentUser.uid, PERMISSIONS.PIN_MESSAGE);
+    if (!hasPerm) throw new Error('Insufficient permissions to pin messages');
     
     const pinned = group.settings?.pinnedMessages || [];
     if (pinned.includes(messageId)) return;
@@ -912,7 +1108,8 @@ export async function unpinMessage(groupId, messageId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.PIN_MESSAGE);
+    const group = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(group, currentUser.uid, PERMISSIONS.PIN_MESSAGE);
     if (!hasPerm) throw new Error('Insufficient permissions to unpin messages');
 
     const groupRef = doc(db, 'groups', groupId);
@@ -938,7 +1135,8 @@ export async function regenerateInviteLink(groupId) {
     const currentUser = auth.currentUser;
     if (!currentUser) throw new Error('Not authenticated');
 
-    const hasPerm = await hasPermission(groupId, currentUser.uid, PERMISSIONS.MANAGE_SETTINGS);
+    const groupData = await resolveGroupForPermission(groupId);
+    const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_SETTINGS);
     if (!hasPerm) throw new Error('Insufficient permissions to regenerate invite link');
 
     const newCode = Math.random().toString(36).substring(2, 10);

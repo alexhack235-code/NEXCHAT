@@ -143,8 +143,99 @@
       description: 'Hardware secure-enclave camera provenance. Cryptographically certifies that media was physically captured through authentic hardware sensors.',
       badgeClass: 'badge-verify-c2pa',
       authority: 'Hardware Enclave Cryptographic Attestation'
+    },
+    TIER_TENURE_1Y: {
+      key: 'TIER_TENURE_1Y',
+      aliases: ['1Y', '1_YEAR', 'TENURE_1Y'],
+      title: '1-Year Verified Pioneer',
+      subtitle: '1+ Year Active on NEXCHAT',
+      category: 'Longevity & Tenure Verification',
+      level: 4,
+      icon: 'fa-bolt',
+      color: '#00ffcc',
+      glow: 'rgba(0, 255, 204, 0.85)',
+      description: 'Awarded automatically to verified NEXCHAT pioneers with 1+ year of active network tenure.',
+      badgeClass: 'badge-verify-tenure-1y',
+      authority: 'NEXCHAT Genesis Ledger Verification'
+    },
+    TIER_TENURE_2Y: {
+      key: 'TIER_TENURE_2Y',
+      aliases: ['2Y', '2_YEARS', 'TENURE_2Y'],
+      title: '2-Year Verified Vanguard',
+      subtitle: '2+ Years Active on NEXCHAT',
+      category: 'Longevity & Tenure Verification',
+      level: 5,
+      icon: 'fa-shield-halved',
+      color: '#38bdf8',
+      glow: 'rgba(56, 189, 248, 0.88)',
+      description: 'Bright Sky-Pulse vanguard verification tier for 2-year veterans on NEXCHAT.',
+      badgeClass: 'badge-verify-tenure-2y',
+      authority: 'NEXCHAT Genesis Ledger Verification'
+    },
+    TIER_TENURE_3Y: {
+      key: 'TIER_TENURE_3Y',
+      aliases: ['3Y', '3_YEARS', 'TENURE_3Y'],
+      title: '3-Year Solar Luminary',
+      subtitle: '3+ Years Active on NEXCHAT',
+      category: 'Longevity & Tenure Verification',
+      level: 6,
+      icon: 'fa-sun',
+      color: '#fbbf24',
+      glow: 'rgba(251, 191, 36, 0.92)',
+      description: 'Radiant Nova-Gold verification aura exclusive to 3-year NEXCHAT veterans.',
+      badgeClass: 'badge-verify-tenure-3y',
+      authority: 'NEXCHAT Genesis Ledger Verification'
+    },
+    TIER_TENURE_4Y: {
+      key: 'TIER_TENURE_4Y',
+      aliases: ['4Y', '4_YEARS', 'TENURE_4Y'],
+      title: '4-Year Celestial Architect',
+      subtitle: '4+ Years Active on NEXCHAT',
+      category: 'Longevity & Tenure Verification',
+      level: 7,
+      icon: 'fa-gem',
+      color: '#f472b6',
+      glow: 'rgba(244, 114, 182, 0.92)',
+      description: 'Hyper-luminous Magenta-Diamond verification halo for 4-year NEXCHAT elders.',
+      badgeClass: 'badge-verify-tenure-4y',
+      authority: 'NEXCHAT Genesis Ledger Verification'
+    },
+    TIER_TENURE_5Y_PLUS: {
+      key: 'TIER_TENURE_5Y_PLUS',
+      aliases: ['5Y', '5Y+', '5_YEARS', 'TENURE_5Y'],
+      title: '5+ Year Sovereign Legend',
+      subtitle: '5+ Years Prismatic Veteran',
+      category: 'Longevity & Tenure Verification',
+      level: 8,
+      icon: 'fa-crown',
+      color: '#ffffff',
+      glow: 'rgba(168, 85, 247, 0.95)',
+      description: 'Ultra-bright prismatic supernova crown reserved for 5+ year founding NEXCHAT legends.',
+      badgeClass: 'badge-verify-tenure-5y',
+      authority: 'NEXCHAT Genesis Ledger Verification'
     }
   };
+
+  function getTenureTierFromJoinedMs(joinedMs) {
+    const ms = Number(joinedMs);
+    if (!Number.isFinite(ms) || ms <= 0) return null;
+    const years = (Date.now() - ms) / (1000 * 60 * 60 * 24 * 365.25);
+    if (years >= 5) return { tier: VERIFICATION_TIERS.TIER_TENURE_5Y_PLUS, years: Math.floor(years), label: `${Math.floor(years)}Y+ LEGEND` };
+    if (years >= 4) return { tier: VERIFICATION_TIERS.TIER_TENURE_4Y, years: 4, label: '4Y CELESTIAL' };
+    if (years >= 3) return { tier: VERIFICATION_TIERS.TIER_TENURE_3Y, years: 3, label: '3Y LUMINARY' };
+    if (years >= 2) return { tier: VERIFICATION_TIERS.TIER_TENURE_2Y, years: 2, label: '2Y VANGUARD' };
+    if (years >= 1) return { tier: VERIFICATION_TIERS.TIER_TENURE_1Y, years: 1, label: '1Y VERIFIED' };
+    return null;
+  }
+
+  function renderTenureVerificationBadgeHtml(joinedMs, options = {}) {
+    const info = getTenureTierFromJoinedMs(joinedMs);
+    if (!info) return '';
+    return renderVerificationBadgeHtml(info.tier.key, {
+      ...options,
+      showTitle: options.showTitle !== undefined ? options.showTitle : true
+    });
+  }
 
   function getVerificationTier(tierKey) {
     if (!tierKey || tierKey === 'NONE' || tierKey === 'none' || tierKey === false) {
@@ -206,6 +297,8 @@
   window.NexVerificationCatalog = {
     TIERS: VERIFICATION_TIERS,
     getVerificationTier: getVerificationTier,
+    getTenureTierFromJoinedMs: getTenureTierFromJoinedMs,
+    renderTenureVerificationBadgeHtml: renderTenureVerificationBadgeHtml,
     renderVerificationBadgeHtml: renderVerificationBadgeHtml,
     renderVerificationBadgePill: renderVerificationBadgePill
   };

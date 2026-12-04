@@ -23,9 +23,22 @@ import {
   serverTimestamp,
   increment,
   arrayUnion,
-  arrayRemove
+  arrayRemove,
+  runTransaction
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 import { uploadAnyMedia } from './media-upload.js';
+import {
+  GlobalDropPhotoStudio,
+  GlobalDropLightbox,
+  createDefaultStudioState,
+  extractDropMediaEntries,
+  isVideoMediaUrl,
+  normalizePlayableVideoUrl,
+  withVideoPosterHint,
+  stopTouchSwipePropagation,
+  getOfflineCyberGifCatalog,
+  createOfflineGifFile
+} from './global-drop-studio.js';
 
 function compressImageToDataUrl(file, maxDimension = 1200, quality = 0.72) {
   return new Promise((resolve, reject) => {
@@ -69,11 +82,15 @@ class GlobalDropEngine {
   constructor() {
     this.currentMode = 'radar'; // 'radar' | 'following' | 'local' | 'nodes'
     this.currentTopic = 'all';  // 'all' | 'tech' | 'cybersec' | etc.
+    this.currentMediaFilter = 'all'; // 'all' | 'photos' | 'videos' | 'polls' | 'audio'
     this.unsubscribeFeed = null;
+    this.selectedMediaItems = [];
     this.selectedMediaFiles = [];
     this.recordedVoiceBlob = null;
     this.codeSnippet = null;
     this.activePoll = null;
+    this.isMediaSpoiler = false;
+    this._revealedSpoilers = new Set();
     this.selectedTtl = 'permanent';
     this.currentReplyDrop = null;
     this.unsubscribeReplies = null;
@@ -90,6 +107,20 @@ class GlobalDropEngine {
     this.cachedProfileReposts = [];
     this._profileRepostsLoadedForUid = null;
     this._streamObserverMap = new Map();
+    this._renderedLimit = 20;
+    this._lastFilterSignature = '';
+    this._historyRecordedIds = new Set();
+    this._offlineGifCatalog = null;
+    this._gifDrawerBound = false;
+    this._pollBuilderBound = false;
+    this.photoStudio = new GlobalDropPhotoStudio({
+      notify: (msg, type, duration) => {
+        if (typeof window.showNotif === 'function') {
+          window.showNotif(msg, type, duration);
+        }
+      }
+    });
+    this.mediaLightbox = new GlobalDropLightbox();
   }
 
 
@@ -189,9 +220,15 @@ class GlobalDropEngine {
     this._directoryUsersCache = null;
     this._directoryUsersFetchedAt = 0;
     this.bindHeaderTabs();
+    this.bindFeedFilterBar();
     this.bindSearchEngine();
     this.bindTopicChips();
     this.bindComposer();
+    this.bindGifPicker();
+    this.bindPollBuilder();
+    this.bindSpoilerToggle();
+    this.photoStudio.bind();
+    this.mediaLightbox.bind();
     this.bindMentionTagging();
     this.bindRepliesDrawer();
     this.bindMobileFab();
@@ -275,17 +312,8 @@ class GlobalDropEngine {
     const tabs = document.querySelectorAll('.x-tab-btn, .global-drop-mode-pill');
     tabs.forEach(tab => {
       tab.addEventListener('click', () => {
-        tabs.forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
         const mode = tab.getAttribute('data-mode') || 'radar';
-        this.currentMode = mode;
-        if (mode === 'local' && !this.userLocation) {
-          this.detectUserLocation(false).then(() => {
-            this.filterAndRenderCachedDrops();
-          });
-        } else {
-          this.filterAndRenderCachedDrops();
-        }
+        this.switchFeedMode(mode);
       });
     });
 
@@ -300,14 +328,59 @@ class GlobalDropEngine {
     });
   }
 
+  switchFeedMode(mode = 'radar') {
+    const nextMode = mode || 'radar';
+    this.currentMode = nextMode;
+    document.querySelectorAll('.x-tab-btn, .global-drop-mode-pill').forEach(t => {
+      const tMode = t.getAttribute('data-mode') || 'radar';
+      t.classList.toggle('active', tMode === nextMode);
+    });
+    if (nextMode === 'local' && !this.userLocation) {
+      this.detectUserLocation(false).then(() => {
+        this.filterAndRenderCachedDrops();
+      });
+    } else {
+      this.filterAndRenderCachedDrops();
+    }
+  }
+
   bindTopicChips() {
     const chips = document.querySelectorAll('.x-topic-chip, .global-drop-topic-chip');
     chips.forEach(chip => {
       chip.addEventListener('click', () => {
-        chips.forEach(c => c.classList.remove('active'));
-        chip.classList.add('active');
         const topic = chip.getAttribute('data-topic') || 'all';
-        this.currentTopic = topic;
+        this.switchTopic(topic);
+      });
+    });
+  }
+
+  switchTopic(topic = 'all') {
+    const nextTopic = String(topic || 'all').replace(/^#/, '').toLowerCase() || 'all';
+    this.currentTopic = nextTopic;
+    document.querySelectorAll('.x-topic-chip, .global-drop-topic-chip').forEach(c => {
+      const cTopic = String(c.getAttribute('data-topic') || 'all').replace(/^#/, '').toLowerCase();
+      c.classList.toggle('active', cTopic === nextTopic);
+    });
+    this.filterAndRenderCachedDrops();
+  }
+
+  bindFeedFilterBar() {
+    const bar = document.getElementById('globalDropFilterBar');
+    if (!bar || bar.dataset.filterBarBound === 'true') return;
+    bar.dataset.filterBarBound = 'true';
+    stopTouchSwipePropagation(bar);
+
+    const chips = bar.querySelectorAll('.x-feed-filter-chip');
+    chips.forEach((chip) => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const filterVal = chip.getAttribute('data-media-filter') || 'all';
+        this.currentMediaFilter = filterVal;
+        chips.forEach((c) => {
+          const isAct = c === chip;
+          c.classList.toggle('active', isAct);
+          c.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        });
         this.filterAndRenderCachedDrops();
       });
     });
@@ -316,6 +389,74 @@ class GlobalDropEngine {
   // ---------------------------------------------------------------------------
   // 2. DISPATCH COMPOSER (NEW DROP)
   // ---------------------------------------------------------------------------
+  _syncSelectedMediaFiles() {
+    this.selectedMediaFiles = this.selectedMediaItems.map(item => item.file);
+  }
+
+  _reconcileExternalSelectedMediaFiles() {
+    if (!Array.isArray(this.selectedMediaFiles)) {
+      this.selectedMediaFiles = [];
+    }
+    const existingByFile = new Map(this.selectedMediaItems.map(item => [item.file, item]));
+    const nextItems = [];
+    for (const f of this.selectedMediaFiles.slice(0, 4)) {
+      if (!f) continue;
+      if (existingByFile.has(f)) {
+        nextItems.push(existingByFile.get(f));
+      } else {
+        const isVideo = this._isVideoFile(f);
+        const isGif = this._isGifFile(f);
+        nextItems.push({
+          id: `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          file: f,
+          originalFile: f,
+          previewUrl: URL.createObjectURL(f),
+          isVideo,
+          isGif,
+          editState: createDefaultStudioState(),
+          altText: '',
+          isEdited: false
+        });
+      }
+    }
+    for (const oldItem of this.selectedMediaItems) {
+      if (!nextItems.includes(oldItem) && oldItem.previewUrl) {
+        try { URL.revokeObjectURL(oldItem.previewUrl); } catch (_) {}
+      }
+    }
+    this.selectedMediaItems = nextItems;
+    this._syncSelectedMediaFiles();
+  }
+
+  _hasValidComposerPoll() {
+    const drawer = document.getElementById('globalDropPollDrawer');
+    if (!drawer || drawer.style.display === 'none') return false;
+    const opts = Array.from(drawer.querySelectorAll('.x-poll-option-input'))
+      .map(inp => (inp.value || '').trim())
+      .filter(Boolean);
+    return opts.length >= 2;
+  }
+
+  _hasSubmittableComposerContent() {
+    const textarea = document.getElementById('globalDropTextarea');
+    const codeTextarea = document.getElementById('globalDropCodeTextarea');
+    const hasText = Boolean(textarea?.value.trim());
+    const hasCode = Boolean(this.codeSnippet || codeTextarea?.value.trim());
+    return hasText || this.selectedMediaItems.length > 0 || hasCode || Boolean(this.recordedVoiceBlob) || this._hasValidComposerPoll();
+  }
+
+  _updateTransmitButtonState() {
+    const canSubmit = this._hasSubmittableComposerContent();
+    const transmitBtn = document.getElementById('globalDropTransmitBtn');
+    const topPostBtn = document.getElementById('globalDropModalTopPostBtn');
+    if (transmitBtn && !this.isTransmitting) {
+      transmitBtn.disabled = !canSubmit;
+    }
+    if (topPostBtn && !this.isTransmitting) {
+      topPostBtn.disabled = !canSubmit;
+    }
+  }
+
   bindComposer() {
     if (this._composerBound) return;
     this._composerBound = true;
@@ -328,9 +469,9 @@ class GlobalDropEngine {
     const addCodeBtn = document.getElementById('globalDropAddCodeBtn');
     const addVoiceBtn = document.getElementById('globalDropAddVoiceBtn');
     const codeDrawer = document.getElementById('globalDropCodeDrawer');
+    const codeTextarea = document.getElementById('globalDropCodeTextarea');
     const voiceDrawer = document.getElementById('globalDropVoiceDrawer');
     const ttlSelect = document.getElementById('globalDropTtlSelect');
-    const topicSelect = document.getElementById('globalDropTopicSelect');
 
     // Update avatar on composer
     const userAvatar = document.getElementById('globalDropComposerAvatar');
@@ -358,9 +499,11 @@ class GlobalDropEngine {
         }
       }
 
-      if (transmitBtn) {
-        transmitBtn.disabled = (length === 0 && this.selectedMediaFiles.length === 0 && !this.codeSnippet && !this.recordedVoiceBlob);
-      }
+      this._updateTransmitButtonState();
+    });
+
+    codeTextarea?.addEventListener('input', () => {
+      this._updateTransmitButtonState();
     });
 
     // Media attachment triggers
@@ -376,6 +519,7 @@ class GlobalDropEngine {
       if (!isOpen) {
         document.getElementById('globalDropCodeTextarea')?.focus();
       }
+      this._updateTransmitButtonState();
     });
 
     // Voice recording drawer toggle
@@ -403,70 +547,186 @@ class GlobalDropEngine {
     });
   }
 
-  handleMediaSelection(e) {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
+  _isGifFile(file) {
+    if (!file) return false;
+    return Boolean(
+      (file.type && file.type.toLowerCase() === 'image/gif') ||
+      /\.gif$/i.test(file.name || '')
+    );
+  }
 
-    // Maximum 4 media items per drop
-    const total = this.selectedMediaFiles.length + files.length;
+  attachMediaFiles(rawFiles) {
+    const files = Array.from(rawFiles || []).filter(Boolean);
+    if (!files.length) return false;
+
+    this._reconcileExternalSelectedMediaFiles();
+    const total = this.selectedMediaItems.length + files.length;
     if (total > 4) {
       if (window.showNotif) window.showNotif('Maximum 4 media attachments per Drop', 'warning');
-      e.target.value = '';
-      return;
+      return false;
     }
 
-    files.forEach(f => {
+    let added = 0;
+    files.forEach((f) => {
       if (f.size > 100 * 1024 * 1024) {
         if (window.showNotif) window.showNotif(`File ${f.name} exceeds 100MB limit`, 'error');
         return;
       }
-      this.selectedMediaFiles.push(f);
+      const isVideo = this._isVideoFile(f);
+      const isGif = !isVideo && this._isGifFile(f);
+      this.selectedMediaItems.push({
+        id: `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        file: f,
+        originalFile: f,
+        previewUrl: URL.createObjectURL(f),
+        isVideo,
+        isGif,
+        editState: createDefaultStudioState(),
+        altText: '',
+        isEdited: false
+      });
+      added++;
     });
 
+    if (added > 0) {
+      this._syncSelectedMediaFiles();
+      this.renderComposerMediaPreviews();
+      this._updateTransmitButtonState();
+    }
+    return added > 0;
+  }
+
+  handleMediaSelection(e) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    this.attachMediaFiles(files);
     e.target.value = '';
-    this.renderComposerMediaPreviews();
-    const transmitBtn = document.getElementById('globalDropTransmitBtn');
-    if (transmitBtn) transmitBtn.disabled = false;
+  }
+
+  openMediaStudio(index, initialTab = 'crop') {
+    const item = this.selectedMediaItems[index];
+    if (!item || item.isVideo) return;
+    this.photoStudio.open(item, ({ file, editState, altText, isEdited }) => {
+      if (item.previewUrl) {
+        try { URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+      }
+      item.file = file;
+      item.previewUrl = URL.createObjectURL(file);
+      item.editState = editState;
+      item.altText = altText || '';
+      item.isEdited = Boolean(isEdited);
+      item.isGif = false;
+      this._syncSelectedMediaFiles();
+      this.renderComposerMediaPreviews();
+      this._updateTransmitButtonState();
+    }).then(() => {
+      if (initialTab && initialTab !== 'crop' && this.photoStudio.isOpen) {
+        this.photoStudio.setActiveTab(initialTab);
+      }
+    });
   }
 
   renderComposerMediaPreviews() {
     const container = document.getElementById('globalDropMediaPreviews');
     if (!container) return;
+
+    this._reconcileExternalSelectedMediaFiles();
     container.innerHTML = '';
 
-    if (!this.selectedMediaFiles.length) {
+    if (!this.selectedMediaItems.length) {
+      container.classList.remove('is-spoiler-armed');
       container.style.display = 'none';
       return;
     }
 
     container.style.display = 'block';
-    const count = Math.min(this.selectedMediaFiles.length, 4);
+    container.classList.toggle('is-spoiler-armed', Boolean(this.isMediaSpoiler));
+
+    if (this.isMediaSpoiler) {
+      const spoilerPill = document.createElement('div');
+      spoilerPill.className = 'x-composer-spoiler-pill';
+      spoilerPill.innerHTML = '<i class="fa-solid fa-eye-slash"></i> <span>Spoiler Blur Armed</span>';
+      container.appendChild(spoilerPill);
+    }
+
+    const count = Math.min(this.selectedMediaItems.length, 4);
     const grid = document.createElement('div');
     grid.className = 'x-composer-media-grid';
     grid.setAttribute('data-count', String(count));
 
-    this.selectedMediaFiles.forEach((file, index) => {
+    this.selectedMediaItems.forEach((mediaItem, index) => {
       const item = document.createElement('div');
-      item.className = 'x-preview-item global-drop-media-preview-item';
+      item.className = `x-preview-item global-drop-media-preview-item${mediaItem.isVideo ? ' is-video-preview' : ''}`;
+      item.dataset.mediaIndex = String(index);
 
-      const fileUrl = URL.createObjectURL(file);
-      if (this._isVideoFile(file)) {
+      if (mediaItem.isVideo) {
         const vid = document.createElement('video');
-        vid.src = fileUrl;
+        vid.src = mediaItem.previewUrl;
         vid.controls = true;
         vid.muted = true;
         vid.playsInline = true;
         vid.setAttribute('playsinline', '');
         vid.setAttribute('webkit-playsinline', '');
-        vid.preload = 'auto';
+        vid.preload = 'metadata';
         vid.loop = true;
+        stopTouchSwipePropagation(vid);
         item.appendChild(vid);
-        vid.play().catch(() => {});
       } else {
         const img = document.createElement('img');
-        img.src = fileUrl;
-        img.alt = 'Attached Media Preview';
+        img.src = mediaItem.previewUrl;
+        img.alt = mediaItem.altText || 'Attached Media Preview';
+        img.title = 'Click to edit in Picture Studio';
+        img.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openMediaStudio(index, 'crop');
+        });
         item.appendChild(img);
+
+        const actionsBar = document.createElement('div');
+        actionsBar.className = 'x-composer-media-item-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'x-composer-media-edit-btn';
+        editBtn.setAttribute('data-media-index', String(index));
+        editBtn.title = 'Customize in Picture Studio';
+        editBtn.setAttribute('aria-label', 'Edit photo in Studio');
+        editBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> <span>Edit</span>';
+        editBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openMediaStudio(index, 'crop');
+        });
+        actionsBar.appendChild(editBtn);
+
+        if (mediaItem.isEdited) {
+          const editedBadge = document.createElement('span');
+          editedBadge.className = 'x-composer-media-edited-badge';
+          editedBadge.innerHTML = '<i class="fa-solid fa-check"></i> Edited';
+          actionsBar.appendChild(editedBadge);
+        } else if (mediaItem.isGif) {
+          const gifBadge = document.createElement('span');
+          gifBadge.className = 'x-composer-media-edited-badge';
+          gifBadge.textContent = 'GIF';
+          actionsBar.appendChild(gifBadge);
+        }
+
+        item.appendChild(actionsBar);
+
+        if (mediaItem.altText) {
+          const altBadge = document.createElement('button');
+          altBadge.type = 'button';
+          altBadge.className = 'x-composer-media-alt-badge';
+          altBadge.textContent = 'ALT';
+          altBadge.title = mediaItem.altText;
+          altBadge.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.openMediaStudio(index, 'alt');
+          });
+          item.appendChild(altBadge);
+        }
       }
 
       const removeBtn = document.createElement('button');
@@ -478,13 +738,13 @@ class GlobalDropEngine {
       removeBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.selectedMediaFiles.splice(index, 1);
-        this.renderComposerMediaPreviews();
-        const textarea = document.getElementById('globalDropTextarea');
-        const transmitBtn = document.getElementById('globalDropTransmitBtn');
-        if (transmitBtn) {
-          transmitBtn.disabled = (!textarea?.value.trim() && this.selectedMediaFiles.length === 0 && !this.codeSnippet && !this.recordedVoiceBlob);
+        const [removed] = this.selectedMediaItems.splice(index, 1);
+        if (removed?.previewUrl) {
+          try { URL.revokeObjectURL(removed.previewUrl); } catch (_) {}
         }
+        this._syncSelectedMediaFiles();
+        this.renderComposerMediaPreviews();
+        this._updateTransmitButtonState();
       });
 
       item.appendChild(removeBtn);
@@ -492,6 +752,263 @@ class GlobalDropEngine {
     });
 
     container.appendChild(grid);
+  }
+
+  bindGifPicker() {
+    if (this._gifDrawerBound) return;
+    this._gifDrawerBound = true;
+
+    const addBtn = document.getElementById('globalDropAddGifBtn');
+    const drawer = document.getElementById('globalDropGifDrawer');
+    const closeBtn = document.getElementById('globalDropCloseGifBtn');
+    const searchInput = document.getElementById('globalDropGifSearch');
+    const grid = document.getElementById('globalDropGifGrid');
+    const uploadBtn = document.getElementById('globalDropGifUploadBtn');
+    const fileInput = document.getElementById('globalDropGifFileInput');
+
+    if (!drawer || !addBtn || !grid) return;
+    stopTouchSwipePropagation(drawer);
+
+    const renderCatalog = (queryText = '') => {
+      if (!this._offlineGifCatalog) {
+        this._offlineGifCatalog = getOfflineCyberGifCatalog();
+      }
+      const q = String(queryText || '').trim().toLowerCase();
+      const items = this._offlineGifCatalog.filter((entry) => {
+        if (!q) return true;
+        return entry.label.toLowerCase().includes(q) || entry.keywords.toLowerCase().includes(q);
+      });
+
+      grid.innerHTML = '';
+      if (!items.length) {
+        grid.innerHTML = '<div class="x-gif-empty">No offline GIFs matched your search.</div>';
+        return;
+      }
+
+      items.forEach((entry) => {
+        const cardBtn = document.createElement('button');
+        cardBtn.type = 'button';
+        cardBtn.className = 'x-gif-item';
+        cardBtn.setAttribute('role', 'listitem');
+        cardBtn.setAttribute('data-gif-id', entry.id);
+        cardBtn.innerHTML = `
+          <img class="x-gif-item-thumb" src="${entry.dataUrl}" alt="${this.escapeHtml(entry.label)}" />
+          <span class="x-gif-item-label">${this.escapeHtml(entry.label)}</span>
+        `;
+        cardBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const gifFile = createOfflineGifFile(entry);
+          if (gifFile && this.attachMediaFiles([gifFile])) {
+            drawer.style.display = 'none';
+            addBtn.classList.remove('active');
+            if (window.showNotif) window.showNotif(`Attached GIF: ${entry.label}`, 'success', 1800);
+          }
+        });
+        grid.appendChild(cardBtn);
+      });
+    };
+
+    addBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = drawer.style.display === 'none' || !drawer.style.display;
+      drawer.style.display = willOpen ? 'flex' : 'none';
+      addBtn.classList.toggle('active', willOpen);
+      if (willOpen) {
+        renderCatalog(searchInput?.value || '');
+        setTimeout(() => searchInput?.focus(), 40);
+      }
+    });
+
+    closeBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      drawer.style.display = 'none';
+      addBtn.classList.remove('active');
+    });
+
+    searchInput?.addEventListener('input', () => {
+      renderCatalog(searchInput.value);
+    });
+
+    uploadBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      fileInput?.click();
+    });
+
+    fileInput?.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      if (files.length && this.attachMediaFiles(files)) {
+        drawer.style.display = 'none';
+        addBtn.classList.remove('active');
+      }
+      e.target.value = '';
+    });
+  }
+
+  bindPollBuilder() {
+    if (this._pollBuilderBound) return;
+    this._pollBuilderBound = true;
+
+    const addPollBtn = document.getElementById('globalDropAddPollBtn');
+    const drawer = document.getElementById('globalDropPollDrawer');
+    const clearBtn = document.getElementById('globalDropPollClearBtn');
+    const questionInput = document.getElementById('globalDropPollQuestionInput');
+    const optionsList = document.getElementById('globalDropPollOptionsList');
+    const addOptionBtn = document.getElementById('globalDropPollAddOptionBtn');
+
+    if (!drawer || !addPollBtn || !optionsList) return;
+    stopTouchSwipePropagation(drawer);
+
+    const syncOptionRows = () => {
+      const rows = Array.from(optionsList.querySelectorAll('.x-poll-option-row'));
+      rows.forEach((row, idx) => {
+        const inp = row.querySelector('.x-poll-option-input');
+        const rem = row.querySelector('.x-poll-option-remove-btn');
+        if (inp) {
+          inp.setAttribute('data-option-index', String(idx));
+          inp.placeholder = `Option ${idx + 1}`;
+        }
+        if (rem) {
+          rem.disabled = rows.length <= 2;
+          rem.style.opacity = rows.length <= 2 ? '0.35' : '';
+        }
+      });
+      if (addOptionBtn) {
+        addOptionBtn.disabled = rows.length >= 4;
+      }
+      this._updateTransmitButtonState();
+    };
+
+    const createOptionRow = (value = '') => {
+      const row = document.createElement('div');
+      row.className = 'x-poll-option-row';
+      row.innerHTML = `
+        <input type="text" class="x-poll-option-input" data-option-index="0" maxlength="80" placeholder="Option" autocomplete="off" />
+        <button type="button" class="x-poll-option-remove-btn" aria-label="Remove option" title="Remove option">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      `;
+      const inp = row.querySelector('.x-poll-option-input');
+      if (inp) {
+        inp.value = value;
+        inp.addEventListener('input', () => this._updateTransmitButtonState());
+      }
+      row.querySelector('.x-poll-option-remove-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (optionsList.querySelectorAll('.x-poll-option-row').length > 2) {
+          row.remove();
+          syncOptionRows();
+        }
+      });
+      return row;
+    };
+
+    const bindExistingRows = () => {
+      optionsList.querySelectorAll('.x-poll-option-row').forEach((row) => {
+        const inp = row.querySelector('.x-poll-option-input');
+        const rem = row.querySelector('.x-poll-option-remove-btn');
+        if (inp && inp.dataset.pollInputBound !== 'true') {
+          inp.dataset.pollInputBound = 'true';
+          inp.addEventListener('input', () => this._updateTransmitButtonState());
+        }
+        if (rem && rem.dataset.pollRemBound !== 'true') {
+          rem.dataset.pollRemBound = 'true';
+          rem.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (optionsList.querySelectorAll('.x-poll-option-row').length > 2) {
+              row.remove();
+              syncOptionRows();
+            }
+          });
+        }
+      });
+      syncOptionRows();
+    };
+
+    bindExistingRows();
+
+    this._resetPollBuilder = () => {
+      if (questionInput) questionInput.value = '';
+      optionsList.innerHTML = '';
+      optionsList.appendChild(createOptionRow(''));
+      optionsList.appendChild(createOptionRow(''));
+      drawer.style.display = 'none';
+      addPollBtn.classList.remove('active');
+      syncOptionRows();
+    };
+
+    addPollBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = drawer.style.display === 'none' || !drawer.style.display;
+      drawer.style.display = willOpen ? 'flex' : 'none';
+      addPollBtn.classList.toggle('active', willOpen);
+      if (willOpen) {
+        setTimeout(() => questionInput?.focus(), 40);
+      }
+      this._updateTransmitButtonState();
+    });
+
+    clearBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._resetPollBuilder();
+    });
+
+    questionInput?.addEventListener('input', () => this._updateTransmitButtonState());
+
+    addOptionBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (optionsList.querySelectorAll('.x-poll-option-row').length >= 4) return;
+      const row = createOptionRow('');
+      optionsList.appendChild(row);
+      syncOptionRows();
+      row.querySelector('.x-poll-option-input')?.focus();
+    });
+  }
+
+  bindSpoilerToggle() {
+    const btn = document.getElementById('globalDropSpoilerToggleBtn');
+    if (!btn || btn.dataset.spoilerBound === 'true') return;
+    btn.dataset.spoilerBound = 'true';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.isMediaSpoiler = !this.isMediaSpoiler;
+      btn.classList.toggle('active', this.isMediaSpoiler);
+      btn.setAttribute('aria-pressed', this.isMediaSpoiler ? 'true' : 'false');
+      this.renderComposerMediaPreviews();
+    });
+  }
+
+  _buildComposerPollPayload(nowMs = Date.now()) {
+    const drawer = document.getElementById('globalDropPollDrawer');
+    if (!drawer || drawer.style.display === 'none') return null;
+
+    const question = (document.getElementById('globalDropPollQuestionInput')?.value || '').trim().slice(0, 500);
+    const options = Array.from(drawer.querySelectorAll('.x-poll-option-input'))
+      .map(inp => String(inp.value || '').trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 4);
+
+    if (options.length < 2) return null;
+
+    // Strictly obeys firestore.rules isValidStatusPoll allowed keys:
+    // ['question', 'options', 'votes', 'voters', 'totalVotes', 'pollId', 'status', 'title', 'counts']
+    return {
+      pollId: `poll_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+      question,
+      options,
+      votes: options.map(() => 0),
+      counts: options.map(() => 0),
+      voters: {},
+      totalVotes: 0,
+      status: 'open'
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -752,6 +1269,15 @@ class GlobalDropEngine {
   // ---------------------------------------------------------------------------
   // 3. TRANSMIT DROP (PUBLISH TO COLD-VAULT & FIRESTORE)
   // ---------------------------------------------------------------------------
+  _readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (e) => resolve(e.target.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
   async transmitDrop() {
     if (this.isTransmitting) return;
 
@@ -761,9 +1287,16 @@ class GlobalDropEngine {
     const codeTextarea = document.getElementById('globalDropCodeTextarea');
     const codeLangSelect = document.getElementById('globalDropCodeLangSelect');
 
-    const content = textarea?.value.trim() || '';
-    let uid = this.getUID();
+    this._reconcileExternalSelectedMediaFiles();
 
+    const rawContent = textarea?.value.trim() || '';
+    if (rawContent.length > 5000) {
+      if (window.showNotif) window.showNotif('Drop text cannot exceed 5,000 characters', 'warning');
+      return;
+    }
+    const content = rawContent.slice(0, 5000);
+
+    let uid = this.getUID();
     if (!uid) {
       uid = localStorage.getItem('local_guest_uid') || `guest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       localStorage.setItem('local_guest_uid', uid);
@@ -773,15 +1306,18 @@ class GlobalDropEngine {
     const rawCode = codeTextarea?.value.trim();
     if (rawCode) {
       this.codeSnippet = {
-        code: rawCode,
+        code: rawCode.slice(0, 12000),
         language: codeLangSelect?.value || 'javascript'
       };
     } else {
       this.codeSnippet = null;
     }
 
-    if (!content && !this.selectedMediaFiles.length && !this.codeSnippet && !this.recordedVoiceBlob) {
-      if (window.showNotif) window.showNotif('Drop cannot be empty. Add text, media, or code.', 'warning');
+    const now = Date.now();
+    const pollPayload = this._buildComposerPollPayload(now);
+
+    if (!content && !this.selectedMediaItems.length && !this.codeSnippet && !this.recordedVoiceBlob && !pollPayload) {
+      if (window.showNotif) window.showNotif('Drop cannot be empty. Add text, media, poll, or code.', 'warning');
       return;
     }
 
@@ -793,53 +1329,77 @@ class GlobalDropEngine {
     }
 
     try {
-      // 1. Upload media files to Cold-Vault
-      const mediaUrls = [];
+      // 1. Upload media files to Cold-Vault (with safe offline/data fallback)
+      const uploadedMediaItems = [];
       let detectedMediaType = 'none';
+      let inlineDataBudgetBytes = 850000;
 
-      for (const file of this.selectedMediaFiles) {
-        const isVideo = this._isVideoFile(file);
+      for (const mediaItem of this.selectedMediaItems.slice(0, 4)) {
+        const file = mediaItem.file;
+        if (!file) continue;
+        const isVideo = Boolean(mediaItem.isVideo || this._isVideoFile(file));
+        const isGif = Boolean(mediaItem.isGif || (!isVideo && this._isGifFile(file)));
+        const altText = String(mediaItem.altText || '').trim().slice(0, 400);
+
+        const encodeLocalFallback = async () => {
+          if (isGif) {
+            const gifDataUrl = await this._readFileAsDataUrl(file);
+            if (gifDataUrl && gifDataUrl.length <= inlineDataBudgetBytes) {
+              inlineDataBudgetBytes -= gifDataUrl.length;
+              return { url: gifDataUrl, downloadUrl: gifDataUrl };
+            }
+          }
+          if (!isVideo && file.type && file.type.startsWith('image/')) {
+            let fallbackUrl = await compressImageToDataUrl(file, 1100, 0.72);
+            if (fallbackUrl.length > inlineDataBudgetBytes * 0.65) {
+              fallbackUrl = await compressImageToDataUrl(file, 720, 0.56);
+            }
+            if (fallbackUrl && fallbackUrl.length <= inlineDataBudgetBytes) {
+              inlineDataBudgetBytes -= fallbackUrl.length;
+              return { url: fallbackUrl, downloadUrl: fallbackUrl };
+            }
+          }
+          return null;
+        };
+
         try {
           const timeoutDuration = isVideo ? 120000 : 18000;
           const uploadPromise = uploadAnyMedia(file, { folder: 'global_drops', uid, preferImageKit: true });
           const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Media upload timed out')), timeoutDuration));
           const res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
             console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
-            if (!isVideo && file.type && file.type.startsWith('image/')) {
-              const fallbackUrl = await compressImageToDataUrl(file);
-              return { url: fallbackUrl, downloadUrl: fallbackUrl };
-            }
+            const fb = await encodeLocalFallback();
+            if (fb) return fb;
             throw err;
           });
+
           const url = res?.url || res?.downloadUrl;
           if (!url || url.startsWith('blob:') || (isVideo && url.startsWith('data:') && url.length > 750000)) {
             throw new Error(isVideo
               ? 'Video upload failed across cloud vaults or exceeded inline fallback size. Please check connection and retry.'
               : 'Media upload returned an invalid temporary URL.');
           }
-          mediaUrls.push({
-            url: url,
+          uploadedMediaItems.push({
+            url,
             type: isVideo ? 'video' : 'image',
-            name: file.name || (isVideo ? 'drop_video.mp4' : 'drop_image.jpg')
+            name: file.name || (isVideo ? 'drop_video.mp4' : (isGif ? 'drop_anim.gif' : 'drop_image.jpg')),
+            alt: altText
           });
           if (isVideo) detectedMediaType = 'video';
           else if (detectedMediaType !== 'video') detectedMediaType = 'image';
         } catch (mErr) {
           console.error('[GLOBAL DROP] Media vault error:', mErr);
-          if (!isVideo && file.type && file.type.startsWith('image/')) {
-            try {
-              const fallbackUrl = await compressImageToDataUrl(file);
-              if (fallbackUrl) {
-                mediaUrls.push({
-                  url: fallbackUrl,
-                  type: 'image',
-                  name: file.name
-                });
-                if (detectedMediaType !== 'video') detectedMediaType = 'image';
-              }
-            } catch (_) {}
+          const fb = await encodeLocalFallback().catch(() => null);
+          if (fb?.url) {
+            uploadedMediaItems.push({
+              url: fb.url,
+              type: 'image',
+              name: file.name || (isGif ? 'drop_anim.gif' : 'drop_image.jpg'),
+              alt: altText
+            });
+            if (detectedMediaType !== 'video') detectedMediaType = 'image';
           } else {
-            throw new Error(mErr?.message || 'Could not upload video to media vault. Please retry.');
+            throw new Error(mErr?.message || 'Could not upload media to vault. Please retry.');
           }
         }
       }
@@ -850,26 +1410,33 @@ class GlobalDropEngine {
         try {
           const voiceFile = new File([this.recordedVoiceBlob], `drop_voice_${Date.now()}.webm`, { type: 'audio/webm' });
           const vRes = await uploadAnyMedia(voiceFile, { folder: 'global_drops', uid, preferImageKit: true });
-          voiceUrl = vRes.url || vRes.downloadUrl;
-          detectedMediaType = 'voice';
+          const candidateVoice = vRes?.url || vRes?.downloadUrl || '';
+          if (candidateVoice && !candidateVoice.startsWith('blob:') && (!candidateVoice.startsWith('data:') || candidateVoice.length <= 650000)) {
+            voiceUrl = candidateVoice;
+            if (detectedMediaType === 'none') detectedMediaType = 'voice';
+          } else {
+            throw new Error('Voice upload returned an invalid or oversized URL.');
+          }
         } catch (vErr) {
           console.error('[GLOBAL DROP] Voice vault error:', vErr);
+          throw new Error(vErr?.message || 'Failed to upload voice drop.');
         }
       }
 
       if (this.codeSnippet && detectedMediaType === 'none') {
         detectedMediaType = 'code';
+      } else if (pollPayload && detectedMediaType === 'none') {
+        detectedMediaType = 'poll';
       }
 
-      // 3. Extract hashtags & @mentions
-      const hashtags = (content.match(/#[a-zA-Z0-9_]+/g) || []).map(h => h.toLowerCase());
+      // 3. Extract hashtags & @mentions (capped for firestore.rules)
+      const hashtags = (content.match(/#[a-zA-Z0-9_]+/g) || []).map(h => h.toLowerCase()).slice(0, 50);
       const mentions = Array.from(new Set(
         Array.from(content.matchAll(/(?:^|[\s(\[\"'])@([a-zA-Z0-9_.-]+)/g), m => '@' + m[1].toLowerCase())
-      ));
+      )).slice(0, 50);
       const selectedTopic = topicSelect?.value || 'general';
 
       // 4. Calculate TTL
-      const now = Date.now();
       let expiresAtMs = null;
       if (this.selectedTtl === '24h') expiresAtMs = now + 86400000;
       else if (this.selectedTtl === '48h') expiresAtMs = now + 172800000;
@@ -880,9 +1447,10 @@ class GlobalDropEngine {
       const tenureInfo = this.calculateUserRankAndTenure(userJoinedAt);
       const authorLoc = this.activeDropLocation?.city || this.activeDropLocation?.label || this.userLocation?.city || null;
 
-      const firstRemoteVideo = mediaUrls.find(m => m.type === 'video' && /^https?:\/\//i.test(m.url) && m.url.length <= 2048)?.url || null;
+      const firstRemoteVideo = uploadedMediaItems.find(m => m.type === 'video' && /^https?:\/\//i.test(m.url) && m.url.length <= 2048)?.url || null;
+      const safeMediaUrls = uploadedMediaItems.map(m => m.url).filter(Boolean).slice(0, 20);
 
-      // 5. Build Drop Document Payload
+      // 5. Build Drop Document Payload (strictly obeying firestore.rules isValidGlobalDropCreate)
       const dropDoc = {
         authorId: uid,
         userId: uid,
@@ -897,11 +1465,13 @@ class GlobalDropEngine {
         content: content,
         location: this.activeDropLocation || null,
         videoUrl: firstRemoteVideo,
-        mediaUrls: mediaUrls.map(m => m.url),
-        mediaItems: mediaUrls,
+        mediaUrls: safeMediaUrls,
+        mediaItems: uploadedMediaItems.slice(0, 20),
         mediaType: detectedMediaType,
+        mediaSpoiler: Boolean(this.isMediaSpoiler && safeMediaUrls.length > 0),
         voiceUrl: voiceUrl,
         codeSnippet: this.codeSnippet,
+        poll: pollPayload,
         topic: selectedTopic,
         tags: hashtags,
         mentions: mentions,
@@ -925,25 +1495,49 @@ class GlobalDropEngine {
         await addDoc(collection(db, 'global_drops'), dropDoc);
       }
 
-      // Reset composer
+      // Reset composer cleanly
       if (textarea) {
         textarea.value = '';
         textarea.style.height = 'auto';
       }
+      const charRingProgress = document.getElementById('globalDropCharProgress');
+      if (charRingProgress) charRingProgress.style.strokeDashoffset = '62.83';
       if (codeTextarea) codeTextarea.value = '';
       const codeDrawer = document.getElementById('globalDropCodeDrawer');
       if (codeDrawer) codeDrawer.style.display = 'none';
+      document.getElementById('globalDropAddCodeBtn')?.classList.remove('active');
       const voiceDrawer = document.getElementById('globalDropVoiceDrawer');
       if (voiceDrawer) voiceDrawer.style.display = 'none';
+      document.getElementById('globalDropAddVoiceBtn')?.classList.remove('active');
+      const gifDrawer = document.getElementById('globalDropGifDrawer');
+      if (gifDrawer) gifDrawer.style.display = 'none';
+      document.getElementById('globalDropAddGifBtn')?.classList.remove('active');
+
+      for (const item of this.selectedMediaItems) {
+        if (item?.previewUrl) {
+          try { URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+        }
+      }
+      this.selectedMediaItems = [];
       this.selectedMediaFiles = [];
       this.recordedVoiceBlob = null;
       this.codeSnippet = null;
       this.activeDropLocation = null;
+      this.isMediaSpoiler = false;
+      const spoilerBtn = document.getElementById('globalDropSpoilerToggleBtn');
+      if (spoilerBtn) {
+        spoilerBtn.classList.remove('active');
+        spoilerBtn.setAttribute('aria-pressed', 'false');
+      }
+      if (typeof this._resetPollBuilder === 'function') {
+        this._resetPollBuilder();
+      }
       const locRow = document.getElementById('globalDropComposerLocationRow');
       if (locRow) locRow.style.display = 'none';
       const locLabel = document.getElementById('globalDropLocationLabel');
       if (locLabel) locLabel.textContent = '';
       this.renderComposerMediaPreviews();
+      this.closeComposerModal();
 
       if (window.showNotif) {
         window.showNotif('Global Drop transmitted to the network!', 'success', 3000);
@@ -957,16 +1551,34 @@ class GlobalDropEngine {
       setTimeout(() => {
         this.isTransmitting = false;
         if (transmitBtn) {
-          transmitBtn.disabled = false;
           transmitBtn.innerHTML = '<span>Post</span>';
         }
-      }, 1200);
+        this._updateTransmitButtonState();
+      }, 600);
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 4. REAL-TIME FEED SUBSCRIPTION
+  // 4. REAL-TIME FEED SUBSCRIPTION & KEYED INCREMENTAL RECONCILIATION
   // ---------------------------------------------------------------------------
+  _recordDropHistoryOnce(dropId) {
+    if (!dropId || this._historyRecordedIds.has(dropId)) return;
+    this._historyRecordedIds.add(dropId);
+    this.recordDropHistory(dropId);
+  }
+
+  _findDropById(dropId) {
+    if (!dropId) return null;
+    if (this.currentReplyDrop && this.currentReplyDrop.id === dropId) return this.currentReplyDrop;
+    const pools = [this.cachedDrops, this.cachedProfileDrops, this.cachedProfileReposts];
+    for (const pool of pools) {
+      if (!Array.isArray(pool)) continue;
+      const hit = pool.find(d => d && d.id === dropId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   subscribeFeed() {
     if (!db) return;
 
@@ -976,9 +1588,9 @@ class GlobalDropEngine {
     }
 
     const streamContainer = document.getElementById('globalDropStreamList');
-    if (streamContainer) {
+    if (streamContainer && !streamContainer.querySelector('.global-drop-card')) {
       streamContainer.innerHTML = `
-        <div style="padding: 40px 20px; text-align: center; color: var(--drop-text-muted);">
+        <div class="x-stream-sync-placeholder" style="padding: 40px 20px; text-align: center; color: var(--drop-text-muted);">
           <i class="fa-solid fa-satellite fa-spin" style="font-size: 28px; color: var(--drop-accent); margin-bottom: 12px; display: block;"></i>
           <span>Synchronizing Global Radar...</span>
         </div>
@@ -987,7 +1599,7 @@ class GlobalDropEngine {
 
     try {
       const dropsRef = collection(db, 'global_drops');
-      let q = query(dropsRef, orderBy('createdAtMs', 'desc'), limit(50));
+      const q = query(dropsRef, orderBy('createdAtMs', 'desc'), limit(50));
 
       this.unsubscribeFeed = onSnapshot(q, (snapshot) => {
         const drops = [];
@@ -1000,12 +1612,10 @@ class GlobalDropEngine {
           seenDocIds.add(docSnap.id);
 
           const data = docSnap.data();
-          // Filter out expired TTL drops
           if (data.expiresAtMs && data.expiresAtMs < now) {
             return;
           }
 
-          // Twin deduplication: guard against duplicate documents created by rapid submit events
           const sig = `${data.authorId || ''}_${(data.content || '').slice(0, 60)}_${Math.round((data.createdAtMs || 0) / 4000)}`;
           if (seenDropSignatures.has(sig)) {
             return;
@@ -1019,9 +1629,9 @@ class GlobalDropEngine {
         this.filterAndRenderCachedDrops();
       }, (err) => {
         console.warn('[GLOBAL DROP] Feed listener notice:', err);
-        if (streamContainer) {
+        if (streamContainer && !streamContainer.querySelector('.global-drop-card')) {
           streamContainer.innerHTML = `
-            <div style="padding: 40px 20px; text-align: center; color: var(--drop-text-muted);">
+            <div class="x-empty-stream-state" style="padding: 40px 20px; text-align: center; color: var(--drop-text-muted);">
               <i class="fa-solid fa-earth-americas" style="font-size: 32px; color: var(--drop-card-border); margin-bottom: 12px; display: block;"></i>
               <p style="font-weight: 600; margin-bottom: 6px;">No drops received yet</p>
               <span style="font-size: 13px;">Be the first transmitter to broadcast a Global Drop!</span>
@@ -1035,6 +1645,12 @@ class GlobalDropEngine {
   }
 
   filterAndRenderCachedDrops() {
+    const filterSig = `${this.currentMode}|${this.currentTopic}|${this.currentMediaFilter}|${this.searchQuery || ''}|${this.selectedGeoFilter || ''}`;
+    if (this._lastFilterSignature !== filterSig) {
+      this._lastFilterSignature = filterSig;
+      this._renderedLimit = 20;
+    }
+
     let list = [...this.cachedDrops];
 
     // Filter by mode
@@ -1055,7 +1671,6 @@ class GlobalDropEngine {
       const historyIds = this.getHistoryDropIds();
       list = list.filter(d => historyIds.includes(d.id));
     } else if (this.currentMode === 'local') {
-      // Local Radar mode: filter drops with location tag near user or active geo filter
       if (this.selectedGeoFilter) {
         const filterLower = this.selectedGeoFilter.toLowerCase();
         list = list.filter(d => d.location && (
@@ -1071,11 +1686,8 @@ class GlobalDropEngine {
 
         list = list.filter(d => {
           if (!d.location) return false;
-          // Match by city
           if (uCity && d.location.city && d.location.city.toLowerCase() === uCity) return true;
-          // Match by country code
           if (uCountry && d.location.countryCode && d.location.countryCode.toLowerCase() === uCountry) return true;
-          // Match by coordinates (< 500 km)
           if (uLat != null && uLng != null && d.location.lat != null && d.location.lng != null) {
             const dist = this.getRawDistanceKm(uLat, uLng, d.location.lat, d.location.lng);
             return dist <= 500;
@@ -1083,11 +1695,9 @@ class GlobalDropEngine {
           return false;
         });
       } else {
-        // Fallback: show drops that have any location tag
         list = list.filter(d => Boolean(d.location));
       }
     } else if (this.selectedGeoFilter) {
-      // Radar / For You mode with active geo filter
       const filterLower = this.selectedGeoFilter.toLowerCase();
       list = list.filter(d => d.location && (
         (d.location.city && d.location.city.toLowerCase() === filterLower) ||
@@ -1103,6 +1713,26 @@ class GlobalDropEngine {
         const hasTopic = (d.topic && d.topic.toLowerCase() === this.currentTopic.toLowerCase());
         const hasTag = (Array.isArray(d.tags) && d.tags.some(t => t.toLowerCase() === topicTag));
         return hasTopic || hasTag;
+      });
+    }
+
+    // Filter by media filter chip (All / Photos / Videos / Polls / Audio)
+    if (this.currentMediaFilter && this.currentMediaFilter !== 'all') {
+      const mf = this.currentMediaFilter;
+      list = list.filter(d => {
+        if (mf === 'photos') {
+          return extractDropMediaEntries(d).some(m => m.type === 'image');
+        }
+        if (mf === 'videos') {
+          return extractDropMediaEntries(d).some(m => m.type === 'video');
+        }
+        if (mf === 'polls') {
+          return Boolean(d.poll && Array.isArray(d.poll.options) && d.poll.options.length >= 2);
+        }
+        if (mf === 'audio') {
+          return Boolean(d.voiceUrl || d.audioUrl || d.mediaType === 'voice' || d.mediaType === 'audio');
+        }
+        return true;
       });
     }
 
@@ -1125,99 +1755,216 @@ class GlobalDropEngine {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. DROP CARDS RENDERING (OFFICIAL X CONTINUOUS TIMELINE ARCHITECTURE)
+  // 5. DROP CARDS RENDERING (KEYED INCREMENTAL STREAM RECONCILIATION)
   // ---------------------------------------------------------------------------
-  renderDrops(drops) {
-    const container = document.getElementById('globalDropStreamList');
-    if (!container) return;
-
-    container.innerHTML = '';
-    const myUid = this.getUID();
-
-    // Render active sector filter banner if filtered
-    if (this.selectedGeoFilter) {
-      const banner = document.createElement('div');
-      banner.className = 'x-geo-filter-banner';
-      banner.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: rgba(0, 255, 136, 0.08); border-bottom: 1px solid rgba(0, 255, 136, 0.2); font-size: 13px; color: var(--x-green);';
-      banner.innerHTML = `
-        <span style="display: flex; align-items: center; gap: 8px;">
-          <i class="fa-solid fa-location-dot"></i>
-          <span>Filtered sector: <strong>${this.escapeHtml(this.selectedGeoFilter)}</strong></span>
-        </span>
-        <button type="button" id="globalDropClearGeoFilterBtn" style="background: transparent; border: none; color: #ffffff; cursor: pointer; font-size: 12px; font-weight: 600; text-decoration: underline;">
-          Clear filter
-        </button>
-      `;
-      container.appendChild(banner);
-
-      banner.querySelector('#globalDropClearGeoFilterBtn')?.addEventListener('click', () => {
-        this.selectedGeoFilter = null;
-        this.filterAndRenderCachedDrops();
-      });
+  _disconnectStreamObserver(container) {
+    const prevState = this._streamObserverMap?.get(container);
+    if (prevState?.observer) {
+      try { prevState.observer.disconnect(); } catch (_) {}
+      prevState.observer = null;
     }
+  }
 
-    if (!drops.length) {
-      const emptyDiv = document.createElement('div');
-      if (this.currentMode === 'local') {
-        const sectorName = this.userLocation?.city || 'your area';
-        emptyDiv.innerHTML = `
-          <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
-            <i class="fa-solid fa-location-crosshairs" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
-            <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No drops in your sector yet</h3>
-            <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 400px; margin: 0 auto; line-height: 1.45;">
-              Be the pioneer to transmit the first Global Drop from ${this.escapeHtml(sectorName)}! Tag your sector with the location pin above to light up the radar.
-            </p>
-          </div>
-        `;
-      } else if (this.currentMode === 'bookmarks') {
-        emptyDiv.innerHTML = `
-          <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
-            <i class="fa-regular fa-bookmark" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
-            <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">Save Drops for later</h3>
-            <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Don't let the good ones fly away! Bookmark Drops to easily find them again in the future.</p>
-          </div>
-        `;
-      } else if (this.currentMode === 'loved') {
-        emptyDiv.innerHTML = `
-          <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
-            <i class="fa-regular fa-heart" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
-            <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">You haven't loved any Drops yet</h3>
-            <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">When you like a Drop, it will appear here.</p>
-          </div>
-        `;
-      } else if (this.currentMode === 'reshared') {
-        emptyDiv.innerHTML = `
-          <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
-            <i class="fa-solid fa-retweet" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
-            <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No reshared Drops</h3>
-            <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Drops you reshare to your network will appear here.</p>
-          </div>
-        `;
-      } else if (this.currentMode === 'history') {
-        emptyDiv.innerHTML = `
-          <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
-            <i class="fa-solid fa-clock-rotate-left" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
-            <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No watch history</h3>
-            <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Drops you view in your stream will be recorded here.</p>
-          </div>
-        `;
-      } else {
-        emptyDiv.innerHTML = `
-          <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
-            <i class="fa-solid fa-earth-americas" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
-            <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">Welcome to Global Drop!</h3>
-            <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">This is the best place to see what is happening in the cyber matrix right now. Transmit your first drop above!</p>
-          </div>
-        `;
-      }
-      container.appendChild(emptyDiv);
+  _buildEmptyFeedMarkup() {
+    if (this.currentMode === 'local') {
+      const sectorName = this.userLocation?.city || 'your area';
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-solid fa-location-crosshairs" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No drops in your sector yet</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 400px; margin: 0 auto; line-height: 1.45;">
+            Be the pioneer to transmit the first Global Drop from ${this.escapeHtml(sectorName)}! Tag your sector with the location pin above to light up the radar.
+          </p>
+        </div>
+      `;
+    }
+    if (this.currentMode === 'bookmarks') {
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-regular fa-bookmark" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">Save Drops for later</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Don't let the good ones fly away! Bookmark Drops to easily find them again in the future.</p>
+        </div>
+      `;
+    }
+    if (this.currentMode === 'loved') {
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-regular fa-heart" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">You haven't loved any Drops yet</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">When you like a Drop, it will appear here.</p>
+        </div>
+      `;
+    }
+    if (this.currentMode === 'reshared') {
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-solid fa-retweet" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No reshared Drops</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Drops you reshare to your network will appear here.</p>
+        </div>
+      `;
+    }
+    if (this.currentMode === 'history') {
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-solid fa-clock-rotate-left" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No watch history</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Drops you view in your stream will be recorded here.</p>
+        </div>
+      `;
+    }
+    if (this.currentMediaFilter && this.currentMediaFilter !== 'all') {
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-solid fa-filter" style="font-size: 36px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85;"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">No ${this.escapeHtml(this.currentMediaFilter)} drops matched</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Try switching the feed filter back to All or transmit a new drop above.</p>
+        </div>
+      `;
+    }
+    return `
+      <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+        <i class="fa-solid fa-earth-americas" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85; filter: drop-shadow(0 0 14px var(--x-green-glow));"></i>
+        <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">Welcome to Global Drop!</h3>
+        <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">This is the best place to see what is happening in the cyber matrix right now. Transmit your first drop above!</p>
+      </div>
+    `;
+  }
+
+  renderDrops(drops) {
+    if (!Array.isArray(drops)) {
+      this.filterAndRenderCachedDrops();
       return;
     }
 
-    this._renderChunkedStream(container, drops, (drop) => this._buildFeedDropCard(drop, myUid), {
-      chunkSize: 20,
-      clearContainer: false
+    const container = document.getElementById('globalDropStreamList');
+    if (!container) return;
+
+    const myUid = this.getUID();
+    this._disconnectStreamObserver(container);
+
+    // Clear any initial loading placeholder
+    container.querySelectorAll('.x-stream-sync-placeholder').forEach(el => el.remove());
+
+    // Reconcile geo filter banner without wiping cards
+    let geoBanner = container.querySelector('.x-geo-filter-banner');
+    if (this.selectedGeoFilter) {
+      if (!geoBanner) {
+        geoBanner = document.createElement('div');
+        geoBanner.className = 'x-geo-filter-banner';
+        geoBanner.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: rgba(0, 255, 136, 0.08); border-bottom: 1px solid rgba(0, 255, 136, 0.2); font-size: 13px; color: var(--x-green);';
+        geoBanner.innerHTML = `
+          <span style="display: flex; align-items: center; gap: 8px;">
+            <i class="fa-solid fa-location-dot"></i>
+            <span>Filtered sector: <strong class="x-geo-banner-city"></strong></span>
+          </span>
+          <button type="button" id="globalDropClearGeoFilterBtn" style="background: transparent; border: none; color: #ffffff; cursor: pointer; font-size: 12px; font-weight: 600; text-decoration: underline;">
+            Clear filter
+          </button>
+        `;
+        geoBanner.querySelector('#globalDropClearGeoFilterBtn')?.addEventListener('click', () => {
+          this.selectedGeoFilter = null;
+          this.filterAndRenderCachedDrops();
+        });
+        container.prepend(geoBanner);
+      }
+      const cityEl = geoBanner.querySelector('.x-geo-banner-city');
+      if (cityEl) cityEl.textContent = this.selectedGeoFilter;
+    } else if (geoBanner) {
+      geoBanner.remove();
+    }
+
+    if (!drops.length) {
+      container.querySelectorAll('.global-drop-card, .x-stream-load-more-wrap').forEach(el => el.remove());
+      let emptyEl = container.querySelector('.x-empty-stream-state');
+      if (!emptyEl) {
+        emptyEl = document.createElement('div');
+        emptyEl.className = 'x-empty-stream-state';
+        container.appendChild(emptyEl);
+      }
+      emptyEl.innerHTML = this._buildEmptyFeedMarkup();
+      return;
+    }
+
+    container.querySelectorAll('.x-empty-stream-state').forEach(el => el.remove());
+
+    const visibleLimit = Math.max(20, this._renderedLimit || 20);
+    const visibleDrops = drops.slice(0, visibleLimit);
+    const visibleIds = new Set(visibleDrops.map(d => d.id));
+
+    // Remove cards that are no longer visible
+    const existingMap = new Map();
+    container.querySelectorAll(':scope > .global-drop-card').forEach((cardEl) => {
+      const id = cardEl.dataset.dropId;
+      if (!id || !visibleIds.has(id)) {
+        cardEl.remove();
+      } else {
+        existingMap.set(id, cardEl);
+      }
     });
+
+    // Manage persistent Load More sentinel at bottom
+    const remaining = drops.length - visibleDrops.length;
+    let sentinel = container.querySelector(':scope > .x-stream-load-more-wrap');
+    if (remaining > 0) {
+      if (!sentinel) {
+        sentinel = document.createElement('div');
+        sentinel.className = 'x-stream-load-more-wrap';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'x-stream-load-more-btn';
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._renderedLimit = (this._renderedLimit || 20) + 20;
+          this.filterAndRenderCachedDrops();
+        });
+        sentinel.appendChild(btn);
+        container.appendChild(sentinel);
+      }
+      const loadBtn = sentinel.querySelector('.x-stream-load-more-btn');
+      if (loadBtn) loadBtn.textContent = `Show more drops (${remaining} more)`;
+    } else if (sentinel) {
+      sentinel.remove();
+      sentinel = null;
+    }
+
+    // Reverse pass reconciliation: inserts only new/reordered nodes without
+    // detaching surviving cards (preserving active <video> and loaded <img> DOM!)
+    let nextRefNode = sentinel || null;
+    for (let i = visibleDrops.length - 1; i >= 0; i--) {
+      const drop = visibleDrops[i];
+      let card = existingMap.get(drop.id);
+      if (card) {
+        this._patchFeedDropCard(card, drop, myUid);
+        if (card.nextElementSibling !== nextRefNode) {
+          container.insertBefore(card, nextRefNode);
+        }
+      } else {
+        card = this._buildFeedDropCard(drop, myUid);
+        container.insertBefore(card, nextRefNode);
+      }
+      nextRefNode = card;
+    }
+
+    if (remaining > 0 && sentinel && typeof IntersectionObserver === 'function') {
+      const generation = (this._streamObserverMap?.get(container)?.generation || 0) + 1;
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            this._renderedLimit = (this._renderedLimit || 20) + 20;
+            this.filterAndRenderCachedDrops();
+            break;
+          }
+        }
+      }, {
+        root: null,
+        rootMargin: '240px 0px',
+        threshold: 0.01
+      });
+      this._streamObserverMap?.set(container, { observer, generation });
+      observer.observe(sentinel);
+    }
   }
 
   /**
@@ -1316,13 +2063,111 @@ class GlobalDropEngine {
     }
   }
 
+  _computeDropMediaSignature(drop) {
+    if (!drop) return '';
+    const media = extractDropMediaEntries(drop).map(m => `${m.rawUrl}|${m.type}|${m.alt}`);
+    return JSON.stringify({
+      media,
+      spoiler: Boolean(drop.mediaSpoiler),
+      voice: drop.voiceUrl || '',
+      code: drop.codeSnippet ? `${drop.codeSnippet.language}:${drop.codeSnippet.code}` : ''
+    });
+  }
+
+  _patchFeedDropCard(card, drop, myUid) {
+    if (!card || !drop) return;
+
+    const timeEl = card.querySelector('.x-drop-time');
+    if (timeEl) {
+      timeEl.textContent = this.formatRelativeTime(drop.createdAtMs || (drop.createdAt?.seconds ? drop.createdAt.seconds * 1000 : Date.now()));
+    }
+
+    const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
+    const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
+    const isBookmarked = this.isDropBookmarked(drop.id);
+    const likesCount = drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0);
+    const echoesCount = drop.echoesCount || 0;
+    const repliesCount = drop.repliesCount || 0;
+    const viewsCount = drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : 84);
+
+    const replyBtn = card.querySelector('.global-drop-action-btn.discuss');
+    if (replyBtn) {
+      replyBtn.setAttribute('aria-label', `Replies: ${repliesCount}`);
+      const rc = replyBtn.querySelector('.reply-count');
+      if (rc) rc.textContent = String(repliesCount);
+    }
+
+    const echoBtn = card.querySelector('.global-drop-action-btn.echo');
+    if (echoBtn) {
+      echoBtn.classList.toggle('active', isEchoed);
+      echoBtn.setAttribute('aria-pressed', isEchoed ? 'true' : 'false');
+      echoBtn.setAttribute('aria-label', `Reposts: ${echoesCount}`);
+      const ec = echoBtn.querySelector('.echo-count');
+      if (ec) ec.textContent = String(echoesCount);
+    }
+
+    const likeBtn = card.querySelector('.global-drop-action-btn.signal');
+    if (likeBtn) {
+      likeBtn.classList.toggle('active', isSignaled);
+      likeBtn.setAttribute('aria-pressed', isSignaled ? 'true' : 'false');
+      likeBtn.setAttribute('aria-label', `Likes: ${likesCount}`);
+      const li = likeBtn.querySelector('i');
+      if (li) li.className = isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
+      const sc = likeBtn.querySelector('.signal-count');
+      if (sc) sc.textContent = String(likesCount);
+    }
+
+    const viewsBtn = card.querySelector('.x-action-views');
+    if (viewsBtn) {
+      viewsBtn.setAttribute('aria-label', `Views: ${viewsCount}`);
+      const vc = viewsBtn.querySelector('.x-action-count');
+      if (vc) vc.textContent = String(viewsCount);
+    }
+
+    const bmBtn = card.querySelector('.global-drop-action-btn.bookmark');
+    if (bmBtn) {
+      bmBtn.classList.toggle('active', isBookmarked);
+      bmBtn.setAttribute('aria-pressed', isBookmarked ? 'true' : 'false');
+      const bi = bmBtn.querySelector('i');
+      if (bi) bi.className = isBookmarked ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark';
+    }
+
+    // Patch poll in place without rebuilding media
+    this._syncPollOnCard(card, drop, myUid);
+
+    // Only touch media DOM if media signature truly changed (and never tear down actively playing video)
+    const nextMediaSig = this._computeDropMediaSignature(drop);
+    if (card.dataset.mediaSig !== nextMediaSig) {
+      const playingVid = Array.from(card.querySelectorAll('video')).some(v => !v.paused && !v.ended);
+      if (!playingVid) {
+        const mainCol = card.querySelector('.x-drop-main-col');
+        const oldGrid = card.querySelector('.x-media-grid');
+        const nextMediaHtml = this.buildMediaGridHtml(drop);
+        if (oldGrid) oldGrid.remove();
+        if (nextMediaHtml && mainCol) {
+          const anchor = mainCol.querySelector('.x-poll-card, .x-drop-code-box, .x-drop-voice-player, .x-action-row');
+          const tmp = document.createElement('div');
+          tmp.innerHTML = nextMediaHtml;
+          const newGrid = tmp.firstElementChild;
+          if (newGrid) {
+            if (anchor) mainCol.insertBefore(newGrid, anchor);
+            else mainCol.appendChild(newGrid);
+          }
+        }
+        card.dataset.mediaSig = nextMediaSig;
+        this.hydrateDropMedia(card);
+        this.bindSpoilerActions(card, drop);
+      }
+    }
+  }
+
   _buildFeedDropCard(drop, myUid) {
     const card = document.createElement('article');
     card.className = 'x-drop-row global-drop-card';
     card.id = `drop-card-${drop.id}`;
     card.dataset.dropId = drop.id;
+    card.dataset.mediaSig = this._computeDropMediaSignature(drop);
 
-    // Time format
     const timeStr = this.formatRelativeTime(drop.createdAtMs || (drop.createdAt?.seconds ? drop.createdAt.seconds * 1000 : Date.now()));
     const safeAuthor = this.escapeHtml(drop.authorName || 'Transmitter');
     const safeHandle = this.escapeHtml(drop.authorHandle || (drop.authorName ? drop.authorName.toLowerCase().replace(/\s+/g, '_') : 'node'));
@@ -1330,15 +2175,12 @@ class GlobalDropEngine {
     const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
     const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
     const isBookmarked = this.isDropBookmarked(drop.id);
-    this.recordDropHistory(drop.id);
 
-    // Pinned / TTL badge
     let ttlBadge = '';
     if (drop.ttl && drop.ttl !== 'permanent') {
       ttlBadge = `<span class="x-drop-ttl-badge" title="Auto-purges after ${drop.ttl}"><i class="fa-regular fa-clock"></i> ${drop.ttl}</span>`;
     }
 
-    // Geo Location Badge
     let geoBadgeHtml = '';
     if (drop.location && (drop.location.city || drop.location.label)) {
       const locLabel = this.escapeHtml(drop.location.city || drop.location.label);
@@ -1358,19 +2200,14 @@ class GlobalDropEngine {
       `;
     }
 
-    // Text with highlighted tags
     const formattedContent = this.formatDropText(drop.content || '');
-
-    // Media Grid HTML
     const mediaHtml = this.buildMediaGridHtml(drop);
-
-    // Code Box HTML
+    const pollHtml = this.buildPollHtml(drop, myUid);
     const codeHtml = this.buildCodeBoxHtml(drop.codeSnippet);
 
-    // Voice Player HTML
     const voiceHtml = drop.voiceUrl ? `
       <div class="x-drop-voice-player global-drop-voice-player">
-        <button type="button" class="x-drop-voice-play-btn global-drop-voice-play-btn" data-url="${drop.voiceUrl}">
+        <button type="button" class="x-drop-voice-play-btn global-drop-voice-play-btn" data-url="${this.escapeHtml(drop.voiceUrl)}">
           <i class="fa-solid fa-play"></i>
         </button>
         <div class="x-drop-voice-wave-bars global-drop-voice-wave-bars">
@@ -1380,8 +2217,11 @@ class GlobalDropEngine {
       </div>
     ` : '';
 
-    // Author Tenure & Location chips for timeline
-    const authorTenureBadge = drop.authorTenure ? `<span class="x-drop-tenure-chip" title="NEXCHAT Member Tenure"><i class="fa-solid fa-shield-halved"></i> ${this.escapeHtml(drop.authorTenure)}</span>` : '';
+    const liveTenure = drop.authorJoinedAtMs ? this.calculateUserRankAndTenure(drop.authorJoinedAtMs) : null;
+    const tenureBadgeLabel = (liveTenure && liveTenure.shortBadge) || drop.authorTenure || '';
+    const tenureTierClass = (liveTenure && liveTenure.tenureClass) || (drop.authorTenure && /^([5-9]|\d{2})Y/i.test(drop.authorTenure) ? 'tenure-tier-5y-plus' : /^4Y/i.test(drop.authorTenure || '') ? 'tenure-tier-4y' : /^3Y/i.test(drop.authorTenure || '') ? 'tenure-tier-3y' : /^2Y/i.test(drop.authorTenure || '') ? 'tenure-tier-2y' : /^1Y/i.test(drop.authorTenure || '') ? 'tenure-tier-1y' : '');
+    const tenureBadgeIcon = (liveTenure && liveTenure.badgeIcon) || 'fa-shield-halved';
+    const authorTenureBadge = tenureBadgeLabel ? `<span class="x-drop-tenure-chip ${tenureTierClass}" title="NEXCHAT Member Tenure"><i class="fa-solid ${tenureBadgeIcon}"></i> ${this.escapeHtml(tenureBadgeLabel)}</span>` : '';
     const authorLocationBadge = (!geoBadgeHtml && drop.authorLocation) ? `<span class="x-drop-location-chip" title="Location"><i class="fa-solid fa-location-dot"></i> ${this.escapeHtml(drop.authorLocation)}</span>` : '';
 
     card.innerHTML = `
@@ -1412,12 +2252,12 @@ class GlobalDropEngine {
 
         ${formattedContent ? `<div class="x-drop-text">${formattedContent}</div>` : ''}
         ${mediaHtml}
+        ${pollHtml}
         ${codeHtml}
         ${voiceHtml}
 
         <!-- X Action Row (Comment, Retweet, Like, Views, Bookmark, Share) -->
         <div class="x-action-row">
-          <!-- 1. Reply -->
           <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${drop.id}" title="Replies" aria-label="Replies: ${drop.repliesCount || 0}">
             <div class="x-action-icon-circle">
               <i class="fa-regular fa-comment"></i>
@@ -1426,7 +2266,6 @@ class GlobalDropEngine {
             <span class="x-action-label">Replies</span>
           </button>
 
-          <!-- 2. Repost / Echo -->
           <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${drop.id}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${drop.echoesCount || 0}">
             <div class="x-action-icon-circle">
               <i class="fa-solid fa-retweet"></i>
@@ -1435,7 +2274,6 @@ class GlobalDropEngine {
             <span class="x-action-label">Reposts</span>
           </button>
 
-          <!-- 3. Like / Signal -->
           <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${drop.id}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0)}">
             <div class="x-action-icon-circle">
               <i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i>
@@ -1444,7 +2282,6 @@ class GlobalDropEngine {
             <span class="x-action-label">Likes</span>
           </button>
 
-          <!-- 4. Views / Analytics -->
           <button type="button" class="x-action-btn x-action-views" data-drop-id="${drop.id}" title="Views" aria-label="Views: ${drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : '84')}">
             <div class="x-action-icon-circle">
               <i class="fa-solid fa-chart-simple"></i>
@@ -1453,7 +2290,6 @@ class GlobalDropEngine {
             <span class="x-action-label">Views</span>
           </button>
 
-          <!-- 5. Bookmark & Share -->
           <div class="x-action-group-right">
             <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark ${isBookmarked ? 'active' : ''}" data-drop-id="${drop.id}" title="Bookmark" aria-pressed="${isBookmarked ? 'true' : 'false'}" aria-label="Bookmark">
               <div class="x-action-icon-circle">
@@ -1470,7 +2306,6 @@ class GlobalDropEngine {
       </div>
     `;
 
-    // Click avatar or author name to open User Profile
     card.querySelector('.x-drop-avatar-col')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.openUserProfile(drop.authorId || drop.userId, {
@@ -1496,18 +2331,17 @@ class GlobalDropEngine {
       });
     });
 
-    // Click anywhere on card (except interactive elements) to open Thread
     card.style.cursor = 'pointer';
     card.addEventListener('click', (e) => {
-      if (e.target.closest('button, a, video, audio, input, textarea, select, .x-action-btn, .x-drop-geo-badge, .global-drop-card-more-btn, .x-drop-code-copy-btn')) {
+      if (e.target.closest('button, a, video, audio, input, textarea, select, .x-action-btn, .x-drop-geo-badge, .global-drop-card-more-btn, .x-drop-code-copy-btn, .x-media-cell, .x-media-grid, .x-poll-card, .x-spoiler-overlay, .x-spoiler-reveal-btn, .x-spoiler-hide-btn, .x-media-error-fallback, .x-video-error-fallback, .x-media-expand-btn, .x-media-alt-badge')) {
         return;
       }
+      this._recordDropHistoryOnce(drop.id);
       this.openRepliesDrawer(drop);
     });
 
-    // Event Listeners for actions
     this.bindCardActions(card, drop);
-    this.hydrateDropVideos(card);
+    this.hydrateDropMedia(card);
     return card;
   }
 
@@ -1520,107 +2354,60 @@ class GlobalDropEngine {
   }
 
   _isVideoMediaUrl(url, item, drop) {
-    if (!url || typeof url !== 'string') return false;
-    if (item && item.type === 'video') return true;
-    if (/\.(mp4|webm|mov|m4v|mkv|3gp|ogv|ogg)([?#].*)?$/i.test(url)) return true;
-    if (/\/video\/upload\/|\/video\/|^data:video\//i.test(url)) return true;
-    if (drop?.videoUrl && drop.videoUrl === url) return true;
-    if (drop?.mediaType === 'video' && !/\.(jpe?g|png|gif|webp|avif|svg)([?#].*)?$/i.test(url) && !/^data:image\//i.test(url)) {
-      return true;
-    }
-    return false;
+    return isVideoMediaUrl(url, item, drop);
   }
 
   _withVideoPosterHint(url) {
-    if (!url || typeof url !== 'string') return url;
-    if (/^https?:\/\//i.test(url) && !url.includes('#')) {
-      return `${url}#t=0.001`;
-    }
-    return url;
+    return withVideoPosterHint(url);
   }
 
   ensureAuditPolishStyles() {
-    if (typeof document === 'undefined' || document.getElementById('nexDropAuditPolishStyles')) return;
-    const style = document.createElement('style');
-    style.id = 'nexDropAuditPolishStyles';
-    style.textContent = `
-      .x-action-row,
-      .x-thread-parent-actions {
-        flex-wrap: wrap;
-        gap: 6px 10px;
-      }
-      .x-action-btn {
-        gap: 4px;
-      }
-      .x-action-label {
-        font-size: 10.5px;
-        font-weight: 600;
-        color: #94a3b8;
-        letter-spacing: 0.15px;
-      }
-      @media (max-width: 430px) {
-        .x-action-label {
-          font-size: 9.5px;
+    // Handled cleanly by css/global-drop.css (no conflicting inline style injection)
+  }
+
+  renderImageFallbackCard(cell, img, rawUrl) {
+    if (!cell || cell.querySelector('.x-media-error-fallback')) return;
+    cell.classList.remove('is-loading');
+    if (img) img.style.display = 'none';
+
+    const errBox = document.createElement('div');
+    errBox.className = 'x-media-error-fallback';
+    errBox.setAttribute('role', 'status');
+    errBox.innerHTML = `
+      <div class="x-video-fallback-icon"><i class="fa-regular fa-image"></i></div>
+      <div class="x-video-fallback-copy">
+        <strong>Image Unavailable</strong>
+        <span>Could not load attachment.</span>
+      </div>
+      <button type="button" class="x-media-retry-btn">
+        <i class="fa-solid fa-rotate-right"></i> Retry Image
+      </button>
+    `;
+
+    errBox.querySelector('.x-media-retry-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      errBox.remove();
+      if (img) {
+        cell.classList.add('is-loading');
+        img.style.display = '';
+        const src = rawUrl || img.getAttribute('data-orig-src') || img.src;
+        if (/^https?:\/\//i.test(src)) {
+          const sep = src.includes('?') ? '&' : '?';
+          img.src = `${src}${sep}_r=${Date.now()}`;
+        } else {
+          img.src = src;
         }
       }
-      .x-video-error-fallback {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        min-height: 170px;
-        padding: 20px 16px;
-        text-align: center;
-        border-radius: 14px;
-        background: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.92));
-        border: 1px solid rgba(148, 163, 184, 0.25);
-        color: #e2e8f0;
-      }
-      .x-video-fallback-icon {
-        width: 42px;
-        height: 42px;
-        border-radius: 999px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(56, 189, 248, 0.14);
-        border: 1px solid rgba(56, 189, 248, 0.36);
-        color: #38bdf8;
-        font-size: 17px;
-      }
-      .x-video-fallback-copy {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        font-size: 12px;
-        color: #94a3b8;
-      }
-      .x-video-fallback-copy strong {
-        font-size: 13.5px;
-        color: #f8fafc;
-      }
-      .x-video-retry-btn {
-        margin-top: 2px;
-        padding: 6px 13px;
-        border-radius: 999px;
-        border: 1px solid rgba(0, 242, 255, 0.45);
-        background: rgba(0, 242, 255, 0.14);
-        color: #67e8f9;
-        font-size: 12px;
-        font-weight: 700;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-      }
-    `;
-    document.head.appendChild(style);
+    });
+
+    cell.appendChild(errBox);
   }
 
   renderVideoFallbackCard(cell, video, playOverlay, titleText = 'Stream Unavailable', startStallTimer = null) {
     if (!cell) return;
     if (playOverlay) playOverlay.style.display = 'none';
+    const buffBadge = cell.querySelector('.x-video-buffering-badge');
+    if (buffBadge) buffBadge.style.display = 'none';
     if (video) video.style.display = 'none';
 
     if (cell.querySelector('.x-video-error-fallback')) return;
@@ -1648,24 +2435,130 @@ class GlobalDropEngine {
         if (typeof startStallTimer === 'function') startStallTimer();
         try {
           video.load();
-          video.play().catch(() => { });
-        } catch (_) { }
+          video.play().catch(() => {});
+        } catch (_) {}
       }
     });
 
     cell.appendChild(errBox);
   }
 
+  _pauseOtherFeedVideos(activeVideo) {
+    document.querySelectorAll('#globalDropStreamList video, #globalDropThreadParent video, #globalDropProfileStream video').forEach((v) => {
+      if (v && v !== activeVideo && !v.paused) {
+        try { v.pause(); } catch (_) {}
+      }
+    });
+    if (this.currentAudio && !this.currentAudio.paused) {
+      try {
+        this.currentAudio.pause();
+        if (this.currentAudioBtn) this.currentAudioBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+      } catch (_) {}
+    }
+  }
+
+  _openDropLightboxForCell(cell) {
+    if (!cell) return;
+    const grid = cell.closest('.x-media-grid');
+    if (grid && grid.classList.contains('is-spoiler') && grid.dataset.spoilerRevealed === 'false') {
+      return;
+    }
+    const dropId = cell.getAttribute('data-drop-id') || cell.closest('.global-drop-card')?.dataset?.dropId;
+    const drop = this._findDropById(dropId);
+    const startIndex = Math.max(0, parseInt(cell.getAttribute('data-media-index') || '0', 10) || 0);
+
+    let items = [];
+    if (drop) {
+      items = extractDropMediaEntries(drop);
+      this._recordDropHistoryOnce(drop.id);
+    } else if (grid) {
+      items = Array.from(grid.querySelectorAll('.x-media-cell')).map((c) => ({
+        url: c.getAttribute('data-media-url') || '',
+        rawUrl: c.getAttribute('data-raw-url') || c.getAttribute('data-media-url') || '',
+        type: c.classList.contains('is-video-cell') ? 'video' : 'image',
+        alt: c.querySelector('img')?.getAttribute('alt') || ''
+      })).filter(m => m.url);
+    }
+
+    if (!items.length) return;
+    this.mediaLightbox.open({
+      items,
+      startIndex,
+      author: drop ? `${drop.authorName || 'Transmitter'} (@${drop.authorHandle || 'node'})` : 'Global Drop Media',
+      caption: drop?.content || ''
+    });
+  }
+
   hydrateDropVideos(rootEl) {
+    this.hydrateDropMedia(rootEl);
+  }
+
+  hydrateDropMedia(rootEl) {
     if (!rootEl) return;
-    this.ensureAuditPolishStyles();
+
+    // 1. Hydrate Images (loading shimmer -> smooth reveal + retry fallback + lightbox click)
+    rootEl.querySelectorAll('.x-media-cell:not(.is-video-cell)').forEach((cell) => {
+      stopTouchSwipePropagation(cell);
+      const img = cell.querySelector('img');
+      if (!img || cell.dataset.nexDropImageBound === 'true') return;
+      cell.dataset.nexDropImageBound = 'true';
+
+      const origSrc = cell.getAttribute('data-media-url') || img.getAttribute('src') || '';
+      img.setAttribute('data-orig-src', origSrc);
+
+      const markImageLoaded = () => {
+        cell.classList.remove('is-loading');
+        cell.classList.add('is-loaded');
+        cell.querySelector('.x-media-error-fallback')?.remove();
+        if (img.style.display === 'none') img.style.display = '';
+      };
+
+      if (img.complete) {
+        if (img.naturalWidth > 0) {
+          markImageLoaded();
+        } else {
+          this.renderImageFallbackCard(cell, img, origSrc);
+        }
+      }
+
+      img.addEventListener('load', markImageLoaded);
+      img.addEventListener('error', () => {
+        this.renderImageFallbackCard(cell, img, origSrc);
+      });
+
+      cell.querySelector('.x-media-alt-badge')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._openDropLightboxForCell(cell);
+      });
+
+      cell.addEventListener('click', (e) => {
+        if (e.target.closest('button, .x-media-error-fallback, .x-spoiler-overlay')) return;
+        const grid = cell.closest('.x-media-grid');
+        if (grid && grid.classList.contains('is-spoiler') && grid.dataset.spoilerRevealed === 'false') {
+          return;
+        }
+        e.stopPropagation();
+        this._openDropLightboxForCell(cell);
+      });
+    });
+
+    // 2. Hydrate Videos (preserve preload="metadata", zero false-positive 4.5s timeout, native controls safe)
     rootEl.querySelectorAll('.x-media-cell.is-video-cell').forEach((cell) => {
+      stopTouchSwipePropagation(cell);
       const video = cell.querySelector('video');
       const playOverlay = cell.querySelector('.x-video-play-overlay-btn');
+      const buffBadge = cell.querySelector('.x-video-buffering-badge');
+      const expandBtn = cell.querySelector('.x-media-expand-btn');
       if (!video || video.dataset.nexDropVideoBound === 'true') return;
       video.dataset.nexDropVideoBound = 'true';
+      stopTouchSwipePropagation(video);
 
+      const rawUrl = cell.getAttribute('data-raw-url') || '';
+      const dropId = cell.getAttribute('data-drop-id') || '';
+      let triedRawFallback = false;
       let stallTimer = null;
+
       const clearStallTimer = () => {
         if (stallTimer) {
           clearTimeout(stallTimer);
@@ -1673,46 +2566,77 @@ class GlobalDropEngine {
         }
       };
 
-      const startStallTimer = () => {
+      const startPlaybackStallTimer = () => {
         clearStallTimer();
         stallTimer = setTimeout(() => {
-          if (!video.isConnected) return;
-          if (video.readyState < 2 || video.networkState === 3) {
-            this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startStallTimer);
+          if (!video.isConnected || video.paused || video.ended) return;
+          if (video.readyState < 2 && video.networkState === 3) {
+            this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startPlaybackStallTimer);
           }
-        }, 4500);
+        }, 15000);
       };
 
       const syncOverlay = () => {
-        if (!playOverlay) return;
-        playOverlay.classList.toggle('is-hidden', !video.paused && !video.ended);
+        if (playOverlay) {
+          playOverlay.classList.toggle('is-hidden', !video.paused && !video.ended);
+        }
       };
 
-      const togglePlay = (e) => {
-        e.stopPropagation();
+      const togglePlay = () => {
         if (video.paused || video.ended) {
-          video.muted = false;
-          video.play().then(syncOverlay).catch(() => {
-            video.muted = true;
-            video.play().then(syncOverlay).catch(() => { });
-          });
+          this._pauseOtherFeedVideos(video);
+          const p = video.play();
+          if (p && typeof p.then === 'function') {
+            p.then(syncOverlay).catch(() => {
+              video.muted = true;
+              video.play().then(syncOverlay).catch(() => {});
+            });
+          } else {
+            syncOverlay();
+          }
         } else {
           video.pause();
           syncOverlay();
         }
       };
 
-      playOverlay?.addEventListener('click', togglePlay);
-      cell.addEventListener('click', (e) => {
-        if (e.target.closest('button')) return;
+      // Prevent native <video> controls clicks from opening Replies Drawer or double-toggling
+      video.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (e.target !== video) {
-          togglePlay(e);
+      });
+
+      playOverlay?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePlay();
+      });
+
+      expandBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._openDropLightboxForCell(cell);
+      });
+
+      cell.querySelector('.x-media-alt-badge')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._openDropLightboxForCell(cell);
+      });
+
+      cell.addEventListener('click', (e) => {
+        if (e.target.closest('button, video, .x-video-error-fallback, .x-spoiler-overlay')) return;
+        const rect = cell.getBoundingClientRect();
+        if (e.clientY > rect.bottom - 52) {
+          e.stopPropagation();
+          return;
         }
+        e.stopPropagation();
+        togglePlay();
       });
 
       const markHealthy = () => {
         clearStallTimer();
+        if (buffBadge) buffBadge.style.display = 'none';
         cell.querySelector('.x-video-error-fallback')?.remove();
         if (video.style.display === 'none') video.style.display = '';
         if (playOverlay && playOverlay.style.display === 'none') playOverlay.style.display = '';
@@ -1722,62 +2646,419 @@ class GlobalDropEngine {
       video.addEventListener('loadedmetadata', clearStallTimer);
       video.addEventListener('loadeddata', markHealthy);
       video.addEventListener('canplay', markHealthy);
-      video.addEventListener('play', syncOverlay);
+      video.addEventListener('play', () => {
+        this._pauseOtherFeedVideos(video);
+        if (dropId) this._recordDropHistoryOnce(dropId);
+        syncOverlay();
+      });
       video.addEventListener('playing', markHealthy);
-      video.addEventListener('pause', syncOverlay);
-      video.addEventListener('ended', syncOverlay);
+      video.addEventListener('waiting', () => {
+        if (!video.paused && buffBadge) {
+          buffBadge.style.display = 'inline-flex';
+        }
+        if (!video.paused) startPlaybackStallTimer();
+      });
+      video.addEventListener('pause', () => {
+        clearStallTimer();
+        if (buffBadge) buffBadge.style.display = 'none';
+        syncOverlay();
+      });
+      video.addEventListener('ended', () => {
+        clearStallTimer();
+        if (buffBadge) buffBadge.style.display = 'none';
+        syncOverlay();
+      });
       video.addEventListener('error', () => {
         clearStallTimer();
-        this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startStallTimer);
-      });
-      video.addEventListener('stalled', () => {
-        if (video.readyState < 2 && !stallTimer) {
-          startStallTimer();
+        if (buffBadge) buffBadge.style.display = 'none';
+        if (!triedRawFallback && rawUrl && video.src && !video.src.startsWith(rawUrl)) {
+          triedRawFallback = true;
+          video.src = withVideoPosterHint(rawUrl);
+          return;
         }
+        this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startPlaybackStallTimer);
       });
 
-      if (!video.getAttribute('src') || video.networkState === 3) {
-        this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startStallTimer);
-      } else if (video.readyState < 2) {
-        startStallTimer();
+      if (!video.getAttribute('src')) {
+        this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startPlaybackStallTimer);
       }
     });
   }
 
   buildMediaGridHtml(drop) {
-    const rawUrls = Array.isArray(drop.mediaUrls) && drop.mediaUrls.length
-      ? drop.mediaUrls
-      : (drop.videoUrl ? [drop.videoUrl] : []);
-    if (!rawUrls.length) return '';
+    const entries = extractDropMediaEntries(drop);
+    if (!entries.length) return '';
 
-    const mediaItems = Array.isArray(drop.mediaItems) ? drop.mediaItems : [];
-    const count = Math.min(rawUrls.length, 4);
+    const count = Math.min(entries.length, 4);
     const gridClass = `grid-${count}`;
+    const safeDropId = this.escapeHtml(drop.id || '');
+    const isSpoiler = Boolean(drop.mediaSpoiler);
+    const isRevealed = isSpoiler && this._revealedSpoilers.has(drop.id);
 
-    const cellsHtml = rawUrls.slice(0, 4).map((url, idx) => {
-      const item = mediaItems[idx] || mediaItems.find(m => m && m.url === url);
-      const isVideo = this._isVideoMediaUrl(url, item, drop);
-      if (isVideo) {
-        const safeUrl = this.escapeHtml(url);
-        const videoSrc = this.escapeHtml(this._withVideoPosterHint(url));
+    const cellsHtml = entries.slice(0, 4).map((entry, idx) => {
+      const safeAlt = this.escapeHtml(entry.alt || 'Drop Attachment');
+      const altBadgeHtml = entry.alt
+        ? `<button type="button" class="x-media-alt-badge" title="${safeAlt}" aria-label="Image description: ${safeAlt}">ALT</button>`
+        : '';
+
+      if (entry.type === 'video') {
+        const safeUrl = this.escapeHtml(entry.url);
+        const safeRaw = this.escapeHtml(entry.rawUrl);
+        const videoSrc = this.escapeHtml(withVideoPosterHint(entry.url));
         return `
-          <div class="x-media-cell global-drop-media-cell is-video-cell" data-media-url="${safeUrl}">
+          <div class="x-media-cell global-drop-media-cell is-video-cell" data-media-url="${safeUrl}" data-raw-url="${safeRaw}" data-media-index="${idx}" data-drop-id="${safeDropId}">
             <video src="${videoSrc}" controls preload="metadata" playsinline webkit-playsinline controlsList="nodownload"></video>
             <button type="button" class="x-video-play-overlay-btn" aria-label="Play video" title="Play video">
               <i class="fa-solid fa-play"></i>
             </button>
+            <div class="x-video-buffering-badge" style="display: none;">
+              <i class="fa-solid fa-circle-notch fa-spin"></i>
+              <span>Buffering...</span>
+            </div>
+            <button type="button" class="x-media-expand-btn" aria-label="Expand video" title="Expand in Lightbox">
+              <i class="fa-solid fa-expand"></i>
+            </button>
+            ${altBadgeHtml}
           </div>
         `;
       }
-      const safeImgUrl = this.escapeHtml(url);
+
+      const safeImgUrl = this.escapeHtml(entry.url);
       return `
-        <div class="x-media-cell global-drop-media-cell" data-media-url="${safeImgUrl}">
-          <img src="${safeImgUrl}" alt="Drop Attachment" loading="lazy" decoding="async" />
+        <div class="x-media-cell global-drop-media-cell is-loading" data-media-url="${safeImgUrl}" data-raw-url="${safeImgUrl}" data-media-index="${idx}" data-drop-id="${safeDropId}">
+          <img src="${safeImgUrl}" alt="${safeAlt}" decoding="async" />
+          ${altBadgeHtml}
         </div>
       `;
     }).join('');
 
-    return `<div class="x-media-grid global-drop-media-grid ${gridClass}">${cellsHtml}</div>`;
+    const spoilerClass = isSpoiler ? ' is-spoiler' : '';
+    const spoilerAttr = isSpoiler ? ` data-spoiler-revealed="${isRevealed ? 'true' : 'false'}"` : '';
+    const spoilerControls = isSpoiler ? `
+      <div class="x-spoiler-overlay">
+        <div class="x-spoiler-badge-copy">
+          <i class="fa-solid fa-eye-slash"></i>
+          <span>Spoiler / Sensitive Media</span>
+        </div>
+        <button type="button" class="x-spoiler-reveal-btn" data-drop-id="${safeDropId}">
+          <i class="fa-regular fa-eye"></i>
+          <span>Reveal Media</span>
+        </button>
+      </div>
+      <button type="button" class="x-spoiler-hide-btn" data-drop-id="${safeDropId}" title="Blur media again">
+        <i class="fa-solid fa-eye-slash"></i>
+        <span>Hide</span>
+      </button>
+    ` : '';
+
+    return `<div class="x-media-grid global-drop-media-grid ${gridClass}${spoilerClass}"${spoilerAttr}>${cellsHtml}${spoilerControls}</div>`;
+  }
+
+  _normalizePollViewModel(poll, myUid) {
+    if (!poll || !Array.isArray(poll.options) || poll.options.length < 2) return null;
+    const options = poll.options.map((opt) => (typeof opt === 'string' ? opt : (opt?.text || opt?.label || String(opt || '')))).slice(0, 20);
+    const rawVotes = Array.isArray(poll.votes) ? poll.votes : (Array.isArray(poll.counts) ? poll.counts : []);
+    const votes = options.map((opt, idx) => {
+      const fromArr = Number(rawVotes[idx]);
+      if (Number.isFinite(fromArr) && fromArr >= 0) return fromArr;
+      if (typeof poll.options[idx] === 'object' && Number.isFinite(Number(poll.options[idx].votes))) {
+        return Math.max(0, Number(poll.options[idx].votes));
+      }
+      return 0;
+    });
+    const sumVotes = votes.reduce((a, b) => a + b, 0);
+    const totalVotes = Math.max(sumVotes, Number(poll.totalVotes) || 0);
+    const safeVoterKey = myUid ? String(myUid).replace(/[./[\]*~]/g, '_') : '';
+    let myVoteIndex = null;
+    if (poll.voters && typeof poll.voters === 'object' && !Array.isArray(poll.voters)) {
+      if (safeVoterKey && poll.voters[safeVoterKey] !== undefined) {
+        myVoteIndex = Number(poll.voters[safeVoterKey]);
+      } else if (myUid && poll.voters[myUid] !== undefined) {
+        myVoteIndex = Number(poll.voters[myUid]);
+      }
+    }
+    if (!Number.isInteger(myVoteIndex) || myVoteIndex < 0 || myVoteIndex >= options.length) {
+      myVoteIndex = null;
+    }
+    const maxVotes = votes.length ? Math.max(...votes) : 0;
+    return {
+      question: String(poll.question || poll.title || '').trim(),
+      options,
+      votes,
+      totalVotes,
+      myVoteIndex,
+      maxVotes,
+      status: String(poll.status || 'open')
+    };
+  }
+
+  buildPollHtml(drop, myUid) {
+    const vm = this._normalizePollViewModel(drop?.poll, myUid);
+    if (!vm) return '';
+    const showResults = vm.myVoteIndex !== null || vm.status === 'closed';
+    const safeDropId = this.escapeHtml(drop.id || '');
+    const questionHtml = vm.question ? `<div class="x-poll-question">${this.escapeHtml(vm.question)}</div>` : '';
+
+    const optionsHtml = vm.options.map((label, idx) => {
+      const count = vm.votes[idx] || 0;
+      const pct = vm.totalVotes > 0 ? Math.round((count / vm.totalVotes) * 100) : 0;
+      const isVoted = vm.myVoteIndex === idx;
+      const isWinning = showResults && vm.maxVotes > 0 && count === vm.maxVotes;
+      const cls = `x-poll-option-btn${isVoted ? ' is-voted' : ''}${isWinning ? ' is-winning' : ''}`;
+      const fillWidth = showResults ? pct : 0;
+      const checkIcon = isVoted ? '<i class="fa-solid fa-circle-check"></i>' : '';
+      const pctStr = showResults ? `${pct}%` : '';
+      return `
+        <button type="button" class="${cls}" data-drop-id="${safeDropId}" data-option-index="${idx}" aria-pressed="${isVoted ? 'true' : 'false'}">
+          <div class="x-poll-option-fill" style="width: ${fillWidth}%;"></div>
+          <span class="x-poll-option-label">${checkIcon}<span>${this.escapeHtml(label)}</span></span>
+          <span class="x-poll-option-pct">${pctStr}</span>
+        </button>
+      `;
+    }).join('');
+
+    const voteLabel = vm.totalVotes === 1 ? '1 vote' : `${this.formatCompactNumber(vm.totalVotes)} votes`;
+    const hintLabel = vm.myVoteIndex !== null ? 'Tap another option to change vote' : 'Tap an option to vote';
+
+    return `
+      <div class="x-poll-card" data-drop-id="${safeDropId}">
+        ${questionHtml}
+        <div class="x-poll-options">${optionsHtml}</div>
+        <div class="x-poll-footer">
+          <span class="x-poll-total">${voteLabel}</span>
+          <span>${hintLabel}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  _patchPollElement(pollCardEl, drop, myUid) {
+    if (!pollCardEl || !drop?.poll) return;
+    const vm = this._normalizePollViewModel(drop.poll, myUid);
+    if (!vm) return;
+    const showResults = vm.myVoteIndex !== null || vm.status === 'closed';
+    const optionBtns = pollCardEl.querySelectorAll('.x-poll-option-btn');
+    if (optionBtns.length !== vm.options.length) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = this.buildPollHtml(drop, myUid);
+      const nextCard = tmp.firstElementChild;
+      if (nextCard) {
+        pollCardEl.replaceWith(nextCard);
+        this.bindPollActions(nextCard.parentElement, drop);
+      }
+      return;
+    }
+
+    optionBtns.forEach((btn, idx) => {
+      const count = vm.votes[idx] || 0;
+      const pct = vm.totalVotes > 0 ? Math.round((count / vm.totalVotes) * 100) : 0;
+      const isVoted = vm.myVoteIndex === idx;
+      const isWinning = showResults && vm.maxVotes > 0 && count === vm.maxVotes;
+      btn.classList.toggle('is-voted', isVoted);
+      btn.classList.toggle('is-winning', isWinning);
+      btn.setAttribute('aria-pressed', isVoted ? 'true' : 'false');
+
+      const fill = btn.querySelector('.x-poll-option-fill');
+      if (fill) fill.style.width = `${showResults ? pct : 0}%`;
+
+      const pctEl = btn.querySelector('.x-poll-option-pct');
+      if (pctEl) pctEl.textContent = showResults ? `${pct}%` : '';
+
+      const labelWrap = btn.querySelector('.x-poll-option-label');
+      if (labelWrap) {
+        const existingIcon = labelWrap.querySelector('i');
+        if (isVoted && !existingIcon) {
+          const ic = document.createElement('i');
+          ic.className = 'fa-solid fa-circle-check';
+          labelWrap.prepend(ic);
+        } else if (!isVoted && existingIcon) {
+          existingIcon.remove();
+        }
+      }
+    });
+
+    const totalEl = pollCardEl.querySelector('.x-poll-total');
+    if (totalEl) {
+      totalEl.textContent = vm.totalVotes === 1 ? '1 vote' : `${this.formatCompactNumber(vm.totalVotes)} votes`;
+    }
+    const hintEl = pollCardEl.querySelector('.x-poll-footer > span:last-child');
+    if (hintEl) {
+      hintEl.textContent = vm.myVoteIndex !== null ? 'Tap another option to change vote' : 'Tap an option to vote';
+    }
+  }
+
+  _syncPollOnCard(card, drop, myUid) {
+    if (!card || !drop) return;
+    const pollCard = card.querySelector('.x-poll-card');
+    const hasPoll = Boolean(drop.poll && Array.isArray(drop.poll.options) && drop.poll.options.length >= 2);
+    if (pollCard && hasPoll) {
+      this._patchPollElement(pollCard, drop, myUid);
+    } else if (!pollCard && hasPoll) {
+      const mainCol = card.querySelector('.x-drop-main-col');
+      const tmp = document.createElement('div');
+      tmp.innerHTML = this.buildPollHtml(drop, myUid);
+      const nextPoll = tmp.firstElementChild;
+      if (nextPoll && mainCol) {
+        const anchor = mainCol.querySelector('.x-drop-code-box, .x-drop-voice-player, .x-action-row');
+        if (anchor) mainCol.insertBefore(nextPoll, anchor);
+        else mainCol.appendChild(nextPoll);
+        this.bindPollActions(card, drop);
+      }
+    } else if (pollCard && !hasPoll) {
+      pollCard.remove();
+    }
+  }
+
+  bindPollActions(rootEl, drop) {
+    if (!rootEl || !drop) return;
+    const pollCard = rootEl.querySelector('.x-poll-card');
+    if (!pollCard) return;
+    stopTouchSwipePropagation(pollCard);
+
+    pollCard.querySelectorAll('.x-poll-option-btn').forEach((btn) => {
+      if (btn.dataset.pollVoteBound === 'true') return;
+      btn.dataset.pollVoteBound = 'true';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const optIdx = parseInt(btn.getAttribute('data-option-index') || '0', 10);
+        const dropId = btn.getAttribute('data-drop-id') || drop.id;
+        this.voteOnDropPoll(dropId, optIdx);
+      });
+    });
+  }
+
+  bindSpoilerActions(rootEl, drop) {
+    if (!rootEl || !drop) return;
+    const grid = rootEl.querySelector('.x-media-grid.is-spoiler');
+    if (!grid) return;
+
+    const applyRevealState = (revealed) => {
+      if (revealed) this._revealedSpoilers.add(drop.id);
+      else this._revealedSpoilers.delete(drop.id);
+
+      document.querySelectorAll(`[data-drop-id="${drop.id}"] .x-media-grid.is-spoiler, #globalDropThreadParent .x-media-grid.is-spoiler`).forEach((g) => {
+        g.setAttribute('data-spoiler-revealed', revealed ? 'true' : 'false');
+      });
+    };
+
+    const revBtn = grid.querySelector('.x-spoiler-reveal-btn');
+    if (revBtn && revBtn.dataset.spoilerBtnBound !== 'true') {
+      revBtn.dataset.spoilerBtnBound = 'true';
+      revBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        applyRevealState(true);
+      });
+    }
+
+    const hideBtn = grid.querySelector('.x-spoiler-hide-btn');
+    if (hideBtn && hideBtn.dataset.spoilerBtnBound !== 'true') {
+      hideBtn.dataset.spoilerBtnBound = 'true';
+      hideBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        applyRevealState(false);
+      });
+    }
+  }
+
+  async voteOnDropPoll(dropId, optionIndex) {
+    if (!dropId || !Number.isInteger(optionIndex) || optionIndex < 0) return;
+    let uid = this.getUID();
+    if (!uid) {
+      uid = localStorage.getItem('local_guest_uid') || `guest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      localStorage.setItem('local_guest_uid', uid);
+    }
+    const safeVoterKey = String(uid).replace(/[./[\]*~]/g, '_');
+    const drop = this._findDropById(dropId);
+    if (!drop || !drop.poll || !Array.isArray(drop.poll.options)) return;
+    if (optionIndex >= drop.poll.options.length) return;
+
+    this._recordDropHistoryOnce(dropId);
+
+    const buildSanitizedNextPoll = (sourcePoll) => {
+      const options = sourcePoll.options.map(o => (typeof o === 'string' ? o : (o?.text || o?.label || String(o || '')))).slice(0, 20);
+      const baseVotes = Array.isArray(sourcePoll.votes)
+        ? sourcePoll.votes
+        : (Array.isArray(sourcePoll.counts) ? sourcePoll.counts : []);
+      const votes = options.map((_, i) => Math.max(0, Number(baseVotes[i]) || 0));
+      const voters = (sourcePoll.voters && typeof sourcePoll.voters === 'object' && !Array.isArray(sourcePoll.voters))
+        ? { ...sourcePoll.voters }
+        : {};
+      const prevVote = voters[safeVoterKey] !== undefined ? Number(voters[safeVoterKey]) : null;
+      if (prevVote !== null && Number.isInteger(prevVote) && prevVote >= 0 && prevVote < votes.length) {
+        if (prevVote === optionIndex) {
+          return null; // Already voted for this option
+        }
+        votes[prevVote] = Math.max(0, votes[prevVote] - 1);
+      }
+      votes[optionIndex] = (votes[optionIndex] || 0) + 1;
+      voters[safeVoterKey] = optionIndex;
+      const totalVotes = votes.reduce((a, b) => a + b, 0);
+
+      // Strictly only allowed keys per firestore.rules isValidStatusPoll
+      const sanitized = {
+        pollId: String(sourcePoll.pollId || `poll_${dropId}`).slice(0, 128),
+        question: String(sourcePoll.question || sourcePoll.title || '').slice(0, 500),
+        options,
+        votes,
+        counts: [...votes],
+        voters,
+        totalVotes,
+        status: String(sourcePoll.status || 'open').slice(0, 50)
+      };
+      if (sourcePoll.title) sanitized.title = String(sourcePoll.title).slice(0, 500);
+      return sanitized;
+    };
+
+    const previousPoll = JSON.parse(JSON.stringify(drop.poll));
+    const optimisticPoll = buildSanitizedNextPoll(previousPoll);
+    if (!optimisticPoll) {
+      if (window.showNotif) window.showNotif('Vote recorded for this option', 'info', 1400);
+      return;
+    }
+
+    const applyPollLocally = (nextPollObj) => {
+      [this.cachedDrops, this.cachedProfileDrops, this.cachedProfileReposts].forEach((pool) => {
+        if (!Array.isArray(pool)) return;
+        const item = pool.find(d => d && d.id === dropId);
+        if (item) item.poll = nextPollObj;
+      });
+      if (this.currentReplyDrop && this.currentReplyDrop.id === dropId) {
+        this.currentReplyDrop.poll = nextPollObj;
+      }
+      const myUid = this.getUID() || uid;
+      document.querySelectorAll(`.x-poll-card[data-drop-id="${dropId}"]`).forEach((pollEl) => {
+        this._patchPollElement(pollEl, { id: dropId, poll: nextPollObj }, myUid);
+      });
+    };
+
+    applyPollLocally(optimisticPoll);
+
+    if (!db) return;
+    try {
+      const dropRef = doc(db, 'global_drops', dropId);
+      const committedPoll = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(dropRef);
+        if (!snap.exists()) return optimisticPoll;
+        const liveData = snap.data() || {};
+        if (!liveData.poll || !Array.isArray(liveData.poll.options)) return optimisticPoll;
+        const nextPoll = buildSanitizedNextPoll(liveData.poll);
+        if (!nextPoll) return liveData.poll;
+        tx.update(dropRef, { poll: nextPoll });
+        return nextPoll;
+      });
+      if (committedPoll) {
+        applyPollLocally(committedPoll);
+      }
+    } catch (err) {
+      console.warn('[GLOBAL DROP] Poll transaction notice:', err);
+      if (err?.code === 'permission-denied') {
+        applyPollLocally(previousPoll);
+        if (window.showNotif) window.showNotif('Unable to submit poll vote right now', 'error');
+      }
+    }
   }
 
   buildCodeBoxHtml(codeSnippet) {
@@ -1806,36 +3087,45 @@ class GlobalDropEngine {
   }
 
   bindCardActions(card, drop) {
+    this.bindPollActions(card, drop);
+    this.bindSpoilerActions(card, drop);
+
     // 1. Signal / Like
     card.querySelector('.global-drop-action-btn.signal')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._recordDropHistoryOnce(drop.id);
       this.toggleSignal(drop.id, card);
     });
 
     // 2. Echo / Retransmit
     card.querySelector('.global-drop-action-btn.echo')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._recordDropHistoryOnce(drop.id);
       this.toggleEcho(drop.id, card);
     });
 
     // 3. Discussion / Reply
     card.querySelector('.global-drop-action-btn.discuss')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._recordDropHistoryOnce(drop.id);
       this.openRepliesDrawer(drop);
     });
 
     // 4. Forward to Chat
     card.querySelector('.global-drop-action-btn.forward')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._recordDropHistoryOnce(drop.id);
       this.shareDropToChat(drop);
     });
 
     // 5. Bookmark
     card.querySelector('.global-drop-action-btn.bookmark')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._recordDropHistoryOnce(drop.id);
       const btn = card.querySelector('.global-drop-action-btn.bookmark');
       const isNow = this.toggleDropBookmark(drop.id);
       btn.classList.toggle('active', isNow);
+      btn.setAttribute('aria-pressed', isNow ? 'true' : 'false');
       const icon = btn.querySelector('i');
       if (icon) {
         icon.className = isNow ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark';
@@ -1851,6 +3141,7 @@ class GlobalDropEngine {
     if (voiceBtn) {
       voiceBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        this._recordDropHistoryOnce(drop.id);
         this.playVoiceAudio(voiceBtn, voiceBtn.getAttribute('data-url'));
       });
     }
@@ -1892,6 +3183,8 @@ class GlobalDropEngine {
     const countEl = btn?.querySelector('.signal-count');
     const icon = btn?.querySelector('i');
     const isActive = btn?.classList.contains('active');
+    const existingDrop = this._findDropById(dropId);
+    const prevLikesCount = Math.max(0, Number(existingDrop?.likesCount ?? existingDrop?.signalsCount ?? (parseInt(countEl?.textContent || '0', 10) || 0)));
 
     // Optimistic UI
     const nextActive = !isActive;
@@ -1902,13 +3195,12 @@ class GlobalDropEngine {
     if (icon) icon.className = nextActive ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
     let nextCount = 0;
     if (countEl) {
-      const cur = parseInt(countEl.textContent || '0', 10);
+      const cur = parseInt(countEl.textContent || '0', 10) || 0;
       nextCount = nextActive ? cur + 1 : Math.max(0, cur - 1);
       countEl.textContent = nextCount;
       if (btn) btn.setAttribute('aria-label', `Likes: ${nextCount}`);
     }
 
-    // Keep cached drop arrays in sync for feed & profile tabs
     [this.cachedDrops, this.cachedProfileDrops, this.cachedProfileReposts].forEach((pool) => {
       if (!Array.isArray(pool)) return;
       const item = pool.find(d => d && d.id === dropId);
@@ -1933,11 +3225,15 @@ class GlobalDropEngine {
           likesCount: increment(1)
         });
       } else {
-        await updateDoc(dropRef, {
-          likes: arrayRemove(uid),
-          signalsCount: increment(-1),
-          likesCount: increment(-1)
-        });
+        const patch = { likes: arrayRemove(uid) };
+        if (prevLikesCount > 0) {
+          patch.signalsCount = increment(-1);
+          patch.likesCount = increment(-1);
+        } else {
+          patch.signalsCount = 0;
+          patch.likesCount = 0;
+        }
+        await updateDoc(dropRef, patch);
       }
     } catch (err) {
       console.error('[GLOBAL DROP] Signal error:', err);
@@ -1951,6 +3247,8 @@ class GlobalDropEngine {
     const btn = card.querySelector('.global-drop-action-btn.echo');
     const countEl = btn?.querySelector('.echo-count');
     const isActive = btn?.classList.contains('active');
+    const existingDrop = this._findDropById(dropId);
+    const prevEchoCount = Math.max(0, Number(existingDrop?.echoesCount ?? existingDrop?.repostsCount ?? (parseInt(countEl?.textContent || '0', 10) || 0)));
 
     const nextEchoActive = !isActive;
     if (btn) {
@@ -1959,13 +3257,12 @@ class GlobalDropEngine {
     }
     let nextCount = 0;
     if (countEl) {
-      const cur = parseInt(countEl.textContent || '0', 10);
+      const cur = parseInt(countEl.textContent || '0', 10) || 0;
       nextCount = nextEchoActive ? cur + 1 : Math.max(0, cur - 1);
       countEl.textContent = nextCount;
       if (btn) btn.setAttribute('aria-label', `Reposts: ${nextCount}`);
     }
 
-    // Keep local reshare IDs and cached drop arrays in sync
     const resharedIds = this.getResharedDropIds();
     const hasLocalReshare = resharedIds.includes(dropId);
     if (nextEchoActive !== hasLocalReshare) {
@@ -1996,11 +3293,15 @@ class GlobalDropEngine {
         });
         if (window.showNotif) window.showNotif('Echoed to your network transmitters!', 'success');
       } else {
-        await updateDoc(dropRef, {
-          echoes: arrayRemove(uid),
-          echoesCount: increment(-1),
-          repostsCount: increment(-1)
-        });
+        const patch = { echoes: arrayRemove(uid) };
+        if (prevEchoCount > 0) {
+          patch.echoesCount = increment(-1);
+          patch.repostsCount = increment(-1);
+        } else {
+          patch.echoesCount = 0;
+          patch.repostsCount = 0;
+        }
+        await updateDoc(dropRef, patch);
       }
     } catch (err) {
       console.error('[GLOBAL DROP] Echo error:', err);
@@ -2169,6 +3470,7 @@ class GlobalDropEngine {
 
   openRepliesDrawer(drop) {
     this.currentReplyDrop = drop;
+    this._recordDropHistoryOnce(drop?.id);
     const drawer = document.getElementById('globalDropRepliesDrawer');
     const parentContainer = document.getElementById('globalDropThreadParent');
     const list = document.getElementById('globalDropRepliesList');
@@ -2194,16 +3496,18 @@ class GlobalDropEngine {
     const safeAvatar = drop.authorPhoto || 'logo.jpg';
     const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
     const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
+    const isBookmarked = this.isDropBookmarked(drop.id);
 
     // Full timestamp
     const fullTimeStr = this.formatFullTimestamp(drop.createdAtMs || (drop.createdAt?.seconds ? drop.createdAt.seconds * 1000 : Date.now()));
 
-    // Media, Code, Voice
+    // Media, Poll, Code, Voice
     const mediaHtml = this.buildMediaGridHtml(drop);
+    const pollHtml = this.buildPollHtml(drop, myUid);
     const codeHtml = this.buildCodeBoxHtml(drop.codeSnippet);
     const voiceHtml = drop.voiceUrl ? `
       <div class="x-drop-voice-player global-drop-voice-player" style="margin: 12px 0;">
-        <button type="button" class="x-drop-voice-play-btn global-drop-voice-play-btn" data-url="${drop.voiceUrl}">
+        <button type="button" class="x-drop-voice-play-btn global-drop-voice-play-btn" data-url="${this.escapeHtml(drop.voiceUrl)}">
           <i class="fa-solid fa-play"></i>
         </button>
         <div class="x-drop-voice-wave-bars global-drop-voice-wave-bars">
@@ -2248,7 +3552,7 @@ class GlobalDropEngine {
             </span>
             <span class="x-thread-parent-handle">@${safeHandle}</span>
             <div class="x-thread-parent-submeta">
-              ${drop.authorTenure ? `<span class="x-drop-tenure-chip" title="NEXCHAT Tenure"><i class="fa-solid fa-shield-halved"></i> ${this.escapeHtml(drop.authorTenure)}</span>` : ''}
+              ${drop.authorTenure ? `<span class="x-drop-tenure-chip ${/^([5-9]|\d{2})Y/i.test(drop.authorTenure) ? 'tenure-tier-5y-plus' : /^4Y/i.test(drop.authorTenure) ? 'tenure-tier-4y' : /^3Y/i.test(drop.authorTenure) ? 'tenure-tier-3y' : /^2Y/i.test(drop.authorTenure) ? 'tenure-tier-2y' : /^1Y/i.test(drop.authorTenure) ? 'tenure-tier-1y' : ''}" title="NEXCHAT Tenure"><i class="fa-solid ${/^([5-9]|\d{2})Y/i.test(drop.authorTenure) ? 'fa-crown' : /^4Y/i.test(drop.authorTenure) ? 'fa-gem' : /^3Y/i.test(drop.authorTenure) ? 'fa-sun' : /^2Y/i.test(drop.authorTenure) ? 'fa-shield-halved' : /^1Y/i.test(drop.authorTenure) ? 'fa-bolt' : 'fa-shield-halved'}"></i> ${this.escapeHtml(drop.authorTenure)}</span>` : ''}
               ${(drop.authorLocation || (drop.location && (drop.location.city || drop.location.label))) ? `<span class="x-drop-location-chip"><i class="fa-solid fa-location-dot"></i> ${this.escapeHtml(drop.authorLocation || drop.location.city || drop.location.label)}</span>` : ''}
             </div>
           </div>
@@ -2260,6 +3564,7 @@ class GlobalDropEngine {
 
       <div class="x-thread-parent-content">${this.formatDropText(drop.content || '')}</div>
       ${mediaHtml}
+      ${pollHtml}
       ${codeHtml}
       ${voiceHtml}
 
@@ -2294,8 +3599,8 @@ class GlobalDropEngine {
           <span class="x-action-count">${likesCount}</span>
           <span class="x-action-label">Likes</span>
         </button>
-        <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark" title="Bookmark" aria-label="Bookmark">
-          <div class="x-action-icon-circle"><i class="fa-regular fa-bookmark"></i></div>
+        <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark ${isBookmarked ? 'active' : ''}" title="Bookmark" aria-pressed="${isBookmarked ? 'true' : 'false'}" aria-label="Bookmark">
+          <div class="x-action-icon-circle"><i class="${isBookmarked ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark'}"></i></div>
         </button>
         <button type="button" class="x-action-btn x-action-share global-drop-action-btn forward" title="Share" aria-label="Share">
           <div class="x-action-icon-circle"><i class="fa-solid fa-arrow-up-from-bracket"></i></div>
@@ -2329,10 +3634,12 @@ class GlobalDropEngine {
     parentContainer.querySelector('.global-drop-action-btn.bookmark')?.addEventListener('click', (e) => {
       e.stopPropagation();
       const bBtn = parentContainer.querySelector('.global-drop-action-btn.bookmark');
-      bBtn.classList.toggle('active');
+      const isNow = this.toggleDropBookmark(drop.id);
+      bBtn.classList.toggle('active', isNow);
+      bBtn.setAttribute('aria-pressed', isNow ? 'true' : 'false');
       const bIcon = bBtn.querySelector('i');
-      if (bIcon) bIcon.className = bBtn.classList.contains('active') ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark';
-      if (window.showNotif) window.showNotif('Drop saved to Cyber Vault bookmarks', 'success');
+      if (bIcon) bIcon.className = isNow ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark';
+      if (window.showNotif) window.showNotif(isNow ? 'Drop saved to Bookmarks' : 'Removed from Bookmarks', 'success');
     });
     parentContainer.querySelector('.global-drop-card-more-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2346,7 +3653,9 @@ class GlobalDropEngine {
         this.playVoiceAudio(pVoiceBtn, pVoiceBtn.getAttribute('data-url'));
       });
     }
-    this.hydrateDropVideos(parentContainer);
+    this.bindPollActions(parentContainer, drop);
+    this.bindSpoilerActions(parentContainer, drop);
+    this.hydrateDropMedia(parentContainer);
 
     // Subscribe to replies stream
     if (this.unsubscribeReplies) {
@@ -2889,16 +4198,8 @@ class GlobalDropEngine {
   }
 
   bindGlobalEvents() {
-    // Lightbox image clicks
-    document.addEventListener('click', (e) => {
-      const cell = e.target.closest('.global-drop-media-cell');
-      if (cell) {
-        const img = cell.querySelector('img');
-        if (img && window.setupMediaLightbox) {
-          // If lightbox available
-        }
-      }
-    });
+    this.mediaLightbox?.bind();
+    this.photoStudio?.bind();
   }
 
   // ---------------------------------------------------------------------------
@@ -2957,8 +4258,7 @@ class GlobalDropEngine {
           if (tag && typeof this.filterByTopic === 'function') {
             this.filterByTopic(tag);
           } else if (tag) {
-            this.currentTopic = tag;
-            if (typeof this.renderDrops === 'function') this.renderDrops();
+            this.switchTopic(tag);
           }
         }
       }, true);
@@ -3030,7 +4330,9 @@ class GlobalDropEngine {
         tenureText: 'Joined Recently',
         tenureYears: '0',
         rank: 'Novice Operative',
-        shortBadge: '< 1mo'
+        shortBadge: '< 1mo',
+        tenureClass: '',
+        badgeIcon: 'fa-shield-halved'
       };
     }
     const diffMs = Date.now() - ms;
@@ -3040,16 +4342,40 @@ class GlobalDropEngine {
     let tenureText = '';
     let rank = 'Cyber Operative';
     let shortBadge = '';
+    let tenureClass = '';
+    let badgeIcon = 'fa-shield-halved';
 
-    if (diffYears >= 2) {
+    if (diffYears >= 5) {
       const y = Math.floor(diffYears);
       tenureText = `${y} yrs on NEXCHAT`;
-      rank = `Pioneer Operative (${y}+ Yrs)`;
-      shortBadge = `${y}y`;
+      rank = `Sovereign Legend (${y}+ Yrs)`;
+      shortBadge = `${y}Y+ LEGEND`;
+      tenureClass = 'tenure-tier-5y-plus';
+      badgeIcon = 'fa-crown';
+    } else if (diffYears >= 4) {
+      tenureText = `4 yrs on NEXCHAT`;
+      rank = `Celestial Elder (4 Yrs)`;
+      shortBadge = `4Y CELESTIAL`;
+      tenureClass = 'tenure-tier-4y';
+      badgeIcon = 'fa-gem';
+    } else if (diffYears >= 3) {
+      tenureText = `3 yrs on NEXCHAT`;
+      rank = `Solar Luminary (3 Yrs)`;
+      shortBadge = `3Y LUMINARY`;
+      tenureClass = 'tenure-tier-3y';
+      badgeIcon = 'fa-sun';
+    } else if (diffYears >= 2) {
+      tenureText = `2 yrs on NEXCHAT`;
+      rank = `Vanguard Pioneer (2 Yrs)`;
+      shortBadge = `2Y VANGUARD`;
+      tenureClass = 'tenure-tier-2y';
+      badgeIcon = 'fa-shield-halved';
     } else if (diffYears >= 1) {
       tenureText = `1 yr on NEXCHAT`;
-      rank = `Veteran Operative (1+ Yr)`;
-      shortBadge = `1y`;
+      rank = `Verified Pioneer (1+ Yr)`;
+      shortBadge = `1Y VERIFIED`;
+      tenureClass = 'tenure-tier-1y';
+      badgeIcon = 'fa-bolt';
     } else if (diffMonths >= 6) {
       const m = Math.floor(diffMonths);
       tenureText = `${m} mos on NEXCHAT`;
@@ -3074,7 +4400,9 @@ class GlobalDropEngine {
       tenureText: `Joined ${monthYear} \u00B7 ${tenureText}`,
       tenureYears: diffYears.toFixed(1),
       rank,
-      shortBadge
+      shortBadge,
+      tenureClass,
+      badgeIcon
     };
   }
 
@@ -3449,7 +4777,7 @@ class GlobalDropEngine {
       this.cachedProfileDrops = userDrops;
       if (headerDropsCount) headerDropsCount.textContent = `${userDrops.length} Drops`;
 
-      const videoDrops = userDrops.filter(d => d.mediaType === 'video' || (Array.isArray(d.mediaUrls) && d.mediaUrls.some(u => /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(u) || (typeof u === 'string' && u.includes('/video/')))));
+      const videoDrops = userDrops.filter(d => extractDropMediaEntries(d).some(m => m.type === 'video'));
       const videosCountEl = document.getElementById('globalDropProfileVideosCount');
       const videosBadgeEl = document.getElementById('globalDropProfileVideosCountBadge');
       if (videosCountEl) videosCountEl.textContent = this.formatCompactNumber(videoDrops.length);
@@ -3469,7 +4797,7 @@ class GlobalDropEngine {
       this.cachedProfileDrops = filtered;
       if (headerDropsCount) headerDropsCount.textContent = `${filtered.length} Drops`;
       const fallbackViews = filtered.reduce((acc, d) => acc + (d.viewsCount || 1), 0);
-      const videoDrops = filtered.filter(d => d.mediaType === 'video' || (Array.isArray(d.mediaUrls) && d.mediaUrls.some(u => /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(u) || (typeof u === 'string' && u.includes('/video/')))));
+      const videoDrops = filtered.filter(d => extractDropMediaEntries(d).some(m => m.type === 'video'));
       const videosCountEl = document.getElementById('globalDropProfileVideosCount');
       const videosBadgeEl = document.getElementById('globalDropProfileVideosCountBadge');
       if (videosCountEl) videosCountEl.textContent = this.formatCompactNumber(videoDrops.length);
@@ -4157,6 +5485,7 @@ class GlobalDropEngine {
     const echoesCount = drop.echoesCount || drop.repostsCount || (Array.isArray(drop.echoes) ? drop.echoes.length : 0);
 
     const mediaHtml = this.buildMediaGridHtml(drop);
+    const pollHtml = this.buildPollHtml(drop, myUid);
     const codeHtml = this.buildCodeBoxHtml(drop.codeSnippet);
     const repostLabelHtml = isRepost
       ? '<div class="x-reposted-label"><i class="fa-solid fa-retweet"></i> <span>Reposted</span></div>'
@@ -4179,6 +5508,7 @@ class GlobalDropEngine {
         </div>
         <div class="x-drop-text">${this.formatDropText(drop.content || '')}</div>
         ${mediaHtml}
+        ${pollHtml}
         ${codeHtml}
         <div class="x-action-row">
           <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${drop.id}" title="Replies" aria-label="Replies: ${drop.repliesCount || 0}"><i class="fa-regular fa-comment"></i> <span class="x-action-count reply-count">${drop.repliesCount || 0}</span> <span class="x-action-label">Replies</span></button>
@@ -4219,11 +5549,13 @@ class GlobalDropEngine {
 
     card.style.cursor = 'pointer';
     card.addEventListener('click', (e) => {
-      if (e.target.closest('button, a, video, audio, .x-action-btn')) return;
+      if (e.target.closest('button, a, video, audio, .x-action-btn, .x-media-cell, .x-media-grid, .x-poll-card, .x-spoiler-overlay, .x-spoiler-reveal-btn, .x-spoiler-hide-btn, .x-media-error-fallback, .x-video-error-fallback, .x-media-expand-btn, .x-media-alt-badge')) return;
       this.openRepliesDrawer(drop);
     });
 
-    this.hydrateDropVideos(card);
+    this.bindPollActions(card, drop);
+    this.bindSpoilerActions(card, drop);
+    this.hydrateDropMedia(card);
     return card;
   }
 
@@ -4234,7 +5566,7 @@ class GlobalDropEngine {
     let drops = [...this.cachedProfileDrops];
 
     if (this.currentProfileTab === 'videos') {
-      const videoDrops = drops.filter(d => d.mediaType === 'video' || (Array.isArray(d.mediaUrls) && d.mediaUrls.some(u => /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(u) || (typeof u === 'string' && u.includes('/video/')))));
+      const videoDrops = drops.filter(d => extractDropMediaEntries(d).some(m => m.type === 'video'));
       if (!videoDrops.length) {
         stream.innerHTML = `
           <div style="padding: 48px 20px; text-align: center; color: var(--x-text-secondary);">
@@ -4250,11 +5582,13 @@ class GlobalDropEngine {
       const grid = stream.querySelector('.x-profile-videos-grid');
       const frag = document.createDocumentFragment();
       videoDrops.forEach(drop => {
-        const vUrl = (Array.isArray(drop.mediaUrls) ? drop.mediaUrls.find(u => /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(u) || (typeof u === 'string' && u.includes('/video/'))) : null) || (Array.isArray(drop.mediaUrls) ? drop.mediaUrls[0] : '');
+        const videoEntry = extractDropMediaEntries(drop).find(m => m.type === 'video');
+        if (!videoEntry) return;
+        const vUrl = withVideoPosterHint(videoEntry.url);
         const card = document.createElement('div');
         card.className = 'x-profile-video-card';
         card.innerHTML = `
-          <video src="${vUrl}" preload="metadata" muted playsinline></video>
+          <video src="${this.escapeHtml(vUrl)}" preload="metadata" muted playsinline></video>
           <div class="x-profile-video-card-overlay">
             <span class="x-profile-video-play-tag"><i class="fa-solid fa-play"></i> VIDEO</span>
             <div class="x-profile-video-footer-block">
@@ -4267,10 +5601,17 @@ class GlobalDropEngine {
           </div>
         `;
         const profVideo = card.querySelector('video');
+        let triedRaw = false;
         profVideo?.addEventListener('error', () => {
-          profVideo.style.display = 'none';
+          if (!triedRaw && videoEntry.rawUrl && profVideo.src && !profVideo.src.startsWith(videoEntry.rawUrl)) {
+            triedRaw = true;
+            profVideo.src = withVideoPosterHint(videoEntry.rawUrl);
+            return;
+          }
+          this.renderVideoFallbackCard(card, profVideo, null, 'Video Preview Unavailable');
         });
-        card.addEventListener('click', () => {
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('.x-video-retry-btn')) return;
           this.openRepliesDrawer(drop);
         });
         frag.appendChild(card);
@@ -4278,7 +5619,7 @@ class GlobalDropEngine {
       grid.appendChild(frag);
       return;
     } else if (this.currentProfileTab === 'media') {
-      drops = drops.filter(d => Array.isArray(d.mediaUrls) && d.mediaUrls.length > 0);
+      drops = drops.filter(d => extractDropMediaEntries(d).length > 0);
     } else if (this.currentProfileTab === 'likes') {
       drops = this.cachedDrops.filter(d => Array.isArray(d.likes) && d.likes.includes(this.currentProfileUid));
     } else if (this.currentProfileTab === 'replies') {
