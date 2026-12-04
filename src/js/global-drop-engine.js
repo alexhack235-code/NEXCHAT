@@ -299,8 +299,30 @@ class GlobalDropEngine {
     return (this.getUsername() || 'user').toLowerCase().replace(/\s+/g, '_');
   }
 
+  _sanitizeProfileMediaUrl(url, fallback = '') {
+    if (typeof url !== 'string') return fallback;
+    const trimmed = url.trim();
+    if (!trimmed) return fallback;
+    const state = this._editProfileState;
+    if (trimmed.startsWith('blob:') && trimmed !== state?.avatarObjectUrl && trimmed !== state?.bannerObjectUrl) {
+      return fallback;
+    }
+    return trimmed;
+  }
+
   getAvatar() {
-    return localStorage.getItem('nex_global_drop_avatar') || localStorage.getItem('nex_profile_pic') || auth?.currentUser?.photoURL || window.myProfilePic || localStorage.getItem('myProfilePic') || 'logo.jpg';
+    const candidates = [
+      localStorage.getItem('nex_global_drop_avatar'),
+      localStorage.getItem('nex_profile_pic'),
+      auth?.currentUser?.photoURL,
+      window.myProfilePic,
+      localStorage.getItem('myProfilePic'),
+    ];
+    for (const candidate of candidates) {
+      const safeUrl = this._sanitizeProfileMediaUrl(candidate, '');
+      if (safeUrl) return safeUrl;
+    }
+    return 'logo.jpg';
   }
 
   // ---------------------------------------------------------------------------
@@ -1192,44 +1214,33 @@ class GlobalDropEngine {
   }
 
   async fallbackIpLocation() {
-    try {
-      const res = await fetch('https://freeipapi.com/api/json', { signal: AbortSignal.timeout(3500) });
-      if (res.ok) {
+    const endpoints = ['https://ipwho.is/', 'https://ipapi.co/json/'];
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+        if (!res.ok) continue;
         const data = await res.json();
-        if (data && data.cityName) {
-          return {
-            city: data.cityName || 'Local Sector',
-            country: data.countryName || '',
-            countryCode: data.countryCode || '',
-            label: `${data.cityName}, ${data.countryCode || ''}`,
-            lat: data.latitude ? Math.round(data.latitude * 100) / 100 : null,
-            lng: data.longitude ? Math.round(data.longitude * 100) / 100 : null,
-            timestamp: Date.now()
-          };
-        }
+        if (!data || data.success === false || !data.city) continue;
+        const city = data.city || 'Local Sector';
+        const countryCode = data.country_code || data.countryCode || '';
+        const lat = data.latitude != null && data.latitude !== '' && Number.isFinite(Number(data.latitude))
+          ? Math.round(Number(data.latitude) * 100) / 100
+          : null;
+        const lng = data.longitude != null && data.longitude !== '' && Number.isFinite(Number(data.longitude))
+          ? Math.round(Number(data.longitude) * 100) / 100
+          : null;
+        return {
+          city,
+          country: data.country_name || data.country || '',
+          countryCode,
+          label: countryCode ? `${city}, ${countryCode}` : city,
+          lat,
+          lng,
+          timestamp: Date.now()
+        };
+      } catch (_) {
+        // try next CSP-allowed IP geo provider
       }
-    } catch (e) {
-      // ignore
-    }
-
-    try {
-      const res2 = await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(3500) });
-      if (res2.ok) {
-        const data2 = await res2.json();
-        if (data2 && data2.city) {
-          return {
-            city: data2.city || 'Local Sector',
-            country: data2.country_name || '',
-            countryCode: data2.country_code || '',
-            label: `${data2.city}, ${data2.country_code || ''}`,
-            lat: data2.latitude ? Math.round(data2.latitude * 100) / 100 : null,
-            lng: data2.longitude ? Math.round(data2.longitude * 100) / 100 : null,
-            timestamp: Date.now()
-          };
-        }
-      }
-    } catch (e2) {
-      // ignore
     }
 
     return null;
@@ -2171,7 +2182,7 @@ class GlobalDropEngine {
     const timeStr = this.formatRelativeTime(drop.createdAtMs || (drop.createdAt?.seconds ? drop.createdAt.seconds * 1000 : Date.now()));
     const safeAuthor = this.escapeHtml(drop.authorName || 'Transmitter');
     const safeHandle = this.escapeHtml(drop.authorHandle || (drop.authorName ? drop.authorName.toLowerCase().replace(/\s+/g, '_') : 'node'));
-    const safeAvatar = drop.authorPhoto || 'logo.jpg';
+    const safeAvatar = this._sanitizeProfileMediaUrl(drop.authorPhoto, 'logo.jpg');
     const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
     const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
     const isBookmarked = this.isDropBookmarked(drop.id);
@@ -2686,7 +2697,9 @@ class GlobalDropEngine {
   }
 
   buildMediaGridHtml(drop) {
-    const entries = extractDropMediaEntries(drop);
+    const entries = extractDropMediaEntries(drop).filter(
+      entry => entry && typeof entry.url === 'string' && !entry.url.trim().startsWith('blob:')
+    );
     if (!entries.length) return '';
 
     const count = Math.min(entries.length, 4);
@@ -3493,7 +3506,7 @@ class GlobalDropEngine {
     const myUid = this.getUID();
     const safeAuthor = this.escapeHtml(drop.authorName || 'Transmitter');
     const safeHandle = this.escapeHtml(drop.authorHandle || 'node');
-    const safeAvatar = drop.authorPhoto || 'logo.jpg';
+    const safeAvatar = this._sanitizeProfileMediaUrl(drop.authorPhoto, 'logo.jpg');
     const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
     const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
     const isBookmarked = this.isDropBookmarked(drop.id);
@@ -3694,7 +3707,7 @@ class GlobalDropEngine {
           const rTime = this.formatRelativeTime(rep.createdAtMs || Date.now());
           const rAuthor = this.escapeHtml(rep.authorName || 'Transmitter');
           const rHandle = this.escapeHtml(rep.authorHandle || 'node');
-          const rAvatar = rep.authorPhoto || 'logo.jpg';
+          const rAvatar = this._sanitizeProfileMediaUrl(rep.authorPhoto, 'logo.jpg');
           const isLast = (idx === snapshot.docs.length - 1);
 
           const rCard = document.createElement('article');
@@ -4616,10 +4629,11 @@ class GlobalDropEngine {
     const isMe = (targetUid === myUid);
     const initialName = authorData.name || (isMe ? this.getUsername() : 'Transmitter');
     const initialHandle = authorData.handle || (isMe ? (localStorage.getItem('nex_username') || '') : '') || (initialName ? initialName.toLowerCase().replace(/\s+/g, '_') : 'node');
-    const initialAvatar = authorData.photo || (isMe ? this.getAvatar() : 'logo.jpg');
+    const initialAvatar = this._sanitizeProfileMediaUrl(authorData.photo, '') || (isMe ? this.getAvatar() : 'logo.jpg');
+    const initialBanner = isMe ? this._sanitizeProfileMediaUrl(localStorage.getItem('nex_global_drop_banner') || '', '') : '';
 
     this._renderProfileBanner(
-      isMe ? (localStorage.getItem('nex_global_drop_banner') || '') : '',
+      initialBanner,
       isMe ? (localStorage.getItem('nex_global_drop_banner_pos') || 50) : 50,
       initialName
     );
@@ -4646,12 +4660,19 @@ class GlobalDropEngine {
 
     const finalName = userData.displayName || userData.name || userData.username || initialName;
     const finalHandle = String(userData.username || (isMe ? localStorage.getItem('nex_username') : '') || (finalName ? finalName.toLowerCase().replace(/\s+/g, '_') : initialHandle)).replace(/^@/, '');
-    const finalAvatar = userData.globalDropAvatar || userData.profilePic || userData.photoURL || initialAvatar;
+    const finalAvatar =
+      this._sanitizeProfileMediaUrl(userData.globalDropAvatar, '') ||
+      this._sanitizeProfileMediaUrl(userData.profilePic, '') ||
+      this._sanitizeProfileMediaUrl(userData.photoURL, '') ||
+      initialAvatar;
     const finalBio = userData.globalDropBio || userData.bio || userData.status || (isMe ? localStorage.getItem('nex_global_drop_bio') : '') || 'NEX Cyber Node Operative \u00B7 Transmitting on Global Drop.';
     const finalLocation = userData.globalDropLocation || userData.location || (isMe ? localStorage.getItem('nex_global_drop_location') : '') || (this.userLocation?.city ? `${this.userLocation.city}, ${this.userLocation.countryCode}` : 'Global Matrix');
     const joinedAt = userData.createdAtMs || userData.createdAt?.seconds * 1000 || userData.timestamp || (Date.now() - 365 * 86400000);
     const hasBannerProp = Object.prototype.hasOwnProperty.call(userData, 'globalDropBanner') || Object.prototype.hasOwnProperty.call(userData, 'bannerUrl');
-    const finalBanner = userData.globalDropBanner || userData.bannerUrl || (!hasBannerProp && isMe ? (localStorage.getItem('nex_global_drop_banner') || '') : '');
+    const finalBanner =
+      this._sanitizeProfileMediaUrl(userData.globalDropBanner, '') ||
+      this._sanitizeProfileMediaUrl(userData.bannerUrl, '') ||
+      (!hasBannerProp && isMe ? this._sanitizeProfileMediaUrl(localStorage.getItem('nex_global_drop_banner') || '', '') : '');
     const finalBannerPos = userData.globalDropBannerPos ?? (isMe ? (localStorage.getItem('nex_global_drop_banner_pos') ?? 50) : 50);
 
     this._renderProfileBanner(finalBanner, finalBannerPos, finalName);
@@ -4817,10 +4838,11 @@ class GlobalDropEngine {
     if (!bannerEl) return;
     const prevImg = bannerEl.querySelector('.x-profile-banner-img');
     if (prevImg) prevImg.remove();
-    if (!bannerUrl) return;
+    const safeBannerUrl = this._sanitizeProfileMediaUrl(bannerUrl, '');
+    if (!safeBannerUrl) return;
     const img = document.createElement('img');
     img.className = 'x-profile-banner-img';
-    img.src = bannerUrl;
+    img.src = safeBannerUrl;
     img.alt = `${altName} banner`;
     img.loading = 'lazy';
     img.decoding = 'async';
@@ -5165,10 +5187,17 @@ class GlobalDropEngine {
     const bioVal = userData.globalDropBio || userData.bio || localStorage.getItem('nex_global_drop_bio') || '';
     const locVal = userData.globalDropLocation || userData.location || localStorage.getItem('nex_global_drop_location') || '';
     const hasBannerProp = Object.prototype.hasOwnProperty.call(userData, 'globalDropBanner') || Object.prototype.hasOwnProperty.call(userData, 'bannerUrl');
-    const bannerUrl = userData.globalDropBanner || userData.bannerUrl || (!hasBannerProp ? (localStorage.getItem('nex_global_drop_banner') || '') : '');
+    const bannerUrl =
+      this._sanitizeProfileMediaUrl(userData.globalDropBanner, '') ||
+      this._sanitizeProfileMediaUrl(userData.bannerUrl, '') ||
+      (!hasBannerProp ? this._sanitizeProfileMediaUrl(localStorage.getItem('nex_global_drop_banner') || '', '') : '');
     const bannerPosRaw = userData.globalDropBannerPos ?? localStorage.getItem('nex_global_drop_banner_pos') ?? 50;
     const bannerPos = Number.isFinite(Number(bannerPosRaw)) ? Math.max(0, Math.min(100, Number(bannerPosRaw))) : 50;
-    const avatarUrl = userData.globalDropAvatar || userData.profilePic || userData.photoURL || this.getAvatar();
+    const avatarUrl =
+      this._sanitizeProfileMediaUrl(userData.globalDropAvatar, '') ||
+      this._sanitizeProfileMediaUrl(userData.profilePic, '') ||
+      this._sanitizeProfileMediaUrl(userData.photoURL, '') ||
+      this.getAvatar();
 
     this._editProfileState = {
       bannerFile: null,
@@ -5249,16 +5278,41 @@ class GlobalDropEngine {
 
   async _uploadProfileImage(file, uid, maxDimension = 1200) {
     if (!file) return '';
+    const MAX_INLINE_DATA_URL_CHARS = 260000;
+    let timeoutId = null;
     try {
       const uploadPromise = uploadAnyMedia(file, { folder: 'global_drops_profiles', uid, preferImageKit: true });
-      const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Profile media upload timed out')), 18000));
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Profile media upload timed out')), 18000);
+      });
       const res = await Promise.race([uploadPromise, timeoutPromise]);
       const url = res?.url || res?.downloadUrl;
-      if (url && !url.startsWith('blob:')) return url;
+      if (url && !url.startsWith('blob:') && (!url.startsWith('data:') || url.length <= MAX_INLINE_DATA_URL_CHARS)) {
+        return url;
+      }
     } catch (err) {
       console.warn('[GLOBAL DROP PROFILE] Cloud upload failed, using compressed image fallback:', err);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
-    return compressImageToDataUrl(file, maxDimension, 0.78);
+
+    const baseDim = Math.max(240, Number(maxDimension) || 1200);
+    const compressionSteps = [
+      [baseDim, 0.78],
+      [Math.min(baseDim, 1000), 0.64],
+      [Math.min(baseDim, 760), 0.54],
+      [Math.min(baseDim, 540), 0.46],
+      [Math.min(baseDim, 360), 0.38],
+      [240, 0.3]
+    ];
+    let lastDataUrl = '';
+    for (const [dim, quality] of compressionSteps) {
+      lastDataUrl = await compressImageToDataUrl(file, dim, quality);
+      if (typeof lastDataUrl === 'string' && lastDataUrl.length <= MAX_INLINE_DATA_URL_CHARS) {
+        return lastDataUrl;
+      }
+    }
+    throw new Error('Profile image exceeds inline fallback limit while cloud storage is unavailable.');
   }
 
   async _saveEditedProfile() {
@@ -5317,15 +5371,17 @@ class GlobalDropEngine {
 
     try {
       const state = this._editProfileState || {};
-      let finalBannerUrl = state.bannerRemoved ? '' : (state.bannerUrl || '');
+      let finalBannerUrl = state.bannerRemoved ? '' : this._sanitizeProfileMediaUrl(state.bannerUrl || '', '');
       if (state.bannerFile && !state.bannerRemoved) {
         finalBannerUrl = await this._uploadProfileImage(state.bannerFile, myUid, 1500);
       }
 
-      let finalAvatarUrl = state.avatarUrl || this.getAvatar();
+      let finalAvatarUrl = this._sanitizeProfileMediaUrl(state.avatarUrl || '', '') || this.getAvatar();
       if (state.avatarFile) {
         finalAvatarUrl = await this._uploadProfileImage(state.avatarFile, myUid, 600);
       }
+      finalBannerUrl = this._sanitizeProfileMediaUrl(finalBannerUrl, '');
+      finalAvatarUrl = this._sanitizeProfileMediaUrl(finalAvatarUrl, 'logo.jpg');
 
       const payload = {
         uid: myUid,
@@ -5478,7 +5534,7 @@ class GlobalDropEngine {
     const timeStr = this.formatRelativeTime(drop.createdAtMs || (drop.createdAt?.seconds ? drop.createdAt.seconds * 1000 : Date.now()));
     const safeAuthor = this.escapeHtml(drop.authorName || 'Transmitter');
     const safeHandle = this.escapeHtml(drop.authorHandle || (drop.authorName ? drop.authorName.toLowerCase().replace(/\s+/g, '_') : 'node'));
-    const safeAvatar = drop.authorPhoto || 'logo.jpg';
+    const safeAvatar = this._sanitizeProfileMediaUrl(drop.authorPhoto, 'logo.jpg');
     const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
     const isEchoed = (Array.isArray(drop.echoes) && drop.echoes.includes(myUid)) || (myUid && this.getResharedDropIds().includes(drop.id));
     const likesCount = drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0);
@@ -5677,12 +5733,13 @@ class GlobalDropEngine {
       const normHandle = String(handle || rawName.toLowerCase().replace(/\s+/g, '_')).replace(/^@/, '').trim();
       if (!cleanUid && !normHandle) return;
       const key = cleanUid || ('handle:' + normHandle.toLowerCase());
-      const prev = map.get(key) || { uid: cleanUid, name: rawName || normHandle, handle: normHandle, avatar: avatar || 'logo.jpg', isFriend: false, isFollowing: false };
+      const safeAvatar = this._sanitizeProfileMediaUrl(avatar, '');
+      const prev = map.get(key) || { uid: cleanUid, name: rawName || normHandle, handle: normHandle, avatar: safeAvatar || 'logo.jpg', isFriend: false, isFollowing: false };
       map.set(key, {
         uid: cleanUid || prev.uid,
         name: rawName || prev.name || normHandle,
         handle: normHandle || prev.handle,
-        avatar: (avatar && avatar !== 'logo.jpg') ? avatar : (prev.avatar || 'logo.jpg'),
+        avatar: (safeAvatar && safeAvatar !== 'logo.jpg') ? safeAvatar : (prev.avatar || 'logo.jpg'),
         isFriend: Boolean(prev.isFriend || flags.isFriend || (cleanUid && friendUids.has(cleanUid))),
         isFollowing: Boolean(prev.isFollowing || flags.isFollowing || (cleanUid && followingUids.has(cleanUid)))
       });
@@ -6238,7 +6295,11 @@ class GlobalDropEngine {
       }
       const name = pData?.displayName || pData?.username || pData?.name || ('Node ' + peerUid.slice(0, 6));
       const handle = String(pData?.username || name.toLowerCase().replace(/\s+/g, '_')).replace(/^@/, '');
-      const avatar = pData?.profilePic || pData?.photoURL || pData?.profilePicUrl || 'logo.jpg';
+      const avatar =
+        this._sanitizeProfileMediaUrl(pData?.profilePic, '') ||
+        this._sanitizeProfileMediaUrl(pData?.photoURL, '') ||
+        this._sanitizeProfileMediaUrl(pData?.profilePicUrl, '') ||
+        'logo.jpg';
       const bio = pData?.bio || pData?.status || '';
       return { uid: peerUid, name, handle, avatar, bio };
     }));

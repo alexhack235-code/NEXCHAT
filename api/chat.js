@@ -89,10 +89,10 @@ export default async function handler(req, res) {
     return handleTtsRequest(req, res);
   }
 
-  // 1. Fast-Path App Signature Gate (< 0.01ms instant check)
+  // 1. Fast-Path App Signature Gate (< 0.01ms instant check; never accept public hardcoded fallback)
   const appSecret = req.headers['x-nexchat-secret'] || '';
-  const expectedSecret = process.env.NEXCHAT_SECRET || 'NEXCHAT_ULTRA_12345';
-  const hasValidSecret = constantTimeSafeEqual(String(appSecret), String(expectedSecret));
+  const expectedSecret = process.env.NEXCHAT_SECRET || '';
+  const hasValidSecret = Boolean(expectedSecret && appSecret && constantTimeSafeEqual(String(appSecret), String(expectedSecret)));
 
   // If client supplies Authorization header, verify token (cached in memory: 0.02ms)
   let user = null;

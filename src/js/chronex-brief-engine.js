@@ -625,6 +625,11 @@ ${preparedLines.map(p => p.line).join('\n')}`;
 
       // 1. Try Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai) first
       if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
+        const headers = { 'Content-Type': 'application/json' };
+        try {
+          const token = await window.auth?.currentUser?.getIdToken?.();
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+        } catch (_) {}
         const timeoutMs = preparedLines.length > 200 ? 12000 : 6000;
         for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
           try {
@@ -632,7 +637,7 @@ ${preparedLines.map(p => p.line).join('\n')}`;
             const timer = setTimeout(() => controller.abort(), timeoutMs);
             const serverRes = await fetch(endpoint, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({ message: prompt, prompt }),
               signal: controller.signal
             });

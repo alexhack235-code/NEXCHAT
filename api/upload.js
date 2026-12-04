@@ -123,7 +123,7 @@ export default async function handler(req, res) {
       rawFilename.includes('\\') ||
       rawFilename.includes('\0') ||
       rawFilename.includes('%00') ||
-      rawFilename.includes('%2e%2e')
+      rawFilename.toLowerCase().includes('%2e%2e')
     ) {
       return res.status(400).json({ error: 'Invalid pathname: Path traversal detected.', code: 'PATH_TRAVERSAL_DETECTED' });
     }
@@ -155,15 +155,15 @@ export default async function handler(req, res) {
       const vIdx = parseInt(vaultParam || '1', 10);
       const vaultConfig = STATUS_VAULTS[vIdx];
 
-      if (!vaultConfig || !vaultConfig.token) {
+      if (!vaultConfig) {
         return res.status(400).json({
-          error: `Status Vault ${vIdx} is not configured or token is missing.`,
+          error: `Status Vault ${vIdx} is not configured.`,
           code: 'STATUS_VAULT_TOKEN_MISSING',
           vaultIndex: vIdx,
         });
       }
 
-      token = vaultConfig.token;
+      token = vaultConfig.token || '';
       accessMode = 'private';
       vaultInfo = {
         name: vaultConfig.name,
@@ -175,15 +175,15 @@ export default async function handler(req, res) {
       const vIdx = parseInt(vaultParam || '0', 10);
       const vaultConfig = REELS_VAULTS[vIdx];
 
-      if (!vaultConfig || !vaultConfig.token) {
+      if (!vaultConfig) {
         return res.status(400).json({
-          error: `Reels Vault ${vIdx} is not configured or token is missing.`,
+          error: `Reels Vault ${vIdx} is not configured.`,
           code: 'REELS_VAULT_TOKEN_MISSING',
           vaultIndex: vIdx,
         });
       }
 
-      token = vaultConfig.token;
+      token = vaultConfig.token || '';
       accessMode = vaultConfig.access;
       vaultInfo = {
         name: vaultConfig.name,
@@ -223,9 +223,6 @@ export default async function handler(req, res) {
     const tokensToTry = accessMode === 'private'
       ? [token, ...Object.values(PRIVATE_VAULTS).map(v => v.token).filter(t => t && t !== token)].filter(Boolean)
       : [token, ...BACKUP_VAULTS.filter(t => t && t !== token)].filter(Boolean);
-    if (!tokensToTry.length) {
-      return res.status(503).json({ error: 'Blob storage is not configured on the server.' });
-    }
 
     // Read the entire request body buffer to enable retry/failover across backup vaults (bounded stream)
     let totalBytes = 0;
@@ -282,6 +279,9 @@ export default async function handler(req, res) {
 
     // Secondary attempt: Local fallback tokens if COLD-VAULT unreachable
     if (!successfulBlob) {
+      if (!tokensToTry.length) {
+        return res.status(503).json({ error: 'Blob storage is not configured on the server.' });
+      }
       for (const candidateToken of tokensToTry) {
         try {
           successfulBlob = await put(sanitizedFilename, bodyBuffer, {

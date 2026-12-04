@@ -23,6 +23,9 @@ service cloud.firestore {
     //   - blockedUsers / mutedUsers / archivedChats: list of strings (max 500 items)
     //   - ipAddresses / knownIps / recentIps / clientIps / detectedIps / verifiedIps: list of strings (max 4 IP addresses, each max 45 chars)
     //   - ipAddress / lastIp: string (optional, max 45 chars)
+    //   - ipHash / ipKey: string (optional, max 64 chars, immutable once set)
+    //   - registrationIP: string (optional, max 45 chars, immutable once set)
+    //   - registrationTimestamp: timestamp, number, or string (optional, immutable once set)
     //   - approvedChatUsers: list of strings (max 1000 items)
     //   - followers / following: list of strings (max 10000 items)
     //   - website: string (optional, max 300 chars, empty or https?://)
@@ -94,6 +97,30 @@ service cloud.firestore {
     // Collection: reels & reels_waitlist
     // Document ID: {reelId} / {docId}
     // Fields: authorId, caption, videoUrl, thumbnailUrl, sound, country, C2PA provenance manifest.
+    //
+    // Collection: ip_registrations
+    // Document ID: {ipKey} (Sanitized IP key)
+    // Fields: ip, count, accountUids, accountEmails, lastRegisteredAt, lastUsername, country, city, isp, blocked, exempt
+    // Access: SuperAdmin only (contains PII).
+    //
+    // Collection: signup_ip_quotas
+    // Document ID: {ipHash} (64-char SHA-256 hex)
+    // Fields:
+    //   - count: int (required, 1 on create, +1 per update up to 2 unless exempt)
+    //   - blocked: bool (required, false on create, immutable for non-SuperAdmins)
+    //   - exempt: bool (required, false on create, immutable for non-SuperAdmins)
+    //   - lastUid: string (required, equals request.auth.uid)
+    //   - updatedAt: timestamp, number, or string <= 100 chars (required)
+    //
+    // Collection: ip_registration_logs
+    // Document ID: {uid} (Firebase Auth UID, write-once)
+    // Fields:
+    //   - uid: string (required, equals request.auth.uid)
+    //   - ipHash: string (optional, max 64 chars)
+    //   - country: string (optional, max 100 chars)
+    //   - city: string (optional, max 100 chars)
+    //   - isp: string (optional, max 150 chars)
+    //   - createdAt: timestamp, number, or string <= 100 chars (optional)
     // ===============================================================
 
     // ===============================================================
@@ -299,7 +326,7 @@ service cloud.firestore {
                  url.matches("^/.*") ||
                  (url.matches("^[a-zA-Z0-9_.-][a-zA-Z0-9_./-]*$") && !url.matches(".*\\.\\..*"))
                )) ||
-               (url.size() <= 1500000 && (url.matches("^data:.*") || url.matches("^blob:.*")))
+               (url.size() <= 1500000 && url.size() >= 5 && (url[0:5] == "data:" || url[0:5] == "blob:"))
              );
     }
 
@@ -490,8 +517,13 @@ service cloud.firestore {
              (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*')))) &&
              isValidOptionalList('globalDropLinks', 5) &&
              (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
+             (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
              (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
+             isValidOptionalString('ipHash', 0, 64) &&
+             isValidOptionalString('registrationIP', 0, 45) &&
+             isValidOptionalString('ipKey', 0, 64) &&
+             (!('registrationTimestamp' in data) || isValidTimestampOrNumber(data.registrationTimestamp) || isValidOptionalString('registrationTimestamp', 0, 64)) &&
              isValidOptionalList('blockedUsers', 500) &&
              isValidOptionalList('mutedUsers', 500) &&
              isValidOptionalList('archivedChats', 500) &&
@@ -517,6 +549,15 @@ service cloud.firestore {
              (!('tokens' in data) || (data.tokens is number && data.tokens >= 0 && (('tokens' in prev && (data.tokens <= prev.tokens || (prev.tokens <= 100 && data.tokens <= 2020))) || (!('tokens' in prev) && data.tokens <= 2020))) || isSuperAdmin()) &&
              (!('uid' in data) || ('uid' in prev && data.uid == prev.uid) || (!('uid' in prev) && data.uid == request.auth.uid) || isSuperAdmin()) &&
              (!('createdAt' in prev) || !('createdAt' in data) || data.createdAt == prev.createdAt || isSuperAdmin()) &&
+             (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt) || ('createdAt' in prev && data.createdAt == prev.createdAt) || isSuperAdmin()) &&
+             (!('ipHash' in prev) || ('ipHash' in data && data.ipHash == prev.ipHash) || isSuperAdmin()) &&
+             (!('registrationIP' in prev) || ('registrationIP' in data && data.registrationIP == prev.registrationIP) || isSuperAdmin()) &&
+             (!('ipKey' in prev) || ('ipKey' in data && data.ipKey == prev.ipKey) || isSuperAdmin()) &&
+             (!('registrationTimestamp' in prev) || ('registrationTimestamp' in data && data.registrationTimestamp == prev.registrationTimestamp) || isSuperAdmin()) &&
+             isValidOptionalString('ipHash', 0, 64) &&
+             isValidOptionalString('registrationIP', 0, 45) &&
+             isValidOptionalString('ipKey', 0, 64) &&
+             (!('registrationTimestamp' in data) || isValidTimestampOrNumber(data.registrationTimestamp) || isValidOptionalString('registrationTimestamp', 0, 64) || ('registrationTimestamp' in prev && data.registrationTimestamp == prev.registrationTimestamp)) &&
              isValidOptionalString('name', 0, 100) &&
              isValidOptionalString('username', 0, 100) &&
              isValidOptionalString('displayName', 0, 100) &&
@@ -532,11 +573,11 @@ service cloud.firestore {
              isValidOptionalUrl('globalDropAvatar') &&
              isValidOptionalUrl('globalDropBanner') &&
              isValidOptionalUrl('bannerUrl') &&
-             (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*')))) &&
+             (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*'))) || ('website' in prev && data.website == prev.website)) &&
              isValidOptionalList('globalDropLinks', 5) &&
              (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
-             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
-             (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt) || ('updatedAt' in prev && data.updatedAt == prev.updatedAt)) &&
+             (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0) || ('updatedAtMs' in prev && data.updatedAtMs == prev.updatedAtMs)) &&
              isValidOptionalList('blockedUsers', 500) &&
              isValidOptionalList('mutedUsers', 500) &&
              isValidOptionalList('archivedChats', 500) &&
@@ -1089,6 +1130,30 @@ service cloud.firestore {
              isValidOptionalString('targetType', 0, 50);
     }
 
+    function isQuotaDataAllowingCreate(quotaData) {
+      return (!('blocked' in quotaData) || quotaData.blocked != true) &&
+             (
+               ('exempt' in quotaData && quotaData.exempt == true) ||
+               (
+                 'count' in quotaData &&
+                 quotaData.count is int &&
+                 (
+                   quotaData.count < 2 ||
+                   (
+                     quotaData.count == 2 &&
+                     'lastUid' in quotaData &&
+                     quotaData.lastUid == request.auth.uid
+                   )
+                 )
+               )
+             );
+    }
+
+    function isValidSignupIpQuotaForUserCreate(ipHash) {
+      return !exists(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)) ||
+             isQuotaDataAllowingCreate(get(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)).data);
+    }
+
     // ===============================================================
     // 1. USERS COLLECTION & SUBCOLLECTIONS
     // ===============================================================
@@ -1096,11 +1161,31 @@ service cloud.firestore {
       // Authenticated users can read directory profiles for contacts/chat lookup (unauthenticated denied)
       allow read: if isAuthenticated();
 
-      // Profile creation restricted to owner with anti-privilege escalation & payload bounds
-      allow create: if isOwner(uid) && isValidUserCreate(request.resource.data);
+      // Profile creation restricted to owner with anti-privilege escalation, IP quota enforcement & payload bounds
+      allow create: if isOwner(uid) &&
+                       isValidUserCreate(request.resource.data) &&
+                       (
+                         !('ipHash' in request.resource.data) ||
+                         !(request.resource.data.ipHash is string) ||
+                         !request.resource.data.ipHash.matches('^[a-f0-9]{64}$') ||
+                         isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash) ||
+                         isSuperAdmin()
+                       );
 
-      // Updates restricted to owner, authenticated self-only followers/chat-approval toggles, or SuperAdmin
+      // Updates restricted to owner, owner-only following list mutations, authenticated self-only followers/chat-approval toggles, or SuperAdmin
       allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
+                       (
+                         isOwner(uid) &&
+                         isValidOptionalList('following', 10000) &&
+                         (
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['following']) ||
+                           (
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['following', 'updatedAt', 'updatedAtMs']) &&
+                             (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) || isValidTimestampOrNumber(request.resource.data.updatedAt)) &&
+                             (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAtMs']) || request.resource.data.updatedAtMs == null || (request.resource.data.updatedAtMs is number && request.resource.data.updatedAtMs >= 0))
+                           )
+                         )
+                       ) ||
                        (
                          isAuthenticated() &&
                          request.auth.uid != uid &&
@@ -2495,6 +2580,60 @@ service cloud.firestore {
 
     match /ip_registrations/{ipKey} {
       allow read, write: if isSuperAdmin();
+    }
+
+    // PII-free SHA-256 IP signup quota lock (pre-signup get without enumeration; max 2 accounts unless exempt)
+    match /signup_ip_quotas/{ipHash} {
+      allow get: if ipHash.matches('^[a-f0-9]{64}$') || isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if (
+        isAuthenticated() &&
+        ipHash.matches('^[a-f0-9]{64}$') &&
+        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
+        request.resource.data.keys().hasAll(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
+        request.resource.data.count is int &&
+        request.resource.data.count == 1 &&
+        request.resource.data.blocked is bool &&
+        request.resource.data.blocked == false &&
+        request.resource.data.exempt is bool &&
+        request.resource.data.exempt == false &&
+        request.resource.data.lastUid is string &&
+        request.resource.data.lastUid == request.auth.uid &&
+        isValidTimestampOrNumber(request.resource.data.updatedAt)
+      ) || isSuperAdmin();
+      allow update: if (
+        isAuthenticated() &&
+        resource != null &&
+        ipHash.matches('^[a-f0-9]{64}$') &&
+        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
+        request.resource.data.keys().hasAll(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
+        (!('blocked' in resource.data) || resource.data.blocked != true) &&
+        (('exempt' in resource.data && resource.data.exempt == true) || ('count' in resource.data && resource.data.count is int && resource.data.count < 2)) &&
+        'count' in resource.data &&
+        resource.data.count is int &&
+        request.resource.data.count is int &&
+        request.resource.data.count == resource.data.count + 1 &&
+        (('blocked' in resource.data && request.resource.data.blocked == resource.data.blocked) || (!('blocked' in resource.data) && request.resource.data.blocked == false)) &&
+        (('exempt' in resource.data && request.resource.data.exempt == resource.data.exempt) || (!('exempt' in resource.data) && request.resource.data.exempt == false)) &&
+        request.resource.data.lastUid is string &&
+        request.resource.data.lastUid == request.auth.uid &&
+        isValidTimestampOrNumber(request.resource.data.updatedAt)
+      ) || isSuperAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    // Write-once user signup audit log (SuperAdmin readable/manageable only)
+    match /ip_registration_logs/{uid} {
+      allow create: if isOwner(uid) &&
+                       request.resource.data.keys().hasOnly(['uid', 'ipHash', 'country', 'city', 'isp', 'createdAt']) &&
+                       'uid' in request.resource.data &&
+                       request.resource.data.uid == request.auth.uid &&
+                       isValidOptionalString('ipHash', 0, 64) &&
+                       isValidOptionalString('country', 0, 100) &&
+                       isValidOptionalString('city', 0, 100) &&
+                       isValidOptionalString('isp', 0, 150) &&
+                       (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt));
+      allow read, update, delete: if isSuperAdmin();
     }
 
     // Crashlytics Error Logging (/systemErrors/{errorId})

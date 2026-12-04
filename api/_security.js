@@ -832,25 +832,29 @@ export function enforceWaf(req, res) {
       return false;
     }
 
-    // 3. SQLi / NoSQLi Pattern Matching
-    for (const pattern of sqlInjectionPatterns) {
-      pattern.lastIndex = 0;
-      if (pattern.test(normalized)) {
-        console.error(`[NEXCHAT WAF BLOCK] Injection payload detected from ${ip}: ${normalized.slice(0, 160)}`);
-        
-        reportThreatToFortress({
-          source: "NEXCHAT-EDGE",
-          attackType: "SQLI_NOSQLI_INJECTION",
-          clientIp: ip,
-          payloadSnippet: normalized.slice(0, 160),
-        });
+    // 3. SQLi / NoSQLi Pattern Matching (skip SQL keyword/hex scan on binary/filename blob transfer routes where validatePathname enforces strict safety)
+    const reqPath = rawUrl.split("?")[0].toLowerCase();
+    const isMediaTransferRoute = reqPath.startsWith("/api/upload") || reqPath.startsWith("/api/serve-blob");
+    if (!isMediaTransferRoute) {
+      for (const pattern of sqlInjectionPatterns) {
+        pattern.lastIndex = 0;
+        if (pattern.test(normalized)) {
+          console.error(`[NEXCHAT WAF BLOCK] Injection payload detected from ${ip}: ${normalized.slice(0, 160)}`);
+          
+          reportThreatToFortress({
+            source: "NEXCHAT-EDGE",
+            attackType: "SQLI_NOSQLI_INJECTION",
+            clientIp: ip,
+            payloadSnippet: normalized.slice(0, 160),
+          });
 
-        res.setHeader("Content-Type", "application/json");
-        res.status(403).json({
-          error: "Request blocked by security filter",
-          code: "WAF_VIOLATION",
-        });
-        return false;
+          res.setHeader("Content-Type", "application/json");
+          res.status(403).json({
+            error: "Request blocked by security filter",
+            code: "WAF_VIOLATION",
+          });
+          return false;
+        }
       }
     }
 

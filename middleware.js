@@ -76,17 +76,27 @@ export default function middleware(request) {
   // =========================================================================
   // 1. DEFENSE PROTOCOL 1: EDGE WAF (SQLi & NoSQLi Filter)
   // =========================================================================
-  const targets = [
-    rawUrl,
-    decodedUrl,
-    search,
-    request.headers.get('user-agent') || '',
-    request.headers.get('referer') || '',
-  ];
-  const combined = targets.join(' ');
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  const isBlobStorageRoute = normalizedPath === '/api/upload' || normalizedPath === '/api/serve-blob';
 
-  for (const pattern of SQL_INJECTION_PATTERNS) {
-    if (pattern.test(combined)) {
+  if (isBlobStorageRoute) {
+    // Allow legitimate filenames containing SQL-like words ("create", "update", "select") or hex IDs ("0x...");
+    // enforce only path-traversal / null-byte blocking here (both routes also run api/_security.js validatePathname).
+    let decodedSearch = search;
+    try {
+      decodedSearch = decodeURIComponent(search);
+    } catch (_) {}
+
+    const hasPathTraversal =
+      search.includes('..') ||
+      decodedSearch.includes('..') ||
+      search.includes('\\') ||
+      decodedSearch.includes('\\') ||
+      search.includes('\0') ||
+      decodedSearch.includes('\0') ||
+      /%00|%2e%2e/i.test(search);
+
+    if (hasPathTraversal) {
       return new Response(
         JSON.stringify({
           error: 'Request blocked by security filter',
@@ -102,6 +112,35 @@ export default function middleware(request) {
           },
         }
       );
+    }
+  } else {
+    const targets = [
+      rawUrl,
+      decodedUrl,
+      search,
+      request.headers.get('user-agent') || '',
+      request.headers.get('referer') || '',
+    ];
+    const combined = targets.join(' ');
+
+    for (const pattern of SQL_INJECTION_PATTERNS) {
+      if (pattern.test(combined)) {
+        return new Response(
+          JSON.stringify({
+            error: 'Request blocked by security filter',
+            code: 'WAF_VIOLATION',
+          }),
+          {
+            status: 403,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Content-Type-Options': 'nosniff',
+              'X-Frame-Options': 'DENY',
+              'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+            },
+          }
+        );
+      }
     }
   }
 

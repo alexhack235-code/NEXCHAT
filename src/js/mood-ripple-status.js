@@ -2175,6 +2175,7 @@
       this.updateComposerUI();
 
       try {
+        await window.ensureSecondaryAuth?.();
         const user = getUserMeta();
         const statusId = `mood_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const caption = (this.composerModal?.querySelector('#nexMoodCaptionInput')?.value || '').trim();
@@ -2215,11 +2216,13 @@
           }
         }
 
-        // 2. Attach to standard Status feed (`statuses/{statusId}`) using rules-compliant fields
-        if (db && doc && setDoc && (!audioUrl.startsWith('data:') || audioUrl.length < 950000)) {
+        // 2. Attach to standard Status feed (`statuses/{statusId}`) on PRIMARY db using primary Auth UID
+        const primaryDb = window.db;
+        const primaryUid = window.auth?.currentUser?.uid || window.myUID || user.uid;
+        if (primaryDb && doc && setDoc && (!audioUrl.startsWith('data:') || audioUrl.length < 950000)) {
           try {
             const statusFeedDoc = {
-              userId: user.uid,
+              userId: primaryUid,
               username: user.username,
               profilePic: user.profilePic,
               privacyMode: 'contacts',
@@ -2237,7 +2240,7 @@
               expiresAt: new Date(expiresAtMs),
               expiresAtMs
             };
-            await setDoc(doc(db, 'statuses', statusId), statusFeedDoc);
+            await setDoc(doc(primaryDb, 'statuses', statusId), statusFeedDoc);
           } catch (feedErr) {
             console.warn('[MOOD RIPPLE] statuses feed attach notice:', feedErr?.message || feedErr);
           }
@@ -2612,6 +2615,7 @@
               });
               vibePeakPalette = topVal > 0 ? topPal : vibePeakPalette;
 
+              await window.ensureSecondaryAuth?.();
               const user = getUserMeta();
               const audioUrl = await uploadMoodAudio(rBlob, 'status_mood_replies', user.uid);
               const replyObj = {

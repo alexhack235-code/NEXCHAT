@@ -1574,6 +1574,7 @@
 
     async writeRoundToFirestore(roundData) {
       try {
+        await window.ensureSecondaryAuth?.();
         const fs = await this.getFirestoreApi();
         if (!fs || !fs.db) return false;
         const ref = fs.doc(fs.db, 'meme_rounds', roundData.roundId);
@@ -1587,6 +1588,7 @@
 
     async patchRoundInFirestore(roundId, patchObj) {
       try {
+        await window.ensureSecondaryAuth?.();
         const fs = await this.getFirestoreApi();
         if (!fs || !fs.db) return false;
         const ref = fs.doc(fs.db, 'meme_rounds', roundId);
@@ -1842,6 +1844,7 @@
       const roundId = `meme_${now}_${Math.random().toString(36).slice(2, 7)}`;
       const templateIndex = this.selectedTemplateIndex;
       const tpl = MEME_TEMPLATES[templateIndex] || MEME_TEMPLATES[0];
+      await window.ensureSecondaryAuth?.();
       const durationSec = this.selectedDurationSec || DEFAULT_ROUND_SECONDS;
       const hostUid = getMyUid();
       const hostName = getMyName();
@@ -1922,6 +1925,7 @@
         return false;
       }
 
+      await window.ensureSecondaryAuth?.();
       const uid = getMyUid();
       const name = getMyName();
       const key = safeFieldKey(uid);
@@ -1987,6 +1991,7 @@
       const round = this.roundsCache[roundId];
       if (!round || round.state !== 'reveal') return;
 
+      await window.ensureSecondaryAuth?.();
       const voterUid = getMyUid();
       const voterKey = safeFieldKey(voterUid);
       const nextVotes = { ...(round.votes || {}), [voterKey]: targetEntryKey };

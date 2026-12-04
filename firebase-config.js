@@ -7,7 +7,7 @@ import { getDatabase } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-
 import { firebaseConfig } from './firebase-public-config.js';
 import { secondaryFirebaseConfig } from './firebase-secondary-public-config.js';
 
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 
 // Avoid sessionStorage-dependent state in storage-partitioned WebViews / browsers
 let initializedAuth;
@@ -64,6 +64,7 @@ enableNetwork(db)
     console.error('[ERROR] Failed to enable Firestore network:', err);
   });
 
+window.firebaseApp = app;
 window.auth = auth;
 window.db = db;
 window.rtdb = rtdb;
@@ -72,21 +73,37 @@ window.secondaryDb = secondaryDb;
 window.isSecondaryProjectConfigured = isSecondaryProjectConfigured;
 
 let _secondaryAuthPromise = null;
+let _secondaryAuthCooldownUntil = 0;
 /**
  * Silently establishes a Firebase Auth session on the secondary project (`nexo-tech-2402c`)
- * whenever the secondary project is active so secondary Firestore writes satisfy `request.auth != null`.
+ * ONLY when a primary authenticated user exists so bots cannot farm anonymous secondary accounts.
  */
 export async function ensureSecondaryAuth() {
   if (!isSecondaryProjectConfigured || resolvedSecondaryAuth === auth) {
     return auth.currentUser || null;
   }
+  if (!auth.currentUser) {
+    return null;
+  }
   if (resolvedSecondaryAuth.currentUser) {
     return resolvedSecondaryAuth.currentUser;
   }
+  if (Date.now() < _secondaryAuthCooldownUntil) {
+    return null;
+  }
+  try {
+    const calls = parseInt(sessionStorage.getItem('nex_sec_auth_calls') || '0', 10);
+    if (calls >= 3) {
+      return null;
+    }
+    sessionStorage.setItem('nex_sec_auth_calls', String(calls + 1));
+  } catch (_) {}
+
   if (_secondaryAuthPromise) return _secondaryAuthPromise;
   _secondaryAuthPromise = signInAnonymously(resolvedSecondaryAuth)
     .then((cred) => cred?.user || resolvedSecondaryAuth.currentUser || null)
     .catch((err) => {
+      _secondaryAuthCooldownUntil = Date.now() + 30000;
       console.warn('[WARN] Secondary anonymous auth unavailable:', err?.code || err?.message || err);
       return resolvedSecondaryAuth.currentUser || null;
     })

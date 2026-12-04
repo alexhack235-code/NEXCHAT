@@ -137,7 +137,7 @@ function createCyberStickerElement(url, altText, isOwn, attachment = null) {
       if (window.nexStickerStore && typeof window.nexStickerStore.saveCustomSticker === 'function') {
         window.nexStickerStore.saveCustomSticker({
           id: 'stk_' + Date.now(),
-          name: altText ? String(altText).replace('.webp', '') : 'Saved Sticker',
+          name: altText ? String(altText).replace(/\.(webp|gif)$/i, '') : 'Saved Sticker',
           pack: 'my_stickers',
           dataUrl: url,
           isVideoSticker: isVideo,
@@ -211,7 +211,6 @@ import {
 } from "./src/js/low-end-perf.js";
 import {
   GlobalDropPhotoStudio,
-  getOfflineCyberGifCatalog,
   createOfflineGifFile
 } from "./src/js/global-drop-studio.js";
 import "./src/js/image-annotator.js";
@@ -345,7 +344,7 @@ function scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, expectedGen) {
     }
   }, 180);
 }
-import { auth, db, rtdb, secondaryDb } from "./firebase-config.js";
+import { app, auth, db, rtdb, secondaryDb } from "./firebase-config.js";
 import { chronexAI } from "./chronex-ai-service.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
@@ -1934,7 +1933,7 @@ try {
     }).catch(() => navigator.serviceWorker.ready);
 // 3. Dynamically import Firebase Messaging SDK
 const { getMessaging, getToken, onMessage } = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging.js');
-fcmMessaging = getMessaging(app);
+fcmMessaging = getMessaging(app || window.firebaseApp);
 // 4. Obtain FCM Web Push Token and persist to users/{uid}/webPushToken
 const vapidKey = window.VAPID_KEY || 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuYkr3qBUYIHBQFLXYp5Nksh8U';
 try {
@@ -6676,8 +6675,8 @@ function cleanupActiveConversationListeners({ clearSelectedChat = false } = {}) 
     try { window.NexWarRoomEngine.unmountWarRoom(); } catch (_) {}
   }
   revokeAllActiveVoiceBlobUrls();
-  if (typeof closeChatGifDrawer === 'function') {
-    try { closeChatGifDrawer(); } catch (_) {}
+  if (window.nexStickerStore && typeof window.nexStickerStore.closeStoreModal === 'function') {
+    try { window.nexStickerStore.closeStoreModal(); } catch (_) {}
   }
   if (clearSelectedChat) {
     clearGroupChatRestrictions();
@@ -7316,16 +7315,18 @@ window.dispatchStickerMessage = async function(stickerUrl, stickerName, stickerM
     return;
   }
   const isVideo = Boolean(stickerMeta?.isVideoSticker || /\.(mp4|webm|mov)(\?|$)|^data:video\//i.test(stickerUrl || ''));
-  const ext = isVideo ? 'mp4' : 'webp';
+  const isGif = Boolean(stickerMeta?.isGifSticker || stickerMeta?.mimeType === 'image/gif' || /^data:image\/gif/i.test(stickerUrl || ''));
+  const ext = isVideo ? 'mp4' : (isGif ? 'gif' : 'webp');
   const stickerAttachment = {
     downloadURL: stickerUrl,
     imageUrl: stickerUrl,
     url: stickerUrl,
     fileName: (stickerName || 'sticker') + '.' + ext,
     fileType: isVideo ? (stickerMeta?.mimeType || 'video/mp4') : 'sticker',
-    mimeType: stickerMeta?.mimeType || (isVideo ? 'video/mp4' : 'image/webp'),
+    mimeType: stickerMeta?.mimeType || (isVideo ? 'video/mp4' : (isGif ? 'image/gif' : 'image/webp')),
     isSticker: true,
     isVideoSticker: isVideo,
+    isGifSticker: isGif,
     hasAudio: Boolean(stickerMeta?.hasAudio || stickerMeta?.audioUrl || (stickerMeta?.soundPreset && stickerMeta.soundPreset !== 'none') || isVideo),
     audioUrl: stickerMeta?.audioUrl || null,
     soundPreset: stickerMeta?.soundPreset || null
@@ -7333,7 +7334,7 @@ window.dispatchStickerMessage = async function(stickerUrl, stickerName, stickerM
   if (currentChatType === 'group' && typeof sendGroupMessage === 'function') {
     await sendGroupMessage(currentChatUser, '', stickerAttachment);
     if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
-    if (typeof showNotif === 'function') showNotif(isVideo ? "Video Sticker sent!" : "Sticker sent!", "success", 1200);
+    if (typeof showNotif === 'function') showNotif(isVideo ? "Video Sticker sent!" : (isGif ? "GIF sent!" : "Sticker sent!"), "success", 1200);
     return;
   }
 const clientMsgId = `stk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -7385,7 +7386,7 @@ if (typeof updateLocalSentMessageStatus === 'function') {
     console.warn("Sticker sync note:", err?.message);
   }
 if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
-if (typeof showNotif === 'function') showNotif("Sticker sent!", "success", 1200);
+if (typeof showNotif === 'function') showNotif(isGif ? "GIF sent!" : "Sticker sent!", "success", 1200);
 };
 // Global Dispatcher for Voice Notes
 window.dispatchVoiceNoteMessage = async function(audioDataUrl, durationSec, transcript = '') {
@@ -14188,193 +14189,46 @@ function openPhotoComposerItemInStudio(item) {
   }
 }
 
-const chatGifDrawerState = {
-  isOpen: false,
-  source: 'chat',
-  query: '',
-  prevParent: null,
-  prevNextSibling: null,
-  floated: false
-};
-
-function closeChatGifDrawer() {
-  const drawer = document.getElementById('chatGifDrawer');
-  const btn = document.getElementById('chatGifBtn');
-  if (btn) btn.classList.remove('active');
-  chatGifDrawerState.isOpen = false;
-  if (!drawer) return;
-  drawer.style.display = 'none';
-  if (chatGifDrawerState.floated) {
-    drawer.style.removeProperty('position');
-    drawer.style.removeProperty('z-index');
-    drawer.style.removeProperty('left');
-    drawer.style.removeProperty('bottom');
-    drawer.style.removeProperty('transform');
-    drawer.style.removeProperty('width');
-    drawer.style.removeProperty('max-width');
-    drawer.style.removeProperty('margin-bottom');
-    if (chatGifDrawerState.prevParent) {
-      if (chatGifDrawerState.prevNextSibling && chatGifDrawerState.prevNextSibling.parentNode === chatGifDrawerState.prevParent) {
-        chatGifDrawerState.prevParent.insertBefore(drawer, chatGifDrawerState.prevNextSibling);
-      } else {
-        chatGifDrawerState.prevParent.appendChild(drawer);
-      }
+function convertStickerOrGifItemToFile(item) {
+  if (!item) return null;
+  if (item.file instanceof File) return item.file;
+  if (item.blob instanceof Blob) {
+    if (typeof createOfflineGifFile === 'function' && item.mimeType === 'image/gif') {
+      const f = createOfflineGifFile(item);
+      if (f) return f;
     }
-    chatGifDrawerState.floated = false;
-    chatGifDrawerState.prevParent = null;
-    chatGifDrawerState.prevNextSibling = null;
-  }
-}
-
-function renderChatGifGrid(searchTerm = '') {
-  const grid = document.getElementById('chatGifGrid');
-  if (!grid) return;
-  const term = String(searchTerm || '').trim().toLowerCase();
-  const catalog = typeof getOfflineCyberGifCatalog === 'function' ? getOfflineCyberGifCatalog() : [];
-  const filtered = term
-    ? catalog.filter((entry) => {
-        const label = String(entry.label || '').toLowerCase();
-        const kws = Array.isArray(entry.keywords) ? entry.keywords.join(' ').toLowerCase() : String(entry.keywords || '').toLowerCase();
-        return label.includes(term) || kws.includes(term);
-      })
-    : catalog;
-  grid.innerHTML = '';
-  if (!filtered.length) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'grid-column: 1 / -1; text-align: center; color: #94a3b8; font-size: 12px; padding: 14px 8px;';
-    empty.textContent = 'No matching offline GIFs';
-    grid.appendChild(empty);
-    return;
-  }
-  filtered.forEach((entry) => {
-    const itemBtn = document.createElement('button');
-    itemBtn.type = 'button';
-    itemBtn.className = 'nex-chat-gif-item';
-    itemBtn.title = entry.label || 'GIF';
-    const img = document.createElement('img');
-    img.src = entry.dataUrl;
-    img.alt = entry.label || 'Cyber GIF';
-    img.loading = 'lazy';
-    const span = document.createElement('span');
-    span.textContent = entry.label || 'Cyber GIF';
-    itemBtn.appendChild(img);
-    itemBtn.appendChild(span);
-    itemBtn.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      handleSelectedGifFromDrawer(entry);
+    const ext = item.mimeType === 'image/gif' ? 'gif' : (item.mimeType === 'image/svg+xml' ? 'svg' : 'webp');
+    const safeBase = String(item.fileName || item.label || item.name || 'sticker').replace(/[^\w.-]+/g, '_');
+    const fileName = /\.[a-z0-9]+$/i.test(safeBase) ? safeBase : `${safeBase}.${ext}`;
+    return new File([item.blob], fileName, {
+      type: item.mimeType || item.blob.type || 'image/gif',
+      lastModified: Date.now()
     });
-    grid.appendChild(itemBtn);
-  });
-}
-
-async function handleSelectedGifFromDrawer(entryOrFile) {
-  if (!entryOrFile) return;
-  let gifFile = entryOrFile instanceof File ? entryOrFile : (typeof createOfflineGifFile === 'function' ? createOfflineGifFile(entryOrFile) : null);
-  if (!gifFile) return;
-  gifFile._nexIsGif = true;
-  if (!(entryOrFile instanceof File) && entryOrFile.dataUrl) {
-    gifFile._nexOfflineDataUrl = entryOrFile.dataUrl;
   }
-  const fromComposer = chatGifDrawerState.source === 'composer' && isPhotoComposerOpen();
-  closeChatGifDrawer();
-  if (fromComposer) {
-    openPhotoComposerWithFiles([gifFile], { append: photoComposerState.items.length > 0 });
-    return;
-  }
-  if (!currentChatUser) {
-    if (typeof showNotif === 'function') showNotif('Open a chat to send a GIF', 'info', 2000);
-    return;
-  }
-  await sendMessage(null, {
-    file: gifFile,
-    text: '',
-    isGif: true,
-    bypassThrottle: true
-  });
-}
-
-function openChatGifDrawer({ source = 'chat' } = {}) {
-  const drawer = document.getElementById('chatGifDrawer');
-  if (!drawer) return;
-  initChatGifDrawer();
-  chatGifDrawerState.source = source;
-  chatGifDrawerState.isOpen = true;
-  if (source === 'composer' && isPhotoComposerOpen()) {
-    if (!chatGifDrawerState.floated) {
-      chatGifDrawerState.prevParent = drawer.parentNode;
-      chatGifDrawerState.prevNextSibling = drawer.nextSibling;
-      document.body.appendChild(drawer);
-      chatGifDrawerState.floated = true;
+  const dataUrl = String(item.dataUrl || '');
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return null;
+  try {
+    const header = dataUrl.slice(0, commaIdx);
+    const body = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/^data:([^;]+)/i);
+    const mime = item.mimeType || (mimeMatch ? mimeMatch[1] : 'image/gif');
+    let blob;
+    if (/;base64/i.test(header)) {
+      const bin = atob(body);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      blob = new Blob([bytes], { type: mime });
+    } else {
+      blob = new Blob([decodeURIComponent(body)], { type: mime });
     }
-    drawer.style.position = 'fixed';
-    drawer.style.zIndex = '100075';
-    drawer.style.left = '50%';
-    drawer.style.bottom = '86px';
-    drawer.style.transform = 'translateX(-50%)';
-    drawer.style.width = 'min(94vw, 460px)';
-    drawer.style.maxWidth = 'min(94vw, 460px)';
-    drawer.style.marginBottom = '0';
-  }
-  drawer.style.display = 'flex';
-  const btn = document.getElementById('chatGifBtn');
-  if (btn && source === 'chat') btn.classList.add('active');
-  const searchInput = document.getElementById('chatGifSearch');
-  if (searchInput) {
-    searchInput.value = '';
-    chatGifDrawerState.query = '';
-  }
-  renderChatGifGrid('');
-}
-
-function initChatGifDrawer() {
-  const drawer = document.getElementById('chatGifDrawer');
-  if (!drawer || drawer.dataset.bound === 'true') return;
-  drawer.dataset.bound = 'true';
-
-  document.getElementById('chatGifCloseBtn')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    closeChatGifDrawer();
-  });
-
-  const searchInput = document.getElementById('chatGifSearch');
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      chatGifDrawerState.query = searchInput.value || '';
-      renderChatGifGrid(chatGifDrawerState.query);
-    });
-  }
-
-  const uploadBtn = document.getElementById('chatGifUploadBtn');
-  const gifFileInput = document.getElementById('chatGifFileInput');
-  if (uploadBtn && gifFileInput) {
-    uploadBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      gifFileInput.click();
-    });
-    gifFileInput.addEventListener('change', async (e) => {
-      const f = e.target.files?.[0];
-      e.target.value = '';
-      if (!f) return;
-      if (!validateCandidateAttachmentFile(f)) return;
-      await handleSelectedGifFromDrawer(f);
-    });
-  }
-
-  const chatGifBtn = document.getElementById('chatGifBtn');
-  if (chatGifBtn && chatGifBtn.dataset.bound !== 'true') {
-    chatGifBtn.dataset.bound = 'true';
-    chatGifBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (chatGifDrawerState.isOpen && chatGifDrawerState.source === 'chat') {
-        closeChatGifDrawer();
-      } else {
-        openChatGifDrawer({ source: 'chat' });
-      }
-    });
+    const ext = mime === 'image/gif' ? 'gif' : (mime === 'image/svg+xml' ? 'svg' : 'webp');
+    const safeBase = String(item.fileName || item.label || item.name || 'sticker').replace(/[^\w.-]+/g, '_');
+    const fileName = /\.[a-z0-9]+$/i.test(safeBase) ? safeBase : `${safeBase}.${ext}`;
+    return new File([blob], fileName, { type: mime, lastModified: Date.now() });
+  } catch (err) {
+    console.warn('[PhotoComposer] Failed converting selected sticker/GIF:', err);
+    return null;
   }
 }
 
@@ -14813,7 +14667,6 @@ function initPhotoComposer() {
     showNotif(photoComposerState.isHd ? "HD photo quality enabled" : "Standard photo compression enabled", "info", 1400);
   });
 
-  initChatGifDrawer();
   const previewImgEl = document.getElementById('photoComposerPreviewImg');
   if (previewImgEl && previewImgEl.dataset.studioBound !== 'true') {
     previewImgEl.dataset.studioBound = 'true';
@@ -14835,7 +14688,15 @@ function initPhotoComposer() {
   document.getElementById('photoComposerGifBtn')?.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    openChatGifDrawer({ source: 'composer' });
+    window.nexStickerStore?.openStoreModal('gifs', {
+      onSelect: (gifItem) => {
+        const gifFile = convertStickerOrGifItemToFile(gifItem);
+        if (!gifFile) return;
+        gifFile._nexIsGif = Boolean(gifItem?.isGif || gifItem?.isGifSticker || gifItem?.mimeType === 'image/gif' || /\.gif$/i.test(gifFile.name));
+        if (gifItem?.dataUrl) gifFile._nexOfflineDataUrl = gifItem.dataUrl;
+        openPhotoComposerWithFiles([gifFile], { append: photoComposerState.items.length > 0 });
+      }
+    });
   });
 
   document.getElementById('photoComposerAnnotateBtn')?.addEventListener('click', (e) => {
@@ -14869,10 +14730,11 @@ function initPhotoComposer() {
       const gdStudio = document.getElementById('globalDropPhotoStudio');
       const gdLightbox = document.getElementById('globalDropLightbox');
       if ((gdStudio && gdStudio.classList.contains('is-open')) || (gdLightbox && gdLightbox.classList.contains('is-open'))) return;
-      if (chatGifDrawerState.isOpen) {
+      const stickerStoreModal = document.getElementById('stickerStoreModal');
+      if (stickerStoreModal && stickerStoreModal.style.display !== 'none') {
         e.preventDefault();
         e.stopPropagation();
-        closeChatGifDrawer();
+        window.nexStickerStore?.closeStoreModal?.();
         return;
       }
       const annotator = document.getElementById('nex-image-annotator-modal');
@@ -29416,7 +29278,6 @@ if (typeof document !== 'undefined') {
   const initPolishedFeatures = () => {
     initAttachmentHubActions();
     initPhotoComposer();
-    initChatGifDrawer();
     initStatusPostingTriggers();
 const inlinePolish = document.getElementById('aiPolishInputBtn');
 if (inlinePolish && !inlinePolish.dataset.bound) {

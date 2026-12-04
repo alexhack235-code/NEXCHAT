@@ -695,6 +695,7 @@
 
     async persistChain(chainData) {
       if (!chainData?.chainId) return;
+      await global.ensureSecondaryAuth?.();
       this.chainsCache[chainData.chainId] = chainData;
       this.saveCache();
 
@@ -1499,6 +1500,7 @@
 
         try {
           this.stopPlayback();
+          await global.ensureSecondaryAuth?.();
           const identity = getIdentity();
           const { chatId, chatType } = getActiveChatContext();
           const maxLayers = Math.max(2, Math.min(8, parseInt(modal.querySelector('#nexBcMaxLayersSelect').value, 10) || DEFAULT_MAX_LAYERS));
@@ -1764,6 +1766,7 @@
             return;
           }
 
+          await global.ensureSecondaryAuth?.();
           const identity = getIdentity();
           const [uploadedMixUrl, uploadedLayerUrl] = await Promise.all([
             this.uploadAudioBlob(mixedBlob, identity.uid),

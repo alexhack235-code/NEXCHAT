@@ -96,8 +96,8 @@ export default async function handler(req, res) {
     if (type !== 'password_reset') {
       const authUser = await verifyFirebaseIdToken(req);
       const appSecret = req.headers['x-nexchat-secret'] || '';
-      const expectedSecret = process.env.NEXCHAT_SECRET || 'NEXCHAT_ULTRA_12345';
-      const hasValidSecret = constantTimeSafeEqual(String(appSecret), String(expectedSecret));
+      const expectedSecret = process.env.NEXCHAT_SECRET || '';
+      const hasValidSecret = Boolean(expectedSecret && appSecret && constantTimeSafeEqual(String(appSecret), String(expectedSecret)));
 
       if (!authUser && !hasValidSecret) {
         return res.status(401).json({

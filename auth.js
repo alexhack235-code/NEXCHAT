@@ -58,7 +58,7 @@ if (typeof document !== 'undefined') {
     prefillSavedEmail();
   }
 }
-import { setDoc, doc, getDoc, updateDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
+import { setDoc, doc, getDoc, updateDoc, collection, query, where, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
 import { ref, set } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 
 const loginAttempts = new Map();
@@ -111,6 +111,58 @@ function getRandomSticker() {
 function sanitizeIpKey(ip) {
   if (!ip || ip === 'unknown') return 'unknown_ip';
   return String(ip).trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'mailinator.com', 'guerrillamail.com', 'guerrillamailblock.com', 'sharklasers.com',
+  'tempmail.com', 'temp-mail.org', '10minutemail.com', '10minutemail.net',
+  'yopmail.com', 'yopmail.fr', 'trashmail.com', 'throwawaymail.com',
+  'dispostable.com', 'getnada.com', 'maildrop.cc', 'mohmal.com',
+  'fakeinbox.com', 'mintemail.com', 'tempail.com', 'emailondeck.com'
+]);
+
+async function computeIpHash(ip) {
+  const input = `nex_signup_v1:${String(ip || 'unknown').trim().toLowerCase()}`;
+  try {
+    if (globalThis.crypto?.subtle) {
+      const buf = new TextEncoder().encode(input);
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch (_) {}
+  // Deterministic 64-hex fallback when crypto.subtle is unavailable on non-secure origins
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const parts = [];
+  for (let pass = 0; pass < 8; pass++) {
+    let h = (h1 ^ (pass * 0x27d4eb2d)) >>> 0;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i) + ((pass + 1) * 17);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    h2 = (h2 ^ h) >>> 0;
+    parts.push(((h ^ h2) >>> 0).toString(16).padStart(8, '0'));
+  }
+  return parts.join('');
+}
+
+function checkGlobalRegisterThrottle() {
+  const now = Date.now();
+  try {
+    const raw = localStorage.getItem('nex_reg_attempt_times_v1');
+    const list = Array.isArray(raw ? JSON.parse(raw) : null) ? JSON.parse(raw) : [];
+    const recent15m = list.filter(t => typeof t === 'number' && now - t < 15 * 60 * 1000);
+    if (recent15m.length > 0 && (now - recent15m[recent15m.length - 1]) < 45 * 1000) {
+      const waitSec = Math.ceil((45 * 1000 - (now - recent15m[recent15m.length - 1])) / 1000);
+      return { allowed: false, message: `Please wait ${waitSec}s before creating another account.` };
+    }
+    if (recent15m.length >= 4) {
+      return { allowed: false, message: 'Too many registration attempts from this browser. Please wait 15 minutes.' };
+    }
+    recent15m.push(now);
+    localStorage.setItem('nex_reg_attempt_times_v1', JSON.stringify(recent15m.slice(-10)));
+  } catch (_) {}
+  return { allowed: true };
 }
 
 async function detectIPAndVPN() {
@@ -190,8 +242,17 @@ async function detectIPAndVPN() {
   return null;
 }
 
-async function checkIpRegistrationLimit(ip) {
-  // Device-level check
+async function checkIpRegistrationLimit(ip, email = '') {
+  const emailDomain = String(email || '').toLowerCase().trim().split('@')[1] || '';
+  if (emailDomain && DISPOSABLE_EMAIL_DOMAINS.has(emailDomain)) {
+    return {
+      allowed: false,
+      reason: 'Disposable or temporary email domains are blocked for security. Please use a permanent email address.',
+      count: 0
+    };
+  }
+
+  // Device-level check (persisted globally across emails)
   const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
   if (localCount >= 2) {
     return {
@@ -201,15 +262,45 @@ async function checkIpRegistrationLimit(ip) {
     };
   }
 
-  if (!ip || ip === 'unknown') {
-    return { allowed: true, count: localCount };
+  let serverIpHash = null;
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 2000);
+    const guardResp = await fetch('/api/register-guard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'preflight', email }),
+      signal: controller.signal
+    });
+    clearTimeout(tid);
+    const contentType = guardResp.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const guardData = await guardResp.json().catch(() => null);
+      if (guardData?.ipHash && /^[a-f0-9]{64}$/.test(guardData.ipHash)) {
+        serverIpHash = guardData.ipHash;
+      }
+      if (guardResp.status === 403 || guardResp.status === 429 || guardData?.allowed === false) {
+        return {
+          allowed: false,
+          ipHash: serverIpHash,
+          reason: guardData?.reason || 'Network registration limit exceeded. Please try again later.',
+          count: Number(guardData?.count || 2)
+        };
+      }
+    }
+  } catch (_) {
+    // Same-origin /api/register-guard unavailable on static hosts (Firebase Hosting / Capacitor)
   }
 
-  const ipKey = sanitizeIpKey(ip);
+  const ipHash = serverIpHash || (ip && ip !== 'unknown' ? await computeIpHash(ip) : null);
+  if (!ipHash) {
+    return { allowed: true, ipHash: null, count: localCount };
+  }
+
   try {
-    const ipDocRef = doc(db, 'ip_registrations', ipKey);
+    const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
     const snap = await Promise.race([
-      getDoc(ipDocRef),
+      getDoc(quotaRef),
       new Promise((_, reject) => setTimeout(() => reject(new Error('IP check timeout')), 2500))
     ]);
 
@@ -218,79 +309,90 @@ async function checkIpRegistrationLimit(ip) {
       if (data.blocked === true) {
         return {
           allowed: false,
+          ipHash,
           reason: 'Network registration restricted by security policy. Contact SuperAdmin on WhatsApp: +234 905 434 5858.',
           count: data.count || 2
         };
       }
       if (data.exempt === true) {
-        return { allowed: true, count: data.count || 0, exempt: true };
+        return { allowed: true, ipHash, count: data.count || 0, exempt: true };
       }
-      const count = Number(data.count) || (data.accountUids ? data.accountUids.length : 0);
+      const count = Number(data.count || 0);
       if (count >= 2) {
         return {
           allowed: false,
-          reason: `Registration Limit Exceeded: Maximum 2 accounts permitted per IP address (${ip}). Existing accounts registered: ${count}/2. Contact SuperAdmin on WhatsApp: +234 905 434 5858 for an exemption.`,
-          count: count
+          ipHash,
+          reason: `Registration Limit Exceeded: Maximum 2 accounts permitted per network (${count}/2 registered). Contact SuperAdmin on WhatsApp: +234 905 434 5858 for an exemption.`,
+          count
         };
       }
-      return { allowed: true, count: count };
+      return { allowed: true, ipHash, count };
     }
-    return { allowed: true, count: 0 };
+    return { allowed: true, ipHash, count: 0 };
   } catch (err) {
-    console.warn('[AUTH] IP limit check bypass on network glitch:', err.message);
-    return { allowed: true, count: 0 };
+    console.warn('[AUTH] IP quota check note:', err.message);
+    return { allowed: true, ipHash, count: localCount };
   }
 }
 
-async function recordIpRegistration(ipInfo, uid, email, username) {
+async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash = null) {
   try {
     const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
     localStorage.setItem('nex_reg_accounts_count', String(localCount + 1));
 
-    if (!ipInfo || !ipInfo.ip || ipInfo.ip === 'unknown') return;
+    const ipHash = verifiedIpHash || (ipInfo?.ip && ipInfo.ip !== 'unknown' ? await computeIpHash(ipInfo.ip) : null);
+    if (ipHash) {
+      const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
+      const snap = await Promise.race([
+        getDoc(quotaRef),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
+      ]).catch(() => null);
 
-    const ipKey = sanitizeIpKey(ipInfo.ip);
-    const ipDocRef = doc(db, 'ip_registrations', ipKey);
-
-    const snap = await Promise.race([
-      getDoc(ipDocRef),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
-    ]).catch(() => null);
-
-    if (!snap || !snap.exists()) {
-      await setDoc(ipDocRef, {
-        ip: ipInfo.ip,
-        count: 1,
-        accountUids: [uid],
-        accountEmails: [email],
-        lastRegisteredAt: new Date().toISOString(),
-        lastUsername: username,
-        country: ipInfo.country || 'unknown',
-        city: ipInfo.city || 'unknown',
-        isp: ipInfo.isp || 'unknown',
-        blocked: false,
-        exempt: false
-      });
-    } else {
-      const existing = snap.data();
-      const currentCount = Number(existing.count || 0);
-      const uids = Array.isArray(existing.accountUids) ? [...existing.accountUids] : [];
-      const emails = Array.isArray(existing.accountEmails) ? [...existing.accountEmails] : [];
-      if (!uids.includes(uid)) uids.push(uid);
-      if (!emails.includes(email)) emails.push(email);
-
-      await updateDoc(ipDocRef, {
-        count: currentCount + 1,
-        accountUids: uids,
-        accountEmails: emails,
-        lastRegisteredAt: new Date().toISOString(),
-        lastUsername: username,
-        country: ipInfo.country || existing.country || 'unknown',
-        city: ipInfo.city || existing.city || 'unknown',
-        isp: ipInfo.isp || existing.isp || 'unknown'
-      });
+      if (!snap || !snap.exists()) {
+        await setDoc(quotaRef, {
+          count: 1,
+          blocked: false,
+          exempt: false,
+          lastUid: uid,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        const existing = snap.data();
+        const currentCount = Number(existing.count || 0);
+        await updateDoc(quotaRef, {
+          count: currentCount + 1,
+          blocked: Boolean(existing.blocked),
+          exempt: Boolean(existing.exempt),
+          lastUid: uid,
+          updatedAt: serverTimestamp()
+        });
+      }
     }
-    console.log('[AUTH] IP registration record updated for:', ipKey);
+
+    // Write-once per-UID security log readable by SuperAdmin
+    await setDoc(doc(db, 'ip_registration_logs', uid), {
+      uid,
+      ipHash: ipHash || '',
+      country: ipInfo?.country || 'unknown',
+      city: ipInfo?.city || 'unknown',
+      isp: ipInfo?.isp || 'unknown',
+      createdAt: serverTimestamp()
+    }).catch(() => {});
+
+    // Notify server-side guard cleanly if present
+    try {
+      const token = await auth.currentUser?.getIdToken?.();
+      if (token) {
+        await fetch('/api/register-guard', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ mode: 'commit', email })
+        }).catch(() => {});
+      }
+    } catch (_) {}
   } catch (err) {
     console.warn('[AUTH] Could not record IP registration:', err.message);
   }
@@ -431,9 +533,15 @@ function attachRegisterHandler() {
       return;
     }
 
-    const registerRateLimit = checkRateLimit(email, 'register', 10, 3600000); // 10 attempts per hour
+    const registerRateLimit = checkRateLimit(email, 'register', 5, 3600000);
     if (!registerRateLimit.allowed) {
       showResult(`${registerRateLimit.message}`, true);
+      return;
+    }
+
+    const globalThrottle = checkGlobalRegisterThrottle();
+    if (!globalThrottle.allowed) {
+      showResult(`${globalThrottle.message}`, true);
       return;
     }
 
@@ -446,7 +554,7 @@ function attachRegisterHandler() {
         detectedIpData = await detectIPAndVPN();
       } catch (_) { }
 
-      const ipLimitCheck = await checkIpRegistrationLimit(detectedIpData ? detectedIpData.ip : null);
+      const ipLimitCheck = await checkIpRegistrationLimit(detectedIpData ? detectedIpData.ip : null, email);
       if (!ipLimitCheck.allowed) {
         hideLoginLoader();
         showResult(`
@@ -473,9 +581,12 @@ function attachRegisterHandler() {
       const cred = await createUserWithEmailAndPassword(auth, email, pass);
       console.log('[AUTH] User created in Auth:', cred.user.uid);
 
-      // Record IP registration to ip_registrations collection (Non-blocking background promise)
-      recordIpRegistration(detectedIpData, cred.user.uid, email, username).catch(rErr => {
-        console.warn('[AUTH] Background IP registration record notice:', rErr?.message);
+      // Record IP registration quota synchronously with a tight timeout before writing profile
+      await Promise.race([
+        recordIpRegistration(detectedIpData, cred.user.uid, email, username, ipLimitCheck.ipHash || null),
+        new Promise(res => setTimeout(res, 2200))
+      ]).catch(rErr => {
+        console.warn('[AUTH] IP registration record notice:', rErr?.message);
       });
 
       const selectedAvatarInput = document.getElementById('selectedAvatarData');
@@ -498,7 +609,8 @@ function attachRegisterHandler() {
         uid: cred.user.uid,
         registrationTimestamp: new Date().toISOString(),
         registrationIP: detectedIpData?.ip || 'unknown',
-        ipKey: sanitizeIpKey(detectedIpData?.ip)
+        ipKey: sanitizeIpKey(detectedIpData?.ip),
+        ...(ipLimitCheck.ipHash ? { ipHash: ipLimitCheck.ipHash } : {})
       };
 
       // 1. Immediately store to localStorage for zero-latency session continuity

@@ -2440,3 +2440,8 @@ export function createOfflineGifFile(entry) {
     lastModified: Date.now()
   });
 }
+
+if (typeof window !== 'undefined') {
+  window.getOfflineCyberGifCatalog = getOfflineCyberGifCatalog;
+  window.createOfflineGifFile = createOfflineGifFile;
+}

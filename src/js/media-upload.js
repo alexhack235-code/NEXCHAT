@@ -7,6 +7,7 @@ import {
   getActiveCloudinaryVaults
 } from './cloudinary.js';
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
+import { uploadToImageKit } from './imagekit-vault.js';
 
 export {
   uploadMediaToCloudinary,
@@ -18,7 +19,7 @@ export {
 };
 export { uploadReelVideo, REELS_VAULTS } from './reels-vault.js';
 export { uploadStatusMedia, STATUS_VAULTS } from './status-vault.js';
-export { uploadToImageKit } from './imagekit-vault.js';
+export { uploadToImageKit };
 
 /**
  * Uploads a media file (voice note, audio, document, image) to Vercel Blob.

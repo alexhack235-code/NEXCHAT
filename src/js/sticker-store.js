@@ -443,6 +443,41 @@
       }
     }
 
+    getCustomGifs() {
+      try {
+        const raw = localStorage.getItem('nex_custom_gifs');
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter((g) => g && typeof g.dataUrl === 'string' && g.dataUrl.startsWith('data:image/gif')) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    saveCustomGif(gif) {
+      if (!gif || typeof gif.dataUrl !== 'string') return null;
+      try {
+        const list = this.getCustomGifs().filter((g) => g.id !== gif.id);
+        list.unshift(gif);
+        localStorage.setItem('nex_custom_gifs', JSON.stringify(list));
+        return gif;
+      } catch (e) {
+        console.error('[NexStickers] Failed to save custom GIF:', e);
+        if (window.showNotif) {
+          window.showNotif('Device storage is full — delete an older GIF to save a new one.', 'warning', 2600);
+        }
+        return null;
+      }
+    }
+
+    deleteCustomGif(id) {
+      try {
+        const list = this.getCustomGifs().filter((g) => g.id !== id);
+        localStorage.setItem('nex_custom_gifs', JSON.stringify(list));
+      } catch (e) {
+        console.error('[NexStickers] Failed to delete custom GIF:', e);
+      }
+    }
+
     // ─── 2. DOM & Modal Bindings ───
     bindUI() {
       if (document.readyState === 'loading') {
@@ -534,6 +569,72 @@
         .sticker-clash-ctx-item.is-danger {
           color: #f87171;
         }
+        .sticker-store-modal,
+        .sticker-studio-modal {
+          z-index: 100080 !important;
+        }
+        .sticker-gif-search-row {
+          grid-column: 1 / -1;
+          position: relative;
+          display: flex;
+          align-items: center;
+          margin-bottom: 2px;
+        }
+        .sticker-gif-search-icon {
+          position: absolute;
+          left: 12px;
+          font-size: 12px;
+          color: #94a3b8;
+          pointer-events: none;
+        }
+        .sticker-gif-search-input {
+          width: 100%;
+          box-sizing: border-box;
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 12px;
+          padding: 8px 12px 8px 34px;
+          color: #f8fafc;
+          font-size: 13px;
+          outline: none;
+        }
+        .sticker-gif-search-input:focus {
+          border-color: #00f2fe;
+          box-shadow: 0 0 0 2px rgba(0, 242, 254, 0.16);
+        }
+        .sticker-tile-item.is-gif-tile {
+          padding: 0;
+          overflow: hidden;
+          flex-direction: column;
+          justify-content: space-between;
+          background: #060b14;
+        }
+        .sticker-tile-item.is-gif-tile .sticker-tile-img {
+          width: 100%;
+          flex: 1 1 0%;
+          min-height: 0;
+          object-fit: cover;
+          border-radius: 0;
+          filter: none;
+        }
+        .sticker-gif-tile-label {
+          width: 100%;
+          padding: 4px 8px;
+          font-size: 10.5px;
+          font-weight: 700;
+          color: #e2e8f0;
+          background: rgba(11, 17, 29, 0.94);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          text-align: center;
+          box-sizing: border-box;
+          flex-shrink: 0;
+        }
+        .sticker-tile-item.is-gif-tile .sticker-tile-clash-btn {
+          bottom: 26px;
+          right: 5px;
+        }
       `;
       document.head.appendChild(style);
     }
@@ -565,6 +666,9 @@
             <div class="sticker-pack-tabs" id="stickerPackTabs">
               <button type="button" class="sticker-tab-pill active" data-pack="my_stickers">
                 <i class="fa-solid fa-star text-[#e8b84b]"></i> <span>My Stickers</span>
+              </button>
+              <button type="button" class="sticker-tab-pill" data-pack="gifs">
+                <i class="fa-solid fa-film text-[#00f2fe]"></i> <span>GIFs</span>
               </button>
               <button type="button" class="sticker-tab-pill" data-pack="cyber">
                 <i class="fa-solid fa-bolt text-[#00f2fe]"></i> <span>Cyber</span>
@@ -687,7 +791,11 @@
       // Open sticker button on input bar
       const openBtn = document.getElementById('sticker-btn');
       if (openBtn) {
-        openBtn.addEventListener('click', () => this.openStoreModal());
+        openBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openStoreModal();
+        });
       }
 
       // Close store modal
@@ -701,6 +809,14 @@
       if (closeStoreBtn) {
         closeStoreBtn.addEventListener('click', () => this.closeStoreModal());
       }
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          const modal = document.getElementById('stickerStoreModal');
+          if (modal && modal.style.display !== 'none') {
+            this.closeStoreModal();
+          }
+        }
+      });
 
       // Open creator from store modal
       const openCreatorBtn = document.getElementById('openStickerCreatorBtn');
@@ -732,16 +848,26 @@
       this.bindStudioEvents();
     }
 
-    openStoreModal() {
+    openStoreModal(packId = null, opts = null) {
+      this._onSelectCallback = (opts && typeof opts.onSelect === 'function') ? opts.onSelect : null;
+      if (typeof packId === 'string' && packId.trim()) {
+        this.activePack = packId.trim();
+      }
+      const targetPack = this.activePack || 'my_stickers';
+      this.activePack = targetPack;
       const modal = document.getElementById('stickerStoreModal');
       if (modal) {
+        document.querySelectorAll('#stickerPackTabs .sticker-tab-pill').forEach((t) => {
+          t.classList.toggle('active', t.getAttribute('data-pack') === targetPack);
+        });
         modal.style.display = 'flex';
-        this.renderPack(this.activePack || 'my_stickers');
+        this.renderPack(targetPack);
       }
     }
 
     closeStoreModal() {
       this.closeStickerContextMenu();
+      this._onSelectCallback = null;
       const modal = document.getElementById('stickerStoreModal');
       if (modal) modal.style.display = 'none';
     }
@@ -999,6 +1125,20 @@
           }
 
           const sendCustomSticker = () => {
+            if (typeof this._onSelectCallback === 'function' && !s.isVideoSticker) {
+              const cb = this._onSelectCallback;
+              this.closeStoreModal();
+              cb({
+                id: s.id,
+                dataUrl: s.dataUrl,
+                label: s.name || 'Sticker',
+                name: s.name || 'Sticker',
+                mimeType: s.mimeType || 'image/webp',
+                isGif: s.mimeType === 'image/gif',
+                isGifSticker: s.mimeType === 'image/gif'
+              });
+              return;
+            }
             this.sendStickerToChat(s.dataUrl, s.name || 'Sticker', {
               isVideoSticker: Boolean(s.isVideoSticker),
               mimeType: s.mimeType,
@@ -1047,6 +1187,190 @@
         return;
       }
 
+      if (packId === 'gifs') {
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'sticker-gif-search-row';
+        searchWrap.innerHTML = `
+          <i class="fa-solid fa-magnifying-glass sticker-gif-search-icon"></i>
+          <input type="search" id="stickerGifSearch" class="sticker-gif-search-input" placeholder="Search GIFs..." autocomplete="off" aria-label="Search GIFs">
+        `;
+        grid.appendChild(searchWrap);
+
+        const searchInput = searchWrap.querySelector('#stickerGifSearch');
+        const renderGifTiles = (query = '') => {
+          Array.from(grid.children).forEach((child) => {
+            if (child !== searchWrap) child.remove();
+          });
+
+          // + Upload GIF tile (saves <= 350KB GIF as DataURL to localStorage nex_custom_gifs)
+          const uploadCard = document.createElement('div');
+          uploadCard.className = 'sticker-tile-add-card';
+          uploadCard.title = 'Upload GIF (<= 350KB)';
+          uploadCard.innerHTML = `
+            <i class="fa-solid fa-plus text-2xl text-[#00f2fe] mb-1"></i>
+            <span>+ Upload GIF</span>
+            <input type="file" accept="image/gif,.gif" style="display: none;">
+          `;
+          const gifFileInput = uploadCard.querySelector('input[type="file"]');
+          uploadCard.addEventListener('click', (e) => {
+            if (e.target !== gifFileInput) gifFileInput?.click();
+          });
+          gifFileInput?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name || '');
+            if (!isGif) {
+              if (window.showNotif) window.showNotif('Please choose a valid .gif file', 'warning', 2000);
+              return;
+            }
+            if (file.size > 350 * 1024) {
+              if (window.showNotif) window.showNotif('GIF must be 350KB or smaller to save locally', 'warning', 2400);
+              return;
+            }
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              const dataUrl = ev.target?.result;
+              if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/gif')) {
+                if (window.showNotif) window.showNotif('Could not read GIF file', 'error', 2000);
+                return;
+              }
+              const cleanLabel = (file.name || 'Custom GIF').replace(/\.gif$/i, '').slice(0, 32) || 'Custom GIF';
+              const saved = this.saveCustomGif({
+                id: 'gif_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                label: cleanLabel,
+                keywords: cleanLabel.toLowerCase(),
+                fileName: file.name || `${cleanLabel}.gif`,
+                dataUrl,
+                createdAt: Date.now()
+              });
+              if (saved) {
+                if (window.showNotif) window.showNotif('GIF saved to your GIF library!', 'success', 1600);
+                renderGifTiles(searchInput?.value || '');
+              }
+            };
+            reader.readAsDataURL(file);
+          });
+          grid.appendChild(uploadCard);
+
+          const customGifs = this.getCustomGifs().map((g) => ({ ...g, isCustom: true }));
+          const builtInGifs = (typeof window.getOfflineCyberGifCatalog === 'function' ? window.getOfflineCyberGifCatalog() : [])
+            .map((g) => ({ ...g, isCustom: false }));
+          const allGifs = [...customGifs, ...builtInGifs];
+          const term = String(query || '').trim().toLowerCase();
+          const filtered = term
+            ? allGifs.filter((entry) => {
+                const label = String(entry.label || entry.name || '').toLowerCase();
+                const kws = Array.isArray(entry.keywords)
+                  ? entry.keywords.join(' ').toLowerCase()
+                  : String(entry.keywords || '').toLowerCase();
+                return label.includes(term) || kws.includes(term);
+              })
+            : allGifs;
+
+          if (filtered.length === 0) {
+            const emptyMsg = document.createElement('div');
+            emptyMsg.className = 'sticker-empty-pack-message';
+            emptyMsg.innerHTML = `
+              <i class="fa-solid fa-film text-3xl text-gray-500 mb-2"></i>
+              <strong class="text-white text-sm block">No Matching GIFs</strong>
+              <span class="text-xs text-gray-400">Try another search or upload a local GIF up to 350KB.</span>
+            `;
+            grid.appendChild(emptyMsg);
+            return;
+          }
+
+          filtered.forEach((entry) => {
+            const label = entry.label || entry.name || 'GIF';
+            const tile = document.createElement('div');
+            tile.className = 'sticker-tile-item is-gif-tile';
+            tile.style.position = 'relative';
+            tile.title = `${label} (Click to send)`;
+
+            const img = document.createElement('img');
+            img.src = entry.dataUrl;
+            img.alt = label;
+            img.loading = 'lazy';
+            img.className = 'sticker-tile-img';
+            tile.appendChild(img);
+
+            const gifBadge = document.createElement('span');
+            gifBadge.className = 'sticker-tile-video-badge';
+            gifBadge.textContent = 'GIF';
+            tile.appendChild(gifBadge);
+
+            const labelEl = document.createElement('span');
+            labelEl.className = 'sticker-gif-tile-label';
+            labelEl.textContent = label;
+            tile.appendChild(labelEl);
+
+            const selectOrSendGif = () => {
+              if (typeof this._onSelectCallback === 'function') {
+                const cb = this._onSelectCallback;
+                this.closeStoreModal();
+                cb({
+                  id: entry.id,
+                  dataUrl: entry.dataUrl,
+                  label,
+                  name: label,
+                  blob: entry.blob || null,
+                  fileName: entry.fileName || `${entry.id || 'cyber'}.gif`,
+                  mimeType: 'image/gif',
+                  isGif: true,
+                  isGifSticker: true
+                });
+                return;
+              }
+              this.sendStickerToChat(entry.dataUrl, label, {
+                isGifSticker: true,
+                mimeType: 'image/gif'
+              });
+              this.closeStoreModal();
+            };
+
+            let deleteCustomGifFn = null;
+            if (entry.isCustom) {
+              deleteCustomGifFn = () => {
+                if (confirm('Delete this saved GIF from device?')) {
+                  this.deleteCustomGif(entry.id);
+                  renderGifTiles(searchInput?.value || '');
+                }
+              };
+              const delBtn = document.createElement('button');
+              delBtn.type = 'button';
+              delBtn.className = 'sticker-tile-del-btn';
+              delBtn.title = 'Delete GIF';
+              delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+              delBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                deleteCustomGifFn();
+              });
+              tile.appendChild(delBtn);
+            }
+
+            this.attachTileClashActions(tile, {
+              id: entry.id,
+              name: label,
+              url: entry.dataUrl,
+              dataUrl: entry.dataUrl,
+              svg: null,
+              isVideoSticker: false,
+              isGifSticker: true,
+              mimeType: 'image/gif'
+            }, selectOrSendGif, deleteCustomGifFn);
+
+            tile.addEventListener('click', selectOrSendGif);
+            grid.appendChild(tile);
+          });
+        };
+
+        searchInput?.addEventListener('input', () => {
+          renderGifTiles(searchInput.value);
+        });
+        renderGifTiles('');
+        return;
+      }
+
       if (packId === 'video_sound') {
         const uploadCard = document.createElement('div');
         uploadCard.className = 'sticker-tile-add-card';
@@ -1091,6 +1415,20 @@
         }
 
         const sendPresetSticker = () => {
+          if (typeof this._onSelectCallback === 'function') {
+            const cb = this._onSelectCallback;
+            this.closeStoreModal();
+            cb({
+              id: s.id,
+              dataUrl,
+              label: s.name,
+              name: s.name,
+              mimeType: 'image/svg+xml',
+              isGif: false,
+              isGifSticker: false
+            });
+            return;
+          }
           const meta = {
             isVideoSticker: false,
             hasAudio: Boolean(s.soundPreset || s.audioUrl),

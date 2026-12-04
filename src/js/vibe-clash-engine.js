@@ -1550,6 +1550,7 @@
       }
 
       try {
+        await window.ensureSecondaryAuth?.();
         const audioUrl = await this.uploadAudioBlob(this.recBlob);
         const me = getCurrentIdentity();
         const peaks = this.compactPeaks(this.recPeaks, 24);
@@ -1659,6 +1660,7 @@
 
     // ─── FIRESTORE PERSISTENCE & REALTIME SYNC ───────────────────────────────
     async saveClashToFirestore(clashData) {
+      await window.ensureSecondaryAuth?.();
       const fs = getFirestoreHandles();
       if (!fs || !fs.db || !fs.doc || !fs.setDoc) return;
       try {
@@ -1673,6 +1675,7 @@
     }
 
     async updateClashInFirestore(clashId, patch) {
+      await window.ensureSecondaryAuth?.();
       const fs = getFirestoreHandles();
       if (!fs || !fs.db || !fs.doc) return;
       try {
@@ -2163,6 +2166,7 @@
         return;
       }
 
+      await window.ensureSecondaryAuth?.();
       const me = getCurrentIdentity();
       const voters = { ...(clash.votes?.voters || {}) };
       const prevVote = voters[me.uid];

@@ -9,7 +9,7 @@ import { enforceRateLimit, applySecurityHeaders, handleCors, constantTimeSafeEqu
  * NEVER returns keys.
  */
 
-const EXPECTED_SECRET = process.env.NEXCHAT_SECRET || 'NEXCHAT_ULTRA_12345';
+const EXPECTED_SECRET = process.env.NEXCHAT_SECRET || '';
 
 export default async function handler(req, res) {
   applySecurityHeaders(res);

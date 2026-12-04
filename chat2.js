@@ -80,7 +80,15 @@ function sendMessage(...args) {
 
 const LOCAL_CHATS_STORAGE_KEY = 'nex_local_chats';
 const CHRONEX_HISTORY_KEY = 'chronex_ai_messages';
-const NEXCHAT_SECRET = 'NEXCHAT_ULTRA_12345';
+
+async function getChat2ApiHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  try {
+    const token = await window.auth?.currentUser?.getIdToken?.();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+  } catch (_) {}
+  return headers;
+}
 
 // Pre-seeded verified contacts for the Contact Picker
 const PRELOADED_CONTACTS = [
@@ -688,12 +696,10 @@ export async function askChronexAI(promptText) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
 
+    const headers = await getChat2ApiHeaders();
     const res = await fetch('/api/chat', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-nexchat-secret': NEXCHAT_SECRET
-      },
+      headers,
       body: JSON.stringify({
         message: promptText
       }),
@@ -910,12 +916,10 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
   box.innerHTML = `<span class="nex-trans-label"><i class="fa-solid fa-spinner fa-spin"></i> Translating...</span>`;
 
   try {
+    const headers = await getChat2ApiHeaders();
     const res = await fetch('/api/translate', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-nexchat-secret': NEXCHAT_SECRET
-      },
+      headers,
       body: JSON.stringify({
         text: rawText,
         targetLang: targetLang,

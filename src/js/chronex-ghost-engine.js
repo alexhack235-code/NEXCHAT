@@ -369,13 +369,18 @@ Write a short, natural auto-reply speaking on behalf of the user who is temporar
 
       // 1. Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai)
       if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
+        const headers = { 'Content-Type': 'application/json' };
+        try {
+          const token = await window.auth?.currentUser?.getIdToken?.();
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+        } catch (_) {}
         for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
           try {
             const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
             const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
             const serverRes = await fetch(endpoint, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({ message: prompt, prompt }),
               signal: controller?.signal
             });

@@ -704,6 +704,15 @@ class ChronexAI {
    * Ultra-Fast AI Message Polish & Grammar Correction
    * Low-latency, short-token generation, bypasses history & database writes
    */
+  async getApiHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      const token = await window.auth?.currentUser?.getIdToken?.();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    } catch (_) {}
+    return headers;
+  }
+
   async fastPolish(rawText) {
     if (!rawText || !rawText.trim()) return rawText;
     const cacheKey = "fast_polish:" + rawText.trim().toLowerCase();
@@ -719,9 +728,10 @@ class ChronexAI {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const timeoutTimer = controller ? setTimeout(() => controller.abort(), 2200) : null;
 
+          const headers = await this.getApiHeaders();
           const serverResp = await fetch(endpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({ message: prompt, prompt, history: [] }),
             signal: controller?.signal
           });
@@ -801,12 +811,10 @@ class ChronexAI {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const timeoutTimer = controller ? setTimeout(() => controller.abort(), 12000) : null;
 
+          const headers = await this.getApiHeaders();
           const serverResp = await fetch(endpoint, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-nexchat-secret': 'NEXCHAT_ULTRA_12345'
-            },
+            headers,
             body: JSON.stringify({
               message,
               prompt: message,

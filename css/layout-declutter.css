@@ -514,11 +514,6 @@ display: none !important;
     height: 34px !important;
     font-size: 15.5px !important;
   }
-  .input-inline-btn.chat-gif-inline-btn {
-    width: auto !important;
-    min-width: 32px !important;
-    padding: 0 3px !important;
-  }
 }
 
 /* Circular Floating Action Button on the Right (Mic / Send FAB) */
@@ -1083,9 +1078,11 @@ opacity: 0.95 !important;
     min-width: 350px !important;
     max-width: 350px !important;
     flex: 0 0 350px !important;
+    flex-shrink: 0 !important;
     height: 100% !important;
     max-height: 100% !important;
-    overflow-y: auto !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
     border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
 
@@ -1195,13 +1192,15 @@ opacity: 0.95 !important;
   .chat-main:not([data-layout="conversation"]) #chatListView,
   .app:not([data-subview="conversation"]) #chatListView {
     width: 100% !important;
+    min-width: 100% !important;
     max-width: 100vw !important;
-    min-width: 0 !important;
     flex: 1 1 0% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
     display: flex !important;
     flex-direction: column !important;
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
+    overflow: hidden !important;
   }
 
   body:not(.in-conversation) #chatDetailView,
@@ -3582,10 +3581,6 @@ font-weight: 700 !important;
 }
 
 /* 4. Conversation 2-Part Input Bar & Sent Bubble Margins */
-#sticker-btn {
-display: none !important;
-}
-
 .message-input-wrapper {
 gap: 8px !important;
 padding: 6px 14px !important;
@@ -7101,9 +7096,11 @@ html[data-chat-size="small"] .message-time-text {
     min-width: 350px !important;
     max-width: 350px !important;
     flex: 0 0 350px !important;
+    flex-shrink: 0 !important;
     height: 100% !important;
     max-height: 100% !important;
-    overflow-y: auto !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
     border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
 
@@ -7213,13 +7210,15 @@ html[data-chat-size="small"] .message-time-text {
   .chat-main:not([data-layout="conversation"]) #chatListView,
   .app:not([data-subview="conversation"]) #chatListView {
     width: 100% !important;
+    min-width: 100% !important;
     max-width: 100vw !important;
-    min-width: 0 !important;
     flex: 1 1 0% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
     display: flex !important;
     flex-direction: column !important;
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
+    overflow: hidden !important;
   }
 
   body:not(.in-conversation) #chatDetailView,
@@ -7409,13 +7408,15 @@ html[data-chat-size="small"] .message-time-text {
 
   #chatListView,
   .chat-list-view {
-    width: 360px !important;
-    min-width: 360px !important;
-    max-width: 360px !important;
-    flex: 0 0 360px !important;
+    width: 350px !important;
+    min-width: 350px !important;
+    max-width: 350px !important;
+    flex: 0 0 350px !important;
+    flex-shrink: 0 !important;
     height: 100% !important;
     max-height: 100% !important;
-    overflow-y: auto !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
     border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
 
@@ -8070,4 +8071,75 @@ body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"])
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .sticker-spoiler-badge,
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .announcements-top-bar {
   background: #0d141b !important;
+}
+
+/* ==========================================================================
+   UNIFIED STICKER + GIF HUB & CHAT LIST / INPUT LAYOUT PROTECTION
+   ========================================================================== */
+.sticker-store-modal,
+.sticker-studio-modal {
+  z-index: 100080 !important;
+}
+
+#message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 32px !important;
+  width: 32px !important;
+  min-width: 32px !important;
+  height: 32px !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+#message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn:hover {
+  color: #00ff66 !important;
+}
+
+@media (min-width: 900px) {
+  body:not(.mobile-preview) main.chat-main > #chatListView.chat-list-view,
+  body:not(.mobile-preview) .chat-main > #chatListView,
+  body:not(.mobile-preview) .chat-main > .chat-list-view {
+    width: 350px !important;
+    min-width: 350px !important;
+    max-width: 350px !important;
+    flex: 0 0 350px !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+  }
+}
+
+@media (max-width: 899px) {
+  body:not(.in-conversation):not(.mobile-preview) main.chat-main > #chatListView.chat-list-view,
+  body:not(.in-conversation):not(.mobile-preview) .chat-main:not([data-layout="conversation"]) > #chatListView,
+  body:not(.in-conversation):not(.mobile-preview) .chat-main:not([data-layout="conversation"]) > .chat-list-view {
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100vw !important;
+    flex: 1 1 0% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+  }
+}
+
+body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-search-input {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-tile-item.is-gif-tile {
+  background: #f8fafc !important;
+}
+
+body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-label {
+  background: rgba(241, 245, 249, 0.96) !important;
+  color: #0f172a !important;
 }

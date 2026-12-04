@@ -1002,6 +1002,7 @@
         return;
       }
 
+      await global.ensureSecondaryAuth?.();
       const me = getIdentity();
       const now = Date.now();
       const voteKey = safeKey(me.uid);

@@ -2532,27 +2532,6 @@
             <span id="typingIndicatorText" class="typing-text">typing...</span>
           </div>
 
-          <!-- Offline Cyber GIF Drawer (NO -modal class, NO aria-modal) -->
-          <div id="chatGifDrawer" class="nex-chat-gif-drawer" style="display: none;" role="region" aria-label="GIF Picker">
-            <div class="nex-chat-gif-drawer-header">
-              <span class="nex-chat-gif-drawer-title"><i class="fa-solid fa-film"></i> Offline Cyber GIFs</span>
-              <div class="nex-chat-gif-drawer-actions">
-                <button type="button" id="chatGifUploadBtn" class="nex-chat-gif-upload-btn" title="Upload local GIF">
-                  <i class="fa-solid fa-upload"></i><span>Upload GIF</span>
-                </button>
-                <input type="file" id="chatGifFileInput" accept="image/gif,.gif" style="display: none;">
-                <button type="button" id="chatGifCloseBtn" class="nex-chat-gif-close-btn" title="Close GIF drawer" aria-label="Close GIF drawer">
-                  <i class="fa-solid fa-xmark"></i>
-                </button>
-              </div>
-            </div>
-            <div class="nex-chat-gif-search-wrap">
-              <i class="fa-solid fa-magnifying-glass"></i>
-              <input type="text" id="chatGifSearch" class="nex-chat-gif-search" placeholder="Search offline GIFs..." autocomplete="off">
-            </div>
-            <div id="chatGifGrid" class="nex-chat-gif-grid"></div>
-          </div>
-
           <!-- File attachment preview (Positioned cleanly above the main input bar) -->
           <div id="attachment-preview" class="attachment-preview" style="display: none;">
             <div class="attachment-item">
@@ -2582,10 +2561,9 @@
           <form id="message-form" class="message-form nex-message-form flex items-center justify-between w-full">
             <div class="message-input-wrapper" style="flex: 1 1 0% !important; min-width: 0; width: auto;">
               <button type="button" id="emoji-btn" class="input-inline-btn emoji-btn" title="Emoji"><i class="fa-regular fa-face-smile"></i></button>
-              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers" style="display: none;"><i class="fa-solid fa-note-sticky"></i></button>
-              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-[60px] min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
+              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers &amp; GIFs" aria-label="Stickers and GIFs"><i class="fa-solid fa-note-sticky"></i></button>
+              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-0 min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
               <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" style="display: none !important;" title="Voice to Text &amp; Translate"><i class="fa-solid fa-microphone-lines"></i></button>
-              <button type="button" id="chatGifBtn" class="input-inline-btn chat-gif-inline-btn" title="Send Animated GIF" aria-label="Send Animated GIF"><span class="chat-gif-pill-tag">GIF</span></button>
               <button type="button" id="poll-btn" class="input-inline-btn poll-inline-btn" title="Create Poll" aria-label="Create Poll" style="display: none;"><i class="fa-solid fa-square-poll-vertical"></i></button>
               <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attachment Hub" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
               <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video"><i class="fa-solid fa-camera"></i></button>
@@ -7722,7 +7700,7 @@
         <button type="button" id="photoComposerHdBtn" class="photo-composer-tool-btn hd-btn" title="Toggle HD quality" aria-label="Toggle HD quality">
           <span class="photo-composer-hd-badge">HD</span>
         </button>
-        <button type="button" id="photoComposerGifBtn" class="photo-composer-tool-btn photo-composer-gif-btn" title="Pick Offline GIF" aria-label="Pick Offline GIF">
+        <button type="button" id="photoComposerGifBtn" class="photo-composer-tool-btn photo-composer-gif-btn" title="Pick GIF or Sticker" aria-label="Pick GIF or Sticker">
           <span class="photo-composer-gif-badge">GIF</span>
         </button>
         <button type="button" id="photoComposerAnnotateBtn" class="photo-composer-tool-btn" title="Open Photo Studio (Crop, Blur, Enhance, ALT)">

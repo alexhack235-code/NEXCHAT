@@ -20913,7 +20913,6 @@ body.nex-low-end .whatsapp-channel-card,
 body.nex-low-end .channel-spotlight-card,
 body.nex-low-end .nex-quick-profile-card,
 body.nex-low-end .fab-action-sheet-panel,
-body.nex-low-end .nex-chat-gif-drawer,
 body.nex-low-end .group-announcement-bar,
 body.nex-low-end .group-meta-pills-bar {
   box-shadow: none !important;
@@ -21282,36 +21281,7 @@ body.nex-low-end .music-track-item.nex-track-reveal {
   contain: layout style;
 }
 
-/* Inline GIF & Poll buttons inside #message-form .message-input-wrapper */
-.input-inline-btn.chat-gif-inline-btn {
-  width: auto !important;
-  min-width: 34px !important;
-  height: 34px !important;
-  padding: 0 7px !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  flex-shrink: 0 !important;
-}
-
-.chat-gif-pill-tag {
-  font-family: ui-monospace, 'JetBrains Mono', monospace;
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.4px;
-  padding: 2px 5px;
-  border-radius: 6px;
-  border: 1.5px solid #00ff66;
-  color: #00ff66;
-  line-height: 1.05;
-}
-
-.input-inline-btn.chat-gif-inline-btn.active .chat-gif-pill-tag {
-  background: #00ff66;
-  color: #04130b;
-}
-
+/* Inline Poll button inside #message-form .message-input-wrapper */
 #poll-btn.input-inline-btn {
   width: 34px !important;
   min-width: 34px !important;
@@ -21326,153 +21296,6 @@ body.nex-low-end .music-track-item.nex-track-reveal {
 #poll-btn.input-inline-btn:hover {
   color: #00ff66 !important;
   background: rgba(0, 255, 102, 0.1) !important;
-}
-
-/* Offline GIF Drawer inside #messageInputArea (NO -modal class, NO aria-modal) */
-.nex-chat-gif-drawer {
-  background: #070d18;
-  border: 1px solid rgba(0, 242, 254, 0.28);
-  border-radius: 14px;
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
-  z-index: 45;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.nex-chat-gif-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.nex-chat-gif-drawer-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 800;
-  color: #00f2fe;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-}
-
-.nex-chat-gif-drawer-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.nex-chat-gif-upload-btn {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 9999px;
-  background: rgba(0, 255, 102, 0.12);
-  border: 1px solid rgba(0, 255, 102, 0.36);
-  color: #00ff66;
-  font-size: 11.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-}
-
-.nex-chat-gif-close-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #cbd5e1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.nex-chat-gif-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.nex-chat-gif-search-wrap i {
-  position: absolute;
-  left: 10px;
-  font-size: 12px;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.nex-chat-gif-search {
-  width: 100%;
-  box-sizing: border-box;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  padding: 7px 10px 7px 30px;
-  color: #f8fafc;
-  font-size: 13px;
-  outline: none;
-}
-
-.nex-chat-gif-search:focus {
-  border-color: #00f2fe;
-}
-
-.nex-chat-gif-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  max-height: 210px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-@media (max-width: 600px) {
-  .nex-chat-gif-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.nex-chat-gif-item {
-  display: flex;
-  flex-direction: column;
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #040811;
-  padding: 0;
-  cursor: pointer;
-}
-
-.nex-chat-gif-item:hover {
-  border-color: #00ff66;
-}
-
-.nex-chat-gif-item img {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  display: block;
-}
-
-.nex-chat-gif-item span {
-  padding: 4px 6px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #e2e8f0;
-  background: rgba(11, 17, 29, 0.94);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: center;
 }
 
 /* Group Meta Pills Bar & Pinned Group Announcement Bar */
@@ -21669,17 +21492,6 @@ body.nex-low-end .music-track-item.nex-track-reveal {
 .nex-msg-alt-badge {
   right: 7px;
   cursor: help;
-}
-
-body:is(.light-mode, .light-theme, [class*="light-theme-"]) .nex-chat-gif-drawer {
-  background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.16);
-}
-
-body:is(.light-mode, .light-theme, [class*="light-theme-"]) .nex-chat-gif-search {
-  background: #f1f5f9;
-  color: #0f172a;
-  border-color: rgba(15, 23, 42, 0.16);
 }
 
 body:is(.light-mode, .light-theme, [class*="light-theme-"]) .group-meta-pills-bar,
