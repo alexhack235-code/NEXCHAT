@@ -76,3 +76,9 @@ logs/
 
 .vercel
 .env*
+
+# Rust & Native Debug Artifacts
+**/target/
+*.pdb
+dist-desktop/
+backend/rust_core/.win_libs/

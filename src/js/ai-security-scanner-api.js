@@ -55,7 +55,13 @@ export const SUSPICIOUS_PATTERNS = Object.freeze([
   { pattern: /<\?php[\s\S]*?(eval|assert|passthru|shell_exec|system|proc_open|popen)\s*\(/gi, name: "PHP Executable WebShell RCE Stager" },
   { pattern: /php:\/\/(filter|input|stdin|memory|temp)/gi, name: "PHP Stream Wrapper LFI/RFI Execution Attempt" },
   { pattern: /phar:\/\/[^\s'"]+/gi, name: "PHP Phar Deserialization Attack Vector" },
-  { pattern: /base64_decode\s*\(\s*['"][A-Za-z0-9+/=]{40,}['"]\s*\)/gi, name: "Obfuscated Base64 PHP Payload Execution" }
+  { pattern: /base64_decode\s*\(\s*['"][A-Za-z0-9+/=]{40,}['"]\s*\)/gi, name: "Obfuscated Base64 PHP Payload Execution" },
+
+  // Fortress L60-L65 Client Parity Vectors (JSON Preflight, JWT Policy, MCP Exfil, IDN/Bidi)
+  { pattern: /["'](?:__proto__|constructor|prototype)["']\s*:|\\u005f\\u005fproto\\u005f\\u005f/i, name: "Prototype Pollution Key Vector" },
+  { pattern: /eyJ[A-Za-z0-9_-]*ImFsZyI6Im5vbmUi[A-Za-z0-9_-]*\./, name: "Unsigned JWT Algorithm None Probe" },
+  { pattern: /!\[[^\]]*\]\(https?:\/\/[^)\s]{8,}\)/i, name: "AI Markdown Image Beacon Exfiltration" },
+  { pattern: /[\u202A-\u202E\u2066-\u2069]/, name: "Unicode Bidi Trojan-Source Override" }
 ]);
 
 export const FORBIDDEN_EXTENSIONS = Object.freeze([
@@ -155,16 +161,23 @@ function _calculateEntropy(buffer) {
   return Number(entropy.toFixed(3));
 }
 
-function scanMessage(text, meta = {}) {
-  if (!text || typeof text !== 'string') return { safe: true, threats: [], sanitizedText: '' };
+function scanMessage(rawInput, meta = {}) {
+  if (!rawInput || typeof rawInput !== 'string') return { safe: true, threats: [], sanitizedText: '' };
   _metrics.total_scanned++;
 
+  // Layer 1A ReDoS clamp (max 64KB)
+  const text = rawInput.length > 65536 ? rawInput.slice(0, 65536) : rawInput;
   const threats = [];
   let sanitizedText = text;
 
   if (ZERO_WIDTH_REGEX.test(text)) {
     threats.push("Invisible Zero-Width Unicode Steganography / Evasion");
     sanitizedText = sanitizedText.replace(ZERO_WIDTH_REGEX, '');
+  }
+
+  // Layer 65 Mixed-Script Homograph detection (Latin + Cyrillic/Greek in same token)
+  if (/[a-z]/i.test(sanitizedText) && /[\u0400-\u04FF\u0370-\u03FF]/.test(sanitizedText)) {
+    threats.push("Mixed-Script IDN Homograph Evasion");
   }
 
   for (const item of SUSPICIOUS_PATTERNS) {
@@ -179,7 +192,8 @@ function scanMessage(text, meta = {}) {
       if (item.name.includes("PHP2Shell") || item.name.includes("PHP")) {
         _metrics.php2shell_blocked++;
       }
-      sanitizedText = sanitizedText.replace(item.pattern, `[DEFENDED_${item.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}]`);
+      // Anti-Oracle: uniform redaction marker (do not expose internal rule names)
+      sanitizedText = sanitizedText.replace(item.pattern, '[BLOCKED_INPUT]');
     }
   }
 
@@ -449,8 +463,8 @@ if (typeof window !== 'undefined') {
   try {
     Object.defineProperty(window, 'aiSecurityScanner', {
       value: aiSecurityScanner,
-      writable: true,
-      configurable: true,
+      writable: false,
+      configurable: false,
       enumerable: false
     });
   } catch {

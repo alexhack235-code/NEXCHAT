@@ -11,30 +11,41 @@
 template <typename T>
 class BoundedQueue {
 public:
-    explicit BoundedQueue(size_t max_size = 50) : max_size_(max_size) {}
+    explicit BoundedQueue(size_t max_size = 50) : max_size_(max_size > 0 ? max_size : 1) {}
+
+    ~BoundedQueue() {
+        close();
+    }
 
     bool push(T item) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_push_.wait(lock, [this]() { return queue_.size() < max_size_ || closed_; });
-        if (closed_) return false;
-        queue_.push(std::move(item));
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_push_.wait(lock, [this]() { return queue_.size() < max_size_ || closed_; });
+            if (closed_) return false;
+            queue_.push(std::move(item));
+        }
         cv_pop_.notify_one();
         return true;
     }
 
     std::optional<T> pop() {
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_pop_.wait(lock, [this]() { return !queue_.empty() || closed_; });
-        if (queue_.empty()) return std::nullopt;
-        T val = std::move(queue_.front());
-        queue_.pop();
+        std::optional<T> val;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_pop_.wait(lock, [this]() { return !queue_.empty() || closed_; });
+            if (queue_.empty()) return std::nullopt;
+            val.emplace(std::move(queue_.front()));
+            queue_.pop();
+        }
         cv_push_.notify_one();
         return val;
     }
 
     void close() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        closed_ = true;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            closed_ = true;
+        }
         cv_push_.notify_all();
         cv_pop_.notify_all();
     }

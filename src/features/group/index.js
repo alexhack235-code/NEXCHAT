@@ -187,6 +187,11 @@ async function open(groupId, messagesContainer, options = {}) {
     });
   }
 
+  let _lastFirstMsgId = initialCached?.[0]?.id || null;
+  let _lastMsgCount = initialCached?.length || 0;
+  let _isFetchingOlder = false;
+  let _prependHandledInSub = false;
+
   // Initialize virtual scroller
   _scroller = new VirtualScroller(messagesContainer, {
     estimatedItemHeight: 80,
@@ -197,13 +202,23 @@ async function open(groupId, messagesContainer, options = {}) {
     onLoadMore: async () => {
       const state = groupStore.getState();
       if (state.hasOlderMessages && !state.isLoadingOlder) {
-        const older = await loadOlderMessages();
-        if (seq !== _groupOpenSeq) return;
-        if (older.length > 0) {
-          const processed = _processMessages(groupStore.getState().messages, currentUid);
-          _scroller?.setItems(processed);
+        _isFetchingOlder = true;
+        _prependHandledInSub = false;
+        try {
+          const older = await loadOlderMessages();
+          if (seq !== _groupOpenSeq) return;
+          if (older.length > 0 && !_prependHandledInSub && _scroller) {
+            const currentMsgs = groupStore.getState().messages;
+            _lastFirstMsgId = currentMsgs?.[0]?.id || null;
+            _lastMsgCount = currentMsgs?.length || 0;
+            const processed = _processMessages(currentMsgs, currentUid);
+            _scroller.prependItems(processed, { replace: true });
+          }
+        } finally {
+          _isFetchingOlder = false;
+          _prependHandledInSub = false;
+          _scroller?.finishLoadMore();
         }
-        _scroller?.finishLoadMore();
       } else {
         _scroller?.finishLoadMore();
       }
@@ -268,8 +283,24 @@ async function open(groupId, messagesContainer, options = {}) {
   const msgSub = groupStore.subscribe('messages', (messages) => {
     if (seq !== _groupOpenSeq) return;
     if (_scroller && messages) {
+      const nextFirstId = messages[0]?.id || null;
+      const isPrependedBatch = Boolean(
+        _lastFirstMsgId &&
+        nextFirstId &&
+        nextFirstId !== _lastFirstMsgId &&
+        messages.length > _lastMsgCount &&
+        messages.some((m, idx) => idx > 0 && m?.id === _lastFirstMsgId)
+      );
+      _lastFirstMsgId = nextFirstId;
+      _lastMsgCount = messages.length;
+
       const processed = _processMessages(messages, currentUid);
-      _scroller.setItems(processed);
+      if (isPrependedBatch) {
+        if (_isFetchingOlder) _prependHandledInSub = true;
+        _scroller.prependItems(processed, { replace: true });
+      } else {
+        _scroller.setItems(processed);
+      }
       requestAnimationFrame(() => cleanupDisconnectedPollListeners());
     }
     const pinned = groupStore.getState().pinnedMessages;
@@ -435,10 +466,10 @@ async function open(groupId, messagesContainer, options = {}) {
     window.dispatchEvent(new CustomEvent('nex:group-chat-opened', { detail: { groupId } }));
   }
 
-  // Scroll to bottom after initial load
+  // Scroll to bottom after initial load only if user hasn't scrolled away
   requestAnimationFrame(() => {
-    if (seq === _groupOpenSeq) {
-      _scroller?.scrollToBottom(false);
+    if (seq === _groupOpenSeq && _scroller && _scroller.isNearBottom()) {
+      _scroller.scrollToBottom(false);
     }
   });
 

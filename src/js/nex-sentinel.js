@@ -20,6 +20,12 @@
 (function () {
   'use strict';
 
+  const __isNexDebug = () =>
+    typeof window !== 'undefined' &&
+    (window.__NEX_DEBUG === true ||
+      window.location?.hostname === 'localhost' ||
+      window.location?.hostname === '127.0.0.1');
+
   const STORAGE_KEY = 'nex_sentinel_crash_log_v1';
   const MAX_LOG_ENTRIES = 50;
   const REPORT_THROTTLE_MS = 8000;
@@ -102,7 +108,7 @@
       });
 
       this.init24x7Guardian();
-      console.log('[NEX-SENTINEL] Autonomous Crash Guardian & Telemetry Engine Online.');
+      if (__isNexDebug()) console.log('[NEX-SENTINEL] Autonomous Crash Guardian & Telemetry Engine Online.');
     }
 
     recordIncident(incident, triggerAutoHeal = true) {
@@ -183,7 +189,7 @@
 
         if (healed) {
           this.healedIncidentsCount++;
-          console.warn('[NEX-SENTINEL] Autonomous Self-Healing triggered: isolated fault and restored subsystem.');
+          if (__isNexDebug()) console.warn('[NEX-SENTINEL] Autonomous Self-Healing triggered: isolated fault and restored subsystem.');
         }
       } catch (_) {}
     }
@@ -309,7 +315,7 @@
 
         this.refreshHUDDisplay();
       } catch (err) {
-        console.error('Sweep failed:', err);
+        if (__isNexDebug()) console.error('Sweep failed:', err);
       }
     }
 
@@ -418,7 +424,7 @@
     // 24/7 PRODUCTION SUPERVISOR & CRASH-PREVENTION GUARDIAN
     // =========================================================================
     init24x7Guardian() {
-      console.log('[NEX-SENTINEL 24/7] Continuous High-Availability Supervisor initialized.');
+      if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] Continuous High-Availability Supervisor initialized.');
 
       // 1. Proactive Auth Token Keep-Alive (every 45 minutes)
       // Firebase ID tokens expire at 60 min. Refreshing at 45 min guarantees continuous 24/7 access.
@@ -429,21 +435,21 @@
       // 2. Mobile Device Wake & Network Interruption Recovery
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-          console.log('[NEX-SENTINEL 24/7] App foregrounded / unlocked. Running wake recovery sweep...');
+          if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] App foregrounded / unlocked. Running wake recovery sweep...');
           this.handleWakeRecovery();
         }
       });
 
       window.addEventListener('online', () => {
-        console.log('[NEX-SENTINEL 24/7] Internet connection restored. Resyncing live state...');
+        if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] Internet connection restored. Resyncing live state...');
         this.handleWakeRecovery();
       });
 
-      // 3. UI Alive State & Dead-Page Watchdog (every 10 seconds)
-      // Ensures the 7 contacts, mobile header icons, and dual FAB never get wiped out.
+      // 3. UI Alive State & Dead-Page Watchdog (every 60s when visible)
+      // Ensures mobile header icons and dual FAB stay visible without style-thrashing.
       this.domWatchdogTimer = setInterval(() => {
-        this.ensureAliveState();
-      }, 10000);
+        if (!document.hidden) this.ensureAliveState();
+      }, 60000);
 
       // 4. Memory & Garbage Collection (every 15 minutes)
       // Prevents RAM accumulation and browser tab kills on mobile devices.
@@ -455,7 +461,7 @@
       window.addEventListener('error', (event) => {
         const msg = String(event.message || '').toLowerCase();
         if (msg.includes('loading chunk') || msg.includes('dynamically imported module') || msg.includes('failed to fetch dynamically')) {
-          console.warn('[NEX-SENTINEL 24/7] Detected new production deployment while session was active. Performing clean sync...');
+          if (__isNexDebug()) console.warn('[NEX-SENTINEL 24/7] Detected new production deployment while session was active. Performing clean sync...');
           this.handleStaleDeploymentReload();
         }
       });
@@ -465,17 +471,24 @@
       try {
         if (window.auth && window.auth.currentUser) {
           await window.auth.currentUser.getIdToken(true);
-          console.log('[NEX-SENTINEL 24/7] Auth token proactively refreshed.');
+          if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] Auth token proactively refreshed.');
         }
       } catch (err) {
-        console.warn('[NEX-SENTINEL 24/7] Token refresh notice:', err.message);
+        if (__isNexDebug()) console.warn('[NEX-SENTINEL 24/7] Token refresh notice:', err.message);
       }
     }
 
     async handleWakeRecovery() {
       try {
-        // A. Proactively refresh auth token
-        await this.refreshAuthToken();
+        const now = Date.now();
+        if (this._lastWakeRecoveryAt && (now - this._lastWakeRecoveryAt) < 60000) return;
+        this._lastWakeRecoveryAt = now;
+
+        // A. Refresh auth token only on long cooldown (30m) so tab switches stay instant
+        if (!this._lastTokenRefreshAt || (now - this._lastTokenRefreshAt) >= 30 * 60 * 1000) {
+          this._lastTokenRefreshAt = now;
+          await this.refreshAuthToken();
+        }
 
         // B. Ensure UI is 100% alive
         this.ensureAliveState();
@@ -497,30 +510,29 @@
           // Remove legacy concierge if present
           const staleSupport = contactList.querySelector('li[data-chat-id="nex-support"]');
           if (staleSupport) staleSupport.remove();
-
-          // If contacts dropped below 7, restore them immediately (only if not in Decoy/Vanish Mode)
-          const isDecoyActive = localStorage.getItem('nex_decoy_active') === 'true' || window.nexDecoyVaultActive === true;
-          const isVanishActive = sessionStorage.getItem('vanish_mode_active') === 'true' || window.vanishModeActive === true;
-          const items = contactList.querySelectorAll('li.chat-item');
-          if (!isDecoyActive && !isVanishActive && items.length < 7 && typeof window.syncLocalChatsToDOM === 'function') {
-            window.syncLocalChatsToDOM();
-          }
         }
 
-        // Ensure Dual FAB is visible
+        const setImp = (el, prop, val) => {
+          if (!el || !el.style) return;
+          if (el.style.getPropertyValue(prop) !== val || el.style.getPropertyPriority(prop) !== 'important') {
+            el.style.setProperty(prop, val, 'important');
+          }
+        };
+
+        // Ensure Dual FAB is visible without redundant style invalidation
         const fabCluster = document.querySelector('.chat-fab-cluster') || document.getElementById('chatFabCluster');
         if (fabCluster) {
-          fabCluster.style.setProperty('display', 'flex', 'important');
-          fabCluster.style.setProperty('visibility', 'visible', 'important');
-          fabCluster.style.setProperty('opacity', '1', 'important');
+          setImp(fabCluster, 'display', 'flex');
+          setImp(fabCluster, 'visibility', 'visible');
+          setImp(fabCluster, 'opacity', '1');
         }
 
         // Ensure Mobile Header Actions are visible on mobile screens
         if (window.innerWidth <= 900) {
           const mobileHeader = document.querySelector('.mobile-header-actions');
           if (mobileHeader) {
-            mobileHeader.style.setProperty('display', 'flex', 'important');
-            mobileHeader.style.setProperty('visibility', 'visible', 'important');
+            setImp(mobileHeader, 'display', 'flex');
+            setImp(mobileHeader, 'visibility', 'visible');
           }
         }
       } catch (_) {}
@@ -537,7 +549,7 @@
             for (let i = 0; i < excess; i++) {
               msgs[i].remove();
             }
-            console.log(`[NEX-SENTINEL 24/7] Pruned ${excess} aged DOM message elements for RAM stability.`);
+            if (__isNexDebug()) console.log(`[NEX-SENTINEL 24/7] Pruned ${excess} aged DOM message elements for RAM stability.`);
           }
         }
 
@@ -560,7 +572,7 @@
         } catch (_) {}
 
       } catch (err) {
-        console.warn('[NEX-SENTINEL 24/7] Memory GC notice:', err);
+        if (__isNexDebug()) console.warn('[NEX-SENTINEL 24/7] Memory GC notice:', err);
       }
     }
 

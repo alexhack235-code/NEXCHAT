@@ -194,6 +194,9 @@ export function createContactListItem(chat) {
   li.dataset.uid = chat.uid;
   li.dataset.chatType = chat.type || 'direct';
   li.dataset.name = chat.name || 'Chat';
+  if (chat.uid !== 'chronex-ai') {
+    li.dataset.localChat = 'true';
+  }
 
   const isContactOnline = chat.uid === 'chronex-ai' || (window.isUserStrictlyOnline ? window.isUserStrictlyOnline(chat) : chat.online === true);
   const beaconHtml = `<span class="chat-online-beacon ${isContactOnline ? 'is-online' : ''}" style="${isContactOnline ? 'display: block !important;' : 'display: none !important;'}"></span>`;
@@ -277,99 +280,70 @@ export function createContactListItem(chat) {
   return li;
 }
 
+const LEGACY_DEMO_CHAT_IDS = new Set([
+  'duty',
+  'home-alone',
+  'king-alex001',
+  'daven',
+  'demon-alexander',
+  'werxcsz'
+]);
+
 /**
- * Restores saved chats from localStorage and removes #emptyChatState
+ * Restores genuinely user-created local chats from localStorage without
+ * re-injecting hardcoded demo contacts over real user conversations.
  */
 export function syncLocalChatsToDOM() {
   const contactList = document.getElementById('contactList');
   if (!contactList) return;
 
-  const defaultChats = [
-    {
-      uid: 'chronex-ai',
-      name: 'Chronex AI',
-      pic: 'chronex-ai.jpg',
-      type: 'ai',
-      badge: 'AI',
-      isVerified: true,
-      status: 'Ready • Latency 14ms',
-      lastMsg: 'Ready • Latency 14ms'
-    },
-    {
-      uid: 'duty',
-      name: 'DUTY',
-      type: 'direct',
-      letter: 'D',
-      lastMsg: 'You: N n',
-      time: '18h'
-    },
-    {
-      uid: 'home-alone',
-      name: 'Home Alone',
-      type: 'direct',
-      letter: 'H',
-      lastMsg: 'You: Please provide more content for th...',
-      time: '1d'
-    },
-    {
-      uid: 'king-alex001',
-      name: 'king Alex001',
-      pic: 'logo.jpg',
-      type: 'direct',
-      lastMsg: 'You: Bruh',
-      time: '2d'
-    },
-    {
-      uid: 'daven',
-      name: '@Daven ★',
-      type: 'direct',
-      isSmiley: true,
-      lastMsg: 'You: Heyyyyyyyyyyyy.',
-      time: '2d'
-    },
-    {
-      uid: 'demon-alexander',
-      name: 'demon alexander',
-      type: 'direct',
-      letter: 'D',
-      lastMsg: 'No messages yet',
-      time: '2d'
-    },
-    {
-      uid: 'werxcsz',
-      name: 'Werxcsz',
-      type: 'direct',
-      letter: 'W',
-      lastMsg: 'No messages yet',
-      time: '2d'
-    }
-  ];
+  // Purge any stale nex-support concierge or un-created legacy demo rows from DOM
+  const staleSupport = contactList.querySelector('li[data-chat-id="nex-support"]');
+  if (staleSupport) staleSupport.remove();
 
-    let stored = getStoredChats();
-  const hasDuty = Array.isArray(stored) && stored.some(c => c && (c.uid === 'duty' || c.name === 'DUTY'));
-  const hasHomeAlone = Array.isArray(stored) && stored.some(c => c && (c.uid === 'home-alone' || c.name === 'Home Alone'));
-  let chatsToUse = (Array.isArray(stored) && stored.length >= 7 && hasDuty && hasHomeAlone) ? stored : defaultChats;
-  try {
-    localStorage.setItem(LOCAL_CHATS_STORAGE_KEY, JSON.stringify(chatsToUse));
-  } catch (_) {}
+  const hasRealUserContext = Boolean(
+    getMyUID() ||
+    (Array.isArray(window.loadedContactData) && window.loadedContactData.length > 0) ||
+    contactList.querySelector('li[data-bound-direct="true"], li.group-item')
+  );
 
-  // Remove empty state watermark once chats exist
+  const stored = getStoredChats();
+  if (!Array.isArray(stored) || stored.length === 0) return;
+
+  // Filter out auto-seeded legacy demo rows so stale demo chats never stack on top of real contacts
+  const validLocalChats = stored.filter(chat => {
+    if (!chat || !chat.uid || chat.uid === 'nex-support') return false;
+    if (LEGACY_DEMO_CHAT_IDS.has(chat.uid) && !chat.userCreated) return false;
+    if (hasRealUserContext && chat.uid !== 'chronex-ai' && !chat.userCreated) return false;
+    return true;
+  });
+
+  if (validLocalChats.length !== stored.length) {
+    try {
+      localStorage.setItem(LOCAL_CHATS_STORAGE_KEY, JSON.stringify(validLocalChats));
+    } catch (_) {}
+  }
+
+  if (validLocalChats.length === 0) return;
+
   const emptyState = document.getElementById('emptyChatState');
   if (emptyState) {
     emptyState.remove();
   }
 
-  // Purge any stale nex-support concierge from the active list
-  const staleSupport = contactList.querySelector('li[data-chat-id="nex-support"]');
-  if (staleSupport) staleSupport.remove();
-
-  chatsToUse.forEach(chat => {
-    if (chat.uid === 'nex-support') return;
-    const existingLi = contactList.querySelector(`li[data-chat-id="${chat.uid}"]`);
+  const frag = document.createDocumentFragment();
+  validLocalChats.forEach(chat => {
+    if (hasRealUserContext && chat.uid === 'chronex-ai' && contactList.querySelector('li[data-chat-id="chronex-ai"]')) {
+      return;
+    }
+    const existingLi = contactList.querySelector(`li[data-chat-id="${CSS.escape(chat.uid)}"]`);
     if (!existingLi) {
-      contactList.appendChild(createContactListItem(chat));
+      frag.appendChild(createContactListItem(chat));
     }
   });
+  if (frag.childNodes.length > 0) {
+    contactList.appendChild(frag);
+  }
 }
 
 /**
@@ -395,17 +369,23 @@ export function closeFabSheet() {
  * Creates or selects a chat, persists it, and opens chat view immediately
  */
 export function createAndOpenChat(chat) {
-  saveStoredChat(chat);
+  const persistedChat = chat && typeof chat === 'object' ? { ...chat, userCreated: true } : chat;
+  saveStoredChat(persistedChat);
 
   const contactList = document.getElementById('contactList');
   if (contactList) {
     const emptyState = document.getElementById('emptyChatState');
     if (emptyState) emptyState.remove();
 
-    let existingLi = contactList.querySelector(`li[data-chat-id="${chat.uid}"]`);
+    let existingLi = contactList.querySelector(`li[data-chat-id="${CSS.escape(chat.uid)}"]`);
     if (!existingLi) {
-      existingLi = createContactListItem(chat);
-      contactList.prepend(existingLi);
+      existingLi = createContactListItem(persistedChat);
+      const firstChat = contactList.querySelector('.chat-item:not(.chronex-ai-item)');
+      if (firstChat) {
+        contactList.insertBefore(existingLi, firstChat);
+      } else {
+        contactList.appendChild(existingLi);
+      }
     }
   }
 
@@ -710,6 +690,7 @@ export async function askChronexAI(promptText) {
     const data = await res.json();
     const replyText = data.reply || data.response || 'ChronEX AI uplink established.';
 
+    const shouldStickAfterReply = (messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight) <= 120;
     // Replace typing indicator with actual ChronEX reply
     typingBubble.innerHTML = `
       <img src="chronex-ai.jpg" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; border: 1.5px solid #00ff9d;" alt="ChronEX">
@@ -721,7 +702,9 @@ export async function askChronexAI(promptText) {
         <button class="nex-msg-translate-btn" type="button" title="Translate response"><i class="fa-solid fa-language"></i> Translate</button>
       </div>
     `;
-    messagesList.scrollTop = messagesList.scrollHeight;
+    if (shouldStickAfterReply) {
+      messagesList.scrollTop = messagesList.scrollHeight;
+    }
   } catch (err) {
     typingBubble.innerHTML = `
       <img src="chronex-ai.jpg" style="width: 32px; height: 32px; border-radius: 50%;" alt="ChronEX">
@@ -1067,7 +1050,6 @@ export function initChat2() {
   }
 
   // 5. Reactive Event-Driven Scanner & Mutation Observer for dynamic elements (replaces CPU-heavy 1000ms polling)
-  syncLocalChatsToDOM();
   injectTranslateButtons();
 
   // Watch ONLY direct childList additions (zero subtree/countdown thrashing)

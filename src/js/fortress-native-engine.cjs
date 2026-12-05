@@ -41,19 +41,21 @@ let ChronoReport = null;
 
 if (nativeLoaded && lib) {
   try {
+    // Synchronized strictly with native fortress_layers.h / nexchat_x64_bugprobe.c (32-byte x64 ABI)
     SimdRes = koffi.struct('fortress_simd_result_t', {
       threat_mask: 'uint32',
-      match_offset: 'uint32',
-      scan_cycles: 'uint32',
-      reserved: 'uint32'
+      threat_offset: 'size_t',
+      matched_pattern: 'uint32',
+      cycles_consumed: 'uint64'
     });
 
+    // Synchronized strictly with native fortress_layers.h (24-byte x64 ABI)
     ChronoReport = koffi.struct('fortress_chrono_report_t', {
-      rdtsc_delta_cycles: 'uint64',
-      debugger_detected: 'uint32',
-      peb_flag_detected: 'uint32',
-      jitter_clocks: 'uint32',
-      reserved: 'uint32'
+      tsc_overhead: 'uint64',
+      measured_delta: 'uint64',
+      is_debugger_present: 'bool',
+      is_hypervisor_hook: 'bool',
+      entropy_seed: 'uint32'
     });
 
     fortress_simd_scan = lib.func('fortress_simd_scan', 'int', ['uint8 *', 'size_t', koffi.out(koffi.pointer(SimdRes))]);
@@ -90,8 +92,9 @@ function simdScan(payload) {
     return {
       clean: code === 0 && res.threat_mask === 0,
       threat_mask: res.threat_mask,
-      match_offset: res.match_offset,
-      scan_cycles: res.scan_cycles,
+      match_offset: Number(res.threat_offset || 0),
+      matched_pattern: res.matched_pattern || 0,
+      scan_cycles: Number(res.cycles_consumed || 0),
       engine: 'AVX2_SIMD_HARDWARE'
     };
   }
@@ -129,11 +132,15 @@ function verifyAntiDebug() {
   if (nativeLoaded && fortress_chrono_verify_integrity) {
     const rep = {};
     const code = fortress_chrono_verify_integrity(rep);
+    const dbg = Boolean(rep.is_debugger_present);
+    const hyp = Boolean(rep.is_hypervisor_hook);
     return {
-      clean: code === 0 && rep.debugger_detected === 0,
-      debugger_detected: rep.debugger_detected !== 0,
-      peb_flag_detected: rep.peb_flag_detected !== 0,
-      delta_cycles: rep.rdtsc_delta_cycles,
+      clean: code === 0 && !dbg && !hyp,
+      debugger_detected: dbg,
+      hypervisor_detected: hyp,
+      peb_flag_detected: dbg,
+      delta_cycles: Number(rep.measured_delta || 0),
+      tsc_overhead: Number(rep.tsc_overhead || 0),
       engine: 'RDTSC_PEB_HARDWARE'
     };
   }
@@ -163,9 +170,12 @@ function encryptChaCha20ConstantTime(key32, nonce12, counter, inputBuf) {
     return outBuf;
   }
 
-  // Node.js crypto fallback
+  // Node.js crypto fallback (OpenSSL ChaCha20 uses 16-byte IV: LE 32-bit counter + 12-byte nonce)
   const crypto = require('crypto');
-  const cipher = crypto.createCipheriv('chacha20', key32, nonce12);
+  const iv16 = Buffer.alloc(16);
+  iv16.writeUInt32LE((counter >>> 0), 0);
+  Buffer.from(nonce12).copy(iv16, 4, 0, 12);
+  const cipher = crypto.createCipheriv('chacha20', key32, iv16);
   return Buffer.concat([cipher.update(inputBuf), cipher.final()]);
 }
 

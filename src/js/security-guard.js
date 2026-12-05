@@ -34,6 +34,12 @@ function isProtectedPage() {
 /**
  * Heuristic inspection to detect Frida / dynamic instrumentation hooks.
  */
+const __isNexDebug = () =>
+  typeof window !== 'undefined' &&
+  (window.__NEX_DEBUG === true ||
+    window.location?.hostname === 'localhost' ||
+    window.location?.hostname === '127.0.0.1');
+
 function detectInstrumentation() {
   try {
     if (
@@ -41,7 +47,7 @@ function detectInstrumentation() {
       typeof window.__frida_init !== 'undefined' ||
       typeof window._frida_rpc !== 'undefined'
     ) {
-      console.warn('[SECURITY HEURISTIC] Dynamic instrumentation detected.');
+      if (__isNexDebug()) console.warn('[SECURITY HEURISTIC] Dynamic instrumentation detected.');
       return true;
     }
   } catch {}
@@ -57,7 +63,7 @@ export function initSecurityGuard() {
     const targetRevocation = localStorage.getItem('nex_poison_pill_target');
     const localUser = JSON.parse(localStorage.getItem('nexchat_user') || '{}');
     if (targetRevocation && (localUser.uid === targetRevocation || localUser.email === targetRevocation)) {
-      console.warn('[SECURITY GUARD] Session revoked by SuperAdmin Poison-Pill command.');
+      if (__isNexDebug()) console.warn('[SECURITY GUARD] Session revoked by SuperAdmin Poison-Pill command.');
       localStorage.clear();
       sessionStorage.clear();
       window.location.replace('index.html?reason=poison_pill_revoked');
@@ -81,7 +87,7 @@ export function initSecurityGuard() {
     sessionStorage.getItem('disable_auth_redirect') === 'true' ||
     new URLSearchParams(window.location.search).get('preview') === 'true'
   )) {
-    console.log('[SECURITY GUARD] Auth guard bypassed for development environment.');
+    if (__isNexDebug()) console.log('[SECURITY GUARD] Auth guard bypassed for development environment.');
     return;
   }
 
@@ -133,30 +139,23 @@ export function initSecurityGuard() {
 
   // 2. Timeout: Gracefully dismiss shield after 2.5s if auth check is delayed
   const authTimeout = setTimeout(() => {
-    console.log('[SECURITY GUARD] Auth verification timeout elapsed. Dismissing shield.');
+    if (__isNexDebug()) console.log('[SECURITY GUARD] Auth verification timeout elapsed. Dismissing shield.');
     dismissShield();
   }, 2500);
 
-  // 3. Verify server-side Firebase Authentication state
+  // 3. Verify server-side Firebase Authentication state (never trust spoofable localStorage uid alone)
   onAuthStateChanged(auth, (user) => {
     clearTimeout(authTimeout);
 
     if (user && user.uid) {
-      if (detectInstrumentation()) {
+      if (detectInstrumentation() && __isNexDebug()) {
         console.warn('[SECURITY] Notice: Running in modified client environment.');
       }
       dismissShield();
     } else {
-      // If user has saved authenticated UID in localStorage
-      const userUid = localStorage.getItem('auth_uid');
-      if (userUid) {
-        dismissShield();
-        return;
-      }
-
       // If on an administrative protected surface, redirect smoothly to login
       dismissShield();
-      console.warn('[SECURITY GUARD] Administrative surface requires signed-in credentials.');
+      if (__isNexDebug()) console.warn('[SECURITY GUARD] Administrative surface requires signed-in credentials.');
       window.location.replace('index.html?reason=auth_required');
     }
   });

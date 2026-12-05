@@ -300,9 +300,113 @@
   <link rel="stylesheet" href="css/mobile-ux-audit-fixes.css?v=1.0">
   <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0">
   <link rel="stylesheet" href="css/photo-composer.css?v=1.0">
+  <style id="nexPrepaintLockStyle">
+    html.nex-prepaint-lock *,
+    html.nex-prepaint-lock *::before,
+    html.nex-prepaint-lock *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  </style>
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        root.classList.add('nex-prepaint-lock');
+        var get = function (k) { try { return localStorage.getItem(k); } catch (_) { return null; } };
+        var validTpls = {
+          'glass-studio': 1, 'classic': 1, 'swift-compact': 1, 'aurora-bento': 1,
+          'terminal-grid': 1, 'minimal-air': 1, 'neon-dock': 1,
+          'apple-liquid-refraction': 1, 'apple-spatial-vision': 1, 'apple-ios-inset': 1,
+          'apple-dynamic-dock': 1, 'samsung-oneui-curves': 1, 'samsung-galaxy-ultra': 1,
+          'samsung-fold-split': 1, 'samsung-knox-minimal': 1
+        };
+        var rawTpl = String(get('nex_chatlist_template') || 'glass-studio').trim().toLowerCase();
+        if (rawTpl === 'glass') rawTpl = 'glass-studio';
+        else if (rawTpl === 'air-minimal') rawTpl = 'minimal-air';
+        var tpl = validTpls[rawTpl] ? rawTpl : 'glass-studio';
+
+        var settings = {};
+        try { settings = JSON.parse(get('nexchat_settings') || '{}') || {}; } catch (_) {}
+        var darkFlag = get('darkMode');
+        var mode = (settings.theme === 'light' || (!settings.theme && darkFlag === 'false')) ? 'light' : 'dark';
+        var savedVariant = get('nex_app_theme_variant');
+        var appTheme = (savedVariant && savedVariant.indexOf(mode + '-theme-') === 0)
+          ? savedVariant
+          : (mode === 'light' ? (get('nex_light_variant') || 'light-theme-alabaster') : (get('nex_dark_variant') || 'dark-theme-obsidian'));
+        var chatlistTheme = get('nex_chatlist_theme') || 'telegram-glass';
+
+        var lowEndOverride = get('nex_low_end_mode');
+        var isLowEnd = lowEndOverride === 'true'
+          ? true
+          : (lowEndOverride === 'false'
+              ? false
+              : (((navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4))));
+        var blur = isLowEnd ? 0 : Math.min(28, Math.max(4, parseInt(get('nex_chatlist_blur') || '16', 10) || 16));
+        var alpha = Math.min(90, Math.max(18, parseInt(get('nex_chatlist_opacity') || '56', 10) || 56));
+        var dim = Math.min(85, Math.max(0, parseInt(get('nex_chatlist_bg_dim') || '42', 10) || 42));
+        var bgBlur = isLowEnd ? 0 : Math.min(20, Math.max(0, parseInt(get('nex_chatlist_bg_blur') || '0', 10) || 0));
+        var cardStyle = get('nex_chatlist_card_style') || 'frosted-cards';
+        var noRim = isLowEnd || get('nex_chatlist_specular') === 'false';
+
+        var savedBg = get('nex_chatlist_bg');
+        var cleared = get('nex_chatlist_bg_cleared') === 'true';
+        var rawBg = savedBg ? savedBg : (!cleared ? '/assets/images/chatlist-futuristic-bg.jpg' : '');
+        var bgUrl = String(rawBg || '').replace(/[\n\r\t]/g, '').trim();
+        if (bgUrl.indexOf('./') === 0) bgUrl = '/' + bgUrl.slice(2);
+
+        root.dataset.chatlistTemplate = tpl;
+        root.dataset.appTheme = appTheme;
+        root.style.colorScheme = mode;
+        root.style.setProperty('--nex-chatlist-blur', blur + 'px');
+        root.style.setProperty('--nex-chatlist-alpha', (alpha / 100).toFixed(2));
+        root.style.setProperty('--nex-chatlist-bg-dim', (dim / 100).toFixed(2));
+        root.style.setProperty('--nex-chatlist-bg-blur', bgBlur + 'px');
+        if (bgUrl) {
+          root.style.setProperty('--nex-chatlist-wallpaper', 'url("' + bgUrl.replace(/"/g, '\\"') + '")');
+          root.style.setProperty('--nex-chatlist-wallpaper-size', 'cover');
+          root.style.setProperty('--nex-chatlist-wallpaper-repeat', 'no-repeat');
+        }
+        window.__NEX_PREPAINT_STATE__ = {
+          template: tpl,
+          mode: mode,
+          appTheme: appTheme,
+          chatlistTheme: chatlistTheme,
+          bgUrl: bgUrl,
+          cardStyle: cardStyle,
+          noRim: noRim
+        };
+        var releaseLock = function () { root.classList.remove('nex-prepaint-lock'); };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(function () { requestAnimationFrame(releaseLock); });
+        } else {
+          setTimeout(releaseLock, 32);
+        }
+      } catch (_) {}
+    })();
+  </script>
 </head>
 
 <body>
+  <script>
+    (function () {
+      var s = window.__NEX_PREPAINT_STATE__;
+      var b = document.body;
+      if (!s || !b) return;
+      b.dataset.chatlistTemplate = s.template;
+      b.dataset.chatlistCardStyle = s.cardStyle;
+      b.dataset.appTheme = s.appTheme;
+      b.dataset.themeMode = s.mode;
+      b.classList.toggle('light-mode', s.mode === 'light');
+      b.classList.toggle('light-theme', s.mode === 'light');
+      b.classList.toggle('dark-mode', s.mode !== 'light');
+      b.classList.toggle('dark-theme', s.mode !== 'light');
+      b.classList.toggle('oled-mode', s.appTheme === 'dark-theme-oled-black');
+      b.classList.add(s.appTheme);
+      if (s.chatlistTheme && s.chatlistTheme !== 'none') b.classList.add('chatlist-theme-' + s.chatlistTheme);
+      if (s.noRim) b.classList.add('nex-chatlist-no-rim');
+    })();
+  </script>
   <div class="app" data-active-section="chats">
     <!-- TOP HEADER BAR -->
     <header class="top-header">
@@ -1393,6 +1497,7 @@
     <main class="chat-main" data-layout="list">
       <!-- CHAT LIST VIEW -->
       <div id="chatListView" class="chat-list-view">
+        <script>if (window.__NEX_PREPAINT_STATE__ && window.__NEX_PREPAINT_STATE__.bgUrl) { var clv = document.getElementById('chatListView'); if (clv) clv.classList.add('has-chatlist-wallpaper'); }</script>
         <!-- WhatsApp-Style Full-Width Rounded Search Pill Container -->
         <div id="chatSearchContainer" class="chat-search-container search-container">
           <div class="chat-search-pill-wrapper">
@@ -1408,25 +1513,6 @@
           <button class="filter-tab" data-filter="ai-bots" title="ChronEX AI Bots">AI Bots</button>
           <button class="filter-tab" data-filter="market" title="Market Hub Messages">Market</button>
           <button class="filter-tab" data-filter="unread" title="Unread messages">Unread</button>
-          <button class="filter-tab add-chat-tab" id="newChatFromTab" title="Start New Direct Chat"><i class="fa-solid fa-plus"></i></button>
-          <button type="button" class="filter-tab chatlist-ntemplates-btn" id="chatListNTemplatesBtn" title="N-Templates: Toggle 15 Layout Templates" aria-expanded="false"><i class="fa-solid fa-shapes"></i> <span id="nTemplatesBtnLabel">N-Templates</span> <i class="fa-solid fa-chevron-down n-templates-chevron" style="font-size: 10px; margin-left: 3px; transition: transform 0.2s ease;"></i></button>
-          <div id="chatListTemplateBar" class="chatlist-template-bar chatlist-template-inline-strip" role="tablist" aria-label="Chat List Templates" style="display: none;">
-            <button type="button" class="chatlist-template-pill is-active active" role="tab" aria-selected="true" aria-pressed="true" data-chatlist-template="glass-studio">Glass Cards</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="classic">Classic Flat</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="swift-compact">Swift Compact</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="aurora-bento">Aurora Bento</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="terminal-grid">Terminal Grid</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="minimal-air">Air Minimal</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="neon-dock">Neon Dock</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="apple-liquid-refraction">Liquid Refraction</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="apple-spatial-vision">Spatial Vision</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="apple-ios-inset">iOS Inset</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="apple-dynamic-dock">Dynamic Dock</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="samsung-oneui-curves">One UI Curves</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="samsung-galaxy-ultra">Galaxy Ultra</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="samsung-fold-split">Fold Split</button>
-            <button type="button" class="chatlist-template-pill" role="tab" aria-selected="false" aria-pressed="false" data-chatlist-template="samsung-knox-minimal">Knox Minimal</button>
-          </div>
         </div>
 
         <!-- WhatsApp-Style System Action Rows: Locked chats & Archived -->
@@ -1487,114 +1573,6 @@
               </div>
               <div class="chat-time-container">
                 <span class="chat-item-time" style="color: #25d366; font-weight: 600; font-size: 12px;">ONLINE</span>
-              </div>
-              <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-            </li>
-
-            <!-- 2. DUTY -->
-            <li class="chat-list-item chat-item" data-chat-id="duty" data-chat-type="direct" data-name="DUTY">
-              <div class="chat-avatar-container" style="position: relative;">
-                <div class="chat-avatar avatar-placeholder" style="width: 52px; height: 52px; background: #0c1813; color: #00ff9d; display: flex !important; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">D</div>
-                <span class="chat-online-beacon" style="display: none;"></span>
-              </div>
-              <div class="chat-item-content">
-                <div class="chat-item-header">
-                  <span class="chat-name">DUTY</span>
-                </div>
-                <p class="chat-preview"><span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> <span class="preview-text">You: N n</span></p>
-              </div>
-              <div class="chat-time-container">
-                <span class="chat-item-time">18h</span>
-              </div>
-              <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-            </li>
-
-            <!-- 3. Home Alone -->
-            <li class="chat-list-item chat-item" data-chat-id="home-alone" data-chat-type="direct" data-name="Home Alone">
-              <div class="chat-avatar-container" style="position: relative;">
-                <div class="chat-avatar avatar-placeholder" style="width: 52px; height: 52px; background: #0c1813; color: #00ff9d; display: flex !important; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">H</div>
-                <span class="chat-online-beacon" style="display: none;"></span>
-              </div>
-              <div class="chat-item-content">
-                <div class="chat-item-header">
-                  <span class="chat-name">Home Alone</span>
-                </div>
-                <p class="chat-preview"><span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> <span class="preview-text">You: Please provide more content for th...</span></p>
-              </div>
-              <div class="chat-time-container">
-                <span class="chat-item-time">1d</span>
-              </div>
-              <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-            </li>
-
-            <!-- 4. king Alex001 -->
-            <li class="chat-list-item chat-item" data-chat-id="king-alex001" data-chat-type="direct" data-name="king Alex001">
-              <div class="chat-avatar-container" style="position: relative;">
-                <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" class="chat-avatar" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">
-                <span class="chat-online-beacon" style="display: none;"></span>
-              </div>
-              <div class="chat-item-content">
-                <div class="chat-item-header">
-                  <span class="chat-name">king Alex001</span>
-                </div>
-                <p class="chat-preview"><span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> <span class="preview-text">You: Bruh</span></p>
-              </div>
-              <div class="chat-time-container">
-                <span class="chat-item-time">2d</span>
-              </div>
-              <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-            </li>
-
-            <!-- 5. @Daven ★ -->
-            <li class="chat-list-item chat-item" data-chat-id="daven" data-chat-type="direct" data-name="@Daven ★">
-              <div class="chat-avatar-container" style="position: relative;">
-                <svg width="52" height="52" viewBox="0 0 52 52" class="chat-avatar" style="width: 52px; height: 52px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);"><circle cx="26" cy="26" r="26" fill="#050a0e"/><circle cx="26" cy="26" r="24" fill="#0e1720"/><path d="M16 19L22 25M22 19L16 25" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/><path d="M30 19L36 25M36 19L30 25" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/><path d="M17 33C20 38 32 38 35 33" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg>
-                <span class="chat-online-beacon" style="display: none;"></span>
-              </div>
-              <div class="chat-item-content">
-                <div class="chat-item-header">
-                  <span class="chat-name">@Daven ★</span>
-                </div>
-                <p class="chat-preview"><span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> <span class="preview-text">You: Heyyyyyyyyyyyy.</span></p>
-              </div>
-              <div class="chat-time-container">
-                <span class="chat-item-time">2d</span>
-              </div>
-              <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-            </li>
-
-            <!-- 6. demon alexander -->
-            <li class="chat-list-item chat-item" data-chat-id="demon-alexander" data-chat-type="direct" data-name="demon alexander">
-              <div class="chat-avatar-container" style="position: relative;">
-                <div class="chat-avatar avatar-placeholder" style="width: 52px; height: 52px; background: #0c1813; color: #00ff9d; display: flex !important; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">D</div>
-                <span class="chat-online-beacon" style="display: none;"></span>
-              </div>
-              <div class="chat-item-content">
-                <div class="chat-item-header">
-                  <span class="chat-name">demon alexander</span>
-                </div>
-                <p class="chat-preview"><span class="preview-text">No messages yet</span></p>
-              </div>
-              <div class="chat-time-container">
-                <span class="chat-item-time">2d</span>
-              </div>
-              <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-            </li>
-
-            <!-- 7. Werxcsz -->
-            <li class="chat-list-item chat-item" data-chat-id="werxcsz" data-chat-type="direct" data-name="Werxcsz">
-              <div class="chat-avatar-container" style="position: relative;">
-                <div class="chat-avatar avatar-placeholder" style="width: 52px; height: 52px; background: #0c1813; color: #00ff9d; display: flex !important; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">W</div>
-                <span class="chat-online-beacon" style="display: none;"></span>
-              </div>
-              <div class="chat-item-content">
-                <div class="chat-item-header">
-                  <span class="chat-name">Werxcsz</span>
-                </div>
-                <p class="chat-preview"><span class="preview-text">No messages yet</span></p>
-              </div>
-              <div class="chat-time-container">
-                <span class="chat-item-time">2d</span>
               </div>
               <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
             </li>
@@ -2560,14 +2538,14 @@
 
           <form id="message-form" class="message-form nex-message-form flex items-center justify-between w-full">
             <div class="message-input-wrapper" style="flex: 1 1 0% !important; min-width: 0; width: auto;">
-              <button type="button" id="emoji-btn" class="input-inline-btn emoji-btn" title="Emoji"><i class="fa-regular fa-face-smile"></i></button>
-              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers &amp; GIFs" aria-label="Stickers and GIFs"><i class="fa-solid fa-note-sticky"></i></button>
-              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-0 min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
-              <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" style="display: none !important;" title="Voice to Text &amp; Translate"><i class="fa-solid fa-microphone-lines"></i></button>
-              <button type="button" id="poll-btn" class="input-inline-btn poll-inline-btn" title="Create Poll" aria-label="Create Poll" style="display: none;"><i class="fa-solid fa-square-poll-vertical"></i></button>
-              <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attachment Hub" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
-              <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video"><i class="fa-solid fa-camera"></i></button>
-              <button type="button" id="aiPolishInputBtn" class="input-inline-btn ai-polish-inline-btn" title="AI Polish: Elevate rough draft with ChronEX AI" style="display: none;"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+              <button type="button" id="emoji-btn" class="input-inline-btn emoji-btn" title="Emoji" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-regular fa-face-smile"></i></button>
+              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers &amp; GIFs" aria-label="Stickers and GIFs" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-note-sticky"></i></button>
+              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-0 min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Enter a message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
+              <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" title="Voice to Text &amp; Translate" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-microphone-lines"></i></button>
+              <button type="button" id="poll-btn" class="input-inline-btn poll-inline-btn" title="Create Poll" aria-label="Create Poll" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-square-poll-vertical"></i></button>
+              <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attachment Hub" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
+              <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-camera"></i></button>
+              <button type="button" id="aiPolishInputBtn" class="input-inline-btn ai-polish-inline-btn" title="AI Polish: Elevate rough draft with ChronEX AI" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
             </div>
             <!-- Non-intrusive Hidden Hooks for Existing JS / Hotkeys -->
             <button type="button" id="btnAirDropBeam" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(window.NexAirDropMesh) window.NexAirDropMesh.openRadar();"></button>

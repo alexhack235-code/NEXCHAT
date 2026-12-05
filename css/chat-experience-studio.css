@@ -144,17 +144,23 @@ body.light-theme .chatlist-style-tab:hover {
   color: var(--nex-theme-text, #0f172a) !important;
 }
 
-/* ── Shared Frosted Chat List Card Optics (Glass Studio & Default) ── */
+/* ── Shared Frosted Chat List Card Optics (GPU-Contained Compositor Fast Path) ── */
 body:is(:not([data-chatlist-template]), [data-chatlist-template="glass-studio"])[class*="chatlist-theme-"]:not(.nex-low-end) #contactList .chat-list-item,
 body:is(:not([data-chatlist-template]), [data-chatlist-template="glass-studio"])[class*="chatlist-theme-"]:not(.nex-low-end) #contactList .chat-item,
 body:is(:not([data-chatlist-template]), [data-chatlist-template="glass-studio"])[class*="chatlist-theme-"]:not(.nex-low-end) #groupsList .chat-list-item,
-body:is(:not([data-chatlist-template]), [data-chatlist-template="glass-studio"])[class*="chatlist-theme-"]:not(.nex-low-end) #archivedList .chat-item,
+body:is(:not([data-chatlist-template]), [data-chatlist-template="glass-studio"])[class*="chatlist-theme-"]:not(.nex-low-end) #archivedList .chat-item {
+  margin: 5px 10px !important;
+  border-radius: 16px !important;
+  contain: layout style paint !important;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease !important;
+}
+
 body[class*="chatlist-theme-"]:not(.nex-low-end) .nex-chatlist-preview-row {
   backdrop-filter: blur(var(--nex-chatlist-blur, 16px)) saturate(175%) !important;
   -webkit-backdrop-filter: blur(var(--nex-chatlist-blur, 16px)) saturate(175%) !important;
   margin: 5px 10px !important;
   border-radius: 16px !important;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.24s ease, background 0.24s ease !important;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease !important;
 }
 
 body[class*="chatlist-theme-"].nex-chatlist-no-rim #contactList .chat-list-item,
@@ -178,9 +184,7 @@ body.light-theme[class*="chatlist-theme-"]:is(:not([data-chatlist-template]), [d
 }
 
 body[class*="chatlist-theme-"]:is(:not([data-chatlist-template]), [data-chatlist-template="glass-studio"], [data-chatlist-template="aurora-bento"], [data-chatlist-template="neon-dock"], [data-chatlist-template="apple-liquid-refraction"], [data-chatlist-template="apple-spatial-vision"], [data-chatlist-template="apple-dynamic-dock"]):not(.nex-low-end) #chatFilterTabs .filter-tab:not(.active) {
-  backdrop-filter: blur(12px) saturate(160%) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(160%) !important;
-  background: rgba(15, 23, 42, 0.62) !important;
+  background: rgba(15, 23, 42, 0.78) !important;
   color: #e2e8f0 !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
 }

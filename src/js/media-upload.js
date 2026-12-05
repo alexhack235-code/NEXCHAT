@@ -9,6 +9,12 @@ import {
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
 import { uploadToImageKit } from './imagekit-vault.js';
 
+const __isNexDebug = () =>
+  typeof window !== 'undefined' &&
+  (window.__NEX_DEBUG === true ||
+    window.location?.hostname === 'localhost' ||
+    window.location?.hostname === '127.0.0.1');
+
 export {
   uploadMediaToCloudinary,
   uploadVideoToCloudinary,
@@ -45,7 +51,7 @@ export async function uploadMediaBlob(file, options = {}) {
   try {
     authHeaders = await getFirebaseAuthorizationHeaders();
   } catch (authErr) {
-    console.warn('[MEDIA UPLOAD] Auth notice:', authErr?.message);
+    if (__isNexDebug()) console.warn('[MEDIA UPLOAD] Auth notice:', authErr?.message);
   }
 
   return new Promise((resolve, reject) => {
@@ -90,7 +96,7 @@ export async function uploadMediaBlob(file, options = {}) {
         }
       } else {
         // Reject so that caller fallback chain (e.g. uploadAnyMedia -> Base64 fallback) can safely take over
-        console.warn('Vercel Blob endpoint returned non-200 status:', xhr.status);
+        if (__isNexDebug()) console.warn('Vercel Blob endpoint returned non-200 status:', xhr.status);
         reject(new Error(`Vercel Blob upload failed with status ${xhr.status}: ${xhr.statusText || 'Endpoint unavailable'}`));
       }
     };
@@ -136,7 +142,7 @@ export async function uploadAnyMedia(file, options = {}) {
         };
       }
     } catch (ikErr) {
-      console.warn('[STORAGE] ImageKit preferred upload notice, attempting Cloudinary fallback:', ikErr?.message || ikErr);
+      if (__isNexDebug()) console.warn('[STORAGE] ImageKit preferred upload notice, attempting Cloudinary fallback:', ikErr?.message || ikErr);
     }
   }
 
@@ -154,7 +160,7 @@ export async function uploadAnyMedia(file, options = {}) {
       vault: res.vault || 'Cloudinary',
     };
   } catch (err) {
-    console.warn('[STORAGE] Cloudinary pool upload notice, attempting ImageKit fallback:', err?.message || err);
+    if (__isNexDebug()) console.warn('[STORAGE] Cloudinary pool upload notice, attempting ImageKit fallback:', err?.message || err);
   }
 
   // 3. High-Speed Intermittent: ImageKit Multi-Vault Pool (Vaults 1 to 12, Zero Egress Fees)
@@ -173,7 +179,7 @@ export async function uploadAnyMedia(file, options = {}) {
         };
       }
     } catch (ikErr) {
-      console.warn('[STORAGE] ImageKit pool upload notice, attempting Vercel Blob fallback:', ikErr?.message || ikErr);
+      if (__isNexDebug()) console.warn('[STORAGE] ImageKit pool upload notice, attempting Vercel Blob fallback:', ikErr?.message || ikErr);
     }
   }
 
@@ -181,7 +187,7 @@ export async function uploadAnyMedia(file, options = {}) {
   try {
     return await uploadMediaBlob(file, options);
   } catch (err) {
-    console.warn('[STORAGE] Vercel Media Blob notice, falling back to local encoding:', err?.message || err);
+    if (__isNexDebug()) console.warn('[STORAGE] Vercel Media Blob notice, falling back to local encoding:', err?.message || err);
   }
 
   // 3. Last Resort Fallback: Compressed Base64 / Object URL (stays under Firestore 1MB limit)

@@ -10,6 +10,12 @@
  * @param {number} [vaultIndex] - Optional explicit vault index (1..30)
  * @returns {Promise<{vaultIndex: number, vaultName: string, totalActiveVaults: number, availableVaultIndices: number[], token: string, expire: number, signature: string, publicKey: string, urlEndpoint: string}>}
  */
+const __isNexDebug = () =>
+  typeof window !== 'undefined' &&
+  (window.__NEX_DEBUG === true ||
+    window.location?.hostname === 'localhost' ||
+    window.location?.hostname === '127.0.0.1');
+
 export async function getImageKitAuthParameters(vaultIndex) {
   const url = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
   const resp = await fetch(url);
@@ -129,18 +135,18 @@ export async function uploadToImageKit(file, options = {}) {
         }
         currentAuth = await getImageKitAuthParameters(vaultIdx);
       } catch (authErr) {
-        console.warn(`[IMAGEKIT-POOL] Failed auth for Vault ${vaultIdx}, skipping:`, authErr.message);
+        if (__isNexDebug()) console.warn(`[IMAGEKIT-POOL] Failed auth for Vault ${vaultIdx}, skipping:`, authErr.message);
         continue;
       }
     }
 
     try {
-      console.log(`[IMAGEKIT-POOL] Attempting upload to ${currentAuth.vaultName}...`);
+      if (__isNexDebug()) console.log(`[IMAGEKIT-POOL] Attempting upload to ${currentAuth.vaultName}...`);
       const result = await uploadToSingleVault(file, currentAuth, options);
-      console.log(`[IMAGEKIT-POOL] Successfully stored in ${currentAuth.vaultName}:`, result.url);
+      if (__isNexDebug()) console.log(`[IMAGEKIT-POOL] Successfully stored in ${currentAuth.vaultName}:`, result.url);
       return result;
     } catch (uploadErr) {
-      console.warn(`[IMAGEKIT-POOL] ${currentAuth.vaultName} failed:`, uploadErr.message);
+      if (__isNexDebug()) console.warn(`[IMAGEKIT-POOL] ${currentAuth.vaultName} failed:`, uploadErr.message);
       lastError = uploadErr;
       // Cascade to the next vault in the pool
     }

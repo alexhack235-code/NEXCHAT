@@ -18,6 +18,13 @@ pub extern "system" fn DllMain(_hinst: *const (), _reason: u32, _reserved: *cons
 // ============================================================================
 // Safe Zero-Allocation Buffer Copy Helper
 // ============================================================================
+fn c_str_to_cow<'a>(ptr: *const c_char) -> Option<std::borrow::Cow<'a, str>> {
+    if ptr.is_null() {
+        return None;
+    }
+    Some(unsafe { CStr::from_ptr(ptr).to_string_lossy() })
+}
+
 fn c_str_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
     if ptr.is_null() {
         return None;
@@ -30,7 +37,10 @@ fn copy_to_caller_buf(src: &str, out_buf: *mut c_char, max_len: usize) -> i32 {
         return -1;
     }
     let bytes = src.as_bytes();
-    let copy_len = bytes.len().min(max_len - 1);
+    let mut copy_len = bytes.len().min(max_len - 1);
+    while copy_len > 0 && !src.is_char_boundary(copy_len) {
+        copy_len -= 1;
+    }
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, out_buf, copy_len);
         *out_buf.add(copy_len) = 0; // null-terminator
@@ -52,22 +62,26 @@ pub extern "C" fn nexium_version(out_buf: *mut c_char, max_len: usize) -> i32 {
 #[inline(always)]
 fn compute_cosine(v1: &[f32], v2: &[f32]) -> f32 {
     let len = v1.len().min(v2.len());
-    let mut dot: f32 = 0.0;
-    let mut norm1: f32 = 0.0;
-    let mut norm2: f32 = 0.0;
+    let mut dot: f64 = 0.0;
+    let mut norm1: f64 = 0.0;
+    let mut norm2: f64 = 0.0;
 
     for i in 0..len {
-        let a = v1[i];
-        let b = v2[i];
+        let a = v1[i] as f64;
+        let b = v2[i] as f64;
+        if !a.is_finite() || !b.is_finite() {
+            return 0.0;
+        }
         dot += a * b;
         norm1 += a * a;
         norm2 += b * b;
     }
 
-    if norm1 <= 1e-9 || norm2 <= 1e-9 {
+    if norm1 <= 1e-12 || norm2 <= 1e-12 || !dot.is_finite() || !norm1.is_finite() || !norm2.is_finite() {
         return 0.0;
     }
-    dot / (norm1.sqrt() * norm2.sqrt())
+    let sim = dot / (norm1.sqrt() * norm2.sqrt());
+    if sim.is_finite() { sim as f32 } else { 0.0 }
 }
 
 #[unsafe(no_mangle)]
@@ -95,8 +109,12 @@ pub extern "C" fn nexium_batch_cosine_similarity(
     if query_ptr.is_null() || docs_ptr.is_null() || out_scores_ptr.is_null() || num_docs == 0 || dim == 0 {
         return -1;
     }
+    let total_elems = match num_docs.checked_mul(dim) {
+        Some(n) => n,
+        None => return -1,
+    };
     let query = unsafe { std::slice::from_raw_parts(query_ptr, dim) };
-    let docs = unsafe { std::slice::from_raw_parts(docs_ptr, num_docs * dim) };
+    let docs = unsafe { std::slice::from_raw_parts(docs_ptr, total_elems) };
     let out_scores = unsafe { std::slice::from_raw_parts_mut(out_scores_ptr, num_docs) };
 
     for i in 0..num_docs {
@@ -119,8 +137,12 @@ pub extern "C" fn nexium_top_k_rerank(
     if query_ptr.is_null() || docs_ptr.is_null() || out_indices_ptr.is_null() || out_scores_ptr.is_null() || num_docs == 0 || dim == 0 || k == 0 {
         return -1;
     }
+    let total_elems = match num_docs.checked_mul(dim) {
+        Some(n) => n,
+        None => return -1,
+    };
     let query = unsafe { std::slice::from_raw_parts(query_ptr, dim) };
-    let docs = unsafe { std::slice::from_raw_parts(docs_ptr, num_docs * dim) };
+    let docs = unsafe { std::slice::from_raw_parts(docs_ptr, total_elems) };
     let out_indices = unsafe { std::slice::from_raw_parts_mut(out_indices_ptr, k) };
     let out_scores = unsafe { std::slice::from_raw_parts_mut(out_scores_ptr, k) };
 
@@ -156,7 +178,10 @@ pub extern "C" fn nexium_chunk_text(
     out_buf: *mut c_char,
     max_len: usize,
 ) -> i32 {
-    let text = match c_str_to_str(text_ptr) {
+    if max_chars == 0 || out_buf.is_null() || max_len == 0 {
+        return -1;
+    }
+    let text = match c_str_to_cow(text_ptr) {
         Some(t) => t,
         None => return -1,
     };
@@ -182,10 +207,15 @@ pub extern "C" fn nexium_chunk_text(
             if !current_chunk.is_empty() {
                 chunks.push(current_chunk.clone());
                 if effective_overlap > 0 && current_chunk.len() > effective_overlap {
-                    let tail_start = current_chunk.len() - effective_overlap;
+                    let mut tail_start = current_chunk.len() - effective_overlap;
+                    while tail_start < current_chunk.len() && !current_chunk.is_char_boundary(tail_start) {
+                        tail_start += 1;
+                    }
                     let tail = &current_chunk[tail_start..];
                     current_chunk = tail.to_string();
-                    current_chunk.push_str("\n\n");
+                    if !current_chunk.is_empty() {
+                        current_chunk.push_str("\n\n");
+                    }
                 } else {
                     current_chunk.clear();
                 }
@@ -210,7 +240,15 @@ pub extern "C" fn nexium_chunk_text(
                         }
                         let mut remaining = l_trim;
                         while remaining.len() > max_chars {
-                            let (head, tail) = remaining.split_at(max_chars);
+                            let mut cut = max_chars;
+                            while cut > 0 && !remaining.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            if cut == 0 {
+                                // Advance at least one complete UTF-8 scalar if max_chars < char byte width
+                                cut = remaining.chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                            }
+                            let (head, tail) = remaining.split_at(cut);
                             chunks.push(head.to_string());
                             remaining = tail;
                         }
@@ -288,7 +326,7 @@ pub extern "C" fn nexium_safety_scan(
     out_buf: *mut c_char,
     max_len: usize,
 ) -> i32 {
-    let text = match c_str_to_str(text_ptr) {
+    let text = match c_str_to_cow(text_ptr) {
         Some(t) => t.to_lowercase(),
         None => return -1,
     };
@@ -337,33 +375,52 @@ pub extern "C" fn nexium_mask_pii(
     out_buf: *mut c_char,
     max_len: usize,
 ) -> i32 {
-    let text = match c_str_to_str(text_ptr) {
+    let text = match c_str_to_cow(text_ptr) {
         Some(t) => t,
         None => return -1,
     };
 
     let mut result = String::with_capacity(text.len());
-    let words = text.split_whitespace();
+    let bytes = text.as_bytes();
+    let mut i = 0;
 
-    for (idx, word) in words.enumerate() {
-        if idx > 0 {
-            result.push(' ');
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            result.push_str(&text[start..i]);
+            continue;
         }
-        if word.contains('@') && word.contains('.') && word.len() > 5 {
+        let start = i;
+        while i < text.len() && !text.as_bytes()[i].is_ascii_whitespace() {
+            let ch = text[i..].chars().next().unwrap();
+            i += ch.len_utf8();
+        }
+        let token = &text[start..i];
+        let trimmed = token.trim_end_matches(|c: char| matches!(c, ',' | '.' | ';' | '!' | '?' | ')' | ']'));
+        let suffix = &token[trimmed.len()..];
+
+        let digits_only: usize = trimmed.bytes().filter(|b| b.is_ascii_digit()).count();
+        let is_phone_or_card = !trimmed.is_empty()
+            && trimmed.chars().all(|c| c.is_ascii_digit() || c == '-')
+            && (digits_only >= 10 || trimmed.len() == 12 || trimmed.len() == 16 || trimmed.len() == 19);
+
+        if trimmed.contains('@') && trimmed.contains('.') && trimmed.len() > 5 {
             result.push_str("[REDACTED_EMAIL]");
-        } else if word.starts_with("hf_") && word.len() > 15 {
+        } else if trimmed.starts_with("hf_") && trimmed.len() > 15 {
             result.push_str("[REDACTED_HF_TOKEN]");
-        } else if word.starts_with("sk-") && word.len() > 15 {
+        } else if (trimmed.starts_with("sk-") || trimmed.starts_with("AQ.Ab8") || trimmed.starts_with("AIzaSy")) && trimmed.len() > 15 {
             result.push_str("[REDACTED_API_KEY]");
-        } else if word.starts_with("eyJ") && word.len() > 30 {
+        } else if trimmed.starts_with("eyJ") && trimmed.len() > 30 {
             result.push_str("[REDACTED_JWT]");
-        } else if (word.len() == 16 || word.len() == 19)
-            && word.chars().all(|c| c.is_ascii_digit() || c == '-')
-        {
+        } else if is_phone_or_card {
             result.push_str("[REDACTED_NUMBER]");
         } else {
-            result.push_str(word);
+            result.push_str(trimmed);
         }
+        result.push_str(suffix);
     }
 
     copy_to_caller_buf(&result, out_buf, max_len)
@@ -520,13 +577,6 @@ pub extern "C" fn nexium_str_similarity(
 // ============================================================================
 // Core Module 8: Deep Thinking - Chain-of-Thought (CoT) Graph Decomposer
 // ============================================================================
-#[derive(Debug)]
-struct CoTStep {
-    stage: &'static str,
-    text: String,
-    confidence: f32,
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn nexium_cot_decompose(
     thought_ptr: *const c_char,
@@ -662,31 +712,44 @@ pub extern "C" fn nexium_symbolic_verify(
         None => return copy_to_caller_buf(r#"{"valid":false,"reason":"null_input"}"#, out_buf, max_len),
     };
 
-    // Check parenthesis / bracket balancing
-    let mut paren_balance: i32 = 0;
-    let mut bracket_balance: i32 = 0;
-    let mut brace_balance: i32 = 0;
+    // Check ordered parenthesis / bracket balancing using a stack
+    let mut stack: Vec<char> = Vec::new();
+    let mut unbalanced = false;
 
     for c in expr.chars() {
         match c {
-            '(' => paren_balance += 1,
-            ')' => paren_balance -= 1,
-            '[' => bracket_balance += 1,
-            ']' => bracket_balance -= 1,
-            '{' => brace_balance += 1,
-            '}' => brace_balance -= 1,
+            '(' | '[' | '{' => stack.push(c),
+            ')' => {
+                if stack.pop() != Some('(') {
+                    unbalanced = true;
+                    break;
+                }
+            }
+            ']' => {
+                if stack.pop() != Some('[') {
+                    unbalanced = true;
+                    break;
+                }
+            }
+            '}' => {
+                if stack.pop() != Some('{') {
+                    unbalanced = true;
+                    break;
+                }
+            }
             _ => {}
-        }
-        if paren_balance < 0 || bracket_balance < 0 || brace_balance < 0 {
-            let res = format!(
-                r#"{{"valid":false,"expression":"{}","error":"unbalanced_brackets"}}"#,
-                expr.replace('"', "\\\"")
-            );
-            return copy_to_caller_buf(&res, out_buf, max_len);
         }
     }
 
-    let is_balanced = paren_balance == 0 && bracket_balance == 0 && brace_balance == 0;
+    if unbalanced {
+        let res = format!(
+            r#"{{"valid":false,"expression":"{}","error":"unbalanced_brackets"}}"#,
+            expr.replace('"', "\\\"")
+        );
+        return copy_to_caller_buf(&res, out_buf, max_len);
+    }
+
+    let is_balanced = stack.is_empty();
     let has_equality = expr.contains('=') || expr.contains("==");
     let has_implication = expr.contains("->") || expr.contains("=>");
 
@@ -824,7 +887,7 @@ pub extern "C" fn nexium_micro_thinking_run(
 
     // μ-01: Invariant & null safety check
     micro_steps.push(format!(
-        r#"{{"id":"μ-01","type":"invariant_assertion","status":"validated","detail":"non_null_token_stream (len={})" unveiling true}}"#,
+        r#"{{"id":"μ-01","type":"invariant_assertion","status":"validated","detail":"non_null_token_stream (len={})"}}"#,
         p_len
     ));
 

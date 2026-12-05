@@ -7,6 +7,12 @@ import { uploadVideoToCloudinary, uploadImageToCloudinary } from './cloudinary.j
 import { uploadToImageKit } from './imagekit-vault.js';
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
 
+const __isNexDebug = () =>
+  typeof window !== 'undefined' &&
+  (window.__NEX_DEBUG === true ||
+    window.location?.hostname === 'localhost' ||
+    window.location?.hostname === '127.0.0.1');
+
 export const STATUS_VAULTS = [
   { index: 1, name: 'NEX-STATUS VAULT 1', access: 'public', configured: true },
   { index: 2, name: 'NEX-STATUS VAULT 2', access: 'public', configured: true },
@@ -29,7 +35,7 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
   try {
     authHeaders = await getFirebaseAuthorizationHeaders();
   } catch (authErr) {
-    console.warn('[STATUS VAULT] Auth notice:', authErr?.message);
+    if (__isNexDebug()) console.warn('[STATUS VAULT] Auth notice:', authErr?.message);
   }
 
   return new Promise((resolve, reject) => {
@@ -131,20 +137,20 @@ export async function uploadStatusMedia(file, options = {}) {
       if (options.onVaultSwitch && vaultIdx !== startIndex) {
         options.onVaultSwitch(`NEX-STATUS VAULT ${startIndex}`, vaultInfo?.name || `Vault ${vaultIdx}`);
       }
-      console.log(`[NEX-STATUS] Attempting upload to ${vaultInfo?.name} (private)...`);
+      if (__isNexDebug()) console.log(`[NEX-STATUS] Attempting upload to ${vaultInfo?.name} (private)...`);
 
       const result = await uploadToSingleStatusVault(file, vaultIdx, options);
-      console.log(`[NEX-STATUS] Successfully stored in ${vaultInfo?.name}:`, result.url);
+      if (__isNexDebug()) console.log(`[NEX-STATUS] Successfully stored in ${vaultInfo?.name}:`, result.url);
       return result;
     } catch (err) {
-      console.warn(`[NEX-STATUS] ${vaultInfo?.name} upload failed:`, err.message);
+      if (__isNexDebug()) console.warn(`[NEX-STATUS] ${vaultInfo?.name} upload failed:`, err.message);
       lastError = err;
       // Cascade to the next status vault
     }
   }
 
   // Fallback 1: Cloudinary Universal Media
-  console.warn('[NEX-STATUS] All 5 Status Vaults exhausted or unavailable. Cascading to Cloudinary backup pipeline...');
+  if (__isNexDebug()) console.warn('[NEX-STATUS] All 5 Status Vaults exhausted or unavailable. Cascading to Cloudinary backup pipeline...');
   try {
     const isMedia = file.type && (file.type.startsWith('video/') || file.type.startsWith('audio/'));
     const cldRes = isMedia
@@ -180,7 +186,7 @@ export async function uploadStatusMedia(file, options = {}) {
       };
     }
   } catch (cldErr) {
-    console.warn('[NEX-STATUS] Cloudinary fallback failed:', cldErr);
+    if (__isNexDebug()) console.warn('[NEX-STATUS] Cloudinary fallback failed:', cldErr);
   }
 
   // Fallback 1.5: ImageKit Multi-Vault Pool (supports large images, audio & video)
@@ -203,7 +209,7 @@ export async function uploadStatusMedia(file, options = {}) {
       };
     }
   } catch (ikErr) {
-    console.warn('[NEX-STATUS] ImageKit fallback failed:', ikErr);
+    if (__isNexDebug()) console.warn('[NEX-STATUS] ImageKit fallback failed:', ikErr);
   }
 
   // Reject oversized non-image media instead of sending >1MB base64 to Firestore (which triggers permission/size errors)
@@ -212,7 +218,7 @@ export async function uploadStatusMedia(file, options = {}) {
   }
 
   // Fallback 2: Compressed Base64 (strictly capped to stay safely under Firestore 1MB limit)
-  console.warn('[NEX-STATUS] Using client-side compressed Base64 / Object URL fallback.');
+  if (__isNexDebug()) console.warn('[NEX-STATUS] Using client-side compressed Base64 / Object URL fallback.');
   return new Promise((resolve) => {
     if (file && file.type && file.type.startsWith('image/')) {
       const img = new Image();

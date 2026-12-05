@@ -15,29 +15,48 @@ typedef struct {
 
 static inline MemoryArena arena_create(size_t capacity) {
     MemoryArena arena;
-    arena.buffer = (uint8_t *)malloc(capacity);
-    arena.capacity = capacity;
+    arena.buffer = capacity > 0 ? (uint8_t *)malloc(capacity) : NULL;
+    arena.capacity = arena.buffer ? capacity : 0;
     arena.offset = 0;
     return arena;
 }
 
 static inline void *arena_alloc(MemoryArena *arena, size_t size, size_t align) {
-    size_t current_ptr = (size_t)(arena->buffer + arena->offset);
-    size_t aligned_ptr = (current_ptr + (align - 1)) & ~(align - 1);
-    size_t new_offset = (aligned_ptr - (size_t)arena->buffer) + size;
+    if (!arena || !arena->buffer || align == 0 || (align & (align - 1u)) != 0) {
+        return NULL;
+    }
+    if (arena->offset > arena->capacity) {
+        return NULL;
+    }
 
-    if (new_offset > arena->capacity) {
+    uintptr_t base = (uintptr_t)arena->buffer;
+    uintptr_t current_ptr = base + arena->offset;
+    if (current_ptr < base) {
+        return NULL;
+    }
+
+    uintptr_t mask = (uintptr_t)(align - 1u);
+    if (current_ptr > UINTPTR_MAX - mask) {
+        return NULL;
+    }
+
+    uintptr_t aligned_ptr = (current_ptr + mask) & ~mask;
+    size_t aligned_offset = (size_t)(aligned_ptr - base);
+    if (aligned_offset > arena->capacity || size > arena->capacity - aligned_offset) {
         return NULL; // Out of memory in arena
     }
-    arena->offset = new_offset;
+
+    arena->offset = aligned_offset + size;
     return (void *)aligned_ptr;
 }
 
 static inline void arena_reset(MemoryArena *arena) {
+    if (!arena) return;
     arena->offset = 0;
 }
 
 static inline void arena_destroy(MemoryArena *arena) {
+    if (!arena) return;
     if (arena->buffer) {
         free(arena->buffer);
         arena->buffer = NULL;

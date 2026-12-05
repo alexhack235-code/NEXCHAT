@@ -16,6 +16,40 @@
 
   'use strict';
 
+  function _getChannelFsRef(...segments) {
+    const fs = window.nexFirestore || {};
+    const db = fs.db || window.db;
+    if (!db) return null;
+
+    const docFn = fs.doc || window.doc;
+    const setDocFn = fs.setDoc || window.setDoc;
+    const deleteDocFn = fs.deleteDoc || window.deleteDoc;
+    const serverTsFn = fs.serverTimestamp || window.serverTimestamp;
+
+    if (typeof docFn === 'function' && typeof setDocFn === 'function') {
+      const ref = docFn(db, ...segments);
+      return {
+        set: (data, opts) => (opts ? setDocFn(ref, data, opts) : setDocFn(ref, data)),
+        delete: () => (typeof deleteDocFn === 'function' ? deleteDocFn(ref) : Promise.resolve()),
+        timestamp: () => (typeof serverTsFn === 'function' ? serverTsFn() : new Date().toISOString())
+      };
+    }
+
+    if (typeof db.collection === 'function') {
+      let ref = db.collection(segments[0]);
+      for (let i = 1; i < segments.length; i++) {
+        ref = i % 2 === 1 ? ref.doc(segments[i]) : ref.collection(segments[i]);
+      }
+      return {
+        set: (data, opts) => (opts ? ref.set(data, opts) : ref.set(data)),
+        delete: () => ref.delete(),
+        timestamp: () => window.firebase?.firestore?.FieldValue?.serverTimestamp?.() || new Date().toISOString()
+      };
+    }
+
+    return null;
+  }
+
     // Seeded Official & Discoverable Channels
   const DEFAULT_CHANNELS = [
     {
@@ -3396,31 +3430,37 @@
 
         try {
 
-          window.db.collection('channels').doc(newChannel.id).set({
+          const chRef = _getChannelFsRef('channels', newChannel.id);
 
-            name: newChannel.name,
+          if (chRef) {
 
-            handle: newChannel.handle,
+            chRef.set({
 
-            description: newChannel.description,
+              name: newChannel.name,
 
-            avatar: channelAvatar,
+              handle: newChannel.handle,
 
-            profilePic: channelAvatar,
+              description: newChannel.description,
 
-            icon: channelAvatar,
+              avatar: channelAvatar,
 
-            creatorId: user.uid,
+              profilePic: channelAvatar,
 
-            creatorName: user.displayName || 'You',
+              icon: channelAvatar,
 
-            isVerified: false,
+              creatorId: user.uid,
 
-            subscriberCount: 1,
+              creatorName: user.displayName || 'You',
 
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+              isVerified: false,
 
-          }).catch(err => console.warn('[ChannelsEngine] Firestore channel sync notice:', err.message));
+              subscriberCount: 1,
+
+              createdAt: chRef.timestamp()
+
+            }).catch(() => { });
+
+          }
 
         } catch (_) { }
 
@@ -3488,15 +3528,19 @@
 
         const uid = window.auth.currentUser.uid;
 
-        const subRef = window.db.collection('channels').doc(channelId).collection('subscribers').doc(uid);
+        const subRef = _getChannelFsRef('channels', channelId, 'subscribers', uid);
 
-        if (this.followedChannelIds.has(channelId)) {
+        if (subRef) {
 
-          subRef.set({ subscribedAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => { });
+          if (this.followedChannelIds.has(channelId)) {
 
-        } else {
+            subRef.set({ subscribedAt: subRef.timestamp() }).catch(() => { });
 
-          subRef.delete().catch(() => { });
+          } else {
+
+            subRef.delete().catch(() => { });
+
+          }
 
         }
 
@@ -4171,15 +4215,18 @@
 
       if (window.db && window.auth?.currentUser) {
         try {
-          window.db.collection('channels').doc(channel.id).collection('posts').doc(newPost.id).set({
-            text: newPost.text,
-            image: newPost.image || null,
-            authorId: user.uid,
-            authorName: newPost.authorName,
-            views: 1,
-            likes: 0,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-          }).catch(() => { });
+          const postRef = _getChannelFsRef('channels', channel.id, 'posts', newPost.id);
+          if (postRef) {
+            postRef.set({
+              text: newPost.text,
+              image: newPost.image || null,
+              authorId: user.uid,
+              authorName: newPost.authorName,
+              views: 1,
+              likes: 0,
+              createdAt: postRef.timestamp()
+            }).catch(() => { });
+          }
         } catch (_) { }
       }
     }
@@ -4286,6 +4333,12 @@
         requestAnimationFrame(() => panel.classList.add('open'));
         if (expandIcon) expandIcon.style.transform = 'rotate(180deg)';
       } else {
+        // Release focus from any descendant inside panel before marking aria-hidden/inert
+        try {
+          if (document.activeElement && panel.contains(document.activeElement)) {
+            document.activeElement.blur();
+          }
+        } catch (_) {}
         panel.classList.remove('open');
         panel.setAttribute('aria-hidden', 'true');
         panel.hidden = true;

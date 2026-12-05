@@ -107,10 +107,12 @@
         if (resp.ok) {
           const data = await resp.json();
           if (data && data.success) {
-            console.info(
-              `%c[NEXCHAT AUTO-HEAL 5-STAGE] Pipeline Complete: [${data.errorType}] ${data.rootCause} (${data.totalDurationMs}ms)`,
-              'color: #00FF9D; font-weight: bold;'
-            );
+            if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || ['localhost', '127.0.0.1'].includes(window.location?.hostname))) {
+              console.info(
+                `%c[NEXCHAT AUTO-HEAL 5-STAGE] Pipeline Complete: [${data.errorType}] ${data.rootCause} (${data.totalDurationMs}ms)`,
+                'color: #00FF9D; font-weight: bold;'
+              );
+            }
           }
           return data;
         }

@@ -409,20 +409,29 @@ export function applyAppThemeVariant(variantId, opts = {}) {
   try {
     const body = document.body;
     if (body) {
-      ALL_APP_THEMES.forEach((t) => body.classList.remove(t.id));
+      ALL_APP_THEMES.forEach((t) => {
+        if (t.id !== chosen.id && body.classList.contains(t.id)) {
+          body.classList.remove(t.id);
+        }
+      });
       const isLight = chosen.mode === 'light';
-      body.classList.toggle('light-mode', isLight);
-      body.classList.toggle('light-theme', isLight);
-      body.classList.toggle('dark-mode', !isLight);
-      body.classList.toggle('dark-theme', !isLight);
-      body.classList.toggle('oled-mode', chosen.id === 'dark-theme-oled-black');
-      body.classList.add(chosen.id);
-      body.dataset.appTheme = chosen.id;
-      body.dataset.themeMode = chosen.mode;
+      if (body.classList.contains('light-mode') !== isLight) body.classList.toggle('light-mode', isLight);
+      if (body.classList.contains('light-theme') !== isLight) body.classList.toggle('light-theme', isLight);
+      if (body.classList.contains('dark-mode') !== !isLight) body.classList.toggle('dark-mode', !isLight);
+      if (body.classList.contains('dark-theme') !== !isLight) body.classList.toggle('dark-theme', !isLight);
+      const isOled = chosen.id === 'dark-theme-oled-black';
+      if (body.classList.contains('oled-mode') !== isOled) body.classList.toggle('oled-mode', isOled);
+      if (!body.classList.contains(chosen.id)) body.classList.add(chosen.id);
+      if (body.dataset.appTheme !== chosen.id) body.dataset.appTheme = chosen.id;
+      if (body.dataset.themeMode !== chosen.mode) body.dataset.themeMode = chosen.mode;
     }
     if (document.documentElement) {
-      document.documentElement.style.colorScheme = chosen.mode;
-      document.documentElement.dataset.appTheme = chosen.id;
+      if (document.documentElement.style.colorScheme !== chosen.mode) {
+        document.documentElement.style.colorScheme = chosen.mode;
+      }
+      if (document.documentElement.dataset.appTheme !== chosen.id) {
+        document.documentElement.dataset.appTheme = chosen.id;
+      }
     }
 
     safeSetStorage(chosen.mode === 'light' ? 'nex_light_variant' : 'nex_dark_variant', chosen.id);
@@ -512,12 +521,20 @@ export function applyChatListGlassVars() {
     const specular = !lowEnd && (localStorage.getItem('nex_chatlist_specular') !== 'false');
 
     const root = document.documentElement;
-    root.style.setProperty('--nex-chatlist-blur', `${blur}px`);
-    root.style.setProperty('--nex-chatlist-alpha', (alphaPct / 100).toFixed(2));
-    root.style.setProperty('--nex-chatlist-bg-dim', (dimPct / 100).toFixed(2));
-    root.style.setProperty('--nex-chatlist-bg-blur', `${bgBlur}px`);
-    document.body.setAttribute('data-chatlist-card-style', cardStyle);
-    document.body.classList.toggle('nex-chatlist-no-rim', !specular);
+    const nextBlur = `${blur}px`;
+    const nextAlpha = (alphaPct / 100).toFixed(2);
+    const nextDim = (dimPct / 100).toFixed(2);
+    const nextBgBlur = `${bgBlur}px`;
+    if (root.style.getPropertyValue('--nex-chatlist-blur') !== nextBlur) root.style.setProperty('--nex-chatlist-blur', nextBlur);
+    if (root.style.getPropertyValue('--nex-chatlist-alpha') !== nextAlpha) root.style.setProperty('--nex-chatlist-alpha', nextAlpha);
+    if (root.style.getPropertyValue('--nex-chatlist-bg-dim') !== nextDim) root.style.setProperty('--nex-chatlist-bg-dim', nextDim);
+    if (root.style.getPropertyValue('--nex-chatlist-bg-blur') !== nextBgBlur) root.style.setProperty('--nex-chatlist-bg-blur', nextBgBlur);
+    if (document.body.getAttribute('data-chatlist-card-style') !== cardStyle) {
+      document.body.setAttribute('data-chatlist-card-style', cardStyle);
+    }
+    if (document.body.classList.contains('nex-chatlist-no-rim') !== !specular) {
+      document.body.classList.toggle('nex-chatlist-no-rim', !specular);
+    }
 
     syncControlsByIds({ blur, alphaPct, dimPct, bgBlur, cardStyle, specular });
   } catch (_) {}
@@ -566,17 +583,28 @@ export async function applyChatListWallpaper(wallpaperUrl) {
     const rawClean = String(wallpaperUrl).replace(/[\n\r\t]/g, '').trim();
     const cleanUrl = resolveWallpaperCssUrl(rawClean);
     const isSvg = cleanUrl.startsWith('data:image/svg');
-    if (!isSvg) await preloadImageEager(cleanUrl);
+    const nextCssUrl = `url("${cleanUrl}")`;
 
-    root.style.setProperty('--nex-chatlist-wallpaper', `url("${cleanUrl}")`);
-    root.style.setProperty('--nex-chatlist-wallpaper-size', 'cover');
-    root.style.setProperty('--nex-chatlist-wallpaper-repeat', 'no-repeat');
-    if (listView) listView.classList.add('has-chatlist-wallpaper');
-    if (previewStage) previewStage.style.backgroundImage = `url("${cleanUrl}")`;
-    if (modalPreview) modalPreview.style.backgroundImage = `url("${cleanUrl}")`;
+    if (root.style.getPropertyValue('--nex-chatlist-wallpaper') !== nextCssUrl) {
+      root.style.setProperty('--nex-chatlist-wallpaper', nextCssUrl);
+    }
+    if (root.style.getPropertyValue('--nex-chatlist-wallpaper-size') !== 'cover') {
+      root.style.setProperty('--nex-chatlist-wallpaper-size', 'cover');
+    }
+    if (root.style.getPropertyValue('--nex-chatlist-wallpaper-repeat') !== 'no-repeat') {
+      root.style.setProperty('--nex-chatlist-wallpaper-repeat', 'no-repeat');
+    }
+    if (listView && !listView.classList.contains('has-chatlist-wallpaper')) {
+      listView.classList.add('has-chatlist-wallpaper');
+    }
+    if (previewStage && previewStage.style.backgroundImage !== nextCssUrl) previewStage.style.backgroundImage = nextCssUrl;
+    if (modalPreview && modalPreview.style.backgroundImage !== nextCssUrl) modalPreview.style.backgroundImage = nextCssUrl;
+    if (!isSvg) void preloadImageEager(cleanUrl);
     try {
       const storedUrl = rawClean.startsWith('./') ? `/${rawClean.slice(2)}` : rawClean;
-      localStorage.setItem('nex_chatlist_bg', storedUrl);
+      if (localStorage.getItem('nex_chatlist_bg') !== storedUrl) {
+        localStorage.setItem('nex_chatlist_bg', storedUrl);
+      }
       localStorage.removeItem('nex_chatlist_bg_cleared');
     } catch (_) {}
   } else {
@@ -659,11 +687,13 @@ function syncChatListTemplateUI(template, opts = {}) {
 export function setChatListTemplate(templateName, opts = {}) {
   const meta = getChatListTemplateMeta(templateName);
   const template = meta.id;
-  safeSetStorage('nex_chatlist_template', template);
-  if (document.body) {
+  if (safeGetStorage('nex_chatlist_template') !== template) {
+    safeSetStorage('nex_chatlist_template', template);
+  }
+  if (document.body && document.body.dataset.chatlistTemplate !== template) {
     document.body.dataset.chatlistTemplate = template;
   }
-  if (document.documentElement) {
+  if (document.documentElement && document.documentElement.dataset.chatlistTemplate !== template) {
     document.documentElement.dataset.chatlistTemplate = template;
   }
 
@@ -690,11 +720,18 @@ export function setChatListTemplate(templateName, opts = {}) {
 
 export function applyChatListTheme(themeId, opts = {}) {
   const chosen = themeId || safeGetStorage('nex_chatlist_theme') || 'telegram-glass';
+  const targetCls = chosen && chosen !== 'none' ? `chatlist-theme-${chosen}` : '';
   CHATLIST_GLASS_THEMES.forEach((t) => {
-    if (t.id !== 'none') document.body.classList.remove(`chatlist-theme-${t.id}`);
+    if (t.id === 'none') return;
+    const cls = `chatlist-theme-${t.id}`;
+    if (cls !== targetCls && document.body.classList.contains(cls)) {
+      document.body.classList.remove(cls);
+    }
   });
   if (chosen && chosen !== 'none') {
-    document.body.classList.add(`chatlist-theme-${chosen}`);
+    if (targetCls && !document.body.classList.contains(targetCls)) {
+      document.body.classList.add(targetCls);
+    }
     safeSetStorage('nex_chatlist_saved_theme', chosen);
     const curTemplate = getChatListTemplateMeta(document.body?.dataset?.chatlistTemplate || safeGetStorage('nex_chatlist_template'));
     if (!opts.fromTemplateSwitch && !opts.preserveTemplate && !curTemplate.usesGlassBackdrop) {
@@ -1143,30 +1180,13 @@ function renderTemplateBarInto(bar) {
 
 export function ensureChatListTemplateBar() {
   if (typeof document === 'undefined') return null;
-  let bar = document.getElementById('chatListTemplateBar');
-  const filterTabs = document.getElementById('chatFilterTabs');
-  if (!bar) {
-    if (filterTabs) {
-      bar = document.createElement('div');
-      bar.id = 'chatListTemplateBar';
-      bar.className = 'chatlist-template-bar chatlist-template-inline-strip';
-      bar.setAttribute('role', 'tablist');
-      bar.setAttribute('aria-label', 'Chat List Templates');
-      bar.style.display = 'none';
-      filterTabs.appendChild(bar);
-    } else {
-      return null;
-    }
-  } else {
-    bar.classList.add('chatlist-template-bar');
-    if (!bar.getAttribute('role')) bar.setAttribute('role', 'tablist');
-    if (!bar.getAttribute('aria-label')) bar.setAttribute('aria-label', 'Chat List Templates');
-    if (filterTabs && bar.parentElement !== filterTabs) {
-      filterTabs.appendChild(bar);
-    }
+  // Filter bar stays decluttered; users choose from all 15 templates inside Settings / Studio modal.
+  const bar = document.getElementById('chatListTemplateBar');
+  if (bar && bar.parentElement && bar.parentElement.id === 'chatFilterTabs') {
+    bar.remove();
+    return null;
   }
-  renderTemplateBarInto(bar);
-  return bar;
+  return bar || null;
 }
 
 function renderTemplateCardsGrid(host) {
@@ -1513,11 +1533,14 @@ export function initChatExperienceStudio() {
   applyChatListTheme(safeGetStorage('nex_chatlist_theme') || 'telegram-glass', { preserveTemplate: true });
   const savedBg = safeGetStorage('nex_chatlist_bg');
   const cleared = safeGetStorage('nex_chatlist_bg_cleared') === 'true';
-  if (savedBg) applyChatListWallpaper(savedBg);
-  else if (!cleared) applyChatListWallpaper(DEFAULT_FUTURISTIC_CHATLIST_BG);
+  if (savedBg) void applyChatListWallpaper(savedBg);
+  else if (!cleared) void applyChatListWallpaper(DEFAULT_FUTURISTIC_CHATLIST_BG);
   setChatListTemplate(savedTemplate, { skipRestore: true });
   setTypingFxStyle(safeGetStorage('nex_typing_fx_style') || 'kinetic');
   applyAppThemeVariant(null, { skipModeSync: true });
+  if (document.documentElement) {
+    document.documentElement.classList.remove('nex-prepaint-lock');
+  }
   bindFilterTabSwipeGestures();
   bindEdgeSwipeBackAndScrollPhysics();
   bindComposerKeystrokeEffects();

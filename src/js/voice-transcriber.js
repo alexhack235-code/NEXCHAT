@@ -49,6 +49,12 @@
         }
       }
 
+      if (dictateBtn) {
+        dictateBtn.setAttribute('aria-hidden', 'true');
+        dictateBtn.setAttribute('tabindex', '-1');
+        dictateBtn.style.cssText = 'display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;';
+      }
+
       if (dictateBtn && !dictateBtn.dataset.vttBound) {
         dictateBtn.dataset.vttBound = 'true';
         dictateBtn.addEventListener('click', (e) => {

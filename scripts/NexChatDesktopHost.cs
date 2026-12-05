@@ -95,12 +95,18 @@ namespace NexChatDesktopHost
                 IntPtr mem = VirtualAlloc(IntPtr.Zero, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
                 if (mem != IntPtr.Zero)
                 {
-                    byte[] canary = new byte[] { 0x90, 0x90, 0x90, 0xC3 }; // NOP, NOP, NOP, RET
-                    Marshal.Copy(canary, 0, mem, canary.Length);
+                    try
+                    {
+                        byte[] canary = new byte[] { 0x90, 0x90, 0x90, 0xC3 }; // NOP, NOP, NOP, RET
+                        Marshal.Copy(canary, 0, mem, canary.Length);
 
-                    uint oldProtect;
-                    VirtualProtect(mem, size, PAGE_EXECUTE_READ, out oldProtect);
-                    VirtualFree(mem, UIntPtr.Zero, MEM_RELEASE);
+                        uint oldProtect;
+                        VirtualProtect(mem, size, PAGE_EXECUTE_READ, out oldProtect);
+                    }
+                    finally
+                    {
+                        VirtualFree(mem, UIntPtr.Zero, MEM_RELEASE);
+                    }
                 }
 
                 // Check debugger hooks safely
@@ -145,23 +151,32 @@ namespace NexChatDesktopHost
 
         private static void StartLocalServer()
         {
+            _listener = null;
+            _port = 0;
             for (int p = 18492; p < 18550; p++)
             {
+                HttpListener candidate = null;
                 try
                 {
-                    _listener = new HttpListener();
-                    _listener.Prefixes.Add("http://127.0.0.1:" + p + "/");
-                    _listener.Start();
+                    candidate = new HttpListener();
+                    candidate.Prefixes.Add("http://127.0.0.1:" + p + "/");
+                    candidate.Start();
+                    _listener = candidate;
                     _port = p;
                     break;
                 }
                 catch
                 {
-                    if (_listener != null)
+                    if (candidate != null)
                     {
-                        try { _listener.Close(); } catch { }
+                        try { candidate.Close(); } catch { }
                     }
                 }
+            }
+
+            if (_listener == null || _port == 0)
+            {
+                throw new InvalidOperationException("Failed to bind local loopback port in range 18492-18549.");
             }
 
             Thread serverThread = new Thread(ServerWorkerLoop)
@@ -192,23 +207,49 @@ namespace NexChatDesktopHost
         {
             try
             {
-                string rawUrl = ctx.Request.Url.AbsolutePath.TrimStart('/');
-                if (string.IsNullOrEmpty(rawUrl)) rawUrl = "chat.html";
+                string rawPath = ctx.Request.Url != null ? ctx.Request.Url.AbsolutePath : "/";
+                string decodedPath = Uri.UnescapeDataString(rawPath ?? "/");
+                string relUrl = decodedPath.TrimStart('/', '\\');
+                if (string.IsNullOrEmpty(relUrl)) relUrl = "chat.html";
 
-                // Prevent path traversal
-                rawUrl = rawUrl.Replace('/', Path.DirectorySeparatorChar);
-                if (rawUrl.Contains(".."))
+                // Decode-before-check path traversal, rooted drive injection, and sensitive dotfiles (.env, .git, etc.)
+                if (relUrl.Contains("\0") || relUrl.Contains("..") || Path.IsPathRooted(relUrl) || relUrl.Contains(":"))
                 {
                     ctx.Response.StatusCode = 403;
                     ctx.Response.Close();
                     return;
                 }
 
-                string filePath = Path.Combine(_webRoot, rawUrl);
+                string[] segments = relUrl.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string seg in segments)
+                {
+                    if (seg == "." || seg == ".." || seg.StartsWith(".", StringComparison.Ordinal) ||
+                        seg.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) && seg.IndexOf("API_KEYS", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        ctx.Response.StatusCode = 403;
+                        ctx.Response.Close();
+                        return;
+                    }
+                }
+
+                string normalizedRel = Path.Combine(segments);
+                string webRootFull = Path.GetFullPath(_webRoot);
+                string webRootPrefix = webRootFull.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                    ? webRootFull
+                    : webRootFull + Path.DirectorySeparatorChar;
+                string filePath = Path.GetFullPath(Path.Combine(webRootFull, normalizedRel));
+
+                if (!filePath.StartsWith(webRootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.Close();
+                    return;
+                }
+
                 if (!File.Exists(filePath))
                 {
-                    // Fallback to chat.html if route not found
-                    filePath = Path.Combine(_webRoot, "chat.html");
+                    // Fallback to chat.html for SPA/clean URLs
+                    filePath = Path.Combine(webRootFull, "chat.html");
                 }
 
                 if (!File.Exists(filePath))
@@ -218,16 +259,16 @@ namespace NexChatDesktopHost
                     return;
                 }
 
-                byte[] fileBytes = File.ReadAllBytes(filePath);
                 string ext = Path.GetExtension(filePath).ToLowerInvariant();
                 ctx.Response.ContentType = GetMimeType(ext);
-                ctx.Response.ContentLength64 = fileBytes.Length;
-
-                // Add CORS & caching headers for local desktop app performance
-                ctx.Response.Headers.Add("Access-Control-Allow-Origin", "*");
+                ctx.Response.Headers.Add("Access-Control-Allow-Origin", string.Format("http://127.0.0.1:{0}", _port));
                 ctx.Response.Headers.Add("Cache-Control", "no-cache, no-store, must-revalidate");
 
-                ctx.Response.OutputStream.Write(fileBytes, 0, fileBytes.Length);
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
+                {
+                    ctx.Response.ContentLength64 = fs.Length;
+                    fs.CopyTo(ctx.Response.OutputStream, 65536);
+                }
                 ctx.Response.OutputStream.Close();
             }
             catch
@@ -299,17 +340,24 @@ namespace NexChatDesktopHost
                     UseShellExecute = false
                 };
 
-                Process p = Process.Start(psi);
-                if (p != null)
+                using (Process p = Process.Start(psi))
                 {
-                    p.WaitForExit();
+                    if (p != null)
+                    {
+                        p.WaitForExit();
+                    }
                 }
             }
             else
             {
-                // Fallback to default shell handler
-                Process.Start(targetUrl);
-                Thread.Sleep(5000);
+                // Fallback to default shell handler without prematurely tearing down server in 5s
+                using (Process fallbackProc = Process.Start(new ProcessStartInfo { FileName = targetUrl, UseShellExecute = true }))
+                {
+                    while (_running && (fallbackProc == null || !fallbackProc.HasExited))
+                    {
+                        Thread.Sleep(500);
+                    }
+                }
             }
 
             // Cleanup server when user closes the window

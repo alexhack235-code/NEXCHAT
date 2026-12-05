@@ -239,6 +239,46 @@ let _pendingDirectReadTargetUid = null;
 let _queuedDirectReadGen = 0;
 let _loadContactsGen = 0;
 let _loadContactsQueued = false;
+let _loadContactsInFlightPromise = null;
+let _loadContactsRerunRequested = false;
+let _loadContactsLastUid = null;
+
+function _isMessagesAreaNearBottom(el, threshold = 120) {
+  if (!el) return false;
+  return (el.scrollHeight - el.scrollTop - el.clientHeight) <= threshold;
+}
+
+function _scrollMessagesToBottomIfNear(el, threshold = 120) {
+  if (!el) return;
+  if (_isMessagesAreaNearBottom(el, threshold)) {
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function _restartAnimationClass(el, className, durationMs = 270, shouldApply = null) {
+  if (!el || !className) return;
+  el.classList.remove(className);
+  if (el._nexAnimRaf) {
+    cancelAnimationFrame(el._nexAnimRaf);
+    el._nexAnimRaf = 0;
+  }
+  if (el._nexAnimTimer) {
+    clearTimeout(el._nexAnimTimer);
+    el._nexAnimTimer = 0;
+  }
+  el._nexAnimRaf = requestAnimationFrame(() => {
+    el._nexAnimRaf = requestAnimationFrame(() => {
+      el._nexAnimRaf = 0;
+      if (!el.isConnected) return;
+      if (typeof shouldApply === 'function' && !shouldApply()) return;
+      el.classList.add(className);
+      el._nexAnimTimer = setTimeout(() => {
+        el.classList.remove(className);
+        el._nexAnimTimer = 0;
+      }, durationMs);
+    });
+  });
+}
 
 function isGifFileOrAttachment(target) {
   if (!target) return false;
@@ -951,6 +991,13 @@ if (typeof saveChatHistoryToIndexedDB === 'function') {
 }
 function renderCachedDirectChatHistory(messages, messagesDiv) {
   if (!messagesDiv || !messages || !messages.length) return;
+  const isSameRenderedChat = Boolean(
+    messagesDiv.dataset.renderedChatUser &&
+    messagesDiv.dataset.renderedChatUser === (currentChatUser || '') &&
+    messagesDiv.children.length > 0 &&
+    !messagesDiv.querySelector('.chat-skeleton-loader')
+  );
+  const preserveScroll = isSameRenderedChat && !_isMessagesAreaNearBottom(messagesDiv, 120);
   cleanupAllPollListeners();
   const currentUid = (window.currentUser && window.currentUser.uid) || myUID || window.myUID;
   const pollMessagesToMount = [];
@@ -1045,6 +1092,7 @@ ${bodyText ? `<div class="message-text-content"${isPollDataText ? ' style="displ
   }).join('');
 messagesDiv.innerHTML = html;
 messagesDiv.dataset.isCachedPreview = 'true';
+messagesDiv.dataset.renderedChatUser = currentChatUser || '';
 pollMessagesToMount.forEach(({ hostKey, message }) => {
     const host = messagesDiv.querySelector(`[data-poll-host-key="${hostKey}"]`);
     if (host) mountLiveGroupPoll(host, message, currentUid);
@@ -1092,10 +1140,19 @@ btn.innerHTML = '<i class="fa-solid fa-pause" style="font-size:11px;"></i>';
       }
     });
   });
-messagesDiv.scrollTop = messagesDiv.scrollHeight;
+if (!preserveScroll) {
+  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
 }
 function renderCachedGroupChatHistory(messages, messagesDiv) {
   if (!messagesDiv || !messages || !messages.length) return;
+  const isSameRenderedChat = Boolean(
+    messagesDiv.dataset.renderedChatUser &&
+    messagesDiv.dataset.renderedChatUser === (currentChatUser || '') &&
+    messagesDiv.children.length > 0 &&
+    !messagesDiv.querySelector('.chat-skeleton-loader')
+  );
+  const preserveScroll = isSameRenderedChat && !_isMessagesAreaNearBottom(messagesDiv, 120);
   cleanupAllPollListeners();
   const SENDER_COLORS = [
     '#00f0ff', '#ff8a00', '#2ecc71', '#c084fc',
@@ -1186,6 +1243,7 @@ html.push('<div class="nex-msg-wrapper received" data-message-id="' + (m.id || '
     }
   });
 messagesDiv.innerHTML = html.join('');
+messagesDiv.dataset.renderedChatUser = currentChatUser || '';
 pollMessagesToMount.forEach(({ hostKey, message }) => {
     const host = messagesDiv.querySelector(`[data-poll-host-key="${hostKey}"]`);
     if (host) mountLiveGroupPoll(host, message, myUID);
@@ -1203,7 +1261,9 @@ messagesDiv.querySelectorAll('.nex-msg-wrapper').forEach(wrapper => {
       upgradePollDataMessage(wrapper, textEl, bubble);
     }
   });
-messagesDiv.scrollTop = messagesDiv.scrollHeight;
+if (!preserveScroll) {
+  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
 setTimeout(() => {
     const pill = document.getElementById('nexEncryptionBannerPill');
 if (pill) {
@@ -2740,7 +2800,7 @@ messagesDiv.innerHTML = `
 <div class="skeleton-bubble outgoing medium"></div>
 </div>
 `;
-messagesDiv.scrollTop = messagesDiv.scrollHeight;
+_scrollMessagesToBottomIfNear(messagesDiv, 120);
 }
 let chatReloadAnimationFrame = null;
 let chatReloadProgress = 0;
@@ -3178,7 +3238,6 @@ const whoCanSend = groupData.whoCanSend || groupData.settings?.whoCanSend || 'al
   const messageInput = document.getElementById('message-input');
   const sendBtn = document.getElementById('sendBtn');
   const audioBtn = document.getElementById('audio-record-btn');
-  const attachBtn = document.getElementById('btnToggleAttachmentHub');
 const isAdminRestricted = (whoCanSend === 'admins' && !isStaff);
 if (window._chatBannerState) {
     window._chatBannerState.adminOnly = isAdminRestricted;
@@ -3193,15 +3252,13 @@ messageInput.placeholder = 'Only group admins can send messages here';
     }
 if (sendBtn) sendBtn.disabled = true;
 if (audioBtn) audioBtn.style.pointerEvents = 'none';
-if (attachBtn) attachBtn.style.pointerEvents = 'none';
   } else {
     if (messageInput) {
       messageInput.disabled = false;
-messageInput.placeholder = 'Message';
+messageInput.placeholder = 'Enter a message';
     }
 if (sendBtn) sendBtn.disabled = false;
 if (audioBtn) audioBtn.style.pointerEvents = 'auto';
-if (attachBtn) attachBtn.style.pointerEvents = 'auto';
   }
 // 2. Slow Mode
 const slowModeConfig = groupData.slowMode || (groupData.slowModeSeconds > 0 ? { enabled: true, cooldownSeconds: groupData.slowModeSeconds } : null) || groupData.settings?.slowMode;
@@ -3232,7 +3289,7 @@ if (slowModeCountdownBar) slowModeCountdownBar.style.display = 'none';
 const messageInput = document.getElementById('message-input');
 if (messageInput) {
     messageInput.disabled = false;
-messageInput.placeholder = 'Message';
+messageInput.placeholder = 'Enter a message';
   }
 const sendBtn = document.getElementById('sendBtn');
 if (sendBtn) {
@@ -3241,8 +3298,6 @@ sendBtn.classList.remove('slow-mode-locked');
   }
 const audioBtn = document.getElementById('audio-record-btn');
 if (audioBtn) audioBtn.style.pointerEvents = 'auto';
-const attachBtn = document.getElementById('btnToggleAttachmentHub');
-if (attachBtn) attachBtn.style.pointerEvents = 'auto';
 if (window._slowModeTimerInterval) {
     clearInterval(window._slowModeTimerInterval);
 window._slowModeTimerInterval = null;
@@ -4758,8 +4813,9 @@ const debouncedLoadContacts = debounce(async function () {
   }
 }, 320);
 function safeLoadContacts() {
-  if (isLoadContactsRunning) {
+  if (isLoadContactsRunning || _loadContactsInFlightPromise) {
     _loadContactsQueued = true;
+    _loadContactsRerunRequested = true;
     return;
   }
   debouncedLoadContacts();
@@ -5097,13 +5153,7 @@ function playSectionEnterAnimation(targetEl, direction) {
   targetEl.classList.remove('nex-tab-enter-right', 'nex-tab-enter-left', 'nex-tab-dragging', 'nex-tab-spring-reset');
   targetEl.style.removeProperty('transform');
   targetEl.style.removeProperty('opacity');
-  void targetEl.offsetWidth;
-  targetEl.classList.add(cls);
-  if (targetEl._nexEnterTimer) clearTimeout(targetEl._nexEnterTimer);
-  targetEl._nexEnterTimer = setTimeout(() => {
-    targetEl.classList.remove('nex-tab-enter-right', 'nex-tab-enter-left');
-    targetEl._nexEnterTimer = 0;
-  }, 290);
+  _restartAnimationClass(targetEl, cls, 290);
 }
 
 function handleNavigation(section) {
@@ -7084,17 +7134,19 @@ aiLoadingDiv.innerHTML = `
 </div>
 </div>
 `;
+const shouldStickAiSend = _isMessagesAreaNearBottom(messagesDiv, 120);
 messagesDiv.appendChild(aiLoadingDiv);
-messagesDiv.scrollTop = messagesDiv.scrollHeight;
-try { aiLoadingDiv.scrollIntoView({ behavior: isLowEndMode() ? 'auto' : 'smooth', block: 'end' }); } catch (_) {}
+if (shouldStickAiSend) {
+  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
 requestAnimationFrame(() => {
-            if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            _scrollMessagesToBottomIfNear(messagesDiv, 120);
           });
 setTimeout(() => {
-            if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            _scrollMessagesToBottomIfNear(messagesDiv, 120);
           }, 80);
 setTimeout(() => {
-            if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            _scrollMessagesToBottomIfNear(messagesDiv, 120);
           }, 240);
         }
 const aiResponse = await generateChronexAIResponse(text, aiImagePayload);
@@ -7161,9 +7213,7 @@ chatType: 'direct',
 // 3. Dual-layer Firestore persistence
 const currentSenderName = (typeof myUsername !== 'undefined' && myUsername) || (auth?.currentUser?.displayName) || 'User';
       const rawAvatar = (typeof myProfilePic !== 'undefined' && myProfilePic) || (auth?.currentUser?.photoURL) || '/logo.jpg';
-      const currentSenderAvatar = (typeof rawAvatar === 'string' && (rawAvatar.startsWith('http://') || rawAvatar.startsWith('https://') || rawAvatar.startsWith('/') || rawAvatar.startsWith('data:') || rawAvatar.startsWith('blob:')))
-? rawAvatar
-: ('/' + (rawAvatar || 'logo.jpg'));
+      const currentSenderAvatar = getValidImageSrc(rawAvatar, '/logo.jpg');
       const messageData = {
         from: myUID,
 to: sendTargetUser,
@@ -9922,9 +9972,11 @@ ${message ? `<p style="margin: 0; white-space: pre-wrap;">${typeof escapeHtml ==
 <div style="font-size: 10.5px; margin-top: 5px; opacity: 0.85; text-align: right; color: rgba(255,255,255,0.9);">${formatTimeAgo(new Date())}</div>
 </div>
 `;
+const wasNearBottom = _isMessagesAreaNearBottom(messagesContainer, 120);
 messagesContainer.appendChild(div);
-messagesContainer.scrollTop = messagesContainer.scrollHeight;
-div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+if (wasNearBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
 }
 function displayChronexAIResponse(response, stream = true) {
   const aiMsgObj = {
@@ -9965,20 +10017,22 @@ ${voicePlayerMarkup}
 <div style="font-size: 10.5px; margin-top: 10px; opacity: 0.65; color: #8b949e; text-align: right;">${formatTimeAgo(new Date())}</div>
 </div>
 `;
+let lockToBottom = _isMessagesAreaNearBottom(messagesContainer, 120);
 messagesContainer.appendChild(div);
   const contentEl = div.querySelector('.ai-body-content');
   const rawText = String(response || '');
-// Instant scroll anchoring when AI bubble mounts
-messagesContainer.scrollTop = messagesContainer.scrollHeight;
-div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+// Instant scroll anchoring when AI bubble mounts (only if user is near bottom)
+if (lockToBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
 if (!stream || rawText.length < 20) {
     if (contentEl) contentEl.innerHTML = formatAiMarkdown(rawText);
-messagesContainer.scrollTop = messagesContainer.scrollHeight;
-div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+if (lockToBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
 return;
   }
 // Smart Bottom-Lock Observer: detect intentional manual scroll-up
-let lockToBottom = true;
   let touchStartY = 0;
 const handleWheel = (e) => {
     if (e.deltaY < 0) {
@@ -10371,8 +10425,11 @@ div.innerHTML = `
 <div style="font-size: 11px; margin-top: 4px; opacity: 0.7;">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
 </div>
 `;
+const wasNearBottom = _isMessagesAreaNearBottom(messagesContainer, 120);
 messagesContainer.appendChild(div);
-messagesContainer.scrollTop = messagesContainer.scrollHeight;
+if (wasNearBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
 }
 function loadMessages() {
   if (!currentChatUser) {
@@ -10423,6 +10480,7 @@ if (cachedDirectMessages && cachedDirectMessages.length > 0) {
     const cachedSig = cachedDirectMessages.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
 renderCachedDirectChatHistory(cachedDirectMessages, messagesDiv);
 messagesDiv.dataset.renderedChatKey = chatKey;
+messagesDiv.dataset.renderedChatUser = targetUid || '';
 messagesDiv.dataset.currentSignature = cachedSig;
   } else {
     if (typeof loadChatHistoryFromIndexedDB === 'function') {
@@ -10434,6 +10492,7 @@ if (messagesDiv.dataset.renderedChatKey !== chatKey) {
             const idbSig = idbMessages.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
 renderCachedDirectChatHistory(idbMessages, messagesDiv);
 messagesDiv.dataset.renderedChatKey = chatKey;
+messagesDiv.dataset.renderedChatUser = targetUid || '';
 messagesDiv.dataset.currentSignature = idbSig;
           }
         }
@@ -10449,6 +10508,7 @@ messagesDiv.innerHTML = `
 </div>
 `;
 messagesDiv.dataset.renderedChatKey = chatKey;
+messagesDiv.dataset.renderedChatUser = targetUid || '';
 messagesDiv.dataset.currentSignature = '';
     }
   }
@@ -11265,6 +11325,8 @@ renderMessageReactionsTray(bubble, m.reactions, m.docId, currentChatType === 'gr
 div.appendChild(bubble);
 desiredMessageNodes.push(div);
     });
+const isFirstRenderOfChat = messagesDiv.dataset.renderedChatKey !== activeChatKey || Boolean(messagesDiv.querySelector('.chat-skeleton-loader'));
+const wasNearBottomBeforeRender = _isMessagesAreaNearBottom(messagesDiv, 120);
 if (!isIncrementalAppend) {
   const frag = document.createDocumentFragment();
   for (let i = 0; i < desiredMessageNodes.length; i++) frag.appendChild(desiredMessageNodes[i]);
@@ -11284,12 +11346,14 @@ if (!isIncrementalAppend) {
 }
 cleanupDisconnectedPollListeners();
 messagesDiv.dataset.renderedChatKey = activeChatKey;
+messagesDiv.dataset.renderedChatUser = targetUid || '';
 messagesDiv.dataset.currentSignature = newSignature;
 messagesDiv.dataset.isCachedPreview = 'false';
-const isNearBottom = (messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight) < 160;
-if (isNearBottom || (typeof allMessages !== 'undefined' && allMessages.length <= 5)) {
+if (isFirstRenderOfChat || wasNearBottomBeforeRender) {
       requestAnimationFrame(() => {
-        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        if (isFirstRenderOfChat || _isMessagesAreaNearBottom(messagesDiv, 120)) {
+          messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
       });
     }
 try {
@@ -11765,7 +11829,7 @@ async function openChat(uid, username, profilePic, chatType = 'direct') {
   if (prevInput) {
     prevInput.value = '';
     prevInput.disabled = false;
-    prevInput.placeholder = 'Message';
+    prevInput.placeholder = 'Enter a message';
     if (typeof window.adjustTextareaHeight === 'function') window.adjustTextareaHeight();
   }
   if (typeof closePhotoComposer === 'function') closePhotoComposer({ restoreFocus: false });
@@ -12000,11 +12064,9 @@ const pollBtn = document.getElementById('poll-btn');
   const headerCallBtn = document.getElementById('headerCallBtn');
 const chronexGcSuite = document.getElementById('chronexGcHeaderSuite');
 if (chatType === 'group') {
-    if (pollBtn) pollBtn.style.display = 'block';
-if (chronexGcSuite) chronexGcSuite.style.display = 'inline-flex';
+    if (chronexGcSuite) chronexGcSuite.style.display = 'inline-flex';
   } else {
-    if (pollBtn) pollBtn.style.display = 'none';
-if (chronexGcSuite) chronexGcSuite.style.display = 'none';
+    if (chronexGcSuite) chronexGcSuite.style.display = 'none';
 setTimeout(() => {
   if (openGen !== chatSwitchGen || currentChatUser !== uid || currentChatType !== chatType) return;
   updateBlockUnblockUI();
@@ -16359,7 +16421,7 @@ if (typeof showNotif === 'function') {
     });
   }
 if (apiUrlInput && window.fortressShield) {
-    apiUrlInput.value = window.fortressShield.config.apiUrl || 'https://ai-security-scanner-delta.vercel.app';
+    apiUrlInput.value = window.fortressShield.config.apiUrl || '';
   }
 // Save Gateway URL
 if (saveConfigBtn && !saveConfigBtn.dataset.bound) {
@@ -25176,7 +25238,6 @@ if (form) {
 const inlinePolishBtn = el.inlinePolishBtn;
 if (inlinePolishBtn) {
       inlinePolishBtn.classList.toggle('visible', hasText);
-      inlinePolishBtn.style.setProperty('display', hasText ? 'inline-flex' : 'none', 'important');
     }
 const sendBtn = el.sendBtn;
     const audioSendBtn = el.audioSendBtn;
@@ -25541,13 +25602,19 @@ updateSendButtons(true);
 setTimeout(() => updateSendButtons(true), 200);
 const messagesArea = document.getElementById('messages-area');
   const scrollDownBtn = document.getElementById('chatScrollDownBtn');
-if (messagesArea && scrollDownBtn) {
+if (messagesArea && scrollDownBtn && !messagesArea.dataset.scrollDownBtnBound) {
+    messagesArea.dataset.scrollDownBtnBound = 'true';
     let scrollTicking = false;
+    let lastScrollBtnDisplay = '';
 messagesArea.addEventListener('scroll', () => {
       if (!scrollTicking) {
         window.requestAnimationFrame(() => {
           const distFromBottom = messagesArea.scrollHeight - messagesArea.scrollTop - messagesArea.clientHeight;
-scrollDownBtn.style.display = distFromBottom > 150 ? 'flex' : 'none';
+          const nextDisplay = distFromBottom > 150 ? 'flex' : 'none';
+          if (nextDisplay !== lastScrollBtnDisplay) {
+            lastScrollBtnDisplay = nextDisplay;
+            scrollDownBtn.style.display = nextDisplay;
+          }
 scrollTicking = false;
         });
 scrollTicking = true;
@@ -26066,7 +26133,8 @@ document.getElementById('logout-btn')?.click();
 // Sync token counter into mobile menu badge
 const tokenCountEl = document.getElementById('tokenCount');
   const mobileTokenBadge = document.getElementById('mobileTokenBadge');
-if (tokenCountEl && mobileTokenBadge) {
+if (tokenCountEl && mobileTokenBadge && !tokenCountEl.dataset.badgeObserverBound) {
+    tokenCountEl.dataset.badgeObserverBound = 'true';
     const updateBadge = () => {
       const isLoading = tokenCountEl.classList.contains('token-balance-skeleton') || tokenCountEl.getAttribute('data-balance-state') === 'loading';
       if (isLoading) {
@@ -26155,25 +26223,29 @@ chatDetailView.classList.remove('hidden', 'entering', 'nex-interactive-drag', 'n
 chatDetailView.style.removeProperty('transform');
 chatDetailView.classList.add('visible');
     if (isMobile && !document.body.classList.contains('nex-low-end')) {
-      chatDetailView.classList.remove('nex-conv-slide-in');
-      void chatDetailView.offsetWidth;
-      chatDetailView.classList.add('nex-conv-slide-in');
-      if (chatDetailView._nexConvTimer) clearTimeout(chatDetailView._nexConvTimer);
-      chatDetailView._nexConvTimer = setTimeout(() => {
-        chatDetailView.classList.remove('nex-conv-slide-in');
-        chatDetailView._nexConvTimer = 0;
-      }, 270);
+      _restartAnimationClass(
+        chatDetailView,
+        'nex-conv-slide-in',
+        270,
+        () => document.body.classList.contains('in-conversation')
+      );
     }
     const msgArea = document.getElementById('messages-area');
     if (msgArea && !msgArea.dataset.scrollElevBound) {
       msgArea.dataset.scrollElevBound = 'true';
       let elevRaf = 0;
+      let lastScrolled = null;
+      const hdr = document.querySelector('#chatDetailView .chat-detail-header');
       msgArea.addEventListener('scroll', () => {
         if (elevRaf) return;
         elevRaf = requestAnimationFrame(() => {
           elevRaf = 0;
-          const hdr = document.querySelector('#chatDetailView .chat-detail-header');
-          if (hdr) hdr.classList.toggle('is-scrolled', msgArea.scrollTop > 12);
+          const isScrolled = msgArea.scrollTop > 12;
+          if (isScrolled !== lastScrolled) {
+            lastScrolled = isScrolled;
+            const targetHdr = hdr && hdr.isConnected ? hdr : document.querySelector('#chatDetailView .chat-detail-header');
+            if (targetHdr) targetHdr.classList.toggle('is-scrolled', isScrolled);
+          }
         });
       }, { passive: true });
     }
@@ -26793,7 +26865,9 @@ if (!window._realtimePollInterval) {
       window._lastNavChatsBadgeTotal = -1;
       window._realtimePollInterval = setInterval(() => {
         if (!myUID || document.hidden) return;
-        const badges = document.querySelectorAll('#contactList .unread-badge');
+        const contactListEl = document.getElementById('contactList');
+        if (!contactListEl || contactListEl.offsetParent === null) return;
+        const badges = contactListEl.querySelectorAll('.unread-badge');
         let total = 0;
         for (let i = 0; i < badges.length; i++) {
           total += (parseInt(badges[i].textContent, 10) || 0);
@@ -26802,7 +26876,7 @@ if (!window._realtimePollInterval) {
           window._lastNavChatsBadgeTotal = total;
           updateNavChatsBadge(total);
         }
-      }, 3000);
+      }, 10000);
     }
   } catch (err) {
     console.warn('[GLOBAL INCOMING] Setup notice:', err);
@@ -26890,55 +26964,14 @@ async function _fetchContactProfilesBatched(uids, batchSize = 10) {
   return profileMap;
 }
 
-async function loadContacts() {
-  setupGlobalIncomingMessageListener();
-  const contactList = document.getElementById("contactList");
-if (!contactList || !myUID) return;
-window._bindChatListDelegation?.(contactList);
-const runGen = ++_loadContactsGen;
-let chronexLi = contactList.querySelector('li[data-chat-id="chronex-ai"]');
-// Zero-latency instant hydration: append cached contacts without duplicates
-try {
-    const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
-if (Array.isArray(cached) && cached.length > 0) {
-      if (!Array.isArray(window.loadedContactData) || window.loadedContactData.length === 0) {
-        window.loadedContactData = cached;
-      }
-      preWarmRecentChatsFromIndexedDB(cached).catch(() => {});
-cached.forEach(data => {
-        if (data && data.uid && data.name && !contactList.querySelector(`li[data-chat-id="${CSS.escape(data.uid)}"]`)) {
-          const cachedLi = document.createElement("li");
-cachedLi.className = "chat-list-item chat-item";
-cachedLi.setAttribute('data-chat-id', data.uid);
-cachedLi.setAttribute('data-chat-type', 'direct');
-cachedLi.setAttribute('data-name', data.name);
-cachedLi.innerHTML = `
-<div class="chat-avatar-container" style="position: relative;">
-<img src="${escapeHtml(data.pic || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg'))}" class="chat-avatar" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');">
-</div>
-<div class="chat-item-content">
-<div class="chat-item-header">
-<span class="chat-name">${escape(data.name)}</span>
-</div>
-<p class="chat-preview">${escape(data.lastMessageSnippet || 'Open chat...')}</p>
-</div>
-`;
-contactList.appendChild(cachedLi);
-        }
-      });
-    }
-  } catch (_) {}
-try {
-    if (typeof contactsListener === 'function') {
-      try { contactsListener(); } catch (e) {  }
-    }
-if (!chronexLi) {
-chronexLi = document.createElement("li");
-chronexLi.className = "chat-list-item chat-item chronex-ai-item";
-chronexLi.setAttribute('data-chat-id', 'chronex-ai');
-chronexLi.setAttribute('data-chat-type', 'ai');
-chronexLi.setAttribute('data-name', 'Chronex AI');
-chronexLi.innerHTML = `
+function _ensureChronexListItem(existingLi = null) {
+  if (existingLi) return existingLi;
+  const chronexLi = document.createElement("li");
+  chronexLi.className = "chat-list-item chat-item chronex-ai-item";
+  chronexLi.setAttribute('data-chat-id', 'chronex-ai');
+  chronexLi.setAttribute('data-chat-type', 'ai');
+  chronexLi.setAttribute('data-name', 'Chronex AI');
+  chronexLi.innerHTML = `
 <div class="chat-avatar-container" style="position: relative;">
 <img src="chronex-ai.jpg" class="chat-avatar" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366; box-shadow: 0 0 12px rgba(37, 211, 102, 0.3);">
 <span class="chat-online-beacon" style="display: block;"></span>
@@ -26960,7 +26993,240 @@ chronexLi.innerHTML = `
 </div>
 <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 `;
+  return chronexLi;
 }
+
+function _buildDirectContactDisplayMeta(data) {
+  const { uid, name, pic, latestMsg, latestTime, unreadCount = 0, isVerified, verificationBadge, online, lastSeen } = data;
+  const isUserVerified = Boolean(isVerified || (verificationBadge && verificationBadge !== 'NONE'));
+  let userAvatarBadgeHtml = '';
+  let userVerifiedBadgeHtml = '';
+  if (isUserVerified) {
+    userAvatarBadgeHtml = `<span class="avatar-verified-tick" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
+    userVerifiedBadgeHtml = `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
+  }
+  if (data.isDeveloper) {
+    userVerifiedBadgeHtml += renderDeveloperBadgeHtml(data, true);
+  }
+  const isContactOnline = isUserStrictlyOnline({ online, lastSeen });
+  const avatar = _buildSafeAvatarHtml(pic, name.charAt(0), {
+    imgClass: 'chat-avatar',
+    placeholderStyle: 'background:#202c33; color:#e9edef; align-items:center; justify-content:center; font-weight:700; border-radius:50%;'
+  });
+  let lastMessageSnippet = data.lastMessageSnippet ? `<span class="preview-text">${escape(data.lastMessageSnippet)}</span>` : "No messages yet";
+  let lastMessageTime = "";
+  let deliveryTickHtml = "";
+  if (latestMsg) {
+    const isFromMe = Boolean(myUID && (latestMsg.from === myUID || latestMsg.senderId === myUID || isSelfSupabaseUid(latestMsg.from || latestMsg.senderId, myUID)));
+    if (isFromMe) {
+      if (latestMsg.read) {
+        deliveryTickHtml = `<span class="delivery-tick read" title="Read"><i class="fa-solid fa-check-double"></i></span> `;
+      } else {
+        deliveryTickHtml = `<span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> `;
+      }
+    }
+    const isLockedContact = (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.isChatLocked === 'function' && window.NexChatPasscodeGate.isChatLocked(uid)) ||
+      (window.NexLockedChats && typeof window.NexLockedChats.isChatLocked === 'function' && window.NexLockedChats.isChatLocked(uid));
+    if (isLockedContact) {
+      lastMessageSnippet = `<span class="preview-text" style="color: #00f3ff; font-weight: 600;"><i class="fa-solid fa-lock" style="font-size: 11px; margin-right: 4px;"></i> Locked Conversation</span>`;
+    } else if (latestMsg.text) {
+      const textSnippet = latestMsg.text.length > 36 ? latestMsg.text.substring(0, 36) + "..." : latestMsg.text;
+      const prefix = isFromMe ? "You: " : "";
+      lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${prefix}${escape(textSnippet)}</span>`;
+    } else if (latestMsg.mediaType === 'image' || latestMsg.attachment || latestMsg.imageUrl) {
+      lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-camera delivery-icon"></i> <span class="preview-text">Photo</span>`;
+    } else if (latestMsg.mediaType === 'sticker' || latestMsg.isSticker) {
+      lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-note-sticky delivery-icon"></i> <span class="preview-text">Sticker</span>`;
+    } else if (latestMsg.mediaType === 'audio' || latestMsg.audioUrl) {
+      lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-microphone delivery-icon"></i> <span class="preview-text">Voice message</span>`;
+    } else if (latestMsg.mediaType === 'file' || latestMsg.fileUrl) {
+      lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-file-lines delivery-icon"></i> <span class="preview-text">Document</span>`;
+    } else {
+      lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${isFromMe ? "You: " : ""}Attachment</span>`;
+    }
+    if (latestTime) {
+      lastMessageTime = _formatCompactListTime(latestTime);
+    }
+  }
+  const isVanished = Boolean(window.NexChatVanish && window.NexChatVanish.isChatVanished(uid));
+  const unreadBadgeHTML = unreadCount > 0 ? `<div class="unread-badge" title="${unreadCount} unread">${unreadCount > 99 ? '99+' : unreadCount}</div>` : '';
+  const identitySig = `${name}|${pic || ''}|${isUserVerified ? '1' : '0'}|${data.isDeveloper ? '1' : '0'}|${isVanished ? '1' : '0'}`;
+  const rowSig = `${identitySig}|${lastMessageSnippet}|${lastMessageTime}|${unreadCount}|${isContactOnline ? '1' : '0'}`;
+  return {
+    uid,
+    name,
+    unreadCount,
+    unreadBadgeHTML,
+    isContactOnline,
+    userAvatarBadgeHtml,
+    userVerifiedBadgeHtml,
+    avatar,
+    lastMessageSnippet,
+    lastMessageTime,
+    isVanished,
+    identitySig,
+    rowSig
+  };
+}
+
+function _applyDirectContactLi(li, meta) {
+  const {
+    uid,
+    name,
+    unreadCount,
+    unreadBadgeHTML,
+    isContactOnline,
+    userAvatarBadgeHtml,
+    userVerifiedBadgeHtml,
+    avatar,
+    lastMessageSnippet,
+    lastMessageTime,
+    isVanished,
+    identitySig,
+    rowSig
+  } = meta;
+
+  if (li.dataset.boundDirect === 'true' && li.dataset.identitySig === identitySig) {
+    if (li.dataset.rowSig !== rowSig) {
+      li.dataset.rowSig = rowSig;
+      li.setAttribute('data-chat-type', 'direct');
+      li.setAttribute('data-name', name);
+      const previewEl = li.querySelector('.chat-preview');
+      if (previewEl && previewEl.innerHTML !== lastMessageSnippet) previewEl.innerHTML = lastMessageSnippet;
+      const timeEl = li.querySelector('.chat-item-time');
+      if (timeEl) {
+        if (timeEl.textContent !== lastMessageTime) timeEl.textContent = lastMessageTime;
+        timeEl.classList.toggle('unread', unreadCount > 0);
+      }
+      const contentEl = li.querySelector('.chat-item-content');
+      if (contentEl) contentEl.classList.toggle('unread', unreadCount > 0);
+      const beaconEl = li.querySelector('.chat-online-beacon');
+      if (beaconEl) {
+        beaconEl.classList.toggle('is-online', isContactOnline);
+        beaconEl.style.setProperty('display', isContactOnline ? 'block' : 'none', 'important');
+      }
+      const timeContainer = li.querySelector('.chat-time-container');
+      if (timeContainer) {
+        const oldBadge = timeContainer.querySelector('.unread-badge');
+        if (unreadCount > 0) {
+          const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
+          if (oldBadge) {
+            if (oldBadge.textContent !== badgeText) oldBadge.textContent = badgeText;
+          } else {
+            const nb = document.createElement('div');
+            nb.className = 'unread-badge';
+            nb.title = `${unreadCount} unread`;
+            nb.textContent = badgeText;
+            timeContainer.appendChild(nb);
+          }
+        } else if (oldBadge) {
+          oldBadge.remove();
+        }
+      }
+    }
+    return li;
+  }
+
+  li.className = "chat-list-item chat-item";
+  li.setAttribute('data-chat-id', uid);
+  li.setAttribute('data-chat-type', 'direct');
+  li.setAttribute('data-name', name);
+  li.dataset.boundDirect = 'true';
+  li.dataset.identitySig = identitySig;
+  li.dataset.rowSig = rowSig;
+  li.innerHTML = `
+<div class="chat-avatar-container" style="position: relative;">
+${avatar}
+<span class="chat-online-beacon ${isContactOnline ? 'is-online' : ''}" style="${isContactOnline ? 'display: block !important;' : 'display: none !important;'}"></span>
+${userAvatarBadgeHtml}
+</div>
+<div class="chat-item-content ${unreadCount > 0 ? 'unread' : ''}">
+<div class="chat-item-header">
+<span class="chat-name">${escape(name)}</span>${userVerifiedBadgeHtml}${isVanished ? '<span class="vanish-chat-badge" title="Vanished Chat (Active Stealth Reveal)"><i class="fa-solid fa-ghost"></i></span>' : ''}
+</div>
+<p class="chat-preview">${lastMessageSnippet}</p>
+</div>
+<div class="chat-time-container">
+<span class="chat-item-time ${unreadCount > 0 ? 'unread' : ''}">${lastMessageTime}</span>
+${unreadBadgeHTML}
+</div>
+<button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+`;
+  return li;
+}
+
+function _reconcileContactListChildren(contactList, desiredDirectNodes) {
+  if (!contactList) return;
+  const desiredSet = new Set(desiredDirectNodes);
+  const preservedTail = [];
+  for (let i = 0; i < contactList.children.length; i++) {
+    const child = contactList.children[i];
+    if (desiredSet.has(child)) continue;
+    if (
+      child.classList.contains('group-item') ||
+      child.getAttribute('data-chat-type') === 'group' ||
+      child.classList.contains('local-chat') ||
+      child.dataset.localChat === 'true'
+    ) {
+      preservedTail.push(child);
+    }
+  }
+  const nextOrder = [...desiredDirectNodes, ...preservedTail];
+  const sameOrder =
+    contactList.children.length === nextOrder.length &&
+    nextOrder.every((node, idx) => contactList.children[idx] === node);
+  if (sameOrder) return;
+
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < nextOrder.length; i++) {
+    frag.appendChild(nextOrder[i]);
+  }
+  contactList.replaceChildren(frag);
+}
+
+async function _runLoadContactsImpl() {
+  setupGlobalIncomingMessageListener();
+  const contactList = document.getElementById("contactList");
+if (!contactList || !myUID) return;
+window._bindChatListDelegation?.(contactList);
+const runGen = ++_loadContactsGen;
+const chronexLi = _ensureChronexListItem(contactList.querySelector('li[data-chat-id="chronex-ai"]'));
+// Zero-latency instant hydration: reconcile cached contacts in a single DocumentFragment swap without stacking
+if (!contactList.querySelector('li[data-bound-direct="true"]')) {
+  try {
+    const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
+    let localDeleted = [];
+    try {
+      localDeleted = JSON.parse(localStorage.getItem('nex_deleted_chats') || '[]');
+    } catch (_) {}
+    const deletedSet = new Set(Array.isArray(localDeleted) ? localDeleted : []);
+    if (Array.isArray(cached) && cached.length > 0) {
+      if (!Array.isArray(window.loadedContactData) || window.loadedContactData.length === 0) {
+        window.loadedContactData = cached;
+      }
+      preWarmRecentChatsFromIndexedDB(cached).catch(() => {});
+      const earlyDirectNodes = [chronexLi];
+      const seenCached = new Set();
+      cached.forEach(data => {
+        if (!data || !data.uid || !data.name || data.uid === myUID || data.uid === 'chronex-ai') return;
+        if (deletedSet.has(data.uid) || seenCached.has(data.uid)) return;
+        seenCached.add(data.uid);
+        const existingEl = contactList.querySelector(`li[data-chat-id="${CSS.escape(data.uid)}"]`);
+        const cachedLi = existingEl || document.createElement("li");
+        const meta = _buildDirectContactDisplayMeta(data);
+        _applyDirectContactLi(cachedLi, meta);
+        earlyDirectNodes.push(cachedLi);
+      });
+      _reconcileContactListChildren(contactList, earlyDirectNodes);
+    } else if (contactList.firstElementChild !== chronexLi) {
+      _reconcileContactListChildren(contactList, [chronexLi]);
+    }
+  } catch (_) {}
+}
+try {
+    if (typeof contactsListener === 'function') {
+      try { contactsListener(); } catch (e) {  }
+    }
 const myUserDoc = await getDoc(doc(db, "users", myUID));
 if (runGen !== _loadContactsGen) return;
     const myUserData = myUserDoc.exists() ? (myUserDoc.data() || {}) : {};
@@ -27092,9 +27358,6 @@ myContacts.forEach((uid) => {
   });
 });
 contactDataList.sort((a, b) => _resolveListTimestampMs(b.latestTime) - _resolveListTimestampMs(a.latestTime));
-if (contactList.firstElementChild !== chronexLi) {
-  contactList.prepend(chronexLi);
-}
 window.loadedContactData = contactDataList;
 try {
       localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(contactDataList.slice(0, 10)));
@@ -27107,142 +27370,23 @@ contactList.querySelectorAll('li[data-chat-id]').forEach((el) => {
   existingDirectById.set(id, el);
 });
 const seenContactIds = new Set();
-let insertAnchor = chronexLi.nextSibling;
+const desiredDirectNodes = [chronexLi];
 contactDataList.forEach(data => {
-      const { uid, name, pic, latestMsg, latestTime, unreadCount, isVerified, verificationBadge, online, lastSeen } = data;
+      const { uid } = data;
 if (!uid || seenContactIds.has(uid)) return;
 seenContactIds.add(uid);
-const isUserVerified = Boolean(isVerified || (verificationBadge && verificationBadge !== 'NONE'));
-      let userAvatarBadgeHtml = '';
-      let userVerifiedBadgeHtml = '';
-if (isUserVerified) {
-        userAvatarBadgeHtml = `<span class="avatar-verified-tick" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
-        userVerifiedBadgeHtml = `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
-      }
-if (data.isDeveloper) {
-        userVerifiedBadgeHtml += renderDeveloperBadgeHtml(data, true);
-      }
-const isContactOnline = isUserStrictlyOnline({ online, lastSeen });
-const avatar = _buildSafeAvatarHtml(pic, name.charAt(0), {
-  imgClass: 'chat-avatar',
-  placeholderStyle: 'background:#202c33; color:#e9edef; align-items:center; justify-content:center; font-weight:700; border-radius:50%;'
-});
-let lastMessageSnippet = "No messages yet";
-      let lastMessageTime = "";
-      let deliveryTickHtml = "";
-if (latestMsg) {
-        const isFromMe = Boolean(myUID && (latestMsg.from === myUID || latestMsg.senderId === myUID || isSelfSupabaseUid(latestMsg.from || latestMsg.senderId, myUID)));
-if (isFromMe) {
-          if (latestMsg.read) {
-            deliveryTickHtml = `<span class="delivery-tick read" title="Read"><i class="fa-solid fa-check-double"></i></span> `;
-          } else {
-            deliveryTickHtml = `<span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> `;
-          }
-        }
-const isLockedContact = (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.isChatLocked === 'function' && window.NexChatPasscodeGate.isChatLocked(uid)) ||
-(window.NexLockedChats && typeof window.NexLockedChats.isChatLocked === 'function' && window.NexLockedChats.isChatLocked(uid));
-if (isLockedContact) {
-          lastMessageSnippet = `<span class="preview-text" style="color: #00f3ff; font-weight: 600;"><i class="fa-solid fa-lock" style="font-size: 11px; margin-right: 4px;"></i> Locked Conversation</span>`;
-        } else if (latestMsg.text) {
-          const textSnippet = latestMsg.text.length > 36 ? latestMsg.text.substring(0, 36) + "..." : latestMsg.text;
-          const prefix = isFromMe ? "You: " : "";
-lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${prefix}${escape(textSnippet)}</span>`;
-        } else if (latestMsg.mediaType === 'image' || latestMsg.attachment || latestMsg.imageUrl) {
-          lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-camera delivery-icon"></i> <span class="preview-text">Photo</span>`;
-        } else if (latestMsg.mediaType === 'sticker' || latestMsg.isSticker) {
-          lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-note-sticky delivery-icon"></i> <span class="preview-text">Sticker</span>`;
-        } else if (latestMsg.mediaType === 'audio' || latestMsg.audioUrl) {
-          lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-microphone delivery-icon"></i> <span class="preview-text">Voice message</span>`;
-        } else if (latestMsg.mediaType === 'file' || latestMsg.fileUrl) {
-          lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-file-lines delivery-icon"></i> <span class="preview-text">Document</span>`;
-        } else {
-          lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${isFromMe ? "You: " : ""}Attachment</span>`;
-        }
-if (latestTime) {
-          lastMessageTime = _formatCompactListTime(latestTime);
-        }
-      }
-const unreadBadgeHTML = unreadCount > 0 ? `<div class="unread-badge" title="${unreadCount} unread">${unreadCount > 99 ? '99+' : unreadCount}</div>` : '';
-const rowSig = `${name}|${pic || ''}|${lastMessageSnippet}|${lastMessageTime}|${unreadCount}|${isContactOnline ? '1' : '0'}|${isUserVerified ? '1' : '0'}`;
+const meta = _buildDirectContactDisplayMeta(data);
 let li = existingDirectById.get(uid);
 if (li) {
   existingDirectById.delete(uid);
-}
-if (li && li.dataset.boundDirect === 'true') {
-  if (li.dataset.rowSig !== rowSig) {
-    li.dataset.rowSig = rowSig;
-    li.setAttribute('data-chat-type', 'direct');
-    li.setAttribute('data-name', name);
-    const previewEl = li.querySelector('.chat-preview');
-    if (previewEl && previewEl.innerHTML !== lastMessageSnippet) previewEl.innerHTML = lastMessageSnippet;
-    const timeEl = li.querySelector('.chat-item-time');
-    if (timeEl) {
-      if (timeEl.textContent !== lastMessageTime) timeEl.textContent = lastMessageTime;
-      timeEl.classList.toggle('unread', unreadCount > 0);
-    }
-    const contentEl = li.querySelector('.chat-item-content');
-    if (contentEl) contentEl.classList.toggle('unread', unreadCount > 0);
-    const beaconEl = li.querySelector('.chat-online-beacon');
-    if (beaconEl) {
-      beaconEl.classList.toggle('is-online', isContactOnline);
-      beaconEl.style.setProperty('display', isContactOnline ? 'block' : 'none', 'important');
-    }
-    const timeContainer = li.querySelector('.chat-time-container');
-    if (timeContainer) {
-      const oldBadge = timeContainer.querySelector('.unread-badge');
-      if (unreadCount > 0) {
-        const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
-        if (oldBadge) {
-          if (oldBadge.textContent !== badgeText) oldBadge.textContent = badgeText;
-        } else {
-          const nb = document.createElement('div');
-          nb.className = 'unread-badge';
-          nb.title = `${unreadCount} unread`;
-          nb.textContent = badgeText;
-          timeContainer.appendChild(nb);
-        }
-      } else if (oldBadge) {
-        oldBadge.remove();
-      }
-    }
-  }
-  if (li !== insertAnchor) {
-    contactList.insertBefore(li, insertAnchor);
-  }
-  insertAnchor = li.nextSibling;
-  return;
-}
-if (!li) {
+} else {
   li = document.createElement("li");
-  li.className = "chat-list-item chat-item";
-  li.setAttribute('data-chat-id', uid);
 }
-li.setAttribute('data-chat-type', 'direct');
-li.setAttribute('data-name', name);
-li.dataset.boundDirect = 'true';
-li.dataset.rowSig = rowSig;
-li.innerHTML = `
-<div class="chat-avatar-container" style="position: relative;">
-${avatar}
-<span class="chat-online-beacon ${isContactOnline ? 'is-online' : ''}" style="${isContactOnline ? 'display: block !important;' : 'display: none !important;'}"></span>
-${userAvatarBadgeHtml}
-</div>
-<div class="chat-item-content ${unreadCount > 0 ? 'unread' : ''}">
-<div class="chat-item-header">
-<span class="chat-name">${escape(name)}</span>${userVerifiedBadgeHtml}${(window.NexChatVanish && window.NexChatVanish.isChatVanished(uid)) ? '<span class="vanish-chat-badge" title="Vanished Chat (Active Stealth Reveal)"><i class="fa-solid fa-ghost"></i></span>' : ''}
-</div>
-<p class="chat-preview">${lastMessageSnippet}</p>
-</div>
-<div class="chat-time-container">
-<span class="chat-item-time ${unreadCount > 0 ? 'unread' : ''}">${lastMessageTime}</span>
-${unreadBadgeHTML}
-</div>
-<button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-`;
-contactList.insertBefore(li, insertAnchor);
-insertAnchor = li.nextSibling;
+_applyDirectContactLi(li, meta);
+desiredDirectNodes.push(li);
     });
 existingDirectById.forEach(staleEl => staleEl.remove());
+_reconcileContactListChildren(contactList, desiredDirectNodes);
 // Update Bottom Nav Chats Unread Badge Pill
 const totalUnreadCount = contactDataList.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
 updateNavChatsBadge(totalUnreadCount);
@@ -27250,9 +27394,6 @@ try {
       await appendGroupsToContactList(contactList, runGen);
     } catch (_) {}
 if (runGen !== _loadContactsGen) return;
-if (typeof window.syncLocalChatsToDOM === 'function') {
-      window.syncLocalChatsToDOM();
-    }
 // Synchronize Archived & Locked Chats UI
 if (window.NexArchivedChats) {
       window.NexArchivedChats.updateBadge();
@@ -27265,10 +27406,32 @@ if (window.NexLockedChats) {
     }
 } catch (err) {
     console.error("Contacts error", err);
-if (typeof window.syncLocalChatsToDOM === "function") {
-      window.syncLocalChatsToDOM();
-    }
   }
+}
+
+async function loadContacts() {
+  setupGlobalIncomingMessageListener();
+  const contactList = document.getElementById("contactList");
+  if (!contactList || !myUID) return;
+  if (_loadContactsInFlightPromise) {
+    if (_loadContactsLastUid && _loadContactsLastUid !== myUID) {
+      ++_loadContactsGen;
+    }
+    _loadContactsRerunRequested = true;
+    return _loadContactsInFlightPromise;
+  }
+  _loadContactsLastUid = myUID;
+  _loadContactsInFlightPromise = (async () => {
+    try {
+      do {
+        _loadContactsRerunRequested = false;
+        await _runLoadContactsImpl();
+      } while (_loadContactsRerunRequested && myUID);
+    } finally {
+      _loadContactsInFlightPromise = null;
+    }
+  })();
+  return _loadContactsInFlightPromise;
 }
 async function appendGroupsToContactList(contactList, expectedLoadGen = null) {
   if (!contactList || !myUID) return 0;
@@ -27305,6 +27468,7 @@ if (snapshot.empty) {
 let groupCount = 0;
     const seenGroupIds = new Set();
     const seenGroupNames = new Set();
+    const groupFrag = document.createDocumentFragment();
 snapshot.forEach(docSnap => {
       const group = docSnap.data();
       const groupId = docSnap.id;
@@ -27374,11 +27538,14 @@ ${avatarHtml}
 </div>
 <button class="chat-menu-btn" title="Group options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 `;
+  groupFrag.appendChild(li);
 }
-contactList.appendChild(li);
 groupCount += 1;
     });
 existingGroupById.forEach((stale) => stale.remove());
+if (groupFrag.childNodes.length > 0) {
+  contactList.appendChild(groupFrag);
+}
 return groupCount;
   } catch (err) {
     console.error('Error loading groups into chat list:', err);
@@ -28170,13 +28337,14 @@ window.goBackToDashboard = goBackToDashboard;
 // Ensure emoji picker does not pop up automatically on input focus
 document.addEventListener('DOMContentLoaded', () => {
   const msgInput = document.getElementById("message-input");
-if (msgInput) {
+if (msgInput && !msgInput.dataset.focusScrollBound) {
+    msgInput.dataset.focusScrollBound = 'true';
     msgInput.addEventListener("focus", () => {
       const ep = document.getElementById("emoji-picker");
 if (ep) ep.style.display = "none";
 setTimeout(() => {
         const messagesArea = document.getElementById('messages-area') || document.getElementById('messages');
-if (messagesArea) messagesArea.scrollTop = messagesArea.scrollHeight;
+        _scrollMessagesToBottomIfNear(messagesArea, 120);
       }, 120);
     });
   }

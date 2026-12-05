@@ -1,24 +1,31 @@
 /**
- * NEXCHAT VERCEL EDGE SECURITY MIDDLEWARE
- * Implements Edge WAF & Edge Rate Limiting across all routes and pages.
- * Directly resolves penetration test findings:
- * 1. SQL Injection / NoSQL Injection WAF filter -> returns HTTP 403 Forbidden
- * 2. Rapid Request / Password Spray Throttling -> returns HTTP 429 Too Many Requests
+ * NEXCHAT VERCEL EDGE SECURITY MIDDLEWARE (Layers 1-65 Edge Parity)
+ * Implements Recursive Multi-Pass URL Deobfuscation, Edge WAF (SQLi/NoSQLi/XSS/LFI/Bidi),
+ * and Edge Rate Limiting across all dynamic routes and pages.
  */
 
 const SQL_INJECTION_PATTERNS = [
-  /(\b(SELECT|INSERT|UPDATE|DELETE|DROP|UNION|ALTER|CREATE|EXEC|EXECUTE)\b)/i,
-  /(['";])\s*(OR|AND)\s+\d+\s*[=<>]/i,          // ' OR 1=1
-  /(--|#|\/\*|\*\/)/,                              // SQL comments
-  /(\bWAITFOR\b\s+\bDELAY\b)/i,                   // Time-based blind SQLi
-  /(\bBENCHMARK\b\s*\()/i,                         // MySQL benchmark
-  /(\bSLEEP\b\s*\()/i,                             // MySQL sleep
-  /(LOAD_FILE|INTO\s+OUTFILE|INTO\s+DUMPFILE)/i,   // File operations
-  /(\bCHAR\b\s*\()/i,                              // CHAR() encoding bypass
-  /(\bCONCAT\b\s*\()/i,                            // String concatenation attacks
-  /(0x[0-9a-fA-F]+)/,                              // Hex-encoded payloads
-  /(%27|%22|%23|%3B)/i,                            // URL-encoded quotes/semicolons
-  /(\$where|\$regex|\$gt|\$lt|\$ne|\$in|\$nin|\$or|\$and|\$not|\$expr)/i, // NoSQL MongoDB operators
+  /(\b(SELECT\s+[\w*`"'()\s,]+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|DROP\s+(TABLE|DATABASE|VIEW|INDEX)|UNION\s+(ALL\s+)?SELECT|ALTER\s+TABLE|EXEC(UTE)?\s*\(?)\b)/i,
+  /(['";])\s*(OR|AND)\s+(?:\d+\s*[=<>]|['"][^'"]*['"]\s*=\s*['"])/i, // ' OR 1=1, ' OR '1'='1
+  /\b1\s*'\s*order\s+by\s+\d+/i,
+  /(--|#|\/\*|\*\/)/,
+  /(\bWAITFOR\b\s+\bDELAY\b)/i,
+  /(\bBENCHMARK\b\s*\()/i,
+  /(\bSLEEP\b\s*\()/i,
+  /(LOAD_FILE|INTO\s+OUTFILE|INTO\s+DUMPFILE)/i,
+  /(\bCHAR\b\s*\()/i,
+  /(0x[0-9a-fA-F]{4,})/,
+  /(\$where|\$regex|\$gt|\$gte|\$lt|\$lte|\$ne|\$in|\$nin|\$or|\$and|\$not|\$expr|\$exists)/i,
+];
+
+const XSS_AND_LFI_PATTERNS = [
+  /<script\b[^>]*>|<\/script>/i,
+  /<svg\b[^>]*on\w+\s*=|<img\b[^>]*on\w+\s*=|<iframe\b/i,
+  /\bon(?:error|load|click|focus|mouseover)\s*=/i,
+  /javascript\s*:/i,
+  /(?:\.\.[\/\\]|\/etc\/(?:passwd|shadow|hosts)|\\windows\\win\.ini|proc\/self\/environ)/i,
+  /(?:169\.254\.169\.254|metadata\.google\.internal)/i,
+  /[\u202A-\u202E\u2066-\u2069]/,
 ];
 
 // In-memory sliding window IP rate limiter for edge instances
@@ -26,6 +33,52 @@ const edgeRateLimitMap = new Map();
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const MAX_GLOBAL_PER_MIN = 60;
 const MAX_AUTH_PER_MIN = 10;
+
+function recursiveDecode(input, maxPasses = 4) {
+  let cur = String(input || '').slice(0, 16384);
+  for (let i = 0; i < maxPasses; i++) {
+    try {
+      const next = decodeURIComponent(cur);
+      if (next === cur) break;
+      cur = next;
+    } catch (_) {
+      break;
+    }
+  }
+  return cur;
+}
+
+function collapseSqlComments(input) {
+  return String(input || '')
+    .replace(/\/\*![\d]*\s*([\s\S]*?)\*\//gi, '$1')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+function isSafeBlobParam(val) {
+  if (typeof val !== 'string' || val.length === 0 || val.length > 512) return false;
+  if (val.includes('..') || val.includes('\\') || val.includes('\0') || val.startsWith('/')) return false;
+  return /^[a-zA-Z0-9._\/-]+$/.test(val);
+}
+
+function blockResponse() {
+  return new Response(
+    JSON.stringify({
+      error: 'Request blocked by security filter',
+      code: 'WAF_VIOLATION',
+    }),
+    {
+      status: 403,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
+        'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+      },
+    }
+  );
+}
 
 // Cleanup stale edge entries periodically
 function cleanupStaleLimits(now) {
@@ -39,7 +92,6 @@ function cleanupStaleLimits(now) {
 }
 
 export const config = {
-  // Apply WAF and rate limiting to all routes except static media assets
   matcher: [
     '/((?!favicon\\.ico|_vercel|.*\\.(?:jpg|jpeg|png|gif|webp|svg|ico|css|woff|woff2|ttf|mp3|wav|ogg|glb|gltf|bin)).*)',
   ],
@@ -48,6 +100,11 @@ export const config = {
 export default function middleware(request) {
   const url = new URL(request.url);
   const pathname = url.pathname.toLowerCase();
+
+  // Never serve sensitive dotfiles or backup artifacts (even with static extensions)
+  if (/(?:^|\/)\.(?:env|git|aws|docker|vercel|npmrc)|(?:\/|\.)(?:env\.local|env\.example)/i.test(pathname)) {
+    return blockResponse();
+  }
 
   // Skip static scripts, styles, and web assets from Edge rate limiting
   if (
@@ -65,82 +122,65 @@ export default function middleware(request) {
   ) {
     return;
   }
+
   const search = url.search;
   const rawUrl = request.url;
-
-  let decodedUrl = rawUrl;
-  try {
-    decodedUrl = decodeURIComponent(rawUrl);
-  } catch (_) {}
+  const decodedUrl = recursiveDecode(rawUrl, 4);
+  const decodedSearch = recursiveDecode(search, 4);
 
   // =========================================================================
-  // 1. DEFENSE PROTOCOL 1: EDGE WAF (SQLi & NoSQLi Filter)
+  // 1. DEFENSE PROTOCOL 1: EDGE WAF (Multi-Pass Encoding Bypass + XSS/SQLi/LFI/Bidi)
   // =========================================================================
   const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const isBlobStorageRoute = normalizedPath === '/api/upload' || normalizedPath === '/api/serve-blob';
 
-  if (isBlobStorageRoute) {
-    // Allow legitimate filenames containing SQL-like words ("create", "update", "select") or hex IDs ("0x...");
-    // enforce only path-traversal / null-byte blocking here (both routes also run api/_security.js validatePathname).
-    let decodedSearch = search;
-    try {
-      decodedSearch = decodeURIComponent(search);
-    } catch (_) {}
-
-    const hasPathTraversal =
-      search.includes('..') ||
-      decodedSearch.includes('..') ||
-      search.includes('\\') ||
-      decodedSearch.includes('\\') ||
-      search.includes('\0') ||
-      decodedSearch.includes('\0') ||
-      /%00|%2e%2e/i.test(search);
-
-    if (hasPathTraversal) {
-      return new Response(
-        JSON.stringify({
-          error: 'Request blocked by security filter',
-          code: 'WAF_VIOLATION',
-        }),
-        {
-          status: 403,
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Content-Type-Options': 'nosniff',
-            'X-Frame-Options': 'DENY',
-            'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
-          },
-        }
-      );
+  // Build query inspection string; on blob routes exempt only strictly safe pathname/filename params
+  let inspectSearch = search;
+  let inspectDecodedSearch = decodedSearch;
+  if (isBlobStorageRoute && search) {
+    const cleanParams = new URLSearchParams();
+    for (const [k, v] of url.searchParams.entries()) {
+      if ((k === 'pathname' || k === 'filename') && isSafeBlobParam(v)) continue;
+      cleanParams.append(k, v);
     }
-  } else {
-    const targets = [
-      rawUrl,
-      decodedUrl,
-      search,
-      request.headers.get('user-agent') || '',
-      request.headers.get('referer') || '',
-    ];
-    const combined = targets.join(' ');
+    const remainder = cleanParams.toString();
+    inspectSearch = remainder ? `?${remainder}` : '';
+    inspectDecodedSearch = recursiveDecode(inspectSearch, 4);
+  }
 
-    for (const pattern of SQL_INJECTION_PATTERNS) {
-      if (pattern.test(combined)) {
-        return new Response(
-          JSON.stringify({
-            error: 'Request blocked by security filter',
-            code: 'WAF_VIOLATION',
-          }),
-          {
-            status: 403,
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Content-Type-Options': 'nosniff',
-              'X-Frame-Options': 'DENY',
-              'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
-            },
-          }
-        );
-      }
+  const combined = [
+    normalizedPath,
+    inspectSearch,
+    inspectDecodedSearch,
+    isBlobStorageRoute ? '' : rawUrl,
+    isBlobStorageRoute ? '' : decodedUrl,
+    request.headers.get('user-agent') || '',
+    request.headers.get('referer') || '',
+  ]
+    .join(' ')
+    .slice(0, 65536);
+
+  const collapsed = collapseSqlComments(combined);
+
+  // Always check path traversal / null bytes on raw search as well
+  if (
+    decodedSearch.includes('..') ||
+    decodedSearch.includes('\\') ||
+    decodedSearch.includes('\0') ||
+    /%00|%2e%2e/i.test(search)
+  ) {
+    return blockResponse();
+  }
+
+  for (const pattern of XSS_AND_LFI_PATTERNS) {
+    if (pattern.test(combined) || pattern.test(collapsed)) {
+      return blockResponse();
+    }
+  }
+
+  for (const pattern of SQL_INJECTION_PATTERNS) {
+    if (pattern.test(combined) || pattern.test(collapsed)) {
+      return blockResponse();
     }
   }
 
@@ -195,6 +235,5 @@ export default function middleware(request) {
     );
   }
 
-  // Continue to static files / rewrites
   return;
 }

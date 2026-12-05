@@ -6,7 +6,7 @@ import { enforceRateLimit, applySecurityHeaders, handleCors } from './_security.
  */
 
 const COLD_VAULT_API_URL = process.env.COLD_VAULT_API_URL || 'https://cold-vault-api.vercel.app/api/vault';
-const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || 'NEXCHAT_ULTRA_12345';
+const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || '';
 
 export default async function handler(req, res) {
   applySecurityHeaders(res);

@@ -39,9 +39,12 @@ body[data-chatlist-template] {
 }
 
 html body[data-chatlist-template] #contactList,
-html body[data-chatlist-template] .chat-list {
+html body[data-chatlist-template] .chat-list,
+html body[data-chatlist-template] #groupsList {
   padding-bottom: 112px !important;
   box-sizing: border-box !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
 }
 
 html body[data-chatlist-template] #contactList .chat-item,
@@ -55,6 +58,7 @@ html body[data-chatlist-template] #archivedList .chat-item {
   display: flex !important;
   align-items: center !important;
   overflow: hidden !important;
+  contain: layout style paint !important;
 }
 
 html body[data-chatlist-template] #contactList .chat-item-content,
@@ -241,12 +245,10 @@ html body[data-chatlist-template="glass-studio"] #archivedList .chat-item {
   margin: 6px 10px !important;
   padding: 10px 14px !important;
   border-radius: 16px !important;
-  background: var(--cl-bg, rgba(20, 34, 54, 0.64)) !important;
+  background: var(--cl-bg, rgba(20, 34, 54, 0.72)) !important;
   border: 1px solid var(--cl-border, rgba(125, 211, 252, 0.24)) !important;
-  backdrop-filter: blur(var(--nex-chatlist-blur, 16px)) saturate(175%) !important;
-  -webkit-backdrop-filter: blur(var(--nex-chatlist-blur, 16px)) saturate(175%) !important;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, var(--nex-chatlist-rim, 0.22)), 0 0 14px var(--cl-glow, transparent) !important;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease, background 0.22s ease !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, var(--nex-chatlist-rim, 0.22)), 0 0 12px var(--cl-glow, transparent) !important;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease !important;
 }
 
 html body[data-chatlist-template="glass-studio"].nex-low-end #contactList .chat-item,
@@ -485,13 +487,11 @@ html body[data-chatlist-template="aurora-bento"] #archivedList .chat-item {
   padding: 12px 15px !important;
   gap: 14px !important;
   border-radius: 20px !important;
-  background-color: var(--cl-bg, rgba(18, 28, 48, 0.78)) !important;
+  background-color: var(--cl-bg, rgba(18, 28, 48, 0.84)) !important;
   background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 48%, rgba(16, 185, 129, 0.09) 100%) !important;
   border: 1px solid var(--cl-border, rgba(167, 139, 250, 0.28)) !important;
-  backdrop-filter: blur(20px) saturate(185%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease !important;
 }
 
 html body:is(.light-mode, .light-theme, [class*="light-theme-"])[data-chatlist-template="aurora-bento"] #contactList .chat-item,
@@ -744,12 +744,10 @@ html body[data-chatlist-template="neon-dock"] #archivedList .chat-item {
   padding: 11px 14px 11px 18px !important;
   gap: 13px !important;
   border-radius: 14px !important;
-  background-color: var(--cl-bg, rgba(18, 26, 44, 0.8)) !important;
+  background-color: var(--cl-bg, rgba(18, 26, 44, 0.84)) !important;
   background-image: linear-gradient(100deg, rgba(16, 185, 129, 0.12) 0%, rgba(15, 23, 42, 0) 36%) !important;
   border: 1px solid var(--cl-border, rgba(56, 189, 248, 0.28)) !important;
-  backdrop-filter: blur(16px) saturate(170%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(170%) !important;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.26) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24) !important;
 }
 
 html body:is(.light-mode, .light-theme, [class*="light-theme-"])[data-chatlist-template="neon-dock"] #contactList .chat-item,
@@ -848,14 +846,12 @@ html body[data-chatlist-template="apple-liquid-refraction"] #archivedList .chat-
   padding: 11px 15px !important;
   gap: 13px !important;
   border-radius: 22px !important;
-  background: var(--cl-bg, rgba(22, 34, 54, 0.56)) !important;
+  background: var(--cl-bg, rgba(22, 34, 54, 0.72)) !important;
   border: 1px solid rgba(255, 255, 255, 0.28) !important;
-  backdrop-filter: blur(24px) saturate(195%) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(195%) !important;
   box-shadow:
     inset 0 1.5px 0 rgba(255, 255, 255, 0.44),
     inset 0 -1px 0 rgba(255, 255, 255, 0.12),
-    0 10px 26px rgba(0, 0, 0, 0.22) !important;
+    0 8px 22px rgba(0, 0, 0, 0.2) !important;
 }
 
 html body:is(.light-mode, .light-theme, [class*="light-theme-"])[data-chatlist-template="apple-liquid-refraction"] #contactList .chat-item,
@@ -911,14 +907,12 @@ html body[data-chatlist-template="apple-spatial-vision"] #archivedList .chat-ite
   padding: 12px 16px !important;
   gap: 14px !important;
   border-radius: 24px !important;
-  background: var(--cl-bg, rgba(34, 42, 60, 0.62)) !important;
+  background: var(--cl-bg, rgba(34, 42, 60, 0.76)) !important;
   border: 1px solid rgba(255, 255, 255, 0.24) !important;
-  backdrop-filter: blur(26px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(26px) saturate(180%) !important;
   box-shadow:
-    0 14px 30px rgba(0, 0, 0, 0.3),
+    0 10px 24px rgba(0, 0, 0, 0.26),
     inset 0 1px 0 rgba(255, 255, 255, 0.36) !important;
-  transition: transform 0.22s ease, box-shadow 0.22s ease !important;
+  transition: transform 0.16s ease, border-color 0.16s ease !important;
 }
 
 html body:is(.light-mode, .light-theme, [class*="light-theme-"])[data-chatlist-template="apple-spatial-vision"] #contactList .chat-item,
@@ -1053,11 +1047,9 @@ html body[data-chatlist-template="apple-dynamic-dock"] #archivedList .chat-item 
   padding: 9px 14px !important;
   gap: 12px !important;
   border-radius: 26px !important;
-  background: var(--cl-bg, rgba(10, 12, 18, 0.84)) !important;
+  background: var(--cl-bg, rgba(10, 12, 18, 0.88)) !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  backdrop-filter: blur(20px) saturate(165%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(165%) !important;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
 }
 
 html body:is(.light-mode, .light-theme, [class*="light-theme-"])[data-chatlist-template="apple-dynamic-dock"] #contactList .chat-item,

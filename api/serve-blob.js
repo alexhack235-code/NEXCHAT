@@ -152,7 +152,7 @@ export default async function handler(req, res) {
 
   // Primary attempt: Query COLD-VAULT microservice for instant multi-vault resolution
   const COLD_VAULT_BLOB_URL = process.env.COLD_VAULT_BLOB_URL || 'https://cold-vault-api.vercel.app/api/blob';
-  const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || 'NEXCHAT_ULTRA_12345';
+  const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || '';
   let result = null;
 
   try {

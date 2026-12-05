@@ -11,6 +11,12 @@
 /**
  * Retrieves the current dynamic vault target from COLD-VAULT.
  */
+const __isNexDebug = () =>
+  typeof window !== 'undefined' &&
+  (window.__NEX_DEBUG === true ||
+    window.location?.hostname === 'localhost' ||
+    window.location?.hostname === '127.0.0.1');
+
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
   try {
     const controller = new AbortController();
@@ -29,7 +35,7 @@ async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media')
       }
     }
   } catch (err) {
-    console.warn('[COLD-VAULT] Failed to fetch dynamic vault target:', err.message);
+    if (__isNexDebug()) console.warn('[COLD-VAULT] Failed to fetch dynamic vault target:', err.message);
   }
   return null;
 }
@@ -89,16 +95,16 @@ export async function uploadMediaToCloudinary(file, options = {}) {
     }
 
     try {
-      console.log(`[COLD-VAULT] Uploading to ${target.vaultName} (${target.cloudName})...`);
+      if (__isNexDebug()) console.log(`[COLD-VAULT] Uploading to ${target.vaultName} (${target.cloudName})...`);
       const result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, options.onProgress, options);
-      console.log(`[COLD-VAULT] Upload complete via ${target.vaultName}:`, result.secure_url);
+      if (__isNexDebug()) console.log(`[COLD-VAULT] Upload complete via ${target.vaultName}:`, result.secure_url);
       return {
         ...result,
         vault: target.vaultName,
         cloudName: target.cloudName
       };
     } catch (err) {
-      console.warn(`[COLD-VAULT] Upload to ${target.vaultName} failed:`, err.message);
+      if (__isNexDebug()) console.warn(`[COLD-VAULT] Upload to ${target.vaultName} failed:`, err.message);
       lastError = err;
       await reportVaultFailure(target.vaultId, err.message);
       // Retry with next dispatched vault
@@ -123,7 +129,7 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
       try {
         options.onXHRCreated(xhr);
       } catch (cbErr) {
-        console.warn('[CLOUDINARY] onXHRCreated error:', cbErr);
+        if (__isNexDebug()) console.warn('[CLOUDINARY] onXHRCreated error:', cbErr);
       }
     }
 
@@ -241,7 +247,7 @@ export function getActiveCloudinaryVaults() {
 }
 
 export function registerCloudinaryVault() {
-  console.info('[COLD-VAULT] Vaults are managed server-side in COLD-VAULT.');
+  if (__isNexDebug()) console.info('[COLD-VAULT] Vaults are managed server-side in COLD-VAULT.');
 }
 
 export function getCloudinaryConfig() {

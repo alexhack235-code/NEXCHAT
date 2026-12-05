@@ -618,6 +618,11 @@
       }
     }
 
+    isMessagesNearBottom(messagesArea, threshold = 120) {
+      if (!messagesArea) return false;
+      return (messagesArea.scrollHeight - messagesArea.scrollTop - messagesArea.clientHeight) <= threshold;
+    }
+
     mountLuckyPacketInFeed(packetData) {
       const messagesArea = document.getElementById('messages-area');
       if (!messagesArea) return;
@@ -643,8 +648,11 @@
         </div>
       `;
 
+      const shouldStick = this.isMessagesNearBottom(messagesArea, 120);
       messagesArea.appendChild(div);
-      messagesArea.scrollTop = messagesArea.scrollHeight;
+      if (shouldStick) {
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+      }
     }
 
     claimLuckyPacket(packetId, btnElement) {
@@ -776,8 +784,11 @@
         </div>
       `;
 
+      const shouldStick = this.isMessagesNearBottom(messagesArea, 120);
       messagesArea.appendChild(div);
-      messagesArea.scrollTop = messagesArea.scrollHeight;
+      if (shouldStick) {
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+      }
     }
 
     // =========================================================================
@@ -854,8 +865,11 @@
         </div>
       `;
 
+      const shouldStick = this.isMessagesNearBottom(messagesArea, 120);
       messagesArea.appendChild(div);
-      messagesArea.scrollTop = messagesArea.scrollHeight;
+      if (shouldStick) {
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+      }
 
       // Add XP
       if (this.currentGroupId) {
@@ -885,8 +899,11 @@
         </div>
       `;
 
+      const shouldStick = this.isMessagesNearBottom(messagesArea, 120);
       messagesArea.appendChild(div);
-      messagesArea.scrollTop = messagesArea.scrollHeight;
+      if (shouldStick) {
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+      }
 
       if (this.currentGroupId) {
         this.addSynergyXp(this.currentGroupId, 15);

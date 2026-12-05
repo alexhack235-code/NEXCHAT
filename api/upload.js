@@ -241,7 +241,7 @@ export default async function handler(req, res) {
 
     // Primary attempt: Route to COLD-VAULT microservice (< 500ms) with automatic multi-vault failover
     const COLD_VAULT_BLOB_URL = process.env.COLD_VAULT_BLOB_URL || 'https://cold-vault-api.vercel.app/api/blob';
-    const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || 'NEXCHAT_ULTRA_12345';
+    const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || '';
     let successfulBlob = null;
     let lastError = null;
 

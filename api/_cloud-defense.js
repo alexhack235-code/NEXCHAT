@@ -22,8 +22,31 @@ import {
   getClientIp,
   isIpBanned,
   submitJailAppeal,
-  constantTimeSafeEqual
+  constantTimeSafeEqual,
+  layers36To40Engine,
+  layers59To66Engine
 } from "./_security.js";
+
+function isAuthorizedAdminRequest(req) {
+  const adminKey = req.headers["x-admin-key"] || req.headers["x-vault-key"] || "";
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.replace(/^Bearer\s+/i, "");
+  const candidateKey = (adminKey || token).trim();
+  if (!candidateKey) return false;
+
+  const envKeys = [
+    process.env.FORTRESS_API_KEY,
+    process.env.VAULT_MASTER_KEY,
+    process.env.ADMIN_KEY
+  ].filter((k) => typeof k === "string" && k.length > 0);
+
+  for (const ek of envKeys) {
+    if (constantTimeSafeEqual(candidateKey, ek)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export default async function handler(req, res) {
   // 1. CORS Preflight
@@ -132,44 +155,7 @@ export default async function handler(req, res) {
       }
 
       case "incidents": {
-        const adminKey = req.headers["x-admin-key"] || req.headers["x-vault-key"] || "";
-        const authHeader = req.headers.authorization || "";
-        const token = authHeader.replace(/^Bearer\s+/i, "");
-        const candidateKey = (adminKey || token).trim();
-
-        const envKeys = [
-          process.env.FORTRESS_API_KEY,
-          process.env.VAULT_MASTER_KEY,
-          process.env.ADMIN_KEY
-        ].filter(Boolean);
-
-        const VALID_KEY_HASHES = [
-          "4ef9674e23418643453fbf0c4ea870992d64ff504e64019d064562b69eb85859",
-          "f0e6d50c8713b0b10d639409e513b927961820f0b5ac227d9b6329bce5dc7b98",
-          "0675731e4ad4a1f3a2bcbd9e330774bcd3a0f5728ceeb5dd2983c3be24efe8d2",
-          "04578d1c1822fe9c2fff33c2937a1af5d871ce28281426dca3cd1734bd9b38e5"
-        ];
-
-        let isAuthorized = false;
-        if (candidateKey) {
-          for (const ek of envKeys) {
-            if (constantTimeSafeEqual(candidateKey, ek)) {
-              isAuthorized = true;
-              break;
-            }
-          }
-          if (!isAuthorized) {
-            const candHash = crypto.createHash("sha256").update(candidateKey).digest("hex");
-            for (const vh of VALID_KEY_HASHES) {
-              if (constantTimeSafeEqual(candHash, vh)) {
-                isAuthorized = true;
-                break;
-              }
-            }
-          }
-        }
-
-        if (!isAuthorized) {
+        if (!isAuthorizedAdminRequest(req)) {
           return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
         }
 
@@ -185,10 +171,18 @@ export default async function handler(req, res) {
 
       case "status":
       default: {
+        // Gate detailed telemetry/version/layer posture behind admin authentication (anti-reconnaissance)
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(200).json({
+            ok: true,
+            status: "OPERATIONAL"
+          });
+        }
+
         return res.status(200).json({
-          service: "NEXCHAT Fortress Cloud Defense Sentinel",
-          version: "12.5.0-ENTERPRISE-AGENT",
-          layer: "LAYER 34: CLOUD DEFENSE & ATO SENTINEL",
+          service: "NEXCHAT Edge Defense Sentinel",
+          version: cloudDefenseSentinel.version,
+          layers: "1-66",
           status: "OPERATIONAL",
           client_ip: ip,
           jailed: isIpBanned(ip),
@@ -196,7 +190,9 @@ export default async function handler(req, res) {
             incidentsRecorded: cloudDefenseSentinel.incidentLogs.length,
             trackedIps: cloudDefenseSentinel.trafficHistory.size,
             activeLoginsMonitored: cloudDefenseSentinel.loginAttempts.size
-          }
+          },
+          layers36To40: layers36To40Engine.getStatus(),
+          layers59To66: layers59To66Engine.getStatus()
         });
       }
     }

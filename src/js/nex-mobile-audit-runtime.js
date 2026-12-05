@@ -598,7 +598,7 @@ class NexMobileAuditRuntimeController {
     setTimeout(() => this.sweepAllModals(), 350);
     setTimeout(() => this.sweepAllModals(), 1100);
 
-    const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #contactList, #groupsList, #globalDropStreamList, #announcementsFeed';
+    const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll';
     const pendingSubtreeNodes = new Set();
     const pendingAttrTargets = new Map();
     let flushRafId = 0;
@@ -671,18 +671,20 @@ class NexMobileAuditRuntimeController {
 
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
+        const targetIgnored = Boolean(m.target && m.target.nodeType === 1 && m.target.closest && m.target.closest(FAST_IGNORE_NODE_SELECTOR) && !this.isModalRoot(m.target));
         if (m.type === 'childList') {
-          const added = m.addedNodes;
-          for (let j = 0; j < added.length; j++) {
-            const node = added[j];
-            if (!node || node.nodeType !== 1) continue;
-            if (NON_MODAL_TAGS.has(node.tagName)) continue;
-            if (node.closest && node.closest(FAST_IGNORE_NODE_SELECTOR) && !this.isModalRoot(node)) continue;
-            if (this.isModalRoot(node)) {
-              handleModalCandidate(node);
-            } else if (node.firstElementChild) {
-              pendingSubtreeNodes.add(node);
-              needsFlush = true;
+          if (!targetIgnored) {
+            const added = m.addedNodes;
+            for (let j = 0; j < added.length; j++) {
+              const node = added[j];
+              if (!node || node.nodeType !== 1) continue;
+              if (NON_MODAL_TAGS.has(node.tagName)) continue;
+              if (this.isModalRoot(node)) {
+                handleModalCandidate(node);
+              } else if (node.firstElementChild) {
+                pendingSubtreeNodes.add(node);
+                needsFlush = true;
+              }
             }
           }
           const removed = m.removedNodes;
@@ -698,6 +700,7 @@ class NexMobileAuditRuntimeController {
         }
 
         if (m.type === 'attributes') {
+          if (targetIgnored) continue;
           const el = m.target;
           if (!el || el.nodeType !== 1 || NON_MODAL_TAGS.has(el.tagName)) continue;
           if (!el.matches?.(MODAL_ROOT_SELECTOR) && el.getAttribute?.('aria-modal') !== 'true') continue;
