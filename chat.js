@@ -6754,6 +6754,16 @@ function cleanupActiveConversationListeners({ clearSelectedChat = false } = {}) 
     window.currentChatUserId = null;
     currentChatType = 'direct';
     window.currentChatType = 'direct';
+    const cdvReset = document.getElementById('chatDetailView');
+    if (cdvReset) {
+      cdvReset.classList.remove('group-chat', 'ai-chat');
+      cdvReset.setAttribute('data-chat-type', 'direct');
+    }
+    const cdhReset = document.querySelector('.chat-detail-header');
+    if (cdhReset) {
+      cdhReset.classList.remove('group-chat', 'ai-chat');
+      cdhReset.setAttribute('data-chat-type', 'direct');
+    }
   }
 }
 if (typeof window !== 'undefined') {
@@ -12003,11 +12013,16 @@ const chatDetailView = document.getElementById('chatDetailView');
   const chatDetailHeader = document.querySelector('.chat-detail-header');
 if (chatDetailView) {
     chatDetailView.classList.toggle('group-chat', chatType === 'group');
-chatDetailView.classList.toggle('ai-chat', chatType === 'ai');
+    chatDetailView.classList.toggle('ai-chat', chatType === 'ai');
+    chatDetailView.setAttribute('data-chat-type', chatType || 'direct');
   }
 if (chatDetailHeader) {
     chatDetailHeader.classList.toggle('group-chat', chatType === 'group');
-chatDetailHeader.classList.toggle('ai-chat', chatType === 'ai');
+    chatDetailHeader.classList.toggle('ai-chat', chatType === 'ai');
+    chatDetailHeader.setAttribute('data-chat-type', chatType || 'direct');
+  }
+if (typeof window.syncComposerIconsState === 'function') {
+    window.syncComposerIconsState();
   }
 // Synchronously purge group restrictions when opening a direct or AI chat
 if (chatType !== 'group') {
@@ -26367,6 +26382,13 @@ if (chatDetailView) {
 chatDetailView.classList.remove('hidden', 'entering', 'nex-interactive-drag', 'nex-conv-spring-back');
 chatDetailView.style.removeProperty('transform');
 chatDetailView.classList.add('visible');
+const resolvedChatType = (typeof currentChatType !== 'undefined' && currentChatType)
+  ? currentChatType
+  : (chatDetailView.classList.contains('group-chat') ? 'group' : (chatDetailView.classList.contains('ai-chat') ? 'ai' : 'direct'));
+chatDetailView.setAttribute('data-chat-type', resolvedChatType);
+if (typeof window.syncComposerIconsState === 'function') {
+    window.syncComposerIconsState();
+  }
     if (isMobile && !document.body.classList.contains('nex-low-end')) {
       _restartAnimationClass(
         chatDetailView,
@@ -29578,6 +29600,11 @@ try {
 window.openAttachmentHub = function() {
     const hubEl = document.getElementById('attachmentPopupHub');
 if (!hubEl) return;
+if (window.nexStickerStore && typeof window.nexStickerStore.closeStoreModal === 'function') {
+      try { window.nexStickerStore.closeStoreModal(); } catch (_) {}
+    }
+    const emojiPickerEl = document.getElementById('emoji-picker');
+if (emojiPickerEl) emojiPickerEl.style.display = 'none';
 hubEl.classList.add('active', 'is-open');
 hubEl.style.setProperty('display', 'grid', 'important');
   };
@@ -29607,9 +29634,57 @@ if (isOpen) {
       window.openAttachmentHub();
     }
   };
+window.openStickerPicker = function(e) {
+    if (e) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    }
+    if (typeof window.closeAttachmentHub === 'function') {
+      window.closeAttachmentHub();
+    }
+    if (window.nexStickerStore && typeof window.nexStickerStore.openStoreModal === 'function') {
+      if (typeof window.nexStickerStore.setupDOM === 'function' && !document.getElementById('stickerStoreModal')) {
+        try { window.nexStickerStore.setupDOM(); } catch (_) {}
+      }
+      window.nexStickerStore.openStoreModal();
+      return;
+    }
+    const picker = document.getElementById('emoji-picker');
+    if (picker) {
+      const isHidden = picker.style.display === 'none' || window.getComputedStyle(picker).display === 'none';
+      picker.style.display = isHidden ? 'block' : 'none';
+    }
+  };
+window.syncComposerIconsState = function() {
+    const wrapper = document.querySelector('#message-form .message-input-wrapper');
+    const attachBtn = document.getElementById('btnToggleAttachmentHub');
+    const stickerBtn = document.getElementById('sticker-btn');
+    const hiddenProps = ['display', 'visibility', 'opacity', 'pointer-events', 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'position', 'margin', 'padding', 'border', 'overflow'];
+    [attachBtn, stickerBtn].forEach((btn) => {
+      if (!btn) return;
+      btn.removeAttribute('aria-hidden');
+      btn.removeAttribute('tabindex');
+      btn.disabled = false;
+      btn.classList.remove('direct-chat-hidden', 'hidden');
+      hiddenProps.forEach((prop) => btn.style.removeProperty(prop));
+    });
+    if (wrapper && stickerBtn && wrapper.lastElementChild !== stickerBtn) {
+      wrapper.appendChild(stickerBtn);
+    }
+    if (attachBtn) {
+      attachBtn.onclick = (e) => window.toggleAttachmentHub(e);
+    }
+    if (stickerBtn) {
+      stickerBtn.onclick = (e) => window.openStickerPicker(e);
+    }
+  };
 const toggleBtn = document.getElementById('btnToggleAttachmentHub');
 if (toggleBtn) {
     toggleBtn.onclick = (e) => window.toggleAttachmentHub(e);
+  }
+const stickerToggleBtn = document.getElementById('sticker-btn');
+if (stickerToggleBtn) {
+    stickerToggleBtn.onclick = (e) => window.openStickerPicker(e);
   }
 // Auto-dismiss hub on action item click
 hub.querySelectorAll('.attach-hub-item').forEach(item => {
@@ -29660,6 +29735,9 @@ if (typeof document !== 'undefined') {
     initAttachmentHubActions();
     initPhotoComposer();
     initStatusPostingTriggers();
+    if (typeof window.syncComposerIconsState === 'function') {
+      window.syncComposerIconsState();
+    }
 const inlinePolish = document.getElementById('aiPolishInputBtn');
 if (inlinePolish && !inlinePolish.dataset.bound) {
       inlinePolish.dataset.bound = 'true';
@@ -29669,6 +29747,13 @@ triggerAiPolishDraft();
       });
     }
   };
+  ['nex:group-chat-opened', 'nex:group-chat-closed', 'nex:chat-switched'].forEach((evtName) => {
+    window.addEventListener(evtName, () => {
+      if (typeof window.syncComposerIconsState === 'function') {
+        window.syncComposerIconsState();
+      }
+    });
+  });
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initPolishedFeatures);
   } else {
