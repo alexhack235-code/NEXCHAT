@@ -58,7 +58,7 @@ function isDisposableEmail(email) {
   return DISPOSABLE_EMAIL_DOMAINS.has(parts[1]);
 }
 
-export default async function handler(req, res) {
+export default async function handleRegisterGuardRequest(req, res) {
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
 
@@ -75,7 +75,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Edge WAF + tight burst ceiling (max 6 signup guard calls/min/IP)
   if (!enforceRateLimit(req, res, 6)) {
     return;
   }
@@ -112,7 +111,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Preflight check before account creation
   if (email && isDisposableEmail(email)) {
     banIpWithStrikes(ip, "DISPOSABLE_EMAIL_SIGNUP_BLOCKED");
     return res.status(403).json({

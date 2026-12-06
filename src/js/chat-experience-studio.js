@@ -948,7 +948,6 @@ function bindEdgeSwipeBackAndScrollPhysics() {
   if (messagesArea && messagesArea.dataset.scrollPhysicsBound !== 'true') {
     messagesArea.dataset.scrollPhysicsBound = 'true';
     let lastY = messagesArea.scrollTop;
-    let settleTimer = null;
     let pillHideTimer = null;
     let lastDatePillCheckAt = 0;
 
@@ -966,17 +965,6 @@ function bindEdgeSwipeBackAndScrollPhysics() {
       lastY = curY;
 
       const lowEnd = isLowEndMode();
-      if (!lowEnd) {
-        const skew = -(vel * 0.045);
-        messagesArea.style.setProperty('--nex-scroll-skew', `${skew.toFixed(2)}deg`);
-        clearTimeout(settleTimer);
-        settleTimer = setTimeout(() => {
-          messagesArea.style.setProperty('--nex-scroll-skew', '0deg');
-        }, 110);
-      } else if (messagesArea.style.getPropertyValue('--nex-scroll-skew')) {
-        messagesArea.style.removeProperty('--nex-scroll-skew');
-      }
-
       if (!lowEnd && Math.abs(vel) > 3 && document.body.classList.contains('in-conversation')) {
         const now = Date.now();
         if (now - lastDatePillCheckAt > 120) {

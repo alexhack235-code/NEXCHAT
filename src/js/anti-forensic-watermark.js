@@ -19,11 +19,26 @@
       this.canvasPattern = null;
       this.overlayElement = null;
 
-      this.init();
+      // Defer non-critical watermark lattice setup past first paint & interactive boot;
+      // on low-end devices avoid synchronous 33k-pixel PNG encoding and full-screen mix-blend-mode compositing.
+      const schedule = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
+        ? (fn) => window.requestIdleCallback(fn, { timeout: 4000 })
+        : (fn) => setTimeout(fn, 2500);
+      if (typeof document !== 'undefined' && document.readyState === 'complete') {
+        schedule(() => this.init());
+      } else if (typeof window !== 'undefined') {
+        window.addEventListener('load', () => schedule(() => this.init()), { once: true });
+      }
     }
 
     init() {
+      const isLowEnd = typeof document !== 'undefined' &&
+        (document.documentElement?.classList.contains('nex-low-end') || document.body?.classList.contains('nex-low-end'));
       this.resolveViewerIdentity();
+      if (isLowEnd) {
+        this.bindDuressWipe();
+        return;
+      }
       this.createProceduralPattern();
       this.injectGlobalOverlay();
       this.startDynamicPhaseShift();

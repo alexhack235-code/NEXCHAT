@@ -3771,6 +3771,8 @@ body.light-theme .groups-header {
   visibility: visible !important;
   flex-direction: column;
   gap: 2px;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   animation: menuPop 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -3804,6 +3806,7 @@ body.light-theme .groups-header {
 
 .mobile-menu-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -19730,11 +19733,10 @@ body.oled-mode .cyber-hub-modal {
   background-color: #000000 !important;
 }
 
-/* ProMotion 120Hz Hyper-Smooth Motion */
-body.motion-120hz * {
+/* ProMotion 120Hz Hyper-Smooth Motion (avoid global * transform: translateZ(0) / scroll-behavior override on scrollers) */
+body.motion-120hz #messages-area:not(.nex-virtual-scroller),
+body.motion-120hz #contactList {
   scroll-behavior: smooth;
-  backface-visibility: hidden;
-  transform: translateZ(0);
 }
 
 /* ==========================================================================

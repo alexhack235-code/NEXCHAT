@@ -42,27 +42,15 @@ class StorageApiClient {
    * @param {string} [options.userId='anonymous']
    * @returns {Promise<{ success: boolean, url: string, vaultId?: number, publicId?: string }>}
    */
-  async uploadMedia(file, options = {}) {
-    const {
-      fileName = 'status_media',
-      fileType = 'image',
-      category = 'status',
-      userId = 'anonymous',
-    } = options;
-
+  async _postJson(endpoint, payload, timeoutMs = 20000) {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const base64Data = await this.fileToBase64(file);
-
-      const response = await fetch(`${this.baseUrl}/api/storage/media`, {
+      const response = await fetch(`${this.baseUrl}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          file: base64Data,
-          fileName,
-          fileType,
-          category,
-          userId,
-        }),
+        body: JSON.stringify(payload),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -71,6 +59,32 @@ class StorageApiClient {
       }
 
       return await response.json();
+    } finally {
+      clearTimeout(tid);
+    }
+  }
+
+  async uploadMedia(file, options = {}) {
+    const {
+      fileName = 'status_media',
+      fileType = 'image',
+      category = 'status',
+      userId = 'anonymous',
+    } = options;
+
+    if (typeof file !== 'string' && file?.size > 3.2 * 1024 * 1024) {
+      throw new Error('File exceeds 3.2MB JSON gateway ceiling');
+    }
+
+    try {
+      const base64Data = await this.fileToBase64(file);
+      return await this._postJson('/api/storage/media', {
+        file: base64Data,
+        fileName,
+        fileType,
+        category,
+        userId,
+      });
     } catch (err) {
       console.warn('[StorageApiClient] API upload failed:', err.message);
       throw err;
@@ -95,26 +109,18 @@ class StorageApiClient {
       type = 'avatar',
     } = options;
 
+    if (typeof file !== 'string' && file?.size > 3.2 * 1024 * 1024) {
+      throw new Error('Profile image exceeds 3.2MB JSON gateway ceiling');
+    }
+
     try {
       const base64Data = await this.fileToBase64(file);
-
-      const response = await fetch(`${this.baseUrl}/api/storage/profile`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          file: base64Data,
-          fileName,
-          userId,
-          type,
-        }),
+      return await this._postJson('/api/storage/profile', {
+        file: base64Data,
+        fileName,
+        userId,
+        type,
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Profile Storage Gateway error (${response.status}): ${errorText}`);
-      }
-
-      return await response.json();
     } catch (err) {
       console.warn('[StorageApiClient] Profile API upload failed:', err.message);
       throw err;

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { applySecurityHeaders, handleCors, enforceRateLimit } from './_security.js';
+import handleVaultRequest from './_vault.js';
 
 /**
  * NEXCHAT Multi-Vault ImageKit Authentication & Token Gateway
@@ -79,6 +80,11 @@ function getActiveImageKitVaults() {
 }
 
 export default async function handler(req, res) {
+  const pathname = (req.url || '').split('?')[0];
+  if (req.query?.mode === 'vault' || pathname === '/api/vault') {
+    return handleVaultRequest(req, res);
+  }
+
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
 

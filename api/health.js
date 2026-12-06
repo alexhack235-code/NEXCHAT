@@ -1,5 +1,6 @@
 import { checkHealth } from '../lib/translator.js';
 import { applySecurityHeaders, handleCors } from './_security.js';
+import handleRegisterGuardRequest from './_register-guard.js';
 
 /**
  * NEXCHAT /api/health
@@ -7,8 +8,14 @@ import { applySecurityHeaders, handleCors } from './_security.js';
  * GET /api/geo-lookup -> Real-time IP, country, CDN edge node mapping
  * GET /api/cdn-ping -> CDN latency & edge telemetry
  * GET /api/email-status -> Email gateway status & service health
+ * POST /api/register-guard -> Registration abuse guard (mode=register-guard)
  */
 export default async function handler(req, res) {
+  const url = req.url || '';
+  if (req.query?.mode === 'register-guard' || url.split('?')[0] === '/api/register-guard') {
+    return handleRegisterGuardRequest(req, res);
+  }
+
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
 
@@ -16,7 +23,6 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const url = req.url || '';
   const isGeo = req.query?.mode === 'geo' || url.includes('geo-lookup') || url.includes('geo');
   const isCdn = req.query?.mode === 'cdn-ping' || url.includes('cdn-ping');
   const isEmail = req.query?.mode === 'email-status' || url.includes('email-status');

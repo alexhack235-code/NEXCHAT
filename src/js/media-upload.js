@@ -8,6 +8,7 @@ import {
 } from './cloudinary.js';
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
 import { uploadToImageKit } from './imagekit-vault.js';
+import { storageApiClient } from './storage-api-client.js';
 
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
@@ -25,7 +26,7 @@ export {
 };
 export { uploadReelVideo, REELS_VAULTS } from './reels-vault.js';
 export { uploadStatusMedia, STATUS_VAULTS } from './status-vault.js';
-export { uploadToImageKit };
+export { uploadToImageKit, storageApiClient };
 
 /**
  * Uploads a media file (voice note, audio, document, image) to Vercel Blob.
@@ -123,71 +124,90 @@ export async function uploadMediaBlob(file, options = {}) {
  * @param {object} [options]
  * @returns {Promise<{url: string, downloadUrl?: string, fileName: string, fileSize: number, fileType: string, public_id?: string, duration?: number, vault?: string}>}
  */
+async function tryImageKitProvider(file, options) {
+  const ikRes = await uploadToImageKit(file, options);
+  if (!ikRes || !ikRes.url) {
+    throw new Error('ImageKit upload returned empty URL');
+  }
+  return {
+    url: ikRes.url,
+    downloadUrl: ikRes.downloadUrl || ikRes.url,
+    fileId: ikRes.fileId,
+    fileName: ikRes.name || file.name || 'file',
+    fileSize: ikRes.size || file.size,
+    fileType: ikRes.fileType || file.type || 'application/octet-stream',
+    vault: ikRes.vault || 'ImageKit',
+  };
+}
+
+async function tryCloudinaryProvider(file, options) {
+  const res = await uploadMediaToCloudinary(file, options);
+  const url = res.secure_url || res.downloadURL || res.url;
+  if (!url) {
+    throw new Error('Cloudinary upload returned empty URL');
+  }
+  return {
+    url,
+    downloadUrl: url,
+    public_id: res.public_id,
+    duration: res.duration || 0,
+    fileName: res.fileName || file.name || 'file',
+    fileSize: res.bytes || file.size,
+    fileType: res.fileType || file.type || 'application/octet-stream',
+    vault: res.vault || 'Cloudinary',
+  };
+}
+
+async function tryGatewayProvider(file, options) {
+  if (file.size > 3.2 * 1024 * 1024) {
+    throw new Error('File exceeds Storage Gateway JSON size limit');
+  }
+  const mime = (file.type || '').toLowerCase();
+  const fileType = mime.startsWith('video/') ? 'video' : (mime.startsWith('audio/') ? 'audio' : (mime.startsWith('image/') ? 'image' : 'auto'));
+  const gwRes = await storageApiClient.uploadMedia(file, {
+    fileName: file.name || 'media',
+    fileType,
+    category: options.folder || 'chat_media',
+    userId: options.uid || 'anon',
+  });
+  if (!gwRes || !gwRes.url) {
+    throw new Error('Storage Gateway returned empty URL');
+  }
+  return {
+    url: gwRes.url,
+    downloadUrl: gwRes.url,
+    public_id: gwRes.publicId,
+    fileName: file.name || 'file',
+    fileSize: gwRes.bytes || file.size,
+    fileType: file.type || 'application/octet-stream',
+    vault: gwRes.vaultName || 'NEX-STORAGE-API',
+  };
+}
+
 export async function uploadAnyMedia(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
-  
-  // 1. High-Speed Regional ImageKit Multi-Vault (Prioritized if preferImageKit is requested, e.g. for GlobalDrop or Geo-CDN routing)
-  if (options.preferImageKit) {
+
+  const providers = options.preferImageKit
+    ? [
+        ['ImageKit', () => tryImageKitProvider(file, options)],
+        ['Cloudinary', () => tryCloudinaryProvider(file, options)],
+        ['NEX-STORAGE-API', () => tryGatewayProvider(file, options)],
+        ['Vercel Blob', () => uploadMediaBlob(file, options)],
+      ]
+    : [
+        ['Cloudinary', () => tryCloudinaryProvider(file, options)],
+        ['ImageKit', () => tryImageKitProvider(file, options)],
+        ['NEX-STORAGE-API', () => tryGatewayProvider(file, options)],
+        ['Vercel Blob', () => uploadMediaBlob(file, options)],
+      ];
+
+  for (const [label, fn] of providers) {
     try {
-      const ikRes = await uploadToImageKit(file, options);
-      if (ikRes && ikRes.url) {
-        return {
-          url: ikRes.url,
-          downloadUrl: ikRes.downloadUrl || ikRes.url,
-          fileId: ikRes.fileId,
-          fileName: ikRes.name || file.name || 'file',
-          fileSize: ikRes.size || file.size,
-          fileType: ikRes.fileType || file.type || 'application/octet-stream',
-          vault: ikRes.vault || 'ImageKit'
-        };
-      }
-    } catch (ikErr) {
-      if (__isNexDebug()) console.warn('[STORAGE] ImageKit preferred upload notice, attempting Cloudinary fallback:', ikErr?.message || ikErr);
+      return await fn();
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      if (__isNexDebug()) console.warn(`[STORAGE] ${label} upload failed, trying next storage provider:`, err?.message || err);
     }
-  }
-
-  // 2. Primary / Secondary: Cloudinary Multi-Vault (All file types: Images, Audio, Voice, Docs, Videos)
-  try {
-    const res = await uploadMediaToCloudinary(file, options);
-    return {
-      url: res.secure_url || res.downloadURL || res.url,
-      downloadUrl: res.secure_url || res.downloadURL || res.url,
-      public_id: res.public_id,
-      duration: res.duration || 0,
-      fileName: res.fileName || file.name || 'file',
-      fileSize: res.bytes || file.size,
-      fileType: res.fileType || file.type || 'application/octet-stream',
-      vault: res.vault || 'Cloudinary',
-    };
-  } catch (err) {
-    if (__isNexDebug()) console.warn('[STORAGE] Cloudinary pool upload notice, attempting ImageKit fallback:', err?.message || err);
-  }
-
-  // 3. High-Speed Intermittent: ImageKit Multi-Vault Pool (Vaults 1 to 12, Zero Egress Fees)
-  if (!options.preferImageKit) {
-    try {
-      const ikRes = await uploadToImageKit(file, options);
-      if (ikRes && ikRes.url) {
-        return {
-          url: ikRes.url,
-          downloadUrl: ikRes.downloadUrl || ikRes.url,
-          fileId: ikRes.fileId,
-          fileName: ikRes.name || file.name || 'file',
-          fileSize: ikRes.size || file.size,
-          fileType: ikRes.fileType || file.type || 'application/octet-stream',
-          vault: ikRes.vault || 'ImageKit'
-        };
-      }
-    } catch (ikErr) {
-      if (__isNexDebug()) console.warn('[STORAGE] ImageKit pool upload notice, attempting Vercel Blob fallback:', ikErr?.message || ikErr);
-    }
-  }
-
-  // 3. Secondary Fallback: Vercel Blob (if serverless API route available)
-  try {
-    return await uploadMediaBlob(file, options);
-  } catch (err) {
-    if (__isNexDebug()) console.warn('[STORAGE] Vercel Media Blob notice, falling back to local encoding:', err?.message || err);
   }
 
   // 3. Last Resort Fallback: Compressed Base64 / Object URL (stays under Firestore 1MB limit)

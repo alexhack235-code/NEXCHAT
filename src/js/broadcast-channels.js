@@ -50,161 +50,31 @@
     return null;
   }
 
-    // Seeded Official & Discoverable Channels
-  const DEFAULT_CHANNELS = [
-    {
-      id: 'chan_camshot_official',
-      name: 'CamShot',
-      handle: '@CamShot.nex',
-      description: 'Official CamShot studio feed, creator reels, cinematic presets, and 4K vertical broadcast releases.',
-      avatar: 'assets/camshot_logo.svg',
-      creatorId: 'system_camshot',
-      creatorName: 'CamShot Studio',
-      isVerified: true,
-      followerCount: 149000,
-      unreadCount: 2,
-      createdAt: Date.now() - 86400000 * 10,
-      lastPostSnippet: 'CamShot Pro Cine Anamorphic presets v2.4 live for all verified creators.',
-      lastPostTime: '10:27 AM',
-      posts: [
-        {
-          id: 'post_camshot_1',
-          authorName: 'CamShot',
-          text: 'Welcome to the official CamShot broadcast channel on NEXCHAT! Follow here for creator bounties, algorithmic boost drops, and cinematic 4K camera gear releases.',
-          image: 'assets/camshot_logo.svg',
-          timestamp: '10:27 AM',
-          views: '149',
-          likes: 24
-        },
-        {
-          id: 'post_camshot_2',
-          authorName: 'CamShot',
-          text: 'CamShot Pro Cine Anamorphic presets v2.4 live for all verified creators. Tap attach or reels to link your stream directly.',
-          timestamp: '11:42 AM',
-          views: '312',
-          likes: 58
-        }
-      ]
-    },
-    {
-      id: 'chan_localhost',
-      name: 'LOCALHOST',
-      handle: '@localhost.nex',
-      description: 'Localhost development hub, testing wire broadcasts, real-time node sync, and system diagnostics.',
-      avatar: 'logo.jpg',
-      creatorId: 'system_nexchat',
-      creatorName: 'LOCALHOST Admin',
-      isVerified: true,
-      followerCount: 149000,
-      unreadCount: 0,
-      createdAt: Date.now() - 86400000 * 5,
-      lastPostSnippet: 'Testing broadcast update delivery across localhost node cluster.',
-      lastPostTime: '9:41 AM',
-      posts: [
-        {
-          id: 'post_lh_1',
-          authorName: 'LOCALHOST',
-          text: 'Broadcast message running on local node. Real-time updates synced across all instances.',
-          timestamp: '10:27 AM',
-          views: '149',
-          likes: 12
-        }
-      ]
-    },
-    {
-      id: 'chan_nexchat_official',
-      name: 'NEXCHAT Official',
-      handle: '@nexchat_official',
-      description: 'Official announcements, quantum security firmware updates, and core releases from NEXCHAT Protocol.',
-      avatar: 'favicons/icon-192.png',
-      creatorId: 'system_nexchat',
-      creatorName: 'NEXCHAT Protocol',
-      isVerified: true,
-      followerCount: 248900,
-      unreadCount: 3,
-      createdAt: Date.now() - 86400000 * 30,
-      lastPostSnippet: 'NEXCHAT v4.2 Security Protocol rollout complete. Quantum forward secrecy enabled for all active nodes.',
-      lastPostTime: '10:15 AM',
-      posts: [
-        {
-          id: 'post_nex_1',
-          authorName: 'NEXCHAT Protocol',
-          text: 'Welcome to NEXCHAT Broadcast Channels! Follow this channel to receive instant real-time security alerts, feature drops, and system status advisories.',
-          timestamp: 'Yesterday, 4:20 PM',
-          views: '4.2K',
-          likes: 4120
-        },
-        {
-          id: 'post_nex_2',
-          authorName: 'NEXCHAT Protocol',
-          text: 'NEXCHAT v4.2 Security Protocol rollout complete. Quantum forward secrecy enabled for all active nodes. End-to-end multi-device sync is now operational with zero latency.',
-          timestamp: '10:15 AM',
-          views: '6.8K',
-          likes: 6890
-        }
-      ]
-    },
-    {
-      id: 'chan_chronex_ai',
-      name: 'ChronEX AI Intelligence',
-      handle: '@chronex_ai',
-      description: 'Neural models, deep reasoning breakthroughs, and daily autonomous workspace dispatches.',
-      avatar: 'chronex-ai.jpg',
-      creatorId: 'system_chronex',
-      creatorName: 'ChronEX Neural Core',
-      isVerified: true,
-      followerCount: 184200,
-      unreadCount: 0,
-      createdAt: Date.now() - 86400000 * 20,
-      lastPostSnippet: 'Deep reasoning engine calibrated at 99.8% precision with multi-lingual audio transcription.',
-      lastPostTime: '8:30 AM',
-      posts: [
-        {
-          id: 'post_chronex_1',
-          authorName: 'ChronEX Neural Core',
-          text: 'Deep reasoning engine calibrated at 99.8% precision with multi-lingual audio transcription. Real-time neural translation supports over 32 global languages directly in your conversations.',
-          timestamp: '8:30 AM',
-          views: '3.1K',
-          likes: 3150
-        }
-      ]
-    },
-    {
-      id: 'chan_cyber_defense',
-      name: 'Cyber Defense Guild',
-      handle: '@cyber_defense',
-      description: 'Zero-day vulnerability disclosures, biometric authentication advisories, and cipher vault reports.',
-      avatar: 'favicons/icon-192.png',
-      creatorId: 'system_defense',
-      creatorName: 'Cyber Defense Command',
-      isVerified: true,
-      followerCount: 96400,
-      unreadCount: 1,
-      createdAt: Date.now() - 86400000 * 15,
-      lastPostSnippet: 'Biometric authorization active across all secondary linked hardware keys.',
-      lastPostTime: 'Yesterday',
-      posts: [
-        {
-          id: 'post_defense_1',
-          authorName: 'Cyber Defense Command',
-          text: 'Biometric authorization active across all secondary linked hardware keys. Ensure your enclave key backup is stored securely.',
-          timestamp: 'Yesterday',
-          views: '1.8K',
-          likes: 1840
-        }
-      ]
-    }
-  ];
+  const FAKE_SEEDED_CHANNEL_IDS = new Set([
+    'chan_camshot_official',
+    'chan_localhost',
+    'chan_nexchat_official',
+    'chan_chronex_ai',
+    'chan_cyber_defense'
+  ]);
+
+  // Keep default channels empty so real accounts only see real Firestore/user channels
+  const DEFAULT_CHANNELS = [];
 
   class BroadcastChannelsEngine {
 
     constructor() {
-      this.channels = JSON.parse(JSON.stringify(DEFAULT_CHANNELS));
-      this.followedChannelIds = new Set(['chan_camshot_official', 'chan_localhost', 'chan_nexchat_official']);
+      this.channels = [];
+      this.followedChannelIds = new Set();
       this.pendingMediaAttachment = null;
       this.activeFeedChannelId = null;
       this.currentTab = 'explore';
       this.hasMountedUI = false;
+    }
+
+    _getUidSuffix() {
+      const uid = window.myUID || window.auth?.currentUser?.uid || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '';
+      return uid ? `_${uid}` : '';
     }
 
     init() {
@@ -224,32 +94,20 @@
     }
 
     loadStorage() {
-
       try {
+        try {
+          localStorage.removeItem('nexchat_channels_vault');
+          localStorage.removeItem('nexchat_followed_channels');
+        } catch (_) {}
 
-        const storedChannels = localStorage.getItem('nexchat_channels_vault');
-
+        const suffix = this._getUidSuffix();
+        const storedChannels = suffix ? localStorage.getItem('nexchat_channels_vault' + suffix) : null;
         if (storedChannels) {
-
           const parsed = JSON.parse(storedChannels);
-          DEFAULT_CHANNELS.forEach(def => {
-            const existing = parsed.find(c => c.id === def.id || (c.name && c.name.toLowerCase() === def.name.toLowerCase()));
-            if (!existing) {
-              parsed.unshift(def);
-            } else {
-              if (!existing.posts || existing.posts.length === 0) existing.posts = def.posts;
-              if (def.avatar && (!existing.avatar || existing.avatar.includes('icon-192'))) existing.avatar = def.avatar;
-              if (def.handle) existing.handle = def.handle;
-              if (def.followerCount && (!existing.followerCount || existing.followerCount < 1000)) {
-                existing.followerCount = def.followerCount;
-              }
-              if (def.unreadCount !== undefined && existing.unreadCount === undefined) {
-                existing.unreadCount = def.unreadCount;
-              }
-            }
-          });
-          // Normalize legacy timestamps across cached channels and posts
-          parsed.forEach(ch => {
+          const cleaned = Array.isArray(parsed)
+            ? parsed.filter(c => c && c.id && !FAKE_SEEDED_CHANNEL_IDS.has(c.id))
+            : [];
+          cleaned.forEach(ch => {
             if (ch.lastPostTime) ch.lastPostTime = this.formatChannelTimestamp(ch.lastPostTime);
             if (Array.isArray(ch.posts)) {
               ch.posts.forEach(p => {
@@ -257,61 +115,45 @@
               });
             }
           });
-          this.channels = parsed;
+          this.channels = cleaned;
           this.saveChannels();
-
         } else {
-
-          this.channels = JSON.parse(JSON.stringify(DEFAULT_CHANNELS));
-
-          this.saveChannels();
-
+          this.channels = [];
         }
 
-        const storedFollowed = localStorage.getItem('nexchat_followed_channels');
-
+        const storedFollowed = suffix ? localStorage.getItem('nexchat_followed_channels' + suffix) : null;
         if (storedFollowed) {
-
-          this.followedChannelIds = new Set(JSON.parse(storedFollowed));
-
-        } else {
-
-          this.followedChannelIds = new Set(['chan_camshot_official', 'chan_localhost', 'chan_nexchat_official']);
-
+          const followedArr = JSON.parse(storedFollowed);
+          this.followedChannelIds = new Set(
+            (Array.isArray(followedArr) ? followedArr : []).filter(id => id && !FAKE_SEEDED_CHANNEL_IDS.has(id))
+          );
           this.saveFollowed();
-
+        } else {
+          this.followedChannelIds = new Set();
         }
-
       } catch (err) {
-
         console.warn('[ChannelsEngine] Storage load fallback:', err);
-
-        this.channels = JSON.parse(JSON.stringify(DEFAULT_CHANNELS));
-
-        this.followedChannelIds = new Set(['chan_nexchat_official']);
-
+        this.channels = [];
+        this.followedChannelIds = new Set();
       }
-
     }
 
     saveChannels() {
-
       try {
-
-        localStorage.setItem('nexchat_channels_vault', JSON.stringify(this.channels));
-
+        const suffix = this._getUidSuffix();
+        if (suffix) {
+          localStorage.setItem('nexchat_channels_vault' + suffix, JSON.stringify(this.channels));
+        }
       } catch (e) { }
-
     }
 
     saveFollowed() {
-
       try {
-
-        localStorage.setItem('nexchat_followed_channels', JSON.stringify(Array.from(this.followedChannelIds)));
-
+        const suffix = this._getUidSuffix();
+        if (suffix) {
+          localStorage.setItem('nexchat_followed_channels' + suffix, JSON.stringify(Array.from(this.followedChannelIds)));
+        }
       } catch (e) { }
-
     }
 
     getCurrentUser() {
@@ -3757,7 +3599,10 @@
 
       }
 
-      html += `
+      const discoverCards = unFollowed.length > 0 ? unFollowed : this.channels;
+
+      if (discoverCards.length > 0) {
+        html += `
 
         <div class="channels-discover-strip">
 
@@ -3780,14 +3625,12 @@
 
       `;
 
-      const discoverCards = unFollowed.length > 0 ? unFollowed : this.channels;
+        discoverCards.slice(0, 8).forEach(c => {
 
-      discoverCards.slice(0, 8).forEach(c => {
+          const isFollow = this.followedChannelIds.has(c.id);
+          const formattedFollowers = this.formatFollowerCount(c.followerCount);
 
-        const isFollow = this.followedChannelIds.has(c.id);
-        const formattedFollowers = this.formatFollowerCount(c.followerCount);
-
-        html += `
+          html += `
 
           <div class="channel-spotlight-card" data-feed-id="${c.id}">
 
@@ -3810,15 +3653,16 @@
 
         `;
 
-      });
+        });
 
-      html += `
+        html += `
 
           </div>
 
         </div>
 
       `;
+      }
 
       container.innerHTML = html;
 

@@ -679,7 +679,7 @@
         bar.innerHTML = `
           <div class="predictive-chips-scroll" id="predictiveChipsScroll"></div>
           <button type="button" id="quickAutocorrectBtn" class="quick-autocorrect-btn" style="display: none;" title="Apply Instant Grammar & Spelling Fix">
-            <i class="fa-solid fa-sparkles"></i> <span>Auto-Correct</span>
+            <i class="fa-solid fa-spell-check"></i> <span>Auto-Correct</span>
           </button>
         `;
 
@@ -718,17 +718,14 @@
     }
 
     _isBarSuppressedByLayout() {
-      if (this._layoutHidesBar !== null) return this._layoutHidesBar;
       if (!this.bar || typeof window === 'undefined' || !window.getComputedStyle) {
-        this._layoutHidesBar = false;
         return false;
       }
       const prev = this.bar.style.display;
       this.bar.style.display = 'flex';
       const computed = window.getComputedStyle(this.bar).display;
       this.bar.style.display = prev;
-      this._layoutHidesBar = (computed === 'none');
-      return this._layoutHidesBar;
+      return (computed === 'none');
     }
 
     /**
@@ -1143,7 +1140,7 @@
         if (detectedCorrection && this.autocorrectBtn) {
           this.activeCorrection = detectedCorrection;
           this.autocorrectBtn.style.display = 'inline-flex';
-          this.autocorrectBtn.innerHTML = `<i class="fa-solid fa-sparkles"></i> <span>Fix to "${escapeText(detectedCorrection.replacement)}"</span>`;
+          this.autocorrectBtn.innerHTML = `<i class="fa-solid fa-spell-check"></i> <span>Fix to "${escapeText(detectedCorrection.replacement)}"</span>`;
         } else if (this.autocorrectBtn && !this.lastInlineFix) {
           this.autocorrectBtn.style.display = 'none';
           this.activeCorrection = null;

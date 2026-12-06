@@ -30,12 +30,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
   <script>
-    // NEXCHAT STABLE BUILD GUARD (NO RELOAD LOOPS)
+    // NEXCHAT STABLE BUILD GUARD (AUTO-REFRESH ON NEW DEPLOYMENT)
     (function() {
-      const BUILD_ID = 'v12_20261114_FRESH_RELEASE';
-      try { localStorage.setItem('nex_build_version', BUILD_ID); } catch (_) {}
+      const BUILD_ID = '__NEX_BUILD_ID_TOKEN__';
+      window.__NEX_BUILD_ID__ = BUILD_ID;
+      try {
+        if (BUILD_ID && !BUILD_ID.includes('__NEX_BUILD_ID')) {
+          localStorage.setItem('nex_build_version', BUILD_ID);
+          localStorage.setItem('nex_deployed_build_id', BUILD_ID);
+        }
+      } catch (_) {}
 
       // Purge any stale chat selection from storage to prevent ever reloading to an empty user chat
       try {
@@ -84,13 +91,13 @@
   <link rel="stylesheet" href="chat.css?v=12.0">
   <link rel="stylesheet" href="chat2.css?v=12.0">
   <link rel="stylesheet" href="src/features/group/group-chat.css?v=12.0">
-  <link rel="stylesheet" href="extension-hub.css?v=12.0">
-  <link rel="stylesheet" href="css/cyber-suite.css?v=12.0">
-  <link rel="stylesheet" href="css/nextgen-suite.css?v=12.0">
-  <link rel="stylesheet" href="css/chat-professional-suite.css?v=12.0">
+  <link rel="stylesheet" href="extension-hub.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/cyber-suite.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/nextgen-suite.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/chat-professional-suite.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/layout-declutter.css?v=12.0">
-  <link rel="stylesheet" href="css/status-elite-suite.css?v=12.0">
-  <link rel="stylesheet" href="css/global-drop.css?v=14.0">
+  <link rel="stylesheet" href="css/status-elite-suite.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/global-drop.css?v=14.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0">
   <style id="globalDropMobileStyles">
     @media (max-width: 899px) {
@@ -149,30 +156,28 @@
       margin-bottom: 12px;
     }
   </style>
-  <link rel="stylesheet" href="css/stealth-forensics-suite.css?v=12.0">
-  <link rel="stylesheet" href="css/tactical-war-room.css?v=12.0">
-  <link rel="stylesheet" href="css/quorum-milestone.css?v=12.0">
-  <link rel="stylesheet" href="css/shredder-core.css?v=12.0">
-  <link rel="stylesheet" href="css/p2p-airdrop.css">
-  <link rel="stylesheet" href="css/tactile-audio-equalizer.css">
-  <link rel="stylesheet" href="css/thread-side-rail.css">
-  <link rel="stylesheet" href="css/quantum-airgap.css">
-  <link rel="stylesheet" href="css/decoy-vault.css">
-  <link rel="stylesheet" href="css/tactical-pinboard.css">
-  <link rel="stylesheet" href="css/aegis-omni-cloak.css">
-  <link rel="stylesheet" href="css/chat-passcode-gate.css">
-  <link rel="stylesheet" href="css/chat-vanish.css">
-  <link rel="stylesheet" href="css/stealth-sensors.css">
-  <link rel="stylesheet" href="css/nex-status-audio.css">
-  <link rel="stylesheet" href="css/telegram-settings-theme.css?v=12.0">
-  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="css/stealth-forensics-suite.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/tactical-war-room.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/quorum-milestone.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/shredder-core.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/p2p-airdrop.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/tactile-audio-equalizer.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/thread-side-rail.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/quantum-airgap.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/decoy-vault.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/tactical-pinboard.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/aegis-omni-cloak.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/chat-passcode-gate.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/chat-vanish.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/stealth-sensors.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/nex-status-audio.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/telegram-settings-theme.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/favicons/icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="/favicons/icon-512.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/favicons/apple-touch-icon.png">
-  <link rel="manifest" href="/manifest.json">
-  <link rel="manifest" href="/manifest.json">
   <script>
     /* IMMEDIATE ATTACHMENT HUB CONTROLLER (DEFENSIVE PRE-BOOT) */
     window.openAttachmentHub = function() {
@@ -336,12 +341,23 @@
           : (mode === 'light' ? (get('nex_light_variant') || 'light-theme-alabaster') : (get('nex_dark_variant') || 'dark-theme-obsidian'));
         var chatlistTheme = get('nex_chatlist_theme') || 'telegram-glass';
 
+        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var netConstrained = Boolean(conn && (conn.saveData || /(?:slow-2g|2g|3g)/i.test(String(conn.effectiveType || ''))));
         var lowEndOverride = get('nex_low_end_mode');
         var isLowEnd = lowEndOverride === 'true'
           ? true
           : (lowEndOverride === 'false'
               ? false
-              : (((navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4))));
+              : (((navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) || netConstrained)));
+        if (isLowEnd) {
+          root.classList.add('nex-low-end');
+          if (document.body) document.body.classList.add('nex-low-end');
+          document.addEventListener('DOMContentLoaded', function() {
+            if (root.classList.contains('nex-low-end') && document.body) {
+              document.body.classList.add('nex-low-end');
+            }
+          }, { once: true });
+        }
         var blur = isLowEnd ? 0 : Math.min(28, Math.max(4, parseInt(get('nex_chatlist_blur') || '16', 10) || 16));
         var alpha = Math.min(90, Math.max(18, parseInt(get('nex_chatlist_opacity') || '56', 10) || 56));
         var dim = Math.min(85, Math.max(0, parseInt(get('nex_chatlist_bg_dim') || '42', 10) || 42));
@@ -2543,8 +2559,9 @@
               <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-0 min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Enter a message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
               <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" title="Voice to Text &amp; Translate" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-microphone-lines"></i></button>
               <button type="button" id="poll-btn" class="input-inline-btn poll-inline-btn" title="Create Poll" aria-label="Create Poll" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-square-poll-vertical"></i></button>
-              <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attachment Hub" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
-              <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-camera"></i></button>
+              <button type="button" id="gcAutocorrectBtn" class="input-inline-btn gc-autocorrect-inline-btn" title="Auto-Correct draft" aria-label="Auto-Correct draft"><i class="fa-solid fa-spell-check"></i></button>
+              <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attach file" aria-label="Attach file" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
+              <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video" aria-label="Camera"><i class="fa-solid fa-camera"></i></button>
               <button type="button" id="aiPolishInputBtn" class="input-inline-btn ai-polish-inline-btn" title="AI Polish: Elevate rough draft with ChronEX AI" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
             </div>
             <!-- Non-intrusive Hidden Hooks for Existing JS / Hotkeys -->
@@ -7114,6 +7131,12 @@
 
     <!-- Mobile Quick Dropdown Menu (Fixed Viewport Floating Menu) -->
     <div id="mobileDropdownMenu" class="mobile-dropdown-menu" style="display: none;">
+      <button type="button" class="mobile-menu-item" id="mobileSettingsBtn" onclick="if(window.openSettingsModal) window.openSettingsModal();">
+        <i class="fa-solid fa-gear"></i> <span>Settings</span>
+      </button>
+      <button type="button" class="mobile-menu-item" id="mobileThemeToggleBtn">
+        <i class="fa-solid fa-circle-half-stroke"></i> <span>Toggle Dark / Light</span>
+      </button>
       <button type="button" class="mobile-menu-item" onclick="window.location.href='reels.html'">
         <i class="fa-solid fa-clapperboard"></i> <span>CamShot</span>
       </button>
@@ -7137,9 +7160,6 @@
       <button type="button" class="mobile-menu-item" id="mobileLinkDeviceBtn">
         <i class="fa-solid fa-qrcode"></i> <span>Linked Devices</span>
       </button>
-      <button type="button" class="mobile-menu-item" id="mobileThemeToggleBtn">
-        <i class="fa-solid fa-circle-half-stroke"></i> <span>Toggle Dark / Light</span>
-      </button>
       <button type="button" class="mobile-menu-item" id="mobileRadarBtn">
         <i class="fa-solid fa-satellite-dish"></i> <span>Neural Radar</span>
       </button>
@@ -7161,9 +7181,6 @@
       </button>
       <button type="button" class="mobile-menu-item" id="mobileCipherVaultBtn">
         <i class="fa-solid fa-key"></i> <span>Cipher Secret Rooms</span>
-      </button>
-      <button type="button" class="mobile-menu-item" id="mobileSettingsBtn" onclick="if(window.openSettingsModal) window.openSettingsModal();">
-        <i class="fa-solid fa-gear"></i> <span>Settings</span>
       </button>
       <div class="mobile-menu-divider"></div>
       <button type="button" class="mobile-menu-item danger" id="mobileLogoutBtn">
@@ -9404,9 +9421,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 
   <script defer src="./src/js/nexchat-auto-heal-client.js"></script>
   <script defer src="./src/js/nex-sentinel.js"></script>
-<script defer src="./src/js/e2ee-crypto-vault.js"></script>
-  <script defer src="./src/js/verification-badges-catalog.js"></script>
-  <script defer src="./src/js/strategic-marketing-suite.js"></script>
+  <script defer src="./src/js/e2ee-crypto-vault.js"></script>
   <script defer src="./src/js/chronexx-layout-engine.js"></script>
   <script defer src="./src/js/report-activity-monitor.js"></script>
   <script defer src="./src/js/chat-file-transfer-manager.js"></script>
@@ -9420,138 +9435,215 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <script defer src="./src/js/ghost-alias.js"></script>
   <script defer src="./src/js/vault-backup.js"></script>
   <script defer src="./src/js/group-audio-stage.js"></script>
-  <script defer src="./src/js/reels-prediction-engine.js"></script>
-  <script defer src="./src/js/reels-greenscreen.js"></script>
-  <script defer src="./src/js/p2p-file-swarm.js"></script>
-  <script defer src="./src/js/tactical-screen-share.js"></script>
   <script defer src="./src/js/chronexx-summarizer.js"></script>
   <script defer src="./src/js/ai-assistant-mode.js"></script>
   <script defer src="./src/js/chronexx-voice-personas.js"></script>
   <input type="file" id="inputP2PSwarmFile" style="display:none;" onchange="if(this.files[0]) window.NexP2PFileSwarm?.sendFile(this.files[0], 'peer');" />
   <script type="module" src="./src/js/i18n.js"></script>
   <script type="module" src="pwa-install.js?v=10.0"></script>
-  
   <script type="module" src="messaging-features.js"></script>
   <script type="module" src="chat-navigation.js"></script>
-  <script defer src="https://apis.google.com/js/api.js"></script>
   <script type="module" src="./src/js/ai-security-scanner-api.js"></script>
-  <script defer src="./src/js/elite-dual-pane-matrix.js"></script>
-  <script defer src="./src/js/elite-revision-diff.js"></script>
-  <script defer src="./src/js/elite-voice-intelligence.js"></script>
-  <script defer src="./src/js/elite-code-sandbox-drawer.js"></script>
-  <script defer src="./src/js/elite-confidential-scratchpad.js"></script>
   <script defer src="./src/js/elite-slash-commands.js"></script>
-  <script defer src="./src/js/nex-workflow-companion.js"></script>
-  <script defer src="./src/js/nex-runtime-probing.js"></script>
-  <script defer src="./src/js/nex-chaptered-voice.js"></script>
   <script defer src="./src/js/nex-sleep-protocol.js"></script>
   <script defer src="./src/js/nex-zen-shield.js"></script>
-  <script defer src="./src/js/nex-quantum-deaddrop.js"></script>
-  <script defer src="./src/js/nex-nano-canvas.js"></script>
-  <script defer src="./src/js/elite-knowledge-drawer.js"></script>
-  <script defer src="./src/js/elite-safety-numbers.js"></script>
   <script defer src="./src/js/scheduled-messages.js"></script>
   <script defer src="./src/js/voice-waveform-engine.js"></script>
   <script defer src="./src/js/ghost-dissolution-engine.js"></script>
-  <script defer src="./src/js/gallery-sandbox.js"></script>
   <script defer src="./src/js/aegis-privacy-shield.js"></script>
   <script defer src="./src/js/chat-passcode-gate.js"></script>
   <script defer src="./src/js/chat-vanish-engine.js"></script>
   <script defer src="./src/js/stealth-hardware-sensors.js"></script>
-  <script defer src="./src/js/system-crash-decoy.js"></script>
-  <script defer src="./src/js/perimeter-peeker-sentinel.js"></script>
   <script type="module" src="button-setup.js"></script>
-  <script defer src="./src/js/extension-consent-hub.js"></script>
   <script defer src="./src/js/status-elite-suite.js"></script>
-  <!-- Expanded Multilingual 30,000+ Word Master Auto-Correct Suite -->
-  <script defer src="./src/js/autocorrect/dictionary-30k.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-pidgin.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-ru.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-arabic.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-hinglish.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-turkish.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-swahili.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-tagalog.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-indonesian.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-chinese.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-japanese.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-korean.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-multilingual.js"></script>
-  <script defer src="./src/js/autocorrect/dictionary-tech.js"></script>
-  <script defer src="./src/js/autocorrect/asian-middle-eastern-lexicon.js"></script>
-  <script defer src="./src/js/autocorrect/personal-vocab.js"></script>
-  <script defer src="./src/js/autocorrect/ngram-context.js"></script>
-  <script defer src="./src/js/autocorrect/fuzzy-matcher.js"></script>
-  <script defer src="./src/js/autocorrect/prefix-trie-engine.js"></script>
-  <script defer src="./src/js/autocorrect/layout-slip-corrector.js"></script>
-  <script defer src="./src/js/autocorrect/autocorrect-engine.js"></script>
-  <script defer src="./src/js/predictive-input.js"></script>
   <script defer src="./src/js/sticker-store.js"></script>
   <script defer src="./src/js/voice-recorder.js"></script>
   <script defer src="./src/js/webrtc-call.js"></script>
   <script type="module" src="./src/js/fast-translator-core.js"></script>
-    <script type="module" src="js/cyber-features-suite.js"></script>
-  <script defer src="./src/js/cyber-clips.js"></script>
-  <script defer src="./src/js/cyber-streaks.js"></script>
-  <script defer src="./src/js/chat-arcade.js"></script>
-  <script defer src="./src/js/watch-together.js"></script>
-  <script defer src="./src/js/token-rain.js"></script>
-  <script defer src="./src/js/voice-soundboard.js"></script>
-  <script defer src="./src/js/live-canvas.js"></script>
-  <script defer src="./src/js/profile-themes.js"></script>
+  <script type="module" src="js/cyber-features-suite.js"></script>
   <script defer src="./src/js/biometric-lock.js"></script>
-  <script defer src="./src/js/screen-share-pip.js"></script>
   <script defer src="./src/js/offline-queue.js"></script>
   <script defer src="./src/js/voice-transcriber.js"></script>
-  <script defer src="./src/js/p2p-beam.js"></script>
-  <script defer src="./src/js/prediction-polls.js"></script>
-  <script defer src="./src/js/drm-watermark.js"></script>
-  <script defer src="./src/js/audio-spaces.js"></script>
-  <script defer src="./src/js/babel-subtitles.js"></script>
-  <script defer src="./src/js/scheduled-burn.js"></script>
-  <script defer src="./src/js/syndicate-guilds.js"></script>
-  <script defer src="./src/js/scratch-cards.js"></script>
-  <script defer src="./src/js/digital-twin.js"></script>
-  <script defer src="./src/js/quantum-ar-masks.js"></script>
-  <script defer src="./src/js/spatial-radar-audio.js"></script>
-  <script defer src="./src/js/bounty-contracts.js"></script>
-  <script defer src="./src/js/stegano-cloak.js"></script>
-  <script defer src="./src/js/turbo-pcm-cache.js"></script>
-  <script defer src="./src/js/audio-equalizer-matrix.js"></script>
-  <script defer src="./src/js/phonetic-speech-acceleration.js"></script>
-  <script defer src="./src/js/audio-spectrum-visualizer.js"></script>
   <script defer src="./src/js/ghost-panic-lock.js"></script>
-  <script defer src="./src/js/neural-voice-synth.js"></script>
-  <script defer src="./src/js/voice-ai-editor.js"></script>
-  <script defer src="./src/js/quantum-signatures.js"></script>
-  <script defer src="./src/js/cyber-casino.js"></script>
-  <script defer src="./src/js/code-sandbox.js"></script>
-  <script defer src="./src/js/holographic-avatars.js"></script>
   <script defer src="./src/js/broadcast-channels.js"></script>
-  <script defer src="./src/js/qr-pairing.js"></script>
-  <script defer src="./src/js/ai-debater.js"></script>
-  <script defer src="./src/js/geofence-beacon.js"></script>
-  <script defer src="./src/js/kanban-board.js"></script>
-  <script defer src="./src/js/cyber-feature-matrix.js"></script>
-  <script defer src="./src/js/cyber-hundred-suite.js"></script>
-  <script defer src="./src/js/chat-advanced-matrix.js"></script>
-  <script defer src="./src/js/nextgen-eight-suite.js"></script>
-  <script defer src="./src/js/cyber-audio-dsp.js"></script>
   <script defer src="./src/js/offline-mesh-sync.js"></script>
-  <script defer src="./src/js/creator-escrow-market.js"></script>
-  <script defer src="./src/js/chat-professional-suite.js"></script>
-  <script defer src="./src/js/preview-audit-engine.js"></script>
   <script type="module" src="./src/js/anti-forensic-watermark.js"></script>
   <script type="module" src="./src/js/zk-delivery-receipts.js"></script>
   <script defer src="./src/js/tactical-war-room.js"></script>
-  <script defer src="./src/js/quorum-milestone-matrix.js"></script>
   <script defer src="./src/js/shredder-core.js"></script>
-  <script defer src="./src/js/p2p-airdrop-engine.js"></script>
-<script defer src="./src/js/smart-threads-engine.js"></script>
-<script type="module" src="./src/js/quantum-airgap.js"></script>
-<script type="module" src="./src/js/decoy-vault-system.js"></script>
-<script defer src="./src/js/tactical-pinboard-matrix.js"></script>
-<script defer src="./src/js/nex-status-audio-studio.js"></script>
+  <script type="module" src="./src/js/quantum-airgap.js"></script>
+  <script type="module" src="./src/js/decoy-vault-system.js"></script>
+  <script defer src="./src/js/nex-status-audio-studio.js"></script>
+  <script>
+    /* LAZY-STAGGERED NON-CRITICAL SUITES & ON-DEMAND AUTOCORRECT LOADER (Eliminates 1.1MB+ boot blocking on low-end CPUs) */
+    (function() {
+      var autocorrectQueue = [
+        './src/js/autocorrect/dictionary-30k.js',
+        './src/js/autocorrect/dictionary-pidgin.js',
+        './src/js/autocorrect/dictionary-ru.js',
+        './src/js/autocorrect/dictionary-arabic.js',
+        './src/js/autocorrect/dictionary-hinglish.js',
+        './src/js/autocorrect/dictionary-turkish.js',
+        './src/js/autocorrect/dictionary-swahili.js',
+        './src/js/autocorrect/dictionary-tagalog.js',
+        './src/js/autocorrect/dictionary-indonesian.js',
+        './src/js/autocorrect/dictionary-chinese.js',
+        './src/js/autocorrect/dictionary-japanese.js',
+        './src/js/autocorrect/dictionary-korean.js',
+        './src/js/autocorrect/dictionary-multilingual.js',
+        './src/js/autocorrect/dictionary-tech.js',
+        './src/js/autocorrect/asian-middle-eastern-lexicon.js',
+        './src/js/autocorrect/personal-vocab.js',
+        './src/js/autocorrect/ngram-context.js',
+        './src/js/autocorrect/fuzzy-matcher.js',
+        './src/js/autocorrect/prefix-trie-engine.js',
+        './src/js/autocorrect/layout-slip-corrector.js',
+        './src/js/autocorrect/autocorrect-engine.js',
+        './src/js/predictive-input.js'
+      ];
+      var secondarySuites = [
+        './src/js/verification-badges-catalog.js',
+        './src/js/strategic-marketing-suite.js',
+        './src/js/reels-prediction-engine.js',
+        './src/js/reels-greenscreen.js',
+        './src/js/p2p-file-swarm.js',
+        './src/js/tactical-screen-share.js',
+        './src/js/elite-dual-pane-matrix.js',
+        './src/js/elite-revision-diff.js',
+        './src/js/elite-voice-intelligence.js',
+        './src/js/elite-code-sandbox-drawer.js',
+        './src/js/elite-confidential-scratchpad.js',
+        './src/js/nex-workflow-companion.js',
+        './src/js/nex-runtime-probing.js',
+        './src/js/nex-chaptered-voice.js',
+        './src/js/nex-quantum-deaddrop.js',
+        './src/js/nex-nano-canvas.js',
+        './src/js/elite-knowledge-drawer.js',
+        './src/js/elite-safety-numbers.js',
+        './src/js/gallery-sandbox.js',
+        './src/js/system-crash-decoy.js',
+        './src/js/perimeter-peeker-sentinel.js',
+        './src/js/extension-consent-hub.js',
+        './src/js/cyber-clips.js',
+        './src/js/cyber-streaks.js',
+        './src/js/chat-arcade.js',
+        './src/js/watch-together.js',
+        './src/js/token-rain.js',
+        './src/js/voice-soundboard.js',
+        './src/js/live-canvas.js',
+        './src/js/profile-themes.js',
+        './src/js/screen-share-pip.js',
+        './src/js/p2p-beam.js',
+        './src/js/prediction-polls.js',
+        './src/js/drm-watermark.js',
+        './src/js/audio-spaces.js',
+        './src/js/babel-subtitles.js',
+        './src/js/scheduled-burn.js',
+        './src/js/syndicate-guilds.js',
+        './src/js/scratch-cards.js',
+        './src/js/digital-twin.js',
+        './src/js/quantum-ar-masks.js',
+        './src/js/spatial-radar-audio.js',
+        './src/js/bounty-contracts.js',
+        './src/js/stegano-cloak.js',
+        './src/js/turbo-pcm-cache.js',
+        './src/js/audio-equalizer-matrix.js',
+        './src/js/phonetic-speech-acceleration.js',
+        './src/js/audio-spectrum-visualizer.js',
+        './src/js/neural-voice-synth.js',
+        './src/js/voice-ai-editor.js',
+        './src/js/quantum-signatures.js',
+        './src/js/cyber-casino.js',
+        './src/js/code-sandbox.js',
+        './src/js/holographic-avatars.js',
+        './src/js/qr-pairing.js',
+        './src/js/ai-debater.js',
+        './src/js/geofence-beacon.js',
+        './src/js/kanban-board.js',
+        './src/js/cyber-feature-matrix.js',
+        './src/js/cyber-hundred-suite.js',
+        './src/js/chat-advanced-matrix.js',
+        './src/js/nextgen-eight-suite.js',
+        './src/js/cyber-audio-dsp.js',
+        './src/js/creator-escrow-market.js',
+        './src/js/chat-professional-suite.js',
+        './src/js/preview-audit-engine.js',
+        './src/js/quorum-milestone-matrix.js',
+        './src/js/p2p-airdrop-engine.js',
+        './src/js/smart-threads-engine.js',
+        './src/js/tactical-pinboard-matrix.js'
+      ];
+      var _dclCaptureInstalled = false;
+      var _dclCaptured = [];
+      function ensureDclReplayShim() {
+        if (_dclCaptureInstalled || document.readyState === 'loading') return;
+        _dclCaptureInstalled = true;
+        var origDocAdd = document.addEventListener.bind(document);
+        var origWinAdd = window.addEventListener.bind(window);
+        document.addEventListener = function(type, fn, opts) {
+          if (type === 'DOMContentLoaded' && typeof fn === 'function') {
+            _dclCaptured.push(fn);
+            return;
+          }
+          return origDocAdd(type, fn, opts);
+        };
+        window.addEventListener = function(type, fn, opts) {
+          if (type === 'DOMContentLoaded' && typeof fn === 'function') {
+            _dclCaptured.push(fn);
+            return;
+          }
+          return origWinAdd(type, fn, opts);
+        };
+      }
+      function flushCapturedDcl() {
+        if (!_dclCaptured.length) return;
+        var pending = _dclCaptured.splice(0, _dclCaptured.length);
+        for (var i = 0; i < pending.length; i++) {
+          try { pending[i](new Event('DOMContentLoaded')); } catch (_) {}
+        }
+      }
+      function loadScriptsSequentially(list, chunkSize, delayMs, idx) {
+        if (idx >= list.length) return;
+        ensureDclReplayShim();
+        var batch = list.slice(idx, idx + chunkSize);
+        var remaining = batch.length;
+        var next = function() {
+          flushCapturedDcl();
+          remaining--;
+          if (remaining <= 0) {
+            setTimeout(function() { loadScriptsSequentially(list, chunkSize, delayMs, idx + chunkSize); }, delayMs);
+          }
+        };
+        batch.forEach(function(src) {
+          var s = document.createElement('script');
+          s.src = src;
+          s.async = false;
+          s.onload = next;
+          s.onerror = next;
+          document.body.appendChild(s);
+        });
+      }
+      var acLoaded = false;
+      function loadAutocorrectOnce() {
+        if (acLoaded) return;
+        acLoaded = true;
+        loadScriptsSequentially(autocorrectQueue, 4, 30, 0);
+      }
+      document.addEventListener('focusin', function(e) {
+        if (e.target && (e.target.id === 'message-input' || e.target.tagName === 'TEXTAREA')) {
+          loadAutocorrectOnce();
+        }
+      }, { passive: true });
+      window.addEventListener('load', function() {
+        var isLow = document.documentElement.classList.contains('nex-low-end');
+        var schedule = window.requestIdleCallback || function(fn) { return setTimeout(fn, isLow ? 1600 : 700); };
+        schedule(function() {
+          loadScriptsSequentially(secondarySuites, isLow ? 2 : 4, isLow ? 160 : 60, 0);
+          if (!isLow) setTimeout(loadAutocorrectOnce, 4000);
+        });
+      }, { once: true });
+    })();
+  </script>
 <script defer src="./src/js/locked-chats-manager.js"></script>
 <script defer src="./src/js/archived-chats-engine.js"></script>
     <script defer src="./src/js/nex-status-trimmer.js"></script>

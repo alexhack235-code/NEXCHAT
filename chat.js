@@ -393,9 +393,8 @@ query, where, onSnapshot, serverTimestamp, orderBy, limit, limitToLast, Timestam
 import { signOut, updatePassword, updateProfile, reauthenticateWithCredential, EmailAuthProvider, onAuthStateChanged, sendEmailVerification } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
 import { uploadProfilePicture, saveUserProfile } from "./src/js/profile.js";
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
-import { getStorage, ref as storageRef, uploadBytes, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js";
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadDocumentToCloudinary } from "./src/js/cloudinary.js";
-import { uploadMediaBlob, uploadAnyMedia, uploadStatusMedia } from "./src/js/media-upload.js";
+import { uploadMediaBlob, uploadAnyMedia, uploadStatusMedia, uploadToImageKit, storageApiClient } from "./src/js/media-upload.js";
 import { broadcastTyping, subscribeToChatPresence, unsubscribeChatPresence } from "./src/js/presence.js";
 import { joinCall as joinLiveKitCall, leaveCall as leaveLiveKitCall } from "./src/js/livekit-call.js";
 import {
@@ -562,7 +561,6 @@ return String(str)
 if (typeof window !== 'undefined') {
   window.escapeHtml = escapeHtml;
 }
-const storage = getStorage();
 const isAndroid = /Android/.test(navigator.userAgent);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
 const isMobile = isAndroid || isIOS;
@@ -882,18 +880,24 @@ let isMyTypingActive = false; // Tracks if I am typing - NEVER SHOWS INDICATOR F
 let isOtherPersonTyping = false; // Tracks if OTHER person is typing - ONLY SHOW INDICATOR FOR THIS
 let myTypingDebounceTimer = null; // Timer to auto-stop my outgoing typing broadcast
 let otherTypingAutoDismissTimer = null; // Timer to auto-hide incoming indicator after 3s (Fixes Infinity Bug)
-let myUID = localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || null;
-let myUsername = localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || localStorage.getItem('username') || localStorage.getItem('auth_name') || null;
+let myUID = localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || null;
+const _lastBootUid = localStorage.getItem('last_active_chat_uid') || '';
+const _isSameBootAccount = Boolean(myUID && (!_lastBootUid || _lastBootUid === myUID));
+let myUsername = _isSameBootAccount ? (localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || localStorage.getItem('username') || localStorage.getItem('auth_name') || null) : null;
 let currentJoinModalGroupId = null;
 let currentJoinRequestDocId = null;
-let myProfilePic = localStorage.getItem('myProfilePic') || localStorage.getItem('auth_profile_pic') || null;
+let myProfilePic = _isSameBootAccount ? (localStorage.getItem('myProfilePic') || localStorage.getItem('auth_profile_pic') || null) : null;
 if (myUID) window.myUID = myUID;
 if (myUsername) window.myUsername = myUsername;
 if (myProfilePic) window.myProfilePic = myProfilePic;
 try {
-  const earlyCachedContacts = JSON.parse(localStorage.getItem('nex_cached_contacts_' + (myUID || '')) || '[]');
-  if (Array.isArray(earlyCachedContacts) && earlyCachedContacts.length > 0) {
-    window.loadedContactData = earlyCachedContacts;
+  if (_isSameBootAccount) {
+    const earlyCachedContacts = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
+    if (Array.isArray(earlyCachedContacts) && earlyCachedContacts.length > 0) {
+      window.loadedContactData = earlyCachedContacts;
+    }
+  } else {
+    window.loadedContactData = [];
   }
 } catch (_) {}
 let tokens = 0;
@@ -928,32 +932,19 @@ return sentMessageSuccessCount % MESSAGE_SEND_NOTIFICATION_INTERVAL === 0;
 function getDirectChatCacheKey(uidA, uidB) {
   return [uidA, uidB].filter(Boolean).sort().join('|');
 }
-function getSeedDirectChatMessages(targetUid) {
-  const currentUid = (typeof myUID !== 'undefined' && myUID) || window.myUID || (typeof auth !== 'undefined' && auth?.currentUser ? auth.currentUser.uid : null) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || 'me';
-  const seedHistories = {
-    'duty': [{ docId: 'seed_duty_1', id: 'seed_duty_1', text: 'N n', from: currentUid, senderId: currentUid, time: new Date(Date.now() - 18 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }],
-    'home-alone': [{ docId: 'seed_ha_1', id: 'seed_ha_1', text: 'Please provide more content for this', from: currentUid, senderId: currentUid, time: new Date(Date.now() - 24 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }],
-    'king-alex001': [{ docId: 'seed_ka_1', id: 'seed_ka_1', text: 'Bruh', from: currentUid, senderId: currentUid, time: new Date(Date.now() - 48 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }],
-    'daven': [{ docId: 'seed_dav_1', id: 'seed_dav_1', text: 'Heyyyyyyyyyyyy.', from: currentUid, senderId: currentUid, time: new Date(Date.now() - 48 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }]
-  };
-  return seedHistories[targetUid] ? seedHistories[targetUid].slice() : null;
+function getSeedDirectChatMessages() {
+  return null;
 }
 function getCachedDirectChatMessages(uidA, uidB, maxAge = Infinity) {
   const key = getDirectChatCacheKey(uidA, uidB);
-  let cached = directChatMessageCache.get(key);
-if (!cached || !cached.messages || !cached.messages.length) {
-    const otherUid = (uidA === myUID) ? uidB : uidA;
-    const seed = getSeedDirectChatMessages(otherUid);
-    if (seed && seed.length > 0) {
-      cacheDirectChatMessages(uidA, uidB, seed);
-      return seed;
-    }
+  const cached = directChatMessageCache.get(key);
+  if (!cached || !cached.messages || !cached.messages.length) {
     return null;
   }
-if (maxAge !== Infinity && (Date.now() - cached.timestamp > maxAge)) {
+  if (maxAge !== Infinity && (Date.now() - cached.timestamp > maxAge)) {
     return null;
   }
-return cached.messages;
+  return cached.messages;
 }
 function cacheDirectChatMessages(uidA, uidB, messages) {
   const key = getDirectChatCacheKey(uidA, uidB);
@@ -2643,7 +2634,7 @@ getDoc(doc(db, 'users', myUID)).then(snapshot => {
 setupIncomingChatRequestListener();
 }
 const PRELOADED_CORE_CONTACT_IDS = [
-  'chronex-ai', 'duty', 'home-alone', 'king-alex001', 'daven', 'demon-alexander', 'werxcsz'
+  'chronex-ai'
 ];
 function isDirectChatAllowed(targetUid) {
   if (!targetUid) return false;
@@ -10691,28 +10682,8 @@ if (currentChatType === 'ai') {
         }
 return;
       }
-console.log("No messages found between users");
-      const seedHistories = {
-        'duty': [{ docId: 'seed_duty_1', id: 'seed_duty_1', text: 'N n', from: myUID || 'me', time: new Date(Date.now() - 18 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }],
-'home-alone': [{ docId: 'seed_ha_1', id: 'seed_ha_1', text: 'Please provide more content for this', from: myUID || 'me', time: new Date(Date.now() - 24 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }],
-'king-alex001': [{ docId: 'seed_ka_1', id: 'seed_ka_1', text: 'Bruh', from: myUID || 'me', time: new Date(Date.now() - 48 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }],
-'daven': [{ docId: 'seed_dav_1', id: 'seed_dav_1', text: 'Heyyyyyyyyyyyy.', from: myUID || 'me', time: new Date(Date.now() - 48 * 3600 * 1000), read: true, status: 'sent', senderName: 'You' }]
-      };
-if (seedHistories[currentChatUser]) {
-        const seed = seedHistories[currentChatUser];
-        cacheDirectChatMessages(myUID, currentChatUser, seed);
-        const seedSig = seed.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
-        if (messagesDiv.dataset.renderedChatKey === activeChatKey && messagesDiv.dataset.currentSignature === seedSig) {
-          messagesDiv.dataset.isCachedPreview = 'false';
-          return;
-        }
-        renderCachedDirectChatHistory(seed, messagesDiv);
-        messagesDiv.dataset.renderedChatKey = activeChatKey;
-        messagesDiv.dataset.currentSignature = seedSig;
-        messagesDiv.dataset.isCachedPreview = 'false';
-        return;
-      }
-messagesDiv.innerHTML = `
+      console.log("No messages found between users");
+      messagesDiv.innerHTML = `
 <div class="empty-state">
 <div class="empty-icon"><i class="fa-regular fa-paper-plane"></i></div>
 <p>No messages yet</p>
@@ -13943,6 +13914,22 @@ if (window.predictiveInputEngine && typeof window.predictiveInputEngine.applyAut
     triggerAiPolishDraft();
   }
 });
+document.getElementById("gcAutocorrectBtn")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const inputEl = document.getElementById("message-input");
+  const hasDraft = Boolean(inputEl && inputEl.value.trim().length > 0);
+  if (hasDraft) {
+    if (window.predictiveInputEngine && typeof window.predictiveInputEngine.applyAutoCorrection === "function") {
+      window.predictiveInputEngine.applyAutoCorrection();
+    } else if (typeof triggerAiPolishDraft === "function") {
+      triggerAiPolishDraft();
+    }
+  } else {
+    inputEl?.focus();
+    showNotif?.("Auto-Correct is ready — type a draft to fix typos", "info", 1600);
+  }
+});
 document.getElementById("testCountryCdnPingBtn")?.addEventListener("click", () => {
   const badge = document.getElementById("countryCdnLatencyBadge");
 if (badge) {
@@ -15039,10 +15026,7 @@ async function uploadFileToStorage(file, chatId, isGroup = false) {
       const timestamp = Date.now();
       const safeName = file?.name || (file?.type ? ('media.' + file.type.split('/')[1]) : 'attachment.bin');
       const fileExt = (safeName.split('.').pop() || 'bin').toLowerCase();
-      const fileName = `${timestamp}_${Math.random().toString(36).substr(2, 9)}.${fileExt}`;
-const folderPath = isGroup ? `group-attachments/${chatId}/${myUID}` : `chat-attachments/${myUID}`;
-      const fileRef = storageRef(storage, `${folderPath}/${fileName}`);
-const totalSize = file.size;
+      const totalSize = file.size;
       const totalSizeMB = (totalSize / 1024 / 1024).toFixed(2);
 console.log(`[STORAGE] Uploading attachment: ${file.name} (${totalSizeMB}MB)`);
 if (window.NexChatFileManager && typeof window.NexChatFileManager.recordUploadAttempt === 'function') {
@@ -15120,78 +15104,118 @@ if (modal) modal.style.display = 'flex';
 if (sizeEl) sizeEl.textContent = text || `${((totalSize * progress / 100) / 1024 / 1024).toFixed(2)} / ${totalSizeMB} MB`;
 if (circle) circle.style.strokeDashoffset = `${circumference - (circumference * progress / 100)}`;
       };
-// 1. If Video, use Cloudinary unsigned video upload
-if (isVideo) {
-        uploadVideoToCloudinary(file, {
-          folder: isGroup ? `groups/${chatId}` : `chats/${myUID}`,
-onProgress: updateProgress
-        }).then((res) => {
-          finishAttachmentSuccess(res.secure_url || res.url, 'video/mp4', 'Video uploaded successfully!');
-        }).catch((cloudErr) => {
-          console.warn('Cloudinary video upload warning, falling back to Media Blob:', cloudErr);
-fallbackToMediaBlob();
-        });
-return;
-      }
-// 2. If Image / Photo, use Cloudinary unsigned image upload
-if (isImg) {
-        uploadImageToCloudinary(file, {
-          folder: isGroup ? `groups/${chatId}` : `chats/${myUID}`,
-onProgress: updateProgress
-        }).then((res) => {
-          finishAttachmentSuccess(res.secure_url || res.url, 'image/jpeg', 'Photo uploaded successfully!');
-        }).catch((cloudErr) => {
-          console.warn('Cloudinary image upload warning, falling back to Media Blob:', cloudErr);
-fallbackToMediaBlob();
-        });
-return;
-      }
-// 3. For Folder Archives (.zip, .rar, .tar) and Documents, use Media Blob with fallback to Firebase Storage
-fallbackToMediaBlob();
-return;
-function fallbackToMediaBlob() {
-        uploadMediaBlob(file, {
-          folder: isGroup ? `group-attachments/${chatId}` : `chat-attachments/${myUID}`,
-uid: myUID,
-access: 'public',
-onProgress: updateProgress
-        }).then((res) => {
-          finishAttachmentSuccess(res.url || res.downloadUrl, fileExt === 'zip' ? 'application/zip' : 'application/octet-stream', `${file.name} uploaded successfully!`);
-        }).catch((blobErr) => {
-          console.warn('Media blob upload warning, falling back to storage:', blobErr);
-runFirebaseStorageUpload();
-        });
-      }
-function runFirebaseStorageUpload() {
-        const uploadTask = uploadBytesResumable(fileRef, file);
-uploadTask.on('state_changed',
-(snapshot) => {
-            const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-            const uploadedMB = (snapshot.bytesTransferred / 1024 / 1024).toFixed(2);
-            const dashOffset = circumference - (circumference * progress / 100);
-if (percentageEl) percentageEl.textContent = `${Math.round(progress)}%`;
-if (sizeEl) sizeEl.textContent = `${uploadedMB} / ${totalSizeMB} MB`;
-if (circle) circle.style.strokeDashoffset = dashOffset;
-          },
-async (error) => {
-            if (await tryResolveOfflineGifFallback()) return;
-            console.error("? Error uploading file:", error);
-if (modal) modal.style.display = 'none';
-showNotif(`Upload failed: ${error.message}`, 'error');
-reject(error);
-          },
-async () => {
-            try {
-              const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-              finishAttachmentSuccess(downloadURL, fileExt === 'zip' ? 'application/zip' : fileExt === 'pdf' ? 'application/pdf' : 'application/octet-stream', `${file.name} uploaded successfully`);
-            } catch (error) {
-              if (await tryResolveOfflineGifFallback()) return;
-              if (modal) modal.style.display = 'none';
-reject(error);
-            }
+      const defaultMimeType = isVideo
+        ? (file.type || 'video/mp4')
+        : (isImg ? (file.type || 'image/jpeg') : (fileExt === 'zip' ? 'application/zip' : (fileExt === 'pdf' ? 'application/pdf' : (file.type || 'application/octet-stream'))));
+      const successLabel = isVideo
+        ? 'Video uploaded successfully!'
+        : (isImg ? 'Photo uploaded successfully!' : `${file.name || 'File'} uploaded successfully!`);
+      const storageFolder = isGroup ? `groups/${chatId}` : `chats/${myUID}`;
+      const blobFolder = isGroup ? `group-attachments/${chatId}` : `chat-attachments/${myUID}`;
+
+      // Route strictly across external & serverless Storage APIs (never Firebase Storage buckets):
+      // 1. Cloudinary -> 2. ImageKit (12 vaults) -> 3. NEX-STORAGE-API -> 4. Vercel Blob -> 5. Compressed Image DataURL fallback
+      (async () => {
+        try {
+          if (isVideo) {
+            const res = await uploadVideoToCloudinary(file, { folder: storageFolder, onProgress: updateProgress });
+            finishAttachmentSuccess(res.secure_url || res.url, defaultMimeType, successLabel);
+            return;
           }
-        );
-      }
+          if (isImg) {
+            const res = await uploadImageToCloudinary(file, { folder: storageFolder, onProgress: updateProgress });
+            finishAttachmentSuccess(res.secure_url || res.url, defaultMimeType, successLabel);
+            return;
+          }
+          const docRes = await uploadDocumentToCloudinary(file, { folder: storageFolder, onProgress: updateProgress });
+          finishAttachmentSuccess(docRes.secure_url || docRes.url, defaultMimeType, successLabel);
+          return;
+        } catch (cldErr) {
+          console.warn('[STORAGE] Cloudinary pool unavailable, routing to ImageKit:', cldErr?.message || cldErr);
+        }
+
+        try {
+          const ikRes = await uploadToImageKit(file, { folder: `/${storageFolder}`, uid: myUID, onProgress: updateProgress });
+          if (ikRes && ikRes.url) {
+            finishAttachmentSuccess(ikRes.downloadUrl || ikRes.url, defaultMimeType, successLabel);
+            return;
+          }
+        } catch (ikErr) {
+          console.warn('[STORAGE] ImageKit pool unavailable, routing to Storage Gateway:', ikErr?.message || ikErr);
+        }
+
+        if (file.size <= 3.2 * 1024 * 1024) {
+          try {
+            const gwRes = await storageApiClient.uploadMedia(file, {
+              fileName: file.name || safeName,
+              fileType: isVideo ? 'video' : (isImg ? 'image' : 'auto'),
+              category: storageFolder,
+              userId: myUID || 'anon',
+            });
+            if (gwRes && gwRes.url) {
+              finishAttachmentSuccess(gwRes.url, defaultMimeType, successLabel);
+              return;
+            }
+          } catch (gwErr) {
+            console.warn('[STORAGE] NEX-STORAGE-API unavailable, routing to Vercel Blob:', gwErr?.message || gwErr);
+          }
+        }
+
+        try {
+          const blobRes = await uploadMediaBlob(file, {
+            folder: blobFolder,
+            uid: myUID,
+            access: 'public',
+            onProgress: updateProgress
+          });
+          finishAttachmentSuccess(blobRes.url || blobRes.downloadUrl, defaultMimeType, successLabel);
+          return;
+        } catch (blobErr) {
+          console.warn('[STORAGE] Vercel Blob fallback unavailable:', blobErr?.message || blobErr);
+        }
+
+        if (await tryResolveOfflineGifFallback()) return;
+
+        if (isImg) {
+          try {
+            const dataUrl = await new Promise((resImg, rejImg) => {
+              const img = new Image();
+              const objUrl = URL.createObjectURL(file);
+              img.onload = () => {
+                try { URL.revokeObjectURL(objUrl); } catch (_) {}
+                let w = img.width || 800;
+                let h = img.height || 600;
+                const maxDim = 1080;
+                if (w > maxDim || h > maxDim) {
+                  if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+                  else { w = Math.round((w * maxDim) / h); h = maxDim; }
+                }
+                const cv = document.createElement('canvas');
+                cv.width = w;
+                cv.height = h;
+                cv.getContext('2d').drawImage(img, 0, 0, w, h);
+                let out = cv.toDataURL('image/jpeg', 0.65);
+                if (out.length > 600000) out = cv.toDataURL('image/jpeg', 0.45);
+                cv.width = 0;
+                cv.height = 0;
+                resImg(out);
+              };
+              img.onerror = () => {
+                try { URL.revokeObjectURL(objUrl); } catch (_) {}
+                rejImg(new Error('Image compression failed'));
+              };
+              img.src = objUrl;
+            });
+            finishAttachmentSuccess(dataUrl, 'image/jpeg', successLabel, { isInlineFallback: true });
+            return;
+          } catch (_) {}
+        }
+
+        const storageApiErr = new Error('All cloud Storage APIs failed to accept this file. Please try again.');
+        if (modal) modal.style.display = 'none';
+        showNotif(`Upload failed: ${storageApiErr.message}`, 'error');
+        reject(storageApiErr);
+      })();
 return;
     } catch (error) {
       reject(error);
@@ -17147,6 +17171,12 @@ function openSettingsModal() {
       mobileDropdown.style.display = 'none';
       mobileDropdown.classList.remove('show');
     }
+modal.hidden = false;
+modal.removeAttribute('hidden');
+modal.inert = false;
+modal.removeAttribute('inert');
+modal.setAttribute('aria-hidden', 'false');
+modal.removeAttribute('data-nex-modal-closed');
 modal.style.display = "flex";
     modal.classList.add("open");
     document.body.classList.add("settings-open");
@@ -19129,6 +19159,41 @@ if (pageInitializedForCurrentUser && myUID === user.uid) {
         console.log(" Page already initialized for user:", user.uid);
 return;
       }
+const prevAccountUid = localStorage.getItem('last_active_chat_uid') || (myUID && myUID !== user.uid ? myUID : '');
+const isAccountSwitch = Boolean(prevAccountUid && prevAccountUid !== user.uid);
+if (isAccountSwitch) {
+  window.loadedContactData = [];
+  directChatMessageCache.clear();
+  groupChatMessageCache.clear();
+  approvedChatUsers = [];
+  pendingChatRequests = {};
+  currentChatUser = null;
+  myUsername = null;
+  myProfilePic = null;
+  window.myUsername = '';
+  window.myProfilePic = '';
+  try {
+    [
+      'myUsername', 'myProfilePic', 'auth_profile_pic', 'auth_photo', 'profilePic', 'photoURL',
+      'nex_profile_pic', 'nex_global_drop_avatar', 'nex_global_drop_banner', 'nex_global_drop_banner_pos',
+      'nex_global_drop_bio', 'nex_global_drop_location', 'nex_global_drop_links', 'nex_display_name',
+      'nex_username', 'selected_chat_id', 'selected_chat_name', 'selected_chat_pic',
+      'selected_chat_type', 'active_chat_user', 'nex_deleted_chats', `nex_cached_contacts_${prevAccountUid}`
+    ].forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
+  } catch (_) {}
+  const contactListEl = document.getElementById('contactList');
+  if (contactListEl) {
+    const chronexEl = contactListEl.querySelector('li[data-chat-id="chronex-ai"]');
+    contactListEl.innerHTML = '';
+    if (chronexEl) contactListEl.appendChild(chronexEl);
+  }
+  const groupsListEl = document.getElementById('groupsList');
+  if (groupsListEl) groupsListEl.innerHTML = '';
+  if (window.broadcastChannelsEngine && typeof window.broadcastChannelsEngine.loadStorage === 'function') {
+    window.broadcastChannelsEngine.loadStorage();
+    window.broadcastChannelsEngine.renderChannelsInUpdates();
+  }
+}
 // Prevent any redirect attempts
 authRedirectInProgress = false;
 sessionStorage.removeItem('auth_redirect_block');
@@ -19136,6 +19201,7 @@ myUID = user.uid;
       window.myUID = user.uid;
       localStorage.setItem('auth_uid', user.uid);
       localStorage.setItem('myUID', user.uid);
+      localStorage.setItem('last_active_chat_uid', user.uid);
 // Instant synchronous profile hydration from local cache to prevent 'User' fallback
       const cachedUsername = localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || localStorage.getItem('username') || localStorage.getItem('auth_name') || user.displayName || '';
       if (cachedUsername) {
@@ -20212,22 +20278,15 @@ const timestamp = Date.now();
 ? `chatBackgrounds/groups/${currentChatUser}/${timestamp}_${file.name}`
 : `chatBackgrounds/direct/${myUID}_${currentChatUser}/${timestamp}_${file.name}`;
 let bgUrl = '';
-try {
+    try {
       const upRes = await uploadAnyMedia(file, { folder: 'chat-backgrounds', uid: myUID });
-bgUrl = upRes.url || upRes.downloadUrl;
+      bgUrl = upRes.url || upRes.downloadUrl;
     } catch (bgErr) {
-      try {
-        const bgRef = storageRef(storage, bgPath);
-        const uploadTask = uploadBytesResumable(bgRef, file);
-await uploadTask;
-bgUrl = await getDownloadURL(uploadTask.snapshot.ref);
-      } catch (fbErr) {
-        bgUrl = await new Promise((resolve) => {
-          const reader = new FileReader();
-reader.onload = e => resolve(e.target.result);
-reader.readAsDataURL(file);
-        });
-      }
+      bgUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = e => resolve(e.target.result);
+        reader.readAsDataURL(file);
+      });
     }
 const collection_name = currentChatType === 'group' ? 'groupBackgrounds' : 'directMessageBackgrounds';
     const doc_id = currentChatType === 'group' ? currentChatUser : `${myUID}_${currentChatUser}`;
@@ -20284,22 +20343,15 @@ return;
 try {
     showNotif("Uploading background image...", "info");
 let bgUrl = '';
-try {
+    try {
       const upRes = await uploadAnyMedia(file, { folder: 'backgrounds', uid: myUID });
-bgUrl = upRes.url || upRes.downloadUrl;
+      bgUrl = upRes.url || upRes.downloadUrl;
     } catch (bgErr) {
-      try {
-        const bgRef = storageRef(storage, `backgrounds/${myUID}/${Date.now()}`);
-        const uploadTask = uploadBytesResumable(bgRef, file);
-await uploadTask;
-bgUrl = await getDownloadURL(uploadTask.snapshot.ref);
-      } catch (fbErr) {
-        bgUrl = await new Promise((resolve) => {
-          const reader = new FileReader();
-reader.onload = e => resolve(e.target.result);
-reader.readAsDataURL(file);
-        });
-      }
+      bgUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = e => resolve(e.target.result);
+        reader.readAsDataURL(file);
+      });
     }
 await setDoc(doc(db, "userBackgrounds", myUID), {
       backgroundUrl: bgUrl,
@@ -20848,16 +20900,8 @@ if (iconInput && iconInput.files && iconInput.files[0]) {
       const file = iconInput.files[0];
 try {
         showNotif('Uploading group icon...', 'info');
-try {
-          const upRes = await uploadAnyMedia(file, { folder: 'group-icons', uid: myUID });
-profilePicUrl = upRes.url || upRes.downloadUrl;
-        } catch (upErr) {
-          const safeName = (file.name || 'group_icon.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
-          const storageRefPath = `groups/${Date.now()}_${safeName}`;
-          const imgRef = storageRef(storage, storageRefPath);
-          const snapshot = await uploadBytes(imgRef, file);
-profilePicUrl = await getDownloadURL(snapshot.ref);
-        }
+        const upRes = await uploadAnyMedia(file, { folder: 'group-icons', uid: myUID });
+        profilePicUrl = upRes.url || upRes.downloadUrl;
       } catch (uploadErr) {
         console.error("Error uploading group icon:", uploadErr);
 if (iconPreview && iconPreview.src && iconPreview.src.startsWith('data:image/')) {
@@ -26295,26 +26339,18 @@ onVaultSwitch: (fromVault, toVault) => {
 mediaUrl = res.url;
 mediaType = res.fileType || res.mediaType || file.type || 'image/jpeg';
     } catch (e) {
-      console.warn("Status Vault cascade failed, using universal fallback:", e);
-try {
+      console.warn("Status Vault cascade failed, using universal Storage API fallback:", e);
+      try {
         const upRes = await uploadAnyMedia(file, { folder: 'status', uid: myUID });
-mediaUrl = upRes.url || upRes.downloadUrl;
-mediaType = upRes.fileType || file.type;
+        mediaUrl = upRes.url || upRes.downloadUrl;
+        mediaType = upRes.fileType || file.type;
       } catch (fbErr) {
-        try {
-          const storageRefPath = `status/${Date.now()}_${file.name}`;
-          const imgRef = storageRef(storage, storageRefPath);
-          const snapshot = await uploadBytes(imgRef, file);
-mediaUrl = await getDownloadURL(snapshot.ref);
-mediaType = file.type || 'image/jpeg';
-        } catch (storageErr) {
-          mediaUrl = await new Promise((resolve) => {
-            const reader = new FileReader();
-reader.onload = ev => resolve(ev.target.result);
-reader.readAsDataURL(file);
-          });
-mediaType = file.type || 'image/jpeg';
-        }
+        mediaUrl = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = ev => resolve(ev.target.result);
+          reader.readAsDataURL(file);
+        });
+        mediaType = file.type || 'image/jpeg';
       }
     }
   }
@@ -26382,6 +26418,7 @@ window.toggleFullscreen = toggleFullscreen;
 window.openSearch = openSearch;
 window.closeSearch = closeSearch;
 window.openSettingsModal = openSettingsModal;
+window.closeSettingsModal = closeSettingsModal;
 window.goBack = goBack;
 window.goBackToDashboard = goBackToDashboard;
 window.showChatListView = showChatListView;
@@ -26528,7 +26565,7 @@ try {
       collection(db, "groups"),
 where("members", "array-contains", myUID),
 orderBy("lastMessageTime", "desc"),
-limit(10)
+limit(100)
     );
 const snapshot = await getDocs(q);
 if (runGen !== _loadGroupsGen) return;
@@ -29702,12 +29739,15 @@ chkHaptics.addEventListener('change', () => {
 if (chkHaptics.checked && navigator.vibrate) navigator.vibrate([30, 50, 30]);
     });
   }
-// 7. ProMotion 120Hz Hyper-Smooth Motion
+// 7. ProMotion 120Hz Hyper-Smooth Motion (disabled by default on low-end tier)
 const chk120 = document.getElementById('chk120HzProMotion');
 if (chk120 && !chk120.dataset.bound) {
     chk120.dataset.bound = 'true';
-chk120.checked = localStorage.getItem('nex_120hz_motion') !== 'false';
-document.body.classList.toggle('motion-120hz', chk120.checked);
+    const isLowEndMotionTier = document.documentElement.classList.contains('nex-low-end') || document.body.classList.contains('nex-low-end');
+    chk120.checked = isLowEndMotionTier
+      ? localStorage.getItem('nex_120hz_motion') === 'true'
+      : localStorage.getItem('nex_120hz_motion') !== 'false';
+document.body.classList.toggle('motion-120hz', chk120.checked && !isLowEndMotionTier);
 chk120.addEventListener('change', () => {
       localStorage.setItem('nex_120hz_motion', chk120.checked ? 'true' : 'false');
 document.body.classList.toggle('motion-120hz', chk120.checked);

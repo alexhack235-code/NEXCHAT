@@ -560,9 +560,6 @@ body.light-theme .nex-chatlist-studio-sheet {
 .nex-msg-wrapper,
 .message-wrapper {
   position: relative;
-  transform: skewY(var(--nex-scroll-skew, 0deg));
-  transition: transform 0.18s ease-out;
-  will-change: transform;
 }
 
 .nex-msg-scroll-reveal {

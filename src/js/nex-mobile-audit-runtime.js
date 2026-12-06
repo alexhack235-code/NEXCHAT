@@ -385,6 +385,12 @@ class NexMobileAuditRuntimeController {
       return true;
     }
 
+    // Fast bailout: closed modals marked by coordinator or on low-end tier skip expensive getComputedStyle()
+    if (el.dataset?.nexModalClosed === 'true') return false;
+    if (document.documentElement?.classList.contains('nex-low-end')) {
+      return false;
+    }
+
     if (typeof window.getComputedStyle === 'function') {
       try {
         const cs = window.getComputedStyle(el);
@@ -401,7 +407,8 @@ class NexMobileAuditRuntimeController {
     return (
       el.dataset?.nexModalClosed === 'true' &&
       el.getAttribute('aria-hidden') === 'true' &&
-      el.hidden === true &&
+      !el.hidden &&
+      !el.hasAttribute('hidden') &&
       el.inert === true &&
       !el.classList.contains('open') &&
       !el.classList.contains('active') &&
@@ -448,11 +455,13 @@ class NexMobileAuditRuntimeController {
     if (el.getAttribute('aria-hidden') !== 'true') {
       el.setAttribute('aria-hidden', 'true');
     }
-    if (!el.hidden) {
-      el.hidden = true;
+    // Clear any stray [hidden] attribute from older sessions; display:none + aria-hidden + inert cleanly hides closed modals
+    // without causing UA `[hidden] { display: none !important }` to block imperative `el.style.display = 'flex'` opens.
+    if (el.hidden) {
+      el.hidden = false;
     }
-    if (!el.hasAttribute('hidden')) {
-      el.setAttribute('hidden', '');
+    if (el.hasAttribute('hidden')) {
+      el.removeAttribute('hidden');
     }
     if (!el.inert) {
       el.inert = true;
@@ -594,9 +603,14 @@ class NexMobileAuditRuntimeController {
 
   installModalCoordinator() {
     this.sweepAllModals();
-    requestAnimationFrame(() => this.sweepAllModals());
-    setTimeout(() => this.sweepAllModals(), 350);
-    setTimeout(() => this.sweepAllModals(), 1100);
+    const isLowEnd = document.documentElement?.classList.contains('nex-low-end');
+    if (isLowEnd) {
+      window.addEventListener('load', () => setTimeout(() => this.sweepAllModals(), 400), { once: true });
+    } else {
+      requestAnimationFrame(() => this.sweepAllModals());
+      setTimeout(() => this.sweepAllModals(), 350);
+      setTimeout(() => this.sweepAllModals(), 1100);
+    }
 
     const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll';
     const pendingSubtreeNodes = new Set();
@@ -604,10 +618,10 @@ class NexMobileAuditRuntimeController {
     let flushRafId = 0;
 
     const handleModalCandidate = (modalEl) => {
-      if (!modalEl || !modalEl.isConnected || !this.isModalRoot(modalEl)) return;
+      if (!modalEl || !modalEl.isConnected || this.isModalAlreadyClosed(modalEl) || !this.isModalRoot(modalEl)) return;
       if (this.isModalVisuallyOpen(modalEl)) {
         this.enforceSingleModalFor(modalEl);
-      } else if (!this.isModalAlreadyClosed(modalEl)) {
+      } else {
         this.runWithModalCoordination(() => this.markModalClosed(modalEl));
       }
     };
@@ -644,9 +658,12 @@ class NexMobileAuditRuntimeController {
         for (let i = 0; i < entries.length; i++) {
           const [el, mutation] = entries[i];
           if (!el || !el.isConnected || !this.isModalRoot(el)) continue;
-          if (this.didMutationOpenModal(el, mutation)) {
+          const hasOpenClass = el.classList.contains('open') || el.classList.contains('active') || el.classList.contains('show');
+          const inlineDisp = (el.style.display || '').toLowerCase();
+          const hasOpenStyle = Boolean(inlineDisp && inlineDisp !== 'none');
+          if ((hasOpenClass || hasOpenStyle || this.didMutationOpenModal(el, mutation)) && !this.didMutationCloseModal(el, mutation)) {
             this.enforceSingleModalFor(el);
-          } else if (this.didMutationCloseModal(el, mutation)) {
+          } else if (this.didMutationCloseModal(el, mutation) || (!hasOpenClass && inlineDisp === 'none')) {
             if (!this.isModalAlreadyClosed(el)) {
               this.runWithModalCoordination(() => this.markModalClosed(el));
             }
@@ -681,7 +698,7 @@ class NexMobileAuditRuntimeController {
               if (NON_MODAL_TAGS.has(node.tagName)) continue;
               if (this.isModalRoot(node)) {
                 handleModalCandidate(node);
-              } else if (node.firstElementChild) {
+              } else if (document.readyState !== 'loading' && node.firstElementChild) {
                 pendingSubtreeNodes.add(node);
                 needsFlush = true;
               }
@@ -705,6 +722,18 @@ class NexMobileAuditRuntimeController {
           if (!el || el.nodeType !== 1 || NON_MODAL_TAGS.has(el.tagName)) continue;
           if (!el.matches?.(MODAL_ROOT_SELECTOR) && el.getAttribute?.('aria-modal') !== 'true') continue;
           if (!this.isModalRoot(el)) continue;
+          // Immediately clear inert/hidden/aria-hidden if app code mutated style/class to open this modal
+          const openNow = el.classList.contains('open') || el.classList.contains('active') || el.classList.contains('show') || (el.style.display && el.style.display !== 'none');
+          if (openNow && (el.inert || el.hidden || el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('data-nex-modal-closed'))) {
+            this.runWithModalCoordination(() => {
+              el.hidden = false;
+              el.removeAttribute('hidden');
+              el.inert = false;
+              el.removeAttribute('inert');
+              el.setAttribute('aria-hidden', 'false');
+              el.removeAttribute('data-nex-modal-closed');
+            });
+          }
           pendingAttrTargets.set(el, m);
           needsFlush = true;
         }
@@ -845,12 +874,14 @@ class NexMobileAuditRuntimeController {
     window.addEventListener('pointerup', finishTap, { capture: true, passive: true });
     window.addEventListener('touchend', finishTap, { capture: true, passive: true });
 
+    // Capture phase ensures genuine clicks that call e.stopPropagation() (like #mobileMenuBtn)
+    // still cancel the 95ms fallback tap instead of double-toggling the button closed.
     document.addEventListener('click', (e) => {
       const matched = e.target?.closest?.(TARGET_SELECTOR);
       if (matched) {
         sawBubbleClickOnTarget = matched;
       }
-    }, false);
+    }, true);
   }
 
   // ---------------------------------------------------------------------------

@@ -16,21 +16,41 @@ const __isNexDebug = () =>
     window.location?.hostname === 'localhost' ||
     window.location?.hostname === '127.0.0.1');
 
+const _deadIkVaults = new Map();
+const DEAD_IK_TTL_MS = 10 * 60 * 1000;
+
+function isIkVaultDead(idx) {
+  const exp = _deadIkVaults.get(idx);
+  if (!exp) return false;
+  if (Date.now() > exp) {
+    _deadIkVaults.delete(idx);
+    return false;
+  }
+  return true;
+}
+
 export async function getImageKitAuthParameters(vaultIndex) {
   const url = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({}));
-    throw new Error(err.error || `ImageKit Auth failed with status ${resp.status}`);
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.error || `ImageKit Auth failed with status ${resp.status}`);
+    }
+    return await resp.json();
+  } finally {
+    clearTimeout(tid);
   }
-  return await resp.json();
 }
 
 /**
  * Uploads media to a specific ImageKit vault instance.
  */
 async function uploadToSingleVault(file, authData, options = {}) {
-  const folder = options.folder || '/nexchat-media';
+  const rawFolder = String(options.folder || '/nexchat-media').trim();
+  const folder = rawFolder.startsWith('/') ? rawFolder : `/${rawFolder}`;
   const cleanName = (options.fileName || file.name || `media_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
 
   const formData = new FormData();
@@ -50,6 +70,10 @@ async function uploadToSingleVault(file, authData, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload', true);
+    if (typeof options.onXHRCreated === 'function') {
+      try { options.onXHRCreated(xhr); } catch (_) {}
+    }
+    xhr.onabort = () => reject(new DOMException('Upload aborted by user', 'AbortError'));
 
     if (xhr.upload && typeof options.onProgress === 'function') {
       xhr.upload.onprogress = (e) => {
@@ -119,7 +143,9 @@ export async function uploadToImageKit(file, options = {}) {
 
   // Step 1: Initial auth fetch to get available vaults pool
   const initialAuth = await getImageKitAuthParameters();
-  const availableIndices = initialAuth.availableVaultIndices || [initialAuth.vaultIndex];
+  const rawIndices = initialAuth.availableVaultIndices || [initialAuth.vaultIndex];
+  const healthyFirst = rawIndices.filter((idx) => !isIkVaultDead(idx));
+  const availableIndices = healthyFirst.length ? healthyFirst : rawIndices;
 
   let currentAuth = initialAuth;
   let lastError = null;
@@ -127,10 +153,10 @@ export async function uploadToImageKit(file, options = {}) {
   for (let i = 0; i < availableIndices.length; i++) {
     const vaultIdx = availableIndices[i];
 
-    // If cascading past the first attempt, fetch specific auth for next vault
-    if (i > 0) {
+    // Fetch specific vault auth whenever switching or when initial vault was marked unhealthy
+    if (i > 0 || vaultIdx !== initialAuth.vaultIndex) {
       try {
-        if (typeof options.onVaultSwitch === 'function') {
+        if (typeof options.onVaultSwitch === 'function' && i > 0) {
           options.onVaultSwitch(`ImageKit Vault ${availableIndices[i - 1]}`, `ImageKit Vault ${vaultIdx}`);
         }
         currentAuth = await getImageKitAuthParameters(vaultIdx);
@@ -146,9 +172,10 @@ export async function uploadToImageKit(file, options = {}) {
       if (__isNexDebug()) console.log(`[IMAGEKIT-POOL] Successfully stored in ${currentAuth.vaultName}:`, result.url);
       return result;
     } catch (uploadErr) {
+      if (uploadErr && uploadErr.name === 'AbortError') throw uploadErr;
       if (__isNexDebug()) console.warn(`[IMAGEKIT-POOL] ${currentAuth.vaultName} failed:`, uploadErr.message);
+      _deadIkVaults.set(vaultIdx, Date.now() + DEAD_IK_TTL_MS);
       lastError = uploadErr;
-      // Cascade to the next vault in the pool
     }
   }
 

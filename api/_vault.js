@@ -2,22 +2,21 @@ import { enforceRateLimit, applySecurityHeaders, handleCors } from './_security.
 
 /**
  * NEXCHAT /api/vault - Secure Media Storage Target Gateway
- * Fetches dynamic upload targets from the dedicated COLD-VAULT microservice.
+ * Routed via /api/imagekit-auth?mode=vault in production to stay within Vercel Hobby function limits.
  */
 
 const COLD_VAULT_API_URL = process.env.COLD_VAULT_API_URL || 'https://cold-vault-api.vercel.app/api/vault';
 const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || '';
 
-export default async function handler(req, res) {
+export default async function handleVaultRequest(req, res) {
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
 
-  // GET /api/vault: Health check
   if (req.method === 'GET') {
     try {
       const resp = await fetch(COLD_VAULT_API_URL, {
         headers: { 'x-nexchat-secret': NEXCHAT_SECRET },
-        signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined
+        signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
       });
       const data = await resp.json();
       return res.status(resp.status).json(data);
@@ -26,7 +25,6 @@ export default async function handler(req, res) {
     }
   }
 
-  // POST /api/vault: Request upload target OR report failure
   if (req.method === 'POST') {
     if (!enforceRateLimit(req, res)) return;
 
@@ -38,7 +36,7 @@ export default async function handler(req, res) {
           'x-nexchat-secret': NEXCHAT_SECRET
         },
         body: JSON.stringify(req.body || {}),
-        signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined
+        signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
       });
       const data = await resp.json();
       return res.status(resp.status).json(data);

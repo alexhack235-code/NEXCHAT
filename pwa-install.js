@@ -201,12 +201,116 @@ function removeInstallPrompt() {
   }
 }
 
+let __nexReloadingForDeploy = false;
+let __nexLastVersionCheck = 0;
+
+async function forcePurgeCachesAndReload(newBuildId) {
+  if (__nexReloadingForDeploy) return;
+  try {
+    if (newBuildId && sessionStorage.getItem('nex_reloaded_for_build') === newBuildId) {
+      return;
+    }
+    __nexReloadingForDeploy = true;
+    if (newBuildId) {
+      sessionStorage.setItem('nex_reloaded_for_build', newBuildId);
+      localStorage.setItem('nex_deployed_build_id', newBuildId);
+    }
+  } catch (_) {
+    __nexReloadingForDeploy = true;
+  }
+
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+    }
+  } catch (_) {}
+
+  window.location.reload();
+}
+
+async function checkDeployedBuildVersion(force = false) {
+  const now = Date.now();
+  if (!force && now - __nexLastVersionCheck < 20000) return;
+  __nexLastVersionCheck = now;
+
+  try {
+    const resp = await fetch(`/version.json?t=${now}`, { cache: 'no-store' });
+    if (!resp.ok) return;
+    const data = await resp.json().catch(() => null);
+    const serverBuildId = data && data.buildId;
+    if (!serverBuildId) return;
+
+    const inlineBuildId = typeof window !== 'undefined' ? window.__NEX_BUILD_ID__ : '';
+    const isStampedInline = Boolean(inlineBuildId && !String(inlineBuildId).includes('__NEX_BUILD_ID'));
+    let prevStored = '';
+    try { prevStored = localStorage.getItem('nex_deployed_build_id') || ''; } catch (_) {}
+
+    if (isStampedInline && inlineBuildId !== serverBuildId) {
+      await forcePurgeCachesAndReload(serverBuildId);
+      return;
+    }
+
+    if (prevStored && prevStored !== serverBuildId) {
+      await forcePurgeCachesAndReload(serverBuildId);
+      return;
+    }
+
+    try { localStorage.setItem('nex_deployed_build_id', serverBuildId); } catch (_) {}
+  } catch (_) {}
+}
+
 if ('serviceWorker' in navigator) {
+  const startedWithController = Boolean(navigator.serviceWorker.controller);
+  let controllerTransitionCount = 0;
+
+  const getCurrentInlineBuildId = () => {
+    const id = typeof window !== 'undefined' ? window.__NEX_BUILD_ID__ : '';
+    return id && !String(id).includes('__NEX_BUILD_ID') ? String(id) : '';
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    controllerTransitionCount++;
+    // Ignore initial Service Worker claim when the page loaded without a controller;
+    // only reload when replacing an existing controller with a newer worker.
+    if (startedWithController || controllerTransitionCount > 1) {
+      checkDeployedBuildVersion(true);
+    }
+  });
+
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'SW_ACTIVATED') {
+      const rawVersion = String(event.data.version || '');
+      const swVersion = rawVersion.replace(/^nexchat-/, '');
+      const inlineBuildId = getCurrentInlineBuildId();
+      if (swVersion && inlineBuildId && swVersion !== inlineBuildId) {
+        forcePurgeCachesAndReload(swVersion);
+      } else if (startedWithController && rawVersion && !inlineBuildId) {
+        forcePurgeCachesAndReload(rawVersion);
+      }
+    }
+  });
+
   navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
     .then(reg => {
       reg.update().catch(() => {});
+      setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(() => {});
+          checkDeployedBuildVersion(false);
+        }
+      }, 5 * 60 * 1000);
     })
     .catch(err => {
       console.warn('[NEXCHAT PWA] Service Worker registration failed:', err);
     });
+}
+
+if (typeof window !== 'undefined') {
+  checkDeployedBuildVersion(true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkDeployedBuildVersion(false);
+    }
+  });
 }

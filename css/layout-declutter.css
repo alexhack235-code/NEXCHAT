@@ -8044,6 +8044,9 @@ html[data-chat-size="small"] .message-time-text {
   overflow-anchor: auto !important;
 }
 
+html.nex-low-end *,
+html.nex-low-end *::before,
+html.nex-low-end *::after,
 body.nex-low-end *,
 body.nex-low-end *::before,
 body.nex-low-end *::after {
@@ -8051,6 +8054,34 @@ body.nex-low-end *::after {
   -webkit-backdrop-filter: none !important;
 }
 
+html.nex-low-end .chat-list-item,
+body.nex-low-end .chat-list-item,
+html.nex-low-end .updates-channel-item,
+body.nex-low-end .updates-channel-item,
+html.nex-low-end #messages-area .message-wrapper,
+body.nex-low-end #messages-area .message-wrapper {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 72px;
+  contain: layout style;
+}
+
+html.nex-low-end .updates-container,
+body.nex-low-end .updates-container,
+html.nex-low-end .groups-container,
+body.nex-low-end .groups-container,
+html.nex-low-end #globalDropContainer,
+body.nex-low-end #globalDropContainer {
+  contain: layout style;
+}
+
+html.nex-low-end .ai-polish-inline-btn.polishing i,
+html.nex-low-end .chat-online-beacon,
+html.nex-low-end #voiceDictateBtn.dictating,
+html.nex-low-end .message-input-wrapper #voiceDictateBtn.dictating,
+html.nex-low-end .live-dot-pulse,
+html.nex-low-end .stage-audio-spectrum span,
+html.nex-low-end .announcements-live-beacon .beacon-dot,
+html.nex-low-end .status-audio-pulse-ring,
 body.nex-low-end .ai-polish-inline-btn.polishing i,
 body.nex-low-end .chat-online-beacon,
 body.nex-low-end #voiceDictateBtn.dictating,
@@ -8062,6 +8093,17 @@ body.nex-low-end .status-audio-pulse-ring {
   animation: none !important;
 }
 
+html.nex-low-end .media-timestamp-overlay,
+html.nex-low-end .bottom-nav,
+html.nex-low-end .bottom-nav .nav-item.active .nav-icon-wrapper:not(.super-app-icon-wrapper),
+html.nex-low-end .cyber-hub-modal-content,
+html.nex-low-end .nex-delete-modal-card,
+html.nex-low-end .small-popup-card,
+html.nex-low-end .system-pill-badge,
+html.nex-low-end .sticker-spoiler-badge,
+html.nex-low-end .fab-circle-btn,
+html.nex-low-end .message-form .mic-action-btn,
+html.nex-low-end .message-form .send-btn,
 body.nex-low-end .media-timestamp-overlay,
 body.nex-low-end .bottom-nav,
 body.nex-low-end .bottom-nav .nav-item.active .nav-icon-wrapper:not(.super-app-icon-wrapper),
@@ -8074,6 +8116,7 @@ body.nex-low-end .fab-circle-btn,
 body.nex-low-end .message-form .mic-action-btn,
 body.nex-low-end .message-form .send-btn {
   box-shadow: none !important;
+  transition: none !important;
 }
 
 body.nex-low-end .announcements-icon-accent,
@@ -8217,4 +8260,67 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-tile-item.i
 body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-label {
   background: rgba(241, 245, 249, 0.96) !important;
   color: #0f172a !important;
+}
+
+/* ==========================================================================
+   GROUP CHAT ICON DECLUTTER: KEEP ONLY AUTO-CORRECT, PAPERCLIP & CAMERA
+   ========================================================================== */
+#chatDetailView.group-chat #groupSynergyHudBar,
+#chatDetailView[data-chat-type="group"] #groupSynergyHudBar,
+#chatDetailView.group-chat #btnQuickLockChat,
+#chatDetailView[data-chat-type="group"] #btnQuickLockChat,
+#chatDetailView.group-chat #nexVibeHeaderPill,
+#chatDetailView[data-chat-type="group"] #nexVibeHeaderPill,
+#chatDetailView.group-chat #groupLuckyDropBtn,
+#chatDetailView.group-chat #groupSoundboardBtn,
+#chatDetailView.group-chat .group-tool-dock-btn {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
+#chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn,
+#chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub,
+#chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn {
+  display: inline-flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  position: static !important;
+  width: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  max-height: 36px !important;
+  margin: 0 0 4px 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  color: #8696a0 !important;
+  font-size: 17px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  cursor: pointer !important;
+  overflow: visible !important;
+}
+
+#chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn:hover,
+#chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
+#chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn:hover,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn:hover,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn:hover {
+  color: #00ff66 !important;
+  background: rgba(0, 255, 102, 0.1) !important;
 }

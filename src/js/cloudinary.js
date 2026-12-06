@@ -17,10 +17,24 @@ const __isNexDebug = () =>
     window.location?.hostname === 'localhost' ||
     window.location?.hostname === '127.0.0.1');
 
+const _deadVaultCache = new Map();
+const DEAD_VAULT_TTL_MS = 10 * 60 * 1000;
+
+function isVaultTemporarilyDead(vaultId) {
+  if (vaultId == null) return false;
+  const expiresAt = _deadVaultCache.get(vaultId);
+  if (!expiresAt) return false;
+  if (Date.now() > expiresAt) {
+    _deadVaultCache.delete(vaultId);
+    return false;
+  }
+  return true;
+}
+
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    const timeoutId = setTimeout(() => controller.abort(), 6500);
     const res = await fetch('/api/vault', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -84,15 +98,25 @@ export async function uploadMediaToCloudinary(file, options = {}) {
   const folder = options.folder || 'nexchat-media';
   const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
 
-  // Attempt up to 3 automatic vault switches if an account quota is exhausted
-  const maxRetries = 3;
+  // Probe multiple dispatches cleanly so misconfigured presets (400/401) are skipped without failing early
+  const maxDispatches = 12;
+  const maxUploadAttempts = 5;
+  const seenVaultIds = new Set();
+  let uploadAttempts = 0;
   let lastError = null;
 
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
+  for (let dispatch = 0; dispatch < maxDispatches && uploadAttempts < maxUploadAttempts; dispatch++) {
     const target = await fetchTargetVault(resourceType, folder);
     if (!target) {
-      throw new Error('COLD-VAULT: Unable to acquire active media upload target.');
+      lastError = lastError || new Error('COLD-VAULT: Unable to acquire active media upload target.');
+      break;
     }
+
+    if (seenVaultIds.has(target.vaultId) || isVaultTemporarilyDead(target.vaultId)) {
+      continue;
+    }
+    seenVaultIds.add(target.vaultId);
+    uploadAttempts++;
 
     try {
       if (__isNexDebug()) console.log(`[COLD-VAULT] Uploading to ${target.vaultName} (${target.cloudName})...`);
@@ -104,10 +128,13 @@ export async function uploadMediaToCloudinary(file, options = {}) {
         cloudName: target.cloudName
       };
     } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
       if (__isNexDebug()) console.warn(`[COLD-VAULT] Upload to ${target.vaultName} failed:`, err.message);
       lastError = err;
-      await reportVaultFailure(target.vaultId, err.message);
-      // Retry with next dispatched vault
+      if (target.vaultId != null) {
+        _deadVaultCache.set(target.vaultId, Date.now() + DEAD_VAULT_TTL_MS);
+      }
+      reportVaultFailure(target.vaultId, err.message);
     }
   }
 

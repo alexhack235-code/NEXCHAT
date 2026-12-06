@@ -5418,9 +5418,16 @@ class GlobalDropEngine {
         localStorage.setItem('nex_global_drop_links', JSON.stringify(cleanedLinks));
         localStorage.setItem('nex_global_drop_banner', finalBannerUrl || '');
         localStorage.setItem('nex_global_drop_banner_pos', String(bannerPos));
-        if (finalAvatarUrl) {
+        if (finalAvatarUrl && finalAvatarUrl !== 'logo.jpg') {
           localStorage.setItem('nex_global_drop_avatar', finalAvatarUrl);
           localStorage.setItem('nex_profile_pic', finalAvatarUrl);
+          localStorage.setItem('profilePic', finalAvatarUrl);
+          localStorage.setItem('myProfilePic', finalAvatarUrl);
+          if (typeof window !== 'undefined') window.myProfilePic = finalAvatarUrl;
+          if (!finalAvatarUrl.startsWith('data:')) {
+            localStorage.setItem('auth_photo', finalAvatarUrl);
+            localStorage.setItem('photoURL', finalAvatarUrl);
+          }
         }
       } catch (_) {}
 

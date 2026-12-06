@@ -48,6 +48,9 @@ export class VirtualScroller {
     /** @type {boolean} Tracks whether initial scrollToBottom has run */
     this._hasInitialScroll = false;
 
+    /** @type {number} Timestamp of last explicit user scroll-up/gesture */
+    this._lastUserScrollUpAt = 0;
+
     /** @type {number|null} RAF handle */
     this._rafHandle = null;
 
@@ -74,6 +77,7 @@ export class VirtualScroller {
     this._container.style.minHeight = '0';
     this._container.style.overscrollBehaviorY = 'contain';
     this._container.style.setProperty('scroll-behavior', 'auto', 'important');
+    this._container.style.touchAction = 'pan-y';
     this._container.style.webkitOverflowScrolling = 'touch';
 
     // Content wrapper in natural document flow
@@ -82,6 +86,7 @@ export class VirtualScroller {
     this._content.style.position = 'relative';
     this._content.style.width = '100%';
     this._content.style.minHeight = '100%';
+    this._content.style.touchAction = 'pan-y';
     this._content.style.display = 'flex';
     this._content.style.flexDirection = 'column';
     this._content.style.justifyContent = 'flex-start';
@@ -120,12 +125,38 @@ export class VirtualScroller {
    */
   _bindEvents() {
     this._onScroll = this._handleScroll.bind(this);
+    this._onWheel = (e) => {
+      if (e && e.deltaY < 0) {
+        this._lastUserScrollUpAt = Date.now();
+        this._isNearBottom = false;
+        this._syncScrollToBottomButton();
+      }
+    };
+    this._touchLastY = null;
+    this._onTouchStart = (e) => {
+      this._touchLastY = e?.touches?.[0]?.clientY ?? null;
+    };
+    this._onTouchMove = (e) => {
+      const y = e?.touches?.[0]?.clientY;
+      if (typeof y === 'number' && typeof this._touchLastY === 'number') {
+        if (y - this._touchLastY > 4) {
+          this._lastUserScrollUpAt = Date.now();
+          this._isNearBottom = false;
+          this._syncScrollToBottomButton();
+        }
+      }
+      if (typeof y === 'number') this._touchLastY = y;
+    };
     this._container.addEventListener('scroll', this._onScroll, { passive: true });
+    this._container.addEventListener('wheel', this._onWheel, { passive: true });
+    this._container.addEventListener('touchstart', this._onTouchStart, { passive: true });
+    this._container.addEventListener('touchmove', this._onTouchMove, { passive: true });
 
     this._resizeObserver = new ResizeObserver(() => {
       if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
+      if (Date.now() - this._lastUserScrollUpAt < 1200) return;
       const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
-      if (!this._hasInitialScroll || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD) {
+      if (!this._hasInitialScroll || distFromBottom < 48) {
         this.scrollToBottom(false);
       } else {
         this._isNearBottom = false;
@@ -156,7 +187,18 @@ export class VirtualScroller {
    * Handle scroll events throttled via requestAnimationFrame to prevent layout thrashing.
    */
   _handleScroll() {
-    if (this._destroyed || this._scrollRafId != null) return;
+    if (this._destroyed) return;
+    const prevTop = this._scrollTop;
+    const curTop = this._container.scrollTop;
+    if (curTop < prevTop - 1) {
+      this._lastUserScrollUpAt = Date.now();
+    }
+    this._scrollTop = curTop;
+    const distFromBottom = this._container.scrollHeight - curTop - this._container.clientHeight;
+    if (distFromBottom >= SCROLL_TO_BOTTOM_THRESHOLD) {
+      this._isNearBottom = false;
+    }
+    if (this._scrollRafId != null) return;
     this._scrollRafId = requestAnimationFrame(() => {
       this._scrollRafId = null;
       this._processScrollFrame();
@@ -317,12 +359,13 @@ export class VirtualScroller {
       }
     }
 
-    // Auto-scroll down ONLY if user was at bottom and not prepending older messages
-    if (this._isNearBottom && !this._isPrepending) {
+    // Auto-scroll down ONLY if user was at bottom, did not just scroll up, and not prepending
+    if (this._isNearBottom && !this._isPrepending && (Date.now() - this._lastUserScrollUpAt >= 1200)) {
       const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
-      if (!hadMountedItems || !this._hasInitialScroll || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD) {
+      if (!hadMountedItems || !this._hasInitialScroll || distFromBottom < 48) {
         requestAnimationFrame(() => {
           if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
+          if (Date.now() - this._lastUserScrollUpAt < 1200) return;
           this.scrollToBottom(false);
         });
       } else {
@@ -397,7 +440,9 @@ export class VirtualScroller {
     if (!newItems || newItems.length === 0) return;
 
     const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
-    const wasNearBottom = this._isNearBottom && (!this._hasInitialScroll || this._nodePool.size === 0 || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD);
+    const wasNearBottom = this._isNearBottom
+      && (Date.now() - this._lastUserScrollUpAt >= 1200)
+      && (!this._hasInitialScroll || this._nodePool.size === 0 || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD);
     if (!wasNearBottom && this._isNearBottom) {
       this._isNearBottom = false;
       this._syncScrollToBottomButton();
@@ -409,6 +454,7 @@ export class VirtualScroller {
     if (wasNearBottom) {
       requestAnimationFrame(() => {
         if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
+        if (Date.now() - this._lastUserScrollUpAt < 1200) return;
         this.scrollToBottom(true);
       });
     }
@@ -505,6 +551,9 @@ export class VirtualScroller {
       this._resizeObserver = null;
     }
     this._container?.removeEventListener('scroll', this._onScroll);
+    this._container?.removeEventListener('wheel', this._onWheel);
+    this._container?.removeEventListener('touchstart', this._onTouchStart);
+    this._container?.removeEventListener('touchmove', this._onTouchMove);
     this._scrollToBottomBtn?.remove();
     this._nodePool.clear();
     this._items = [];

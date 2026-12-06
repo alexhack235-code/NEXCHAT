@@ -16,6 +16,44 @@ import {
   browserSessionPersistence
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
 
+function syncAuthenticatedIdentityCache(uid, meta = {}) {
+  if (!uid) return;
+  try {
+    const prevUid = localStorage.getItem('last_active_chat_uid') || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
+    if (prevUid && prevUid !== uid) {
+      [
+        'myUID', 'myUsername', 'myProfilePic', 'auth_profile_pic',
+        'auth_photo', 'profilePic', 'photoURL', 'nex_profile_pic',
+        'nex_global_drop_avatar', 'nex_global_drop_banner', 'nex_global_drop_banner_pos',
+        'nex_global_drop_bio', 'nex_global_drop_location', 'nex_global_drop_links',
+        'nex_display_name', 'nex_username', 'selected_chat_id', 'selected_chat_name',
+        'selected_chat_pic', 'selected_chat_type', 'active_chat_user',
+        'nex_deleted_chats', 'nexchat_channels_vault', 'nexchat_followed_channels',
+        'currentUser', 'nexchat_background', `nex_cached_contacts_${prevUid}`
+      ].forEach((k) => {
+        try { localStorage.removeItem(k); } catch (_) {}
+      });
+    }
+    localStorage.setItem('auth_uid', uid);
+    localStorage.setItem('myUID', uid);
+    localStorage.setItem('last_active_chat_uid', uid);
+    if (meta.email !== undefined) localStorage.setItem('auth_email', meta.email || '');
+    if (meta.name) {
+      localStorage.setItem('auth_name', meta.name);
+      localStorage.setItem('myUsername', meta.name);
+    }
+    if (meta.username) {
+      localStorage.setItem('auth_username', meta.username);
+      localStorage.setItem('myUsername', meta.username);
+    }
+    if (meta.avatar) {
+      localStorage.setItem('auth_avatar', meta.avatar);
+      localStorage.setItem('myProfilePic', meta.avatar);
+      localStorage.setItem('auth_profile_pic', meta.avatar);
+    }
+  } catch (_) {}
+}
+
 function rememberLoggedDeviceAccount(user, fallbackEmail = '') {
   if (!user || !user.uid) return;
   try {
@@ -454,10 +492,9 @@ function attachLoginHandler() {
       const cred = await signInWithEmailAndPassword(auth, email, pass);
       showResult('Successfully signed in!');
 
-      // Cache session UID & remember logged device/account immediately
+      // Cache session UID cleanly (purging previous account state if switching users)
       try {
-        localStorage.setItem('auth_uid', cred.user.uid);
-        localStorage.setItem('auth_email', email);
+        syncAuthenticatedIdentityCache(cred.user.uid, { email });
         if (shouldRemember) {
           rememberLoggedDeviceAccount(cred.user, email);
         }
@@ -615,12 +652,8 @@ function attachRegisterHandler() {
 
       // 1. Immediately store to localStorage for zero-latency session continuity
       try {
+        syncAuthenticatedIdentityCache(cred.user.uid, { email, name, username, avatar: finalProfilePic });
         localStorage.setItem('currentUser', JSON.stringify(userData));
-        localStorage.setItem('auth_uid', cred.user.uid);
-        localStorage.setItem('auth_name', name);
-        localStorage.setItem('auth_email', email);
-        localStorage.setItem('auth_username', username);
-        localStorage.setItem('auth_avatar', finalProfilePic);
       } catch (_) { }
 
       // 2. Save user profile to Firestore with 2.5s safety timeout race (never hang on slow connections)
@@ -960,9 +993,10 @@ function redirectIfOnAuthPage(user) {
   const isAuthPage = path === '' || path === '/' || path.endsWith('/') || path.endsWith('index.html') || path.includes('login.html');
   if (isAuthPage && !path.includes('profile') && !path.includes('chat') && !path.includes('register') && !path.includes('reset')) {
     try {
-      localStorage.setItem('auth_uid', user.uid);
-      if (user.email) localStorage.setItem('auth_email', user.email);
-      if (user.displayName) localStorage.setItem('auth_name', user.displayName);
+      syncAuthenticatedIdentityCache(user.uid, {
+        email: user.email || undefined,
+        name: user.displayName || undefined
+      });
     } catch (_) { }
 
     if (sessionStorage.getItem('nex_cache_purged_session') === 'true') {
@@ -1024,11 +1058,12 @@ async function processGoogleUser(user, credentialResult) {
   };
 
   try {
-    localStorage.setItem('auth_uid', user.uid);
-    localStorage.setItem('auth_email', user.email || '');
-    localStorage.setItem('auth_name', user.displayName || 'Google User');
-    localStorage.setItem('auth_username', username);
-    localStorage.setItem('auth_avatar', avatar);
+    syncAuthenticatedIdentityCache(user.uid, {
+      email: user.email || '',
+      name: user.displayName || 'Google User',
+      username,
+      avatar
+    });
     localStorage.setItem('currentUser', JSON.stringify(primaryUserData));
     rememberLoggedDeviceAccount(user, user.email || '');
   } catch (storageErr) {
@@ -1369,11 +1404,12 @@ async function processGitHubUser(user, credentialResult) {
   };
 
   try {
-    localStorage.setItem('auth_uid', user.uid);
-    localStorage.setItem('auth_email', user.email || '');
-    localStorage.setItem('auth_name', primaryUserData.name);
-    localStorage.setItem('auth_username', username);
-    localStorage.setItem('auth_avatar', avatar);
+    syncAuthenticatedIdentityCache(user.uid, {
+      email: user.email || '',
+      name: primaryUserData.name,
+      username,
+      avatar
+    });
     localStorage.setItem('currentUser', JSON.stringify(primaryUserData));
     rememberLoggedDeviceAccount(user, user.email || '');
   } catch (storageErr) {

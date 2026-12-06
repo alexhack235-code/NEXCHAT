@@ -5,7 +5,7 @@
  */
 
 import { doc, setDoc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
-import { uploadImageToCloudinary } from './cloudinary.js';
+import { uploadAnyMedia } from './media-upload.js';
 import { VERCEL_BLOB_WALLPAPERS } from './wallpapers-catalog.js';
 
 /**
@@ -918,13 +918,14 @@ export function openWallpaperModal(options = {}) {
 
       if (!uploadedUrl) {
         try {
-          const cRes = await uploadImageToCloudinary(file, { folder: 'nexchat-wallpapers' });
-          if (cRes && (cRes.secure_url || cRes.url)) {
-            uploadedUrl = cRes.secure_url || cRes.url;
+          const wRes = await uploadAnyMedia(file, { folder: 'nexchat-wallpapers', uid: myUID });
+          const resolved = wRes && (wRes.url || wRes.downloadUrl);
+          if (resolved) {
+            uploadedUrl = resolved;
             await decodeWallpaperEager(uploadedUrl);
           }
         } catch (cErr) {
-          console.warn('[WALLPAPER] Cloudinary fallback notice:', cErr?.message || cErr);
+          console.warn('[WALLPAPER] Cloud fallback notice:', cErr?.message || cErr);
         }
       }
 

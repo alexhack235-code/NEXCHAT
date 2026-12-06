@@ -77,4 +77,30 @@ for (const file of rootFiles) {
   }
 }
 
+// Stamp a unique per-deploy Build ID across version.json, sw.js, and entry HTMLs so real users auto-refresh on deploy
+const buildId = `nex_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+fs.writeFileSync(
+  path.join(distDir, 'version.json'),
+  JSON.stringify({ buildId, builtAt: new Date().toISOString() }, null, 2)
+);
+
+const distSwPath = path.join(distDir, 'sw.js');
+if (fs.existsSync(distSwPath)) {
+  let swText = fs.readFileSync(distSwPath, 'utf8');
+  swText = swText.replace(/const CACHE_NAME\s*=\s*['"][^'"]+['"];/, `const CACHE_NAME = 'nexchat-${buildId}';`);
+  swText = `/* BUILD_ID:${buildId} */\n` + swText;
+  fs.writeFileSync(distSwPath, swText);
+}
+
+for (const htmlFile of ['chat.html', 'index.html']) {
+  const htmlPath = path.join(distDir, htmlFile);
+  if (fs.existsSync(htmlPath)) {
+    const rawHtml = fs.readFileSync(htmlPath, 'utf8');
+    if (rawHtml.includes('__NEX_BUILD_ID_TOKEN__')) {
+      fs.writeFileSync(htmlPath, rawHtml.replace(/__NEX_BUILD_ID_TOKEN__/g, buildId));
+    }
+  }
+}
+console.log(`[prepare_dist.js] Stamped deployment buildId: ${buildId}`);
+
 console.log('[prepare_dist.js] Successfully prepared dist output.');

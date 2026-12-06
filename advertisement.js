@@ -1,8 +1,7 @@
 import { marketGeoCdn, SUPPORTED_COUNTRIES } from './src/js/market-geo-cdn.js';
-import { auth, db, storage } from './firebase-config.js';
+import { auth, db } from './firebase-config.js';
 import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js';
 import { collection, addDoc, getDocs, query, where, deleteDoc, doc, updateDoc, getDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
-import { ref, uploadBytes, getDownloadURL } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js';
 import { uploadAnyMedia } from './src/js/media-upload.js';
 import { fortressShield } from './src/js/security-shield.js';
 
@@ -916,19 +915,12 @@ async function handleAdSubmit(e) {
       });
       url = uploadRes.url || uploadRes.downloadUrl;
     } catch (upErr) {
-      console.warn('Primary Cloudinary upload failed, falling back to Firebase Storage:', upErr);
-      try {
-        const storeRef = ref(storage, `advertisements/${userUID}/${Date.now()}_${imageFile.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`);
-        const snap = await uploadBytes(storeRef, imageFile);
-        url = await getDownloadURL(snap.ref);
-      } catch (fbErr) {
-        console.warn('Firebase Storage failed, encoding Base64 fallback:', fbErr);
-        url = await new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => resolve(ev.target.result);
-          reader.readAsDataURL(imageFile);
-        });
-      }
+      console.warn('Cloud Storage API upload failed, encoding DataURL fallback:', upErr);
+      url = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => resolve(ev.target.result);
+        reader.readAsDataURL(imageFile);
+      });
     }
 
     const expiresAt = new Date(Date.now() + plan.hours * 60 * 60 * 1000);

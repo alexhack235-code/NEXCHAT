@@ -2,7 +2,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
 import { getAuth, initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserPopupRedirectResolver, onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
 import { getFirestore, disableNetwork, enableNetwork } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
-import { getStorage } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-storage.js";
 import { getDatabase } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 import { firebaseConfig } from './firebase-public-config.js';
 import { secondaryFirebaseConfig } from './firebase-secondary-public-config.js';
@@ -22,7 +21,8 @@ try {
 export const auth = initializedAuth;
 export const db = getFirestore(app);
 export const rtdb = getDatabase(app);
-export const storage = getStorage(app);
+// Firebase Storage buckets are intentionally disabled; all media routes through Storage APIs (ImageKit/Cloudinary/Blob).
+export const storage = null;
 
 export const isSecondaryProjectConfigured = Boolean(
   secondaryFirebaseConfig &&

@@ -45,7 +45,7 @@ function vercelApiDevPlugin() {
           const rawBody = Buffer.concat(buffers).toString();
           try { req.body = JSON.parse(rawBody); } catch (_) { req.body = {}; }
         }
-        const vaultMod = './api/vault.js';
+        const vaultMod = './api/_vault.js';
         const { default: vaultHandler } = await import(/* @vite-ignore */ vaultMod);
         await vaultHandler(req, res);
       } catch (err) {

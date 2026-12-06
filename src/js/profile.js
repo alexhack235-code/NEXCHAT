@@ -6,6 +6,7 @@
 import { db } from '../../firebase-config.js';
 import { doc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 import { uploadImageToCloudinary } from './cloudinary.js';
+import { uploadToImageKit } from './imagekit-vault.js';
 import { storageApiClient } from './storage-api-client.js';
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
 
@@ -22,7 +23,21 @@ export async function uploadProfilePicture(file, uid) {
     throw new Error('No file provided for upload');
   }
 
-  // 1. Primary Strategy: Standalone Storage API Gateway (Vercel Blob via HTTPS microservice)
+  // 1. Primary Strategy: ImageKit Multi-Vault Pool (12 direct edge vaults)
+  try {
+    const ikRes = await uploadToImageKit(file, {
+      folder: '/nexchat-avatars',
+      uid: uid || 'guest',
+    });
+    if (ikRes && ikRes.url) {
+      console.log('[PROFILE] Avatar saved to ImageKit:', ikRes.url);
+      return ikRes.url;
+    }
+  } catch (ikErr) {
+    console.warn('[PROFILE] ImageKit upload warning, trying Storage API Gateway:', ikErr?.message);
+  }
+
+  // 2. Secondary Strategy: Standalone Storage API Gateway (Vercel Blob via HTTPS microservice)
   try {
     const res = await storageApiClient.uploadProfile(file, {
       userId: uid || 'guest',
@@ -37,7 +52,7 @@ export async function uploadProfilePicture(file, uid) {
     console.warn('[PROFILE] Storage API Gateway notice, falling back to direct Cloudinary:', apiErr.message);
   }
 
-  // 2. Secondary Strategy: Direct Client-Side Cloudinary Upload
+  // 3. Tertiary Strategy: Direct Client-Side Cloudinary Upload
   try {
     const cldRes = await uploadImageToCloudinary(file, {
       folder: 'nexchat-avatars',

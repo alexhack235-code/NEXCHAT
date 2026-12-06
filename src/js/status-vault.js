@@ -3,8 +3,9 @@
  * Manages uploading ephemeral status media (photos & videos) to NEX-STATUS VAULT 1 through 5.
  * All Status Vaults are configured as private blob partitions with proxy streaming.
  */
-import { uploadVideoToCloudinary, uploadImageToCloudinary } from './cloudinary.js';
+import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadAudioToCloudinary } from './cloudinary.js';
 import { uploadToImageKit } from './imagekit-vault.js';
+import { storageApiClient } from './storage-api-client.js';
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
 
 const __isNexDebug = () =>
@@ -121,57 +122,25 @@ export async function uploadStatusMedia(file, options = {}) {
     throw new Error('No media file provided for status upload.');
   }
 
-  // Sequential vault progression: 1 -> 2 -> 3 -> 4 -> 5
-  const vaultOrder = [1, 2, 3, 4, 5];
-  const startIndex = options.startVault !== undefined ? Math.max(1, Math.min(5, options.startVault)) : 1;
-  const orderedVaults = [
-    ...vaultOrder.filter(v => v >= startIndex),
-    ...vaultOrder.filter(v => v < startIndex),
-  ];
+  const cleanName = (file.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || ''));
+  const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || ''));
+  const resolvedCategory = isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image');
 
-  let lastError = null;
-
-  for (const vaultIdx of orderedVaults) {
-    const vaultInfo = STATUS_VAULTS.find(v => v.index === vaultIdx);
-    try {
-      if (options.onVaultSwitch && vaultIdx !== startIndex) {
-        options.onVaultSwitch(`NEX-STATUS VAULT ${startIndex}`, vaultInfo?.name || `Vault ${vaultIdx}`);
-      }
-      if (__isNexDebug()) console.log(`[NEX-STATUS] Attempting upload to ${vaultInfo?.name} (private)...`);
-
-      const result = await uploadToSingleStatusVault(file, vaultIdx, options);
-      if (__isNexDebug()) console.log(`[NEX-STATUS] Successfully stored in ${vaultInfo?.name}:`, result.url);
-      return result;
-    } catch (err) {
-      if (__isNexDebug()) console.warn(`[NEX-STATUS] ${vaultInfo?.name} upload failed:`, err.message);
-      lastError = err;
-      // Cascade to the next status vault
-    }
-  }
-
-  // Fallback 1: Cloudinary Universal Media
-  if (__isNexDebug()) console.warn('[NEX-STATUS] All 5 Status Vaults exhausted or unavailable. Cascading to Cloudinary backup pipeline...');
+  // 1. Primary: Direct Cloudinary Multi-Vault (Images, Video, Audio)
   try {
-    const isMedia = file.type && (file.type.startsWith('video/') || file.type.startsWith('audio/'));
-    const cldRes = isMedia
-      ? await uploadVideoToCloudinary(file, {
-          folder: 'nexchat-statuses',
-          onProgress: (percent, msg) => {
-            if (options.onProgress) {
-              options.onProgress(percent, msg, 'Cloudinary Backup Vault');
-            }
-          },
-        })
-      : await uploadImageToCloudinary(file, {
-          folder: 'nexchat-statuses',
-          onProgress: (percent, msg) => {
-            if (options.onProgress) {
-              options.onProgress(percent, msg, 'Cloudinary Backup Vault');
-            }
-          },
-        });
-    if (cldRes && (cldRes.secure_url || cldRes.downloadURL || cldRes.url)) {
-      const resolvedUrl = cldRes.secure_url || cldRes.downloadURL || cldRes.url;
+    const cldOpts = {
+      folder: 'nexchat-statuses',
+      onXHRCreated: options.onXHRCreated,
+      onProgress: (percent, msg) => {
+        if (options.onProgress) options.onProgress(percent, msg, 'Cloudinary Vault');
+      },
+    };
+    const cldRes = isVideoFile
+      ? await uploadVideoToCloudinary(file, cldOpts)
+      : (isAudioFile ? await uploadAudioToCloudinary(file, cldOpts) : await uploadImageToCloudinary(file, cldOpts));
+    const resolvedUrl = cldRes?.secure_url || cldRes?.downloadURL || cldRes?.url;
+    if (resolvedUrl) {
       return {
         url: resolvedUrl,
         rawBlobUrl: resolvedUrl,
@@ -179,37 +148,80 @@ export async function uploadStatusMedia(file, options = {}) {
         vault: cldRes.vault || 'Cloudinary Global Vault',
         vaultIndex: -1,
         access: 'public',
-        fileName: file.name,
+        fileName: file.name || cleanName,
         fileSize: file.size,
-        fileType: file.type || (isMedia ? 'video/mp4' : 'image/jpeg'),
-        mediaType: isMedia ? 'video' : 'image',
+        fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+        mediaType: resolvedCategory,
       };
     }
   } catch (cldErr) {
-    if (__isNexDebug()) console.warn('[NEX-STATUS] Cloudinary fallback failed:', cldErr);
+    if (__isNexDebug()) console.warn('[NEX-STATUS] Cloudinary primary failed:', cldErr?.message || cldErr);
   }
 
-  // Fallback 1.5: ImageKit Multi-Vault Pool (supports large images, audio & video)
+  // 2. Secondary: ImageKit Multi-Vault Pool (12 Geo-Edge Vaults)
   try {
-    const ikRes = await uploadToImageKit(file, { folder: 'nexchat-statuses', uid: options.uid });
+    const ikRes = await uploadToImageKit(file, {
+      folder: '/nexchat-statuses',
+      uid: options.uid,
+      onProgress: options.onProgress,
+      onXHRCreated: options.onXHRCreated,
+      onVaultSwitch: options.onVaultSwitch,
+    });
     if (ikRes && ikRes.url) {
-      const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || ''));
-      const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || ''));
       return {
         url: ikRes.url,
         rawBlobUrl: ikRes.downloadUrl || ikRes.url,
-        pathname: ikRes.fileId || file.name,
+        pathname: ikRes.fileId || cleanName,
         vault: ikRes.vault || 'ImageKit Status Vault',
-        vaultIndex: -1,
+        vaultIndex: ikRes.vaultIndex || -1,
         access: 'public',
-        fileName: ikRes.name || file.name,
+        fileName: ikRes.name || file.name || cleanName,
         fileSize: ikRes.size || file.size,
-        fileType: ikRes.fileType || file.type || (isVideoFile ? 'video/mp4' : 'image/jpeg'),
-        mediaType: isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image'),
+        fileType: ikRes.fileType || file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+        mediaType: resolvedCategory,
       };
     }
   } catch (ikErr) {
-    if (__isNexDebug()) console.warn('[NEX-STATUS] ImageKit fallback failed:', ikErr);
+    if (__isNexDebug()) console.warn('[NEX-STATUS] ImageKit fallback failed:', ikErr?.message || ikErr);
+  }
+
+  // 3. Tertiary: Standalone NEX-STORAGE-API Gateway (for files <= 3.2MB)
+  if (file.size <= 3.2 * 1024 * 1024) {
+    try {
+      const gwRes = await storageApiClient.uploadMedia(file, {
+        fileName: file.name || cleanName,
+        fileType: resolvedCategory,
+        category: 'status',
+        userId: options.uid || 'anon',
+      });
+      if (gwRes && gwRes.url) {
+        return {
+          url: gwRes.url,
+          rawBlobUrl: gwRes.url,
+          pathname: gwRes.publicId || cleanName,
+          vault: gwRes.vaultName || 'NEX-STORAGE-API Status',
+          vaultIndex: gwRes.vaultId || -1,
+          access: 'public',
+          fileName: file.name || cleanName,
+          fileSize: gwRes.bytes || file.size,
+          fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+          mediaType: resolvedCategory,
+        };
+      }
+    } catch (gwErr) {
+      if (__isNexDebug()) console.warn('[NEX-STATUS] Storage gateway fallback failed:', gwErr?.message || gwErr);
+    }
+  }
+
+  // 4. Quaternary: Vercel Blob Status Vaults (try 2 vaults sequentially)
+  const startIndex = options.startVault !== undefined ? Math.max(1, Math.min(5, options.startVault)) : 1;
+  const blobCandidates = [startIndex, startIndex === 5 ? 1 : startIndex + 1];
+  for (const vaultIdx of blobCandidates) {
+    try {
+      return await uploadToSingleStatusVault(file, vaultIdx, options);
+    } catch (err) {
+      if (__isNexDebug()) console.warn(`[NEX-STATUS] Status Blob Vault ${vaultIdx} failed:`, err.message);
+    }
   }
 
   // Reject oversized non-image media instead of sending >1MB base64 to Firestore (which triggers permission/size errors)

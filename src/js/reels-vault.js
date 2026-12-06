@@ -3,6 +3,7 @@
  * Manages uploading short videos to NEX-REELS VAULT 0 through 5 with sequential failover.
  */
 import { uploadVideoToCloudinary } from './cloudinary.js';
+import { uploadToImageKit } from './imagekit-vault.js';
 import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
 
 export const REELS_VAULTS = [
@@ -191,7 +192,35 @@ export async function uploadReelVideo(file, options = {}) {
       };
     }
   } catch (cldErr) {
-    console.warn('[NEX-REELS] Cloudinary pool warning, trying Blob vaults fallback:', cldErr.message);
+    console.warn('[NEX-REELS] Cloudinary pool warning, trying ImageKit pool:', cldErr.message);
+  }
+
+  // 1.5 ImageKit Multi-Vault Pool (Direct CDN video streaming)
+  try {
+    const ikRes = await uploadToImageKit(file, {
+      folder: '/nexchat-reels',
+      uid: options.uid || 'anon',
+      onXHRCreated: options.onXHRCreated,
+      onProgress: options.onProgress,
+      onVaultSwitch: options.onVaultSwitch,
+    });
+    if (ikRes && ikRes.url) {
+      console.log(`[NEX-REELS] Successfully saved to ${ikRes.vault || 'ImageKit'}:`, ikRes.url);
+      return {
+        url: ikRes.url,
+        rawBlobUrl: ikRes.downloadUrl || ikRes.url,
+        pathname: ikRes.fileId,
+        vault: ikRes.vault || 'ImageKit Reels Vault',
+        vaultIndex: ikRes.vaultIndex || 0,
+        access: 'public',
+        duration: duration,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || 'video/mp4',
+      };
+    }
+  } catch (ikErr) {
+    console.warn('[NEX-REELS] ImageKit pool warning, trying Blob vaults fallback:', ikErr.message);
   }
 
   // 2. Secondary Strategy: Sequential Vercel Blob Vaults (if hosted on Vercel)

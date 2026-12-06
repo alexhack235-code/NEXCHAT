@@ -68,6 +68,7 @@ self.addEventListener('fetch', (event) => {
       event.request.destination === 'document' ||
       url.pathname.endsWith('.html') ||
       url.pathname === '/' ||
+      url.pathname.endsWith('/version.json') ||
       url.pathname.startsWith('/api/') ||
       url.pathname.endsWith('chat.js') ||
       url.pathname.endsWith('chat2.js') ||

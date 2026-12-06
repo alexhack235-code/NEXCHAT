@@ -1,6 +1,7 @@
 import { getNextKey, markKeyDead, markKeyHealthy, recordKeyLatency, callGroqAI, callGeminiAI, callOrcaAI, getGroqKeyPool, getGeminiKeyPool, getOrcaKeyPool, getOrcaRouteTelemetry } from '../lib/translator.js';
 import { enforceRateLimit, applySecurityHeaders, handleCors, verifyFirebaseIdToken, constantTimeSafeEqual } from './_security.js';
 import handleTtsRequest from './_tts.js';
+import handleTranslateRequest from './_translate.js';
 
 /**
  * NEXCHAT /api/chat & /api/ai Gateway
@@ -84,7 +85,13 @@ export default async function handler(req, res) {
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
 
-  const isTtsRequest = req.query?.mode === 'tts' || req.body?.mode === 'tts' || (req.url || '').split('?')[0] === '/api/tts';
+  const pathname = (req.url || '').split('?')[0];
+  const isTranslateRequest = req.query?.mode === 'translate' || pathname === '/api/translate';
+  if (isTranslateRequest) {
+    return handleTranslateRequest(req, res);
+  }
+
+  const isTtsRequest = req.query?.mode === 'tts' || req.body?.mode === 'tts' || pathname === '/api/tts';
   if (isTtsRequest) {
     return handleTtsRequest(req, res);
   }
