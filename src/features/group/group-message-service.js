@@ -310,8 +310,10 @@ export async function sendMessage(params = {}) {
 
   // 2. Optimistic UI - add to store immediately (0ms instant render in container)
   const optimisticId = `optimistic_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  const isStickerAttachment = !!(attachment && (attachment.isSticker || attachment.fileType === 'sticker'));
   const optimisticMessage = {
     id: optimisticId,
+    clientMsgId: optimisticId,
     groupId,
     from: uid,
     senderId: uid,
@@ -325,6 +327,7 @@ export async function sendMessage(params = {}) {
     readAt: {},
     reactions: [],
     mentionedUserIds: mentionResult.mentionedUserIds || [],
+    ...(isStickerAttachment ? { type: 'sticker', isSticker: true } : {}),
     ...(attachment ? { attachment } : {}),
     ...(replyTo ? {
       replyTo: {
@@ -423,6 +426,7 @@ export async function sendMessage(params = {}) {
   // Build message data for Firestore
   const messageData = {
     groupId,
+    clientMsgId: optimisticId,
     from: uid,
     senderId: uid,
     senderName: currentSenderName,
@@ -436,6 +440,10 @@ export async function sendMessage(params = {}) {
     reactions: [],
     mentionedUserIds: mentionResult.mentionedUserIds || []
   };
+  if (isStickerAttachment) {
+    messageData.type = 'sticker';
+    messageData.isSticker = true;
+  }
 
   // Disappearing messages
   const disappearing = groupData.disappearingMessages || {};
@@ -478,9 +486,10 @@ export async function sendMessage(params = {}) {
     }).catch(() => {});
 
     // Update group lastMessage
-    const isGifAtt = !!(attachment && (attachment.isGif || attachment.fileType === 'image/gif' || /\.gif([?#].*)?$/i.test(attachment.fileName || attachment.url || attachment.downloadURL || '')));
+    const isGifAtt = !!(attachment && (attachment.isGif || attachment.isGifSticker || attachment.fileType === 'image/gif' || /\.gif([?#].*)?$/i.test(attachment.fileName || attachment.url || attachment.downloadURL || '')));
+    const lastLabel = isStickerAttachment ? (isGifAtt ? 'GIF' : 'Sticker') : (isGifAtt ? 'GIF' : 'Attachment');
     updateDoc(doc(db, 'groups', groupId), {
-      lastMessage: text || (attachment ? (isGifAtt ? 'GIF' : 'Attachment') : ''),
+      lastMessage: text || (attachment ? lastLabel : ''),
       lastMessageTime: serverTimestamp()
     }).catch((groupUpErr) => {
       console.warn('[GroupMsg] Group metadata update notice:', groupUpErr);

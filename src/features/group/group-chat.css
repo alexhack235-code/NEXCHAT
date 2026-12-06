@@ -867,11 +867,12 @@ body.nex-liquid-glass .nex-system-pill {
   flex: 1 1 0% !important;
   min-height: 0 !important;
   overflow-y: auto !important;
-  overflow-x: hidden;
-  overscroll-behavior-y: contain;
-  touch-action: pan-y;
+  overflow-x: hidden !important;
+  overscroll-behavior-y: contain !important;
+  touch-action: pan-y !important;
   -webkit-overflow-scrolling: touch;
   scroll-behavior: auto !important;
+  overflow-anchor: none !important;
   position: relative;
   padding: 16px;
   scrollbar-width: thin;
@@ -887,14 +888,24 @@ body.nex-liquid-glass .nex-system-pill {
 }
 
 .nex-virtual-scroller-content {
+  flex: 1 0 auto !important;
   min-height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
+  touch-action: pan-y;
 }
 
 .nex-virtual-scroller-rendered {
   margin-top: auto;
+  flex-shrink: 0;
+}
+
+.nex-vs-item,
+.nex-msg-bubble,
+.nex-msg-attachment,
+.nex-poll {
+  touch-action: pan-y;
 }
 
 .nex-scroll-to-bottom {
@@ -1371,8 +1382,9 @@ body.nex-liquid-glass .nex-system-pill {
 }
 
 .nex-virtual-scroller {
-  overflow-anchor: auto;
-  overscroll-behavior-y: contain;
+  overflow-anchor: none !important;
+  overscroll-behavior-y: contain !important;
+  touch-action: pan-y !important;
   -webkit-overflow-scrolling: touch;
 }
 

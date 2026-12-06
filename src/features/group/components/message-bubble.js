@@ -802,9 +802,9 @@ export function renderMessageBubble(message, container, options = {}) {
       const attDiv = document.createElement('div');
       attDiv.className = 'nex-msg-attachment';
       const att = message.attachment || {};
-      const type = att.fileType || (isSticker ? 'sticker' : '');
+      const type = att.fileType || att.mimeType || (isSticker ? 'sticker' : '');
 
-      const attUrl = att.downloadURL || att.url || att.fileUrl || '';
+      const attUrl = att.downloadURL || att.url || att.fileUrl || att.imageUrl || '';
       const isImageAtt = (type && type.startsWith('image/')) || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp|heic)([?#].*)?$/i.test(attUrl || att.fileName || '');
       const isGifAtt = type === 'image/gif' || /^data:image\/gif/i.test(attUrl) || /\.gif([?#].*)?$/i.test(att.fileName || attUrl || '') || !!att.isGif;
 
@@ -1133,7 +1133,8 @@ export function renderMessageBubble(message, container, options = {}) {
     wrapper.dataset.dateLabel = 'Today';
     container.appendChild(wrapper);
     if (typeof window !== 'undefined' && typeof window.initNexDelegatedSwipeReply === 'function') {
-      window.initNexDelegatedSwipeReply(container);
+      const streamContainer = container.parentElement || document.getElementById('messages-area') || container;
+      window.initNexDelegatedSwipeReply(streamContainer);
     }
 
     // ChronEX Universal Translator hook

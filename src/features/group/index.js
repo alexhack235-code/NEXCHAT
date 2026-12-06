@@ -193,7 +193,10 @@ async function open(groupId, messagesContainer, options = {}) {
   let _isFetchingOlder = false;
   let _prependHandledInSub = false;
 
-  // Initialize virtual scroller
+  // Initialize virtual scroller (reset any prior chat scroll offset before mounting)
+  if (messagesContainer) {
+    messagesContainer.scrollTop = 0;
+  }
   _scroller = new VirtualScroller(messagesContainer, {
     estimatedItemHeight: 80,
     overscan: 5,
@@ -467,6 +470,9 @@ async function open(groupId, messagesContainer, options = {}) {
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nex:group-chat-opened', { detail: { groupId } }));
+    if (typeof window.syncComposerIconsState === 'function') {
+      try { window.syncComposerIconsState(); } catch (_) {}
+    }
   }
 
   // Scroll to bottom after initial load only if user hasn't scrolled away
@@ -651,6 +657,9 @@ function close() {
   _cleanupActiveSession();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nex:group-chat-closed'));
+    if (typeof window.syncComposerIconsState === 'function') {
+      try { window.syncComposerIconsState(); } catch (_) {}
+    }
   }
 }
 
