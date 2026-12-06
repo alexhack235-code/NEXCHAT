@@ -100,7 +100,7 @@ export class VirtualScroller {
     this._container.style.setProperty('scroll-behavior', 'auto', 'important');
     this._container.style.touchAction = 'pan-y';
     this._container.style.webkitOverflowScrolling = 'touch';
-    this._container.style.contain = 'layout style paint';
+    this._container.style.contain = 'layout style';
 
     // Content wrapper in natural document flow
     this._content = document.createElement('div');
@@ -115,7 +115,6 @@ export class VirtualScroller {
     this._content.style.boxSizing = 'border-box';
     this._content.style.padding = '8px 12px 24px 12px';
     this._content.style.gap = '6px';
-    this._content.style.contain = 'layout style';
 
     // Rendered items container (flex column, pushed down by margin-top:auto so upward overflow always scrolls)
     this._rendered = document.createElement('div');
