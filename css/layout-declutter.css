@@ -466,8 +466,8 @@ color: #8696a0 !important;
 font-size: 15px !important;
 }
 
-/* Inline action buttons inside the capsule are hidden (tools live outside input bar) */
-.input-inline-btn {
+/* Inline action buttons inside the capsule are hidden by default except paperclip & sticker */
+.input-inline-btn:not(#btnToggleAttachmentHub):not(#sticker-btn) {
 display: none !important;
 width: 0 !important;
 min-width: 0 !important;
@@ -499,10 +499,10 @@ display: none !important;
 @media (max-width: 600px) {
   .message-input-wrapper,
   #message-form .message-input-wrapper {
-    padding: 3px 12px !important;
-    gap: 0 !important;
+    padding: 3px 8px 3px 12px !important;
+    gap: 4px !important;
   }
-  .input-inline-btn,
+  .input-inline-btn:not(#btnToggleAttachmentHub):not(#sticker-btn),
   .message-input-wrapper #voiceDictateBtn {
     display: none !important;
     width: 0 !important;
@@ -1205,11 +1205,9 @@ opacity: 0.95 !important;
     overflow: hidden !important;
   }
 
-  body:not(.in-conversation) #chatDetailView,
-  .chat-main:not([data-layout="conversation"]) #chatDetailView,
-  .app:not([data-subview="conversation"]) #chatDetailView,
-  body:not(.in-conversation) .chat-detail-view,
-  .chat-main:not([data-layout="conversation"]) .chat-detail-view {
+  body:not(.in-conversation) .chat-main:not([data-layout="conversation"]) #chatDetailView,
+  body:not(.in-conversation) .chat-main:not([data-layout="conversation"]) .chat-detail-view,
+  body:not(.in-conversation) .app:not([data-subview="conversation"]) #chatDetailView {
     display: none !important;
     visibility: hidden !important;
   }
@@ -1245,6 +1243,7 @@ opacity: 0.95 !important;
     height: 100dvh !important;
     z-index: 1000 !important;
     display: flex !important;
+    visibility: visible !important;
     flex-direction: column !important;
     overflow: hidden !important;
     background: #0f0a1e !important;
@@ -6422,7 +6421,10 @@ body.motion-120hz .chat-messages:not(.nex-virtual-scroller) {
 
   /* When a conversation IS active on desktop, HIDE welcome panel and SHOW chat detail view */
   .chat-main[data-layout="conversation"] .chat-welcome-panel,
+  .chat-main[data-layout="conversation"] #chatWelcomePanel,
   body.in-conversation .chat-welcome-panel,
+  body.in-conversation #chatWelcomePanel,
+  .app[data-subview="conversation"] #chatWelcomePanel,
   #chatWelcomePanel.hidden,
   #chatWelcomePanel[style*="display: none"] {
     display: none !important;
@@ -6932,12 +6934,10 @@ html[data-chat-size="small"] .message-time-text {
   resize: none !important;
 }
 
-#message-form .message-input-wrapper .input-inline-btn,
+#message-form .message-input-wrapper .input-inline-btn:not(#btnToggleAttachmentHub):not(#sticker-btn),
 #message-form .message-input-wrapper #emoji-btn,
-#message-form .message-input-wrapper #sticker-btn,
 #message-form .message-input-wrapper #voiceDictateBtn,
 #message-form .message-input-wrapper #poll-btn,
-#message-form .message-input-wrapper #btnToggleAttachmentHub,
 #message-form .message-input-wrapper #camera-btn,
 #message-form .message-input-wrapper #aiPolishInputBtn {
   display: none !important;
@@ -7238,11 +7238,9 @@ html[data-chat-size="small"] .message-time-text {
     overflow: hidden !important;
   }
 
-  body:not(.in-conversation) #chatDetailView,
-  .chat-main:not([data-layout="conversation"]) #chatDetailView,
-  .app:not([data-subview="conversation"]) #chatDetailView,
-  body:not(.in-conversation) .chat-detail-view,
-  .chat-main:not([data-layout="conversation"]) .chat-detail-view {
+  body:not(.in-conversation) .chat-main:not([data-layout="conversation"]) #chatDetailView,
+  body:not(.in-conversation) .chat-main:not([data-layout="conversation"]) .chat-detail-view,
+  body:not(.in-conversation) .app:not([data-subview="conversation"]) #chatDetailView {
     display: none !important;
     visibility: hidden !important;
   }
@@ -7278,6 +7276,7 @@ html[data-chat-size="small"] .message-time-text {
     height: 100dvh !important;
     z-index: 1000 !important;
     display: flex !important;
+    visibility: visible !important;
     flex-direction: column !important;
     overflow: hidden !important;
     background: #0f0a1e !important;
@@ -8267,29 +8266,16 @@ body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"])
   z-index: 100080 !important;
 }
 
-#message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
-  display: none !important;
-  width: 0 !important;
-  min-width: 0 !important;
-  height: 0 !important;
-  min-height: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: 0 !important;
-  position: absolute !important;
-  visibility: hidden !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-/* Strip all inline icons from composer wrapper & let #message-input span the pill */
+/* Ensure paperclip (#btnToggleAttachmentHub) and extreme-right sticker (#sticker-btn) remain crisp & unclipped */
 #message-form .message-input-wrapper {
-  padding: 3px 12px !important;
-  gap: 0 !important;
+  padding: 3px 8px 3px 12px !important;
+  gap: 4px !important;
+  overflow: visible !important;
 }
 
 #message-form .message-input-wrapper #message-input,
 #message-form .message-input-wrapper .message-input {
+  order: 0 !important;
   flex: 1 1 0% !important;
   width: 100% !important;
   min-width: 0 !important;
@@ -8297,8 +8283,8 @@ body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"])
   padding: 10px 6px !important;
 }
 
-#message-form .message-input-wrapper .input-inline-btn,
-#message-form .message-input-wrapper > button {
+#message-form .message-input-wrapper .input-inline-btn:not(#btnToggleAttachmentHub):not(#sticker-btn),
+#message-form .message-input-wrapper > button:not(#btnToggleAttachmentHub):not(#sticker-btn) {
   display: none !important;
   width: 0 !important;
   min-width: 0 !important;
@@ -8413,43 +8399,161 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-la
   overflow: hidden !important;
 }
 
+/* ==========================================================================
+   DM & GROUP CHAT COMPOSER ICONS: PAPERCLIP + EXTREME-RIGHT STICKER
+   ========================================================================== */
+#message-form .message-input-wrapper #btnToggleAttachmentHub,
+#message-form .message-input-wrapper #sticker-btn,
+#message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
 #chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn,
 #chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub,
 #chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn,
+#chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn,
+#chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub,
-#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn {
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
   display: inline-flex !important;
   visibility: visible !important;
   opacity: 1 !important;
   pointer-events: auto !important;
   position: static !important;
-  width: 34px !important;
-  min-width: 34px !important;
-  max-width: 34px !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  max-height: 36px !important;
-  margin: 0 0 4px 0 !important;
+  width: 38px !important;
+  min-width: 38px !important;
+  max-width: 38px !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  max-height: 38px !important;
+  margin: 0 0 3px 0 !important;
   padding: 0 !important;
   border: none !important;
   border-radius: 50% !important;
   background: transparent !important;
-  color: #8696a0 !important;
+  color: var(--nex-theme-text-muted, #8696a0) !important;
   font-size: 17px !important;
   align-items: center !important;
   justify-content: center !important;
   flex-shrink: 0 !important;
   cursor: pointer !important;
   overflow: visible !important;
+  touch-action: manipulation !important;
 }
 
+#message-form .message-input-wrapper #gcAutocorrectBtn {
+  order: 10 !important;
+}
+
+#message-form .message-input-wrapper #btnToggleAttachmentHub {
+  order: 20 !important;
+}
+
+#message-form .message-input-wrapper #camera-btn {
+  order: 30 !important;
+}
+
+#message-form .message-input-wrapper #sticker-btn,
+#message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
+  order: 99 !important;
+}
+
+@media (max-width: 420px) {
+  #message-form .message-input-wrapper #btnToggleAttachmentHub,
+  #message-form .message-input-wrapper #sticker-btn,
+  #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
+  #chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn,
+  #chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub,
+  #chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn,
+  #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn,
+  #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
+  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn,
+  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub,
+  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn,
+  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn,
+  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
+    width: 36px !important;
+    min-width: 36px !important;
+    max-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    margin: 0 0 4px 0 !important;
+  }
+}
+
+#message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
+#message-form .message-input-wrapper #sticker-btn:hover,
+#message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn:hover,
 #chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn:hover,
 #chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
 #chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn:hover,
+#chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn:hover,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn:hover,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
-#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn:hover {
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn:hover,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn:hover {
   color: #00ff66 !important;
   background: rgba(0, 255, 102, 0.1) !important;
+}
+
+/* ==========================================================================
+   CHAT LIST SCROLL FIX (BEATS LATE-LOADED TEMPLATE / AUDIT OVERFLOW TRAPS)
+   Ensures .chats-section is the sole vertical scroll container on Desktop
+   (>=900px) and Mobile (<=899px), and #contactList / .chat-list never trap
+   wheel or touch scroll via overflow-x:hidden + overscroll-behavior:contain.
+   ========================================================================== */
+html body #chatListView .chats-section,
+html body .chat-list-view > .chats-section {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  height: auto !important;
+  max-height: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior-y: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+  touch-action: pan-y !important;
+  pointer-events: auto !important;
+  position: relative !important;
+  padding-bottom: max(112px, calc(var(--bottom-nav-height, 66px) + 56px + env(safe-area-inset-bottom, 0px))) !important;
+}
+
+html body #chatListView .chats-section #contactList,
+html body #chatListView .chats-section .chat-list,
+html body #chatListView #contactList,
+html body #chatListView .chat-list,
+html body .chats-section > #contactList,
+html body .chats-section > .chat-list,
+html body #chatListView #archivedList,
+html body .groups-container #groupsList,
+html body[data-chatlist-template] #groupsList {
+  overflow: visible !important;
+  overflow-x: visible !important;
+  overflow-y: visible !important;
+  overscroll-behavior: auto !important;
+  overscroll-behavior-y: auto !important;
+  height: auto !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  contain: none !important;
+  touch-action: pan-y !important;
+}
+
+html body #chatListView #contactList > li,
+html body #chatListView .chat-list > li,
+html body #chatListView #contactList .chat-item,
+html body #chatListView #contactList .chat-list-item {
+  touch-action: pan-y !important;
+}
+
+html body #chatListView #chatFilterTabs,
+html body #chatListView .chat-filter-tabs {
+  flex-shrink: 0 !important;
+  touch-action: pan-x !important;
+}
+
+html body #chatListView #chatSearchContainer,
+html body #chatListView .chat-search-container {
+  flex-shrink: 0 !important;
 }

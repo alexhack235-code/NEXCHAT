@@ -19874,9 +19874,7 @@ body,
 }
 
 .messages-area,
-#messages-area,
-#chat-list,
-.chat-list {
+#messages-area {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
 }
@@ -19969,7 +19967,10 @@ body,
 
   /* When a conversation IS active on desktop, HIDE welcome panel and SHOW chat detail view */
   .chat-main[data-layout="conversation"] .chat-welcome-panel,
+  .chat-main[data-layout="conversation"] #chatWelcomePanel,
   body.in-conversation .chat-welcome-panel,
+  body.in-conversation #chatWelcomePanel,
+  .app[data-subview="conversation"] #chatWelcomePanel,
   #chatWelcomePanel.hidden,
   #chatWelcomePanel[style*="display: none"] {
     display: none !important;
