@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { applySecurityHeaders, handleCors, enforceRateLimit } from './_security.js';
 import handleVaultRequest from './_vault.js';
+import handleTelegramStickers from './_telegram-stickers.js';
 
 /**
  * NEXCHAT Multi-Vault ImageKit Authentication & Token Gateway
@@ -83,6 +84,9 @@ export default async function handler(req, res) {
   const pathname = (req.url || '').split('?')[0];
   if (req.query?.mode === 'vault' || pathname === '/api/vault') {
     return handleVaultRequest(req, res);
+  }
+  if (req.query?.mode === 'telegram-stickers' || pathname === '/api/telegram-stickers') {
+    return handleTelegramStickers(req, res);
   }
 
   applySecurityHeaders(res);

@@ -34,7 +34,7 @@ function isVaultTemporarilyDead(vaultId) {
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6500);
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
     const res = await fetch('/api/vault', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -98,12 +98,20 @@ export async function uploadMediaToCloudinary(file, options = {}) {
   const folder = options.folder || 'nexchat-media';
   const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
 
-  // Probe multiple dispatches cleanly so misconfigured presets (400/401) are skipped without failing early
-  const maxDispatches = 12;
-  const maxUploadAttempts = 5;
+  // Probe up to 3 active dispatches cleanly so misconfigured vaults fail fast without multi-minute stalls
+  const maxDispatches = 6;
+  const maxUploadAttempts = 3;
   const seenVaultIds = new Set();
   let uploadAttempts = 0;
   let lastError = null;
+  let maxReportedPct = 0;
+  const reportMonotonicProgress = typeof options.onProgress === 'function'
+    ? (pct, msg, vaultName) => {
+        const clamped = Math.max(maxReportedPct, Math.min(94, Math.round(Number(pct) || 0)));
+        maxReportedPct = clamped;
+        options.onProgress(clamped, msg, vaultName);
+      }
+    : null;
 
   for (let dispatch = 0; dispatch < maxDispatches && uploadAttempts < maxUploadAttempts; dispatch++) {
     const target = await fetchTargetVault(resourceType, folder);
@@ -120,7 +128,7 @@ export async function uploadMediaToCloudinary(file, options = {}) {
 
     try {
       if (__isNexDebug()) console.log(`[COLD-VAULT] Uploading to ${target.vaultName} (${target.cloudName})...`);
-      const result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, options.onProgress, options);
+      const result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
       if (__isNexDebug()) console.log(`[COLD-VAULT] Upload complete via ${target.vaultName}:`, result.secure_url);
       return {
         ...result,
@@ -148,7 +156,7 @@ export async function uploadMediaToCloudinary(file, options = {}) {
 function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSizeMb, onProgress, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.timeout = resourceType === 'video' ? 120000 : 45000;
+    xhr.timeout = resourceType === 'video' ? 60000 : 18000;
     xhr.ontimeout = () => reject(new Error(`Cloudinary upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
     const endpoint = vault.uploadUrl || `https://api.cloudinary.com/v1_1/${encodeURIComponent(vault.cloudName)}/${resourceType}/upload`;
 
@@ -175,8 +183,8 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
 
     if (xhr.upload && onProgress) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          const percent = Math.round((e.loaded / e.total) * 100);
+        if (e.lengthComputable && e.total > 0) {
+          const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const uploadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           onProgress(percent, `${uploadedMb} / ${fileSizeMb} MB`, vault.vaultName || vault.name);
         }

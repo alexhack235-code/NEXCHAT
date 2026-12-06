@@ -22,6 +22,50 @@ export const STATUS_VAULTS = [
   { index: 5, name: 'NEX-STATUS VAULT 5', access: 'public', configured: true },
 ];
 
+// Session-scoped fast-provider memory so repeated status uploads skip recently dead vaults
+let _lastFastStatusProvider = null;
+const _failedStatusProviders = new Map();
+const PROVIDER_COOLDOWN_MS = 3 * 60 * 1000;
+
+function isProviderCoolingDown(key) {
+  const until = _failedStatusProviders.get(key);
+  if (!until) return false;
+  if (Date.now() > until) {
+    _failedStatusProviders.delete(key);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Guarantees upload progress never moves backwards across XHR retries / provider failovers
+ * and reserves 95..100% strictly for server confirmation and publishing.
+ */
+export function createMonotonicProgress(onProgress) {
+  let highWater = 0;
+  return {
+    reportWire(rawPercent, msg, vaultName) {
+      const clamped = Math.max(highWater, Math.min(94, Math.round(Number(rawPercent) || 0)));
+      highWater = clamped;
+      if (typeof onProgress === 'function') {
+        onProgress(clamped, msg, vaultName);
+      }
+      return clamped;
+    },
+    reportStage(stagePercent, msg, vaultName) {
+      const clamped = Math.max(highWater, Math.min(100, Math.round(Number(stagePercent) || 0)));
+      highWater = clamped;
+      if (typeof onProgress === 'function') {
+        onProgress(clamped, msg, vaultName);
+      }
+      return clamped;
+    },
+    getCurrent() {
+      return highWater;
+    },
+  };
+}
+
 /**
  * Uploads status media to a specific Status Vault via /api/upload.
  * @private
@@ -56,13 +100,16 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
 
     if (xhr.upload && options.onProgress) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          const percent = Math.round((e.loaded / e.total) * 100);
+        if (e.lengthComputable && e.total > 0) {
+          const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const loadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           options.onProgress(percent, `${loadedMb} / ${fileSizeMb} MB`, vault.name);
         }
       };
     }
+
+    xhr.timeout = (file.type || '').startsWith('video/') ? 45000 : 18000;
+    xhr.ontimeout = () => reject(new Error(`${vault.name} upload timed out`));
 
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -126,101 +173,132 @@ export async function uploadStatusMedia(file, options = {}) {
   const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || ''));
   const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || ''));
   const resolvedCategory = isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image');
+  const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
+  const progress = createMonotonicProgress(options.onProgress);
 
-  // 1. Primary: Direct Cloudinary Multi-Vault (Images, Video, Audio)
-  try {
+  progress.reportStage(2, `Preparing upload (${fileSizeMb} MB)...`, 'Status Pipeline');
+
+  const tryCloudinary = async () => {
     const cldOpts = {
       folder: 'nexchat-statuses',
       onXHRCreated: options.onXHRCreated,
       onProgress: (percent, msg) => {
-        if (options.onProgress) options.onProgress(percent, msg, 'Cloudinary Vault');
+        progress.reportWire(percent, msg, 'Cloudinary Vault');
       },
     };
     const cldRes = isVideoFile
       ? await uploadVideoToCloudinary(file, cldOpts)
       : (isAudioFile ? await uploadAudioToCloudinary(file, cldOpts) : await uploadImageToCloudinary(file, cldOpts));
     const resolvedUrl = cldRes?.secure_url || cldRes?.downloadURL || cldRes?.url;
-    if (resolvedUrl) {
-      return {
-        url: resolvedUrl,
-        rawBlobUrl: resolvedUrl,
-        pathname: cldRes.public_id || cleanName,
-        vault: cldRes.vault || 'Cloudinary Global Vault',
-        vaultIndex: -1,
-        access: 'public',
-        fileName: file.name || cleanName,
-        fileSize: file.size,
-        fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
-        mediaType: resolvedCategory,
-      };
-    }
-  } catch (cldErr) {
-    if (__isNexDebug()) console.warn('[NEX-STATUS] Cloudinary primary failed:', cldErr?.message || cldErr);
-  }
+    if (!resolvedUrl) throw new Error('Cloudinary returned no URL');
+    progress.reportStage(97, 'Verified on Cloudinary CDN', cldRes.vault || 'Cloudinary Global Vault');
+    return {
+      url: resolvedUrl,
+      rawBlobUrl: resolvedUrl,
+      pathname: cldRes.public_id || cleanName,
+      vault: cldRes.vault || 'Cloudinary Global Vault',
+      vaultIndex: -1,
+      access: 'public',
+      fileName: file.name || cleanName,
+      fileSize: file.size,
+      fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+      mediaType: resolvedCategory,
+    };
+  };
 
-  // 2. Secondary: ImageKit Multi-Vault Pool (12 Geo-Edge Vaults)
-  try {
+  const tryImageKit = async () => {
     const ikRes = await uploadToImageKit(file, {
       folder: '/nexchat-statuses',
       uid: options.uid,
-      onProgress: options.onProgress,
+      onProgress: (percent, msg, vName) => progress.reportWire(percent, msg, vName || 'ImageKit Vault'),
       onXHRCreated: options.onXHRCreated,
       onVaultSwitch: options.onVaultSwitch,
     });
-    if (ikRes && ikRes.url) {
-      return {
-        url: ikRes.url,
-        rawBlobUrl: ikRes.downloadUrl || ikRes.url,
-        pathname: ikRes.fileId || cleanName,
-        vault: ikRes.vault || 'ImageKit Status Vault',
-        vaultIndex: ikRes.vaultIndex || -1,
-        access: 'public',
-        fileName: ikRes.name || file.name || cleanName,
-        fileSize: ikRes.size || file.size,
-        fileType: ikRes.fileType || file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
-        mediaType: resolvedCategory,
-      };
-    }
-  } catch (ikErr) {
-    if (__isNexDebug()) console.warn('[NEX-STATUS] ImageKit fallback failed:', ikErr?.message || ikErr);
-  }
+    if (!ikRes || !ikRes.url) throw new Error('ImageKit returned no URL');
+    progress.reportStage(97, 'Verified on ImageKit CDN', ikRes.vault || 'ImageKit Status Vault');
+    return {
+      url: ikRes.url,
+      rawBlobUrl: ikRes.downloadUrl || ikRes.url,
+      pathname: ikRes.fileId || cleanName,
+      vault: ikRes.vault || 'ImageKit Status Vault',
+      vaultIndex: ikRes.vaultIndex || -1,
+      access: 'public',
+      fileName: ikRes.name || file.name || cleanName,
+      fileSize: ikRes.size || file.size,
+      fileType: ikRes.fileType || file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+      mediaType: resolvedCategory,
+    };
+  };
 
-  // 3. Tertiary: Standalone NEX-STORAGE-API Gateway (for files <= 3.2MB)
-  if (file.size <= 3.2 * 1024 * 1024) {
-    try {
-      const gwRes = await storageApiClient.uploadMedia(file, {
-        fileName: file.name || cleanName,
-        fileType: resolvedCategory,
-        category: 'status',
-        userId: options.uid || 'anon',
-      });
-      if (gwRes && gwRes.url) {
-        return {
-          url: gwRes.url,
-          rawBlobUrl: gwRes.url,
-          pathname: gwRes.publicId || cleanName,
-          vault: gwRes.vaultName || 'NEX-STORAGE-API Status',
-          vaultIndex: gwRes.vaultId || -1,
-          access: 'public',
-          fileName: file.name || cleanName,
-          fileSize: gwRes.bytes || file.size,
-          fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
-          mediaType: resolvedCategory,
-        };
+  const tryGateway = async () => {
+    if (file.size > 3.2 * 1024 * 1024) throw new Error('File exceeds gateway 3.2MB ceiling');
+    progress.reportStage(Math.max(progress.getCurrent(), 35), `Uploading via Storage Gateway (${fileSizeMb} MB)...`, 'NEX-STORAGE-API');
+    const gwRes = await storageApiClient.uploadMedia(file, {
+      fileName: file.name || cleanName,
+      fileType: resolvedCategory,
+      category: 'status',
+      userId: options.uid || 'anon',
+    });
+    if (!gwRes || !gwRes.url) throw new Error('Storage Gateway returned no URL');
+    progress.reportStage(97, 'Verified on Storage Gateway', gwRes.vaultName || 'NEX-STORAGE-API Status');
+    return {
+      url: gwRes.url,
+      rawBlobUrl: gwRes.url,
+      pathname: gwRes.publicId || cleanName,
+      vault: gwRes.vaultName || 'NEX-STORAGE-API Status',
+      vaultIndex: gwRes.vaultId || -1,
+      access: 'public',
+      fileName: file.name || cleanName,
+      fileSize: gwRes.bytes || file.size,
+      fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+      mediaType: resolvedCategory,
+    };
+  };
+
+  const tryBlob = async () => {
+    const startIndex = options.startVault !== undefined ? Math.max(1, Math.min(5, options.startVault)) : 1;
+    const blobCandidates = [startIndex, startIndex === 5 ? 1 : startIndex + 1];
+    let lastBlobErr = null;
+    for (const vaultIdx of blobCandidates) {
+      try {
+        const res = await uploadToSingleStatusVault(file, vaultIdx, {
+          ...options,
+          onProgress: (pct, msg, vName) => progress.reportWire(pct, msg, vName),
+        });
+        progress.reportStage(97, 'Verified on Status Vault', res.vault);
+        return res;
+      } catch (err) {
+        lastBlobErr = err;
+        if (__isNexDebug()) console.warn(`[NEX-STATUS] Status Blob Vault ${vaultIdx} failed:`, err.message);
       }
-    } catch (gwErr) {
-      if (__isNexDebug()) console.warn('[NEX-STATUS] Storage gateway fallback failed:', gwErr?.message || gwErr);
     }
-  }
+    throw lastBlobErr || new Error('Status Blob vaults unavailable');
+  };
 
-  // 4. Quaternary: Vercel Blob Status Vaults (try 2 vaults sequentially)
-  const startIndex = options.startVault !== undefined ? Math.max(1, Math.min(5, options.startVault)) : 1;
-  const blobCandidates = [startIndex, startIndex === 5 ? 1 : startIndex + 1];
-  for (const vaultIdx of blobCandidates) {
+  const baseOrder = [
+    ['cloudinary', tryCloudinary],
+    ['imagekit', tryImageKit],
+    ['blob', tryBlob],
+    ['gateway', tryGateway],
+  ];
+
+  // Prioritize the last fast working provider first and defer recently failed providers
+  const ordered = [
+    ...baseOrder.filter(([k]) => k === _lastFastStatusProvider),
+    ...baseOrder.filter(([k]) => k !== _lastFastStatusProvider && !isProviderCoolingDown(k)),
+    ...baseOrder.filter(([k]) => k !== _lastFastStatusProvider && isProviderCoolingDown(k)),
+  ];
+
+  for (const [key, runner] of ordered) {
     try {
-      return await uploadToSingleStatusVault(file, vaultIdx, options);
+      const result = await runner();
+      _lastFastStatusProvider = key;
+      _failedStatusProviders.delete(key);
+      return result;
     } catch (err) {
-      if (__isNexDebug()) console.warn(`[NEX-STATUS] Status Blob Vault ${vaultIdx} failed:`, err.message);
+      if (err && err.name === 'AbortError') throw err;
+      _failedStatusProviders.set(key, Date.now() + PROVIDER_COOLDOWN_MS);
+      if (__isNexDebug()) console.warn(`[NEX-STATUS] Provider "${key}" failed:`, err?.message || err);
     }
   }
 

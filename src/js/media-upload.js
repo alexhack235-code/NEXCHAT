@@ -71,8 +71,8 @@ export async function uploadMediaBlob(file, options = {}) {
 
     if (xhr.upload && options.onProgress) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          const percent = Math.round((e.loaded / e.total) * 100);
+        if (e.lengthComputable && e.total > 0) {
+          const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const loadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           const totalMb = (e.total / (1024 * 1024)).toFixed(2);
           options.onProgress(percent, `${loadedMb} / ${totalMb} MB`);
@@ -187,23 +187,39 @@ async function tryGatewayProvider(file, options) {
 export async function uploadAnyMedia(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
 
+  let maxReportedPct = 0;
+  const monotonicOpts = typeof options.onProgress === 'function'
+    ? {
+        ...options,
+        onProgress: (pct, msg, vaultName) => {
+          const clamped = Math.max(maxReportedPct, Math.min(94, Math.round(Number(pct) || 0)));
+          maxReportedPct = clamped;
+          options.onProgress(clamped, msg, vaultName);
+        },
+      }
+    : options;
+
   const providers = options.preferImageKit
     ? [
-        ['ImageKit', () => tryImageKitProvider(file, options)],
-        ['Cloudinary', () => tryCloudinaryProvider(file, options)],
-        ['NEX-STORAGE-API', () => tryGatewayProvider(file, options)],
-        ['Vercel Blob', () => uploadMediaBlob(file, options)],
+        ['ImageKit', () => tryImageKitProvider(file, monotonicOpts)],
+        ['Cloudinary', () => tryCloudinaryProvider(file, monotonicOpts)],
+        ['NEX-STORAGE-API', () => tryGatewayProvider(file, monotonicOpts)],
+        ['Vercel Blob', () => uploadMediaBlob(file, monotonicOpts)],
       ]
     : [
-        ['Cloudinary', () => tryCloudinaryProvider(file, options)],
-        ['ImageKit', () => tryImageKitProvider(file, options)],
-        ['NEX-STORAGE-API', () => tryGatewayProvider(file, options)],
-        ['Vercel Blob', () => uploadMediaBlob(file, options)],
+        ['Cloudinary', () => tryCloudinaryProvider(file, monotonicOpts)],
+        ['ImageKit', () => tryImageKitProvider(file, monotonicOpts)],
+        ['NEX-STORAGE-API', () => tryGatewayProvider(file, monotonicOpts)],
+        ['Vercel Blob', () => uploadMediaBlob(file, monotonicOpts)],
       ];
 
   for (const [label, fn] of providers) {
     try {
-      return await fn();
+      const res = await fn();
+      if (typeof options.onProgress === 'function') {
+        options.onProgress(98, 'Finalizing...', res?.vault || label);
+      }
+      return res;
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       if (__isNexDebug()) console.warn(`[STORAGE] ${label} upload failed, trying next storage provider:`, err?.message || err);

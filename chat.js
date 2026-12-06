@@ -15099,10 +15099,13 @@ if (modal) modal.style.display = 'flex';
       }
       const uploadActionType = isVideo ? 'sending_video' : (isImg ? 'sending_photo' : 'sending_file');
       if (window.broadcastUserAction) window.broadcastUserAction(uploadActionType, chatId);
+      let maxChatUploadPct = 0;
       const updateProgress = (progress, text) => {
-        if (percentageEl) percentageEl.textContent = `${Math.round(progress)}%`;
-if (sizeEl) sizeEl.textContent = text || `${((totalSize * progress / 100) / 1024 / 1024).toFixed(2)} / ${totalSizeMB} MB`;
-if (circle) circle.style.strokeDashoffset = `${circumference - (circumference * progress / 100)}`;
+        const clamped = Math.max(maxChatUploadPct, Math.min(100, Math.round(Number(progress) || 0)));
+        maxChatUploadPct = clamped;
+        if (percentageEl) percentageEl.textContent = `${clamped}%`;
+        if (sizeEl) sizeEl.textContent = text || `${((totalSize * clamped / 100) / 1024 / 1024).toFixed(2)} / ${totalSizeMB} MB`;
+        if (circle) circle.style.strokeDashoffset = `${circumference - (circumference * clamped / 100)}`;
       };
       const defaultMimeType = isVideo
         ? (file.type || 'video/mp4')
@@ -24649,55 +24652,63 @@ const progressBox = document.getElementById('statusUploadProgressContainer');
     const progressBar = document.getElementById('statusUploadProgressBar');
 let uploadedUrl = null;
     let fileType = 'text';
+    let maxStatusPct = 0;
+    const setStatusUploadProgress = (pct, msg, allowReset = false) => {
+      const targetPct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (allowReset) maxStatusPct = targetPct;
+      else maxStatusPct = Math.max(maxStatusPct, targetPct);
+      if (progressPercent) progressPercent.textContent = `${maxStatusPct}%`;
+      if (progressBar) progressBar.style.width = `${maxStatusPct}%`;
+      if (progressStatus && msg) progressStatus.textContent = msg;
+    };
 try {
       if (activeTab === 'audio') {
         const voiceBlob = window.NexStatusEliteSuite.getRecordedAudioBlob();
         const voiceFile = new File([voiceBlob], `voice_status_${Date.now()}.webm`, { type: 'audio/webm' });
-if (progressBox) progressBox.style.display = 'block';
-if (progressStatus) progressStatus.textContent = 'Uploading voice story to vault...';
-fileType = 'audio/webm';
-try {
+        if (progressBox) progressBox.style.display = 'block';
+        setStatusUploadProgress(0, 'Uploading voice story to vault...', true);
+        fileType = 'audio/webm';
+        try {
           const res = await uploadStatusMedia(voiceFile, {
             uid: myUID,
-onProgress: (pct, msg) => {
-              if (progressPercent) progressPercent.textContent = `${pct}%`;
-if (progressBar) progressBar.style.width = `${pct}%`;
-            }
+            onProgress: (pct, msg) => setStatusUploadProgress(pct, msg)
           });
-uploadedUrl = res.url || res.downloadUrl;
+          uploadedUrl = res.url || res.downloadUrl;
         } catch (vErr) {
-          const upRes = await uploadAnyMedia(voiceFile, { folder: 'status', uid: myUID });
-uploadedUrl = upRes.url || upRes.downloadUrl;
+          const upRes = await uploadAnyMedia(voiceFile, {
+            folder: 'status',
+            uid: myUID,
+            onProgress: (pct, msg) => setStatusUploadProgress(pct, msg)
+          });
+          uploadedUrl = upRes.url || upRes.downloadUrl;
         }
       } else if (isMedia && selectedStatusMediaFile) {
         if (progressBox) progressBox.style.display = 'block';
-if (progressStatus) progressStatus.textContent = 'Optimizing & uploading to vault...';
-let fileToUpload = selectedStatusMediaFile;
-if (window.NexStatusEliteSuite && fileToUpload.type && fileToUpload.type.startsWith('image/')) {
+        setStatusUploadProgress(0, 'Optimizing & uploading to vault...', true);
+        let fileToUpload = selectedStatusMediaFile;
+        if (window.NexStatusEliteSuite && fileToUpload.type && fileToUpload.type.startsWith('image/')) {
           try {
             fileToUpload = await window.NexStatusEliteSuite.optimizeImage(fileToUpload);
           } catch (_) {}
         }
-fileType = fileToUpload.type || 'image/jpeg';
-try {
+        fileType = fileToUpload.type || 'image/jpeg';
+        try {
           const res = await uploadStatusMedia(fileToUpload, {
             uid: myUID,
-onProgress: (pct, msg) => {
-              if (progressPercent) progressPercent.textContent = `${pct}%`;
-if (progressBar) progressBar.style.width = `${pct}%`;
-if (progressStatus && msg) progressStatus.textContent = msg;
-            }
+            onProgress: (pct, msg) => setStatusUploadProgress(pct, msg)
           });
-uploadedUrl = res.url || res.downloadUrl;
+          uploadedUrl = res.url || res.downloadUrl;
         } catch (vaultErr) {
           console.warn('[STATUS] Vault cascade fallback:', vaultErr);
-          const upRes = await uploadAnyMedia(fileToUpload, { folder: 'status', uid: myUID });
-uploadedUrl = upRes.url || upRes.downloadUrl;
+          const upRes = await uploadAnyMedia(fileToUpload, {
+            folder: 'status',
+            uid: myUID,
+            onProgress: (pct, msg) => setStatusUploadProgress(pct, msg)
+          });
+          uploadedUrl = upRes.url || upRes.downloadUrl;
         }
       }
-if (progressStatus) progressStatus.textContent = 'Publishing status update...';
-if (progressPercent) progressPercent.textContent = '100%';
-if (progressBar) progressBar.style.width = '100%';
+      setStatusUploadProgress(100, 'Publishing status update...');
 const now = Date.now();
       const expiresAtMs = now + 86400000;
 // Safeguard against Firestore 1MB property limit:

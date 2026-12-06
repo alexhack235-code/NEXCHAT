@@ -32,7 +32,7 @@ function isIkVaultDead(idx) {
 export async function getImageKitAuthParameters(vaultIndex) {
   const url = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
   const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 8000);
+  const tid = setTimeout(() => controller.abort(), 4000);
   try {
     const resp = await fetch(url, { signal: controller.signal });
     if (!resp.ok) {
@@ -77,8 +77,8 @@ async function uploadToSingleVault(file, authData, options = {}) {
 
     if (xhr.upload && typeof options.onProgress === 'function') {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          const percent = Math.round((e.loaded / e.total) * 100);
+        if (e.lengthComputable && e.total > 0) {
+          const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const loadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           const totalMb = (e.total / (1024 * 1024)).toFixed(2);
           options.onProgress(percent, `${loadedMb} / ${totalMb} MB`, authData.vaultName);
@@ -119,8 +119,8 @@ async function uploadToSingleVault(file, authData, options = {}) {
     };
 
     xhr.onerror = () => reject(new Error('Network connection error to ImageKit CDN'));
-    xhr.ontimeout = () => reject(new Error('ImageKit upload timed out after 90 seconds'));
-    xhr.timeout = 90000;
+    xhr.ontimeout = () => reject(new Error('ImageKit upload timed out'));
+    xhr.timeout = (file.type || '').startsWith('video/') ? 55000 : 18000;
 
     xhr.send(formData);
   });
@@ -145,10 +145,21 @@ export async function uploadToImageKit(file, options = {}) {
   const initialAuth = await getImageKitAuthParameters();
   const rawIndices = initialAuth.availableVaultIndices || [initialAuth.vaultIndex];
   const healthyFirst = rawIndices.filter((idx) => !isIkVaultDead(idx));
-  const availableIndices = healthyFirst.length ? healthyFirst : rawIndices;
+  const availableIndices = (healthyFirst.length ? healthyFirst : rawIndices).slice(0, 3);
 
   let currentAuth = initialAuth;
   let lastError = null;
+  let maxReportedPct = 0;
+  const ikOpts = typeof options.onProgress === 'function'
+    ? {
+        ...options,
+        onProgress: (pct, msg, vName) => {
+          const clamped = Math.max(maxReportedPct, Math.min(94, Math.round(Number(pct) || 0)));
+          maxReportedPct = clamped;
+          options.onProgress(clamped, msg, vName);
+        },
+      }
+    : options;
 
   for (let i = 0; i < availableIndices.length; i++) {
     const vaultIdx = availableIndices[i];
@@ -168,7 +179,7 @@ export async function uploadToImageKit(file, options = {}) {
 
     try {
       if (__isNexDebug()) console.log(`[IMAGEKIT-POOL] Attempting upload to ${currentAuth.vaultName}...`);
-      const result = await uploadToSingleVault(file, currentAuth, options);
+      const result = await uploadToSingleVault(file, currentAuth, ikOpts);
       if (__isNexDebug()) console.log(`[IMAGEKIT-POOL] Successfully stored in ${currentAuth.vaultName}:`, result.url);
       return result;
     } catch (uploadErr) {

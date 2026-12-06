@@ -262,6 +262,10 @@
       "destination": "/api/imagekit-auth?mode=vault"
     },
     {
+      "source": "/api/telegram-stickers",
+      "destination": "/api/imagekit-auth?mode=telegram-stickers"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     }

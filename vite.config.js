@@ -57,6 +57,35 @@ function vercelApiDevPlugin() {
       return;
     }
 
+    if (rawUrl.startsWith('/api/telegram-stickers')) {
+      try {
+        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
+        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
+        if (!res.status) {
+          res.status = function(code) {
+            this.statusCode = code;
+            return this;
+          };
+        }
+        if (!res.json) {
+          res.json = function(data) {
+            this.setHeader('Content-Type', 'application/json');
+            this.end(JSON.stringify(data));
+            return this;
+          };
+        }
+        const tgMod = './api/_telegram-stickers.js';
+        const { default: tgHandler } = await import(/* @vite-ignore */ tgMod);
+        await tgHandler(req, res);
+      } catch (err) {
+        console.error('[Vite Dev API] /api/telegram-stickers error:', err);
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
     if (rawUrl.startsWith('/api/upload')) {
       try {
         const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);

@@ -655,6 +655,9 @@
                 <span class="sticker-modal-title">Sticker Hub & Store</span>
               </div>
               <div class="sticker-header-right">
+                <button type="button" id="openStickerImporterBtn" class="sticker-create-quick-btn" title="Import WhatsApp or Telegram Sticker Packs" style="background: rgba(34,211,238,0.14); border-color: rgba(34,211,238,0.35); color: #67e8f9;">
+                  <i class="fa-solid fa-file-import"></i> <span>Import WA/TG</span>
+                </button>
                 <button type="button" id="openStickerCreatorBtn" class="sticker-create-quick-btn" title="Create Your Own Custom Sticker">
                   <i class="fa-solid fa-wand-magic-sparkles"></i> <span>Create Sticker</span>
                 </button>
@@ -817,6 +820,24 @@
           }
         }
       });
+
+      // Open WA/TG importer tab in Settings from store modal
+      const openImporterBtn = document.getElementById('openStickerImporterBtn');
+      if (openImporterBtn) {
+        openImporterBtn.addEventListener('click', () => {
+          this.closeStoreModal();
+          const settingsBtn = document.getElementById('settingsBtn') || document.getElementById('openSettingsBtn');
+          const settingsModal = document.getElementById('settingsModal');
+          if (settingsModal && settingsModal.style.display !== 'flex') {
+            if (settingsBtn) settingsBtn.click();
+            else settingsModal.style.display = 'flex';
+          }
+          setTimeout(() => {
+            const tabBtn = document.querySelector('#settingsModal .settings-nav-tab[data-tab="tab-stickers"]');
+            if (tabBtn) tabBtn.click();
+          }, 50);
+        });
+      }
 
       // Open creator from store modal
       const openCreatorBtn = document.getElementById('openStickerCreatorBtn');
@@ -1115,6 +1136,15 @@
             img.src = s.dataUrl;
             img.className = 'sticker-tile-img';
             tile.appendChild(img);
+          }
+
+          if (s.source === 'whatsapp' || s.source === 'telegram') {
+            const srcBadge = document.createElement('span');
+            srcBadge.textContent = s.source === 'whatsapp' ? 'WA' : 'TG';
+            srcBadge.style.cssText = s.source === 'whatsapp'
+              ? 'position:absolute;left:4px;top:4px;font-size:9px;font-weight:700;padding:1px 4px;border-radius:5px;background:rgba(37,211,102,0.9);color:#052e16;pointer-events:none;'
+              : 'position:absolute;left:4px;top:4px;font-size:9px;font-weight:700;padding:1px 4px;border-radius:5px;background:rgba(56,189,248,0.9);color:#082f49;pointer-events:none;';
+            tile.appendChild(srcBadge);
           }
 
           if (s.hasAudio || s.audioUrl || (s.soundPreset && s.soundPreset !== 'none') || s.isVideoSticker) {

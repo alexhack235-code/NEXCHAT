@@ -3417,6 +3417,11 @@
                   <span>Storage &amp; Data</span>
                   <span class="settings-tab-microbadge" style="background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.3);">CACHE &amp; NET</span>
                 </button>
+                <button type="button" class="settings-nav-tab" data-tab="tab-stickers">
+                  <i class="fa-solid fa-icons" style="color: #22d3ee;"></i>
+                  <span>Stickers (WA / TG)</span>
+                  <span class="settings-tab-microbadge" style="background: rgba(34,211,238,0.15); color: #22d3ee; border: 1px solid rgba(34,211,238,0.3);">IMPORT</span>
+                </button>
               </div>
 
               <div class="settings-nav-group">
@@ -4744,6 +4749,137 @@
                         <span class="slider"></span>
                       </label>
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- TAB: STICKERS (WHATSAPP & TELEGRAM IMPORTER) -->
+              <div class="settings-tab-pane" id="tab-stickers">
+                <style>
+                  #tab-stickers .ext-sticker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+                  #tab-stickers .ext-sticker-card { background: rgba(15,23,42,0.55); border: 1px solid rgba(148,163,184,0.18); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+                  #tab-stickers .ext-sticker-card-head { display: flex; align-items: center; gap: 10px; }
+                  #tab-stickers .ext-sticker-icon { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; }
+                  #tab-stickers .ext-sticker-icon.wa { background: rgba(37,211,102,0.16); color: #25d366; border: 1px solid rgba(37,211,102,0.3); }
+                  #tab-stickers .ext-sticker-icon.tg { background: rgba(36,161,222,0.16); color: #38bdf8; border: 1px solid rgba(56,189,248,0.3); }
+                  #tab-stickers .ext-sticker-drop { border: 1.5px dashed rgba(148,163,184,0.35); border-radius: 12px; padding: 14px; text-align: center; font-size: 0.78rem; color: #94a3b8; transition: 0.2s ease; }
+                  #tab-stickers .ext-sticker-drop.dragover { border-color: #25d366; background: rgba(37,211,102,0.08); color: #e2e8f0; }
+                  #tab-stickers .ext-sticker-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+                  #tab-stickers .ext-sticker-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.22); background: rgba(30,41,59,0.75); color: #e2e8f0; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+                  #tab-stickers .ext-sticker-btn.primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); border-color: transparent; color: #fff; }
+                  #tab-stickers .ext-sticker-btn.wa { background: rgba(37,211,102,0.18); border-color: rgba(37,211,102,0.38); color: #86efac; }
+                  #tab-stickers .ext-sticker-input-row { display: flex; gap: 8px; align-items: center; }
+                  #tab-stickers .ext-sticker-input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.25); background: rgba(2,6,23,0.65); color: #f8fafc; font-size: 0.8rem; }
+                  #tab-stickers .ext-sticker-progress { display: none; padding: 12px; border-radius: 12px; background: rgba(15,23,42,0.8); border: 1px solid rgba(56,189,248,0.28); margin-top: 12px; }
+                  #tab-stickers .ext-sticker-progress-bar { height: 7px; border-radius: 999px; background: rgba(148,163,184,0.2); overflow: hidden; margin-top: 8px; }
+                  #tab-stickers .ext-sticker-progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22d3ee, #6366f1); transition: width 0.2s ease; }
+                  #tab-stickers .ext-sticker-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; margin-top: 10px; max-height: 220px; overflow-y: auto; padding: 4px; }
+                  #tab-stickers .ext-sticker-thumb { position: relative; aspect-ratio: 1; border-radius: 10px; background: rgba(2,6,23,0.55); border: 1px solid rgba(148,163,184,0.16); display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 4px; }
+                  #tab-stickers .ext-sticker-thumb img, #tab-stickers .ext-sticker-thumb video { max-width: 100%; max-height: 100%; object-fit: contain; }
+                  #tab-stickers .ext-sticker-src { position: absolute; left: 4px; top: 4px; font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 5px; }
+                  #tab-stickers .ext-sticker-src.wa { background: rgba(37,211,102,0.85); color: #052e16; }
+                  #tab-stickers .ext-sticker-src.tg { background: rgba(56,189,248,0.9); color: #082f49; }
+                  #tab-stickers .ext-sticker-del { position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 999px; border: none; background: rgba(239,68,68,0.85); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; display: none; align-items: center; justify-content: center; }
+                  #tab-stickers .ext-sticker-thumb:hover .ext-sticker-del { display: inline-flex; }
+                  #tab-stickers .ext-sticker-empty { grid-column: 1 / -1; text-align: center; padding: 18px; color: #94a3b8; font-size: 0.8rem; }
+                </style>
+
+                <div class="settings-section">
+                  <div class="settings-section-header">
+                    <i class="fa-solid fa-icons"></i>
+                    <span>WhatsApp &amp; Telegram Sticker Importer</span>
+                  </div>
+                  <p style="font-size: 0.8rem; color: #94a3b8; margin: 0 0 14px;">
+                    Import your own WhatsApp sticker packs (<code>.wastickers</code>, <code>.zip</code>, <code>.webp</code>, or exported folders) and Telegram packs (via official <code>t.me/addstickers/...</code> links or exported folders) directly into <strong>My Stickers</strong>. Stored locally in IndexedDB so it loads fast everywhere in NEXCHAT.
+                  </p>
+
+                  <div class="ext-sticker-grid">
+                    <!-- WHATSAPP PACK IMPORTER -->
+                    <div class="ext-sticker-card">
+                      <div class="ext-sticker-card-head">
+                        <span class="ext-sticker-icon wa"><i class="fa-brands fa-whatsapp"></i></span>
+                        <div>
+                          <div style="font-weight: 700; font-size: 0.9rem;">WhatsApp Sticker Packs</div>
+                          <div style="font-size: 0.72rem; color: #94a3b8;">Supports .wastickers, .zip, .webp, .png, .gif &amp; folders</div>
+                        </div>
+                      </div>
+                      <div id="waStickerDropZone" class="ext-sticker-drop">
+                        <i class="fa-solid fa-cloud-arrow-up" style="font-size: 1.2rem; margin-bottom: 4px; display: block; color: #25d366;"></i>
+                        Drop <code>.wastickers</code> / <code>.zip</code> / <code>.webp</code> files here
+                      </div>
+                      <div class="ext-sticker-actions">
+                        <button type="button" id="waPickArchiveBtn" class="ext-sticker-btn wa">
+                          <i class="fa-solid fa-file-zipper"></i> Select .wastickers / Files
+                        </button>
+                        <button type="button" id="waPickFolderBtn" class="ext-sticker-btn">
+                          <i class="fa-solid fa-folder-open"></i> Import Sticker Folder
+                        </button>
+                      </div>
+                      <input type="file" id="waStickerArchiveInput" accept=".wastickers,.zip,.webp,.png,.jpg,.jpeg,.gif,.webm,.mp4" multiple style="display:none;" />
+                      <input type="file" id="waStickerFolderInput" webkitdirectory directory multiple style="display:none;" />
+                    </div>
+
+                    <!-- TELEGRAM PACK IMPORTER -->
+                    <div class="ext-sticker-card">
+                      <div class="ext-sticker-card-head">
+                        <span class="ext-sticker-icon tg"><i class="fa-brands fa-telegram"></i></span>
+                        <div>
+                          <div style="font-weight: 700; font-size: 0.9rem;">Telegram Sticker Packs</div>
+                          <div style="font-size: 0.72rem; color: #94a3b8;">Official Bot API (<code>t.me/addstickers/...</code>) or exported folder</div>
+                        </div>
+                      </div>
+                      <div class="ext-sticker-input-row">
+                        <input type="text" id="tgStickerPackInput" class="ext-sticker-input" placeholder="https://t.me/addstickers/Animals or pack name" />
+                        <button type="button" id="tgImportPackBtn" class="ext-sticker-btn primary">
+                          <i class="fa-solid fa-download"></i> Fetch
+                        </button>
+                      </div>
+                      <div class="ext-sticker-input-row">
+                        <input type="password" id="tgBotTokenInput" class="ext-sticker-input" placeholder="Optional @BotFather token (saved locally per account)" autocomplete="off" />
+                        <button type="button" id="tgToggleTokenVisibilityBtn" class="ext-sticker-btn" title="Show/Hide Token">
+                          <i class="fa-solid fa-eye"></i>
+                        </button>
+                      </div>
+                      <div class="ext-sticker-actions">
+                        <button type="button" id="tgPickFolderBtn" class="ext-sticker-btn">
+                          <i class="fa-solid fa-folder-open"></i> Import Exported TG Folder
+                        </button>
+                      </div>
+                      <input type="file" id="tgStickerFolderInput" webkitdirectory directory multiple style="display:none;" />
+                    </div>
+                  </div>
+
+                  <!-- IMPORT PROGRESS BAR -->
+                  <div id="extStickerProgressCard" class="ext-sticker-progress">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:0.78rem;">
+                      <span id="extStickerStatusText">Ready</span>
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <span id="extStickerProgressPct" style="font-weight:700; color:#38bdf8;"></span>
+                        <button type="button" id="extStickerCancelBtn" class="ext-sticker-btn" style="display:none; padding:4px 8px; font-size:0.72rem;">Cancel</button>
+                      </div>
+                    </div>
+                    <div class="ext-sticker-progress-bar">
+                      <div id="extStickerProgressFill" class="ext-sticker-progress-fill"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- IMPORTED STICKERS LIBRARY -->
+                <div class="settings-section" style="margin-top: 14px;">
+                  <div class="settings-section-header" style="justify-content: space-between;">
+                    <span><i class="fa-solid fa-box-archive"></i> Imported Stickers Library</span>
+                    <span id="extStickerCountBadge" style="font-size:0.75rem; color:#22d3ee; font-weight:600;">0 imported</span>
+                  </div>
+                  <div class="ext-sticker-actions" style="margin-bottom: 6px;">
+                    <button type="button" id="extStickerOpenStoreBtn" class="ext-sticker-btn primary">
+                      <i class="fa-solid fa-arrow-up-right-from-square"></i> Open in Sticker Picker
+                    </button>
+                    <button type="button" id="extStickerClearBtn" class="ext-sticker-btn" style="display:none; border-color:rgba(239,68,68,0.4); color:#fca5a5;">
+                      <i class="fa-solid fa-trash-can"></i> Clear All Imported
+                    </button>
+                  </div>
+                  <div id="extStickerLibraryGrid" class="ext-sticker-library-grid">
+                    <div class="ext-sticker-empty"><i class="fa-regular fa-face-smile"></i> No WhatsApp or Telegram stickers imported yet.</div>
                   </div>
                 </div>
               </div>
@@ -9457,6 +9593,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <script type="module" src="button-setup.js"></script>
   <script defer src="./src/js/status-elite-suite.js"></script>
   <script defer src="./src/js/sticker-store.js"></script>
+  <script defer src="./src/js/external-sticker-importer.js"></script>
   <script defer src="./src/js/voice-recorder.js"></script>
   <script defer src="./src/js/webrtc-call.js"></script>
   <script type="module" src="./src/js/fast-translator-core.js"></script>
