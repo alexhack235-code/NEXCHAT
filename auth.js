@@ -20,19 +20,45 @@ function syncAuthenticatedIdentityCache(uid, meta = {}) {
   if (!uid) return;
   try {
     const prevUid = localStorage.getItem('last_active_chat_uid') || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
-    if (prevUid && prevUid !== uid) {
+    const isDifferentOrFresh = Boolean(meta.isFreshSignup || !prevUid || prevUid !== uid);
+    if (isDifferentOrFresh) {
       [
-        'myUID', 'myUsername', 'myProfilePic', 'auth_profile_pic',
-        'auth_photo', 'profilePic', 'photoURL', 'nex_profile_pic',
+        'myUID', 'myUsername', 'myProfilePic', 'auth_profile_pic', 'auth_avatar',
+        'auth_photo', 'profilePic', 'photoURL', 'nex_profile_pic', 'auth_name',
+        'auth_username', 'username', 'nex_user_name', 'auth_email',
         'nex_global_drop_avatar', 'nex_global_drop_banner', 'nex_global_drop_banner_pos',
         'nex_global_drop_bio', 'nex_global_drop_location', 'nex_global_drop_links',
         'nex_display_name', 'nex_username', 'selected_chat_id', 'selected_chat_name',
         'selected_chat_pic', 'selected_chat_type', 'active_chat_user',
-        'nex_deleted_chats', 'nexchat_channels_vault', 'nexchat_followed_channels',
-        'currentUser', 'nexchat_background', `nex_cached_contacts_${prevUid}`
-      ].forEach((k) => {
+        'nex_deleted_chats', 'nex_local_chats', 'chronex_ai_messages',
+        'nex_locked_chats_cache', 'nex_vanished_chats', 'nexchat_linked_session',
+        'nexchat_channels_vault', 'nexchat_followed_channels', 'nex_last_uid',
+        'user_tokens', 'nex_prev_user_tokens', 'nexchat_user_tokens', 'nex_user_tokens',
+        'currentUser', 'nexchat_background', prevUid ? `nex_cached_contacts_${prevUid}` : ''
+      ].filter(Boolean).forEach((k) => {
         try { localStorage.removeItem(k); } catch (_) {}
       });
+      // Purge any leftover per-UID caches from prior accounts on this browser
+      const scopedPrefixes = [
+        'nex_cached_contacts_',
+        'nex_local_chats_',
+        'chronex_ai_messages_',
+        'nexchat_channels_vault_',
+        'nexchat_followed_channels_',
+        'nex_locked_chats_cache_',
+        'nex_vanished_chats_'
+      ];
+      try {
+        const toDelete = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key) continue;
+          if (scopedPrefixes.some((p) => key.startsWith(p) && !key.endsWith(`_${uid}`))) {
+            toDelete.push(key);
+          }
+        }
+        toDelete.forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
+      } catch (_) {}
     }
     localStorage.setItem('auth_uid', uid);
     localStorage.setItem('myUID', uid);
@@ -615,7 +641,9 @@ function attachRegisterHandler() {
       // Non-blocking persistence initialization
       setPersistence(auth, browserLocalPersistence).catch(() => { });
 
+      window._nexRegistrationInProgress = true;
       const cred = await createUserWithEmailAndPassword(auth, email, pass);
+      syncAuthenticatedIdentityCache(cred.user.uid, { email, name, username, isFreshSignup: true });
       console.log('[AUTH] User created in Auth:', cred.user.uid);
 
       // Record IP registration quota synchronously with a tight timeout before writing profile
@@ -652,7 +680,7 @@ function attachRegisterHandler() {
 
       // 1. Immediately store to localStorage for zero-latency session continuity
       try {
-        syncAuthenticatedIdentityCache(cred.user.uid, { email, name, username, avatar: finalProfilePic });
+        syncAuthenticatedIdentityCache(cred.user.uid, { email, name, username, avatar: finalProfilePic, isFreshSignup: true });
         localStorage.setItem('currentUser', JSON.stringify(userData));
       } catch (_) { }
 
@@ -700,6 +728,7 @@ function attachRegisterHandler() {
       }
 
       // 5. Instantly notify & redirect
+      window._nexRegistrationInProgress = false;
       showLoginLoader('Registration Complete!', 'Redirecting to your workspace...');
       showResult('Successfully registered! Redirecting...', false);
       setTimeout(() => {
@@ -707,6 +736,7 @@ function attachRegisterHandler() {
         window.location.replace('profile-upload.html');
       }, 500);
     } catch (err) {
+      window._nexRegistrationInProgress = false;
       hideLoginLoader();
       console.error('[ERROR] Registration error:', err);
       let userFriendlyMessage = err.message || 'Registration failed. Please try again.';
@@ -988,7 +1018,7 @@ async function clearCacheAndRedirectToChat(targetUrl = 'chat.html', forceOnce = 
 }
 
 function redirectIfOnAuthPage(user) {
-  if (!user || !user.uid) return;
+  if (!user || !user.uid || window._nexRegistrationInProgress) return;
   const path = (window.location.pathname || '').toLowerCase();
   const isAuthPage = path === '' || path === '/' || path.endsWith('/') || path.endsWith('index.html') || path.includes('login.html');
   if (isAuthPage && !path.includes('profile') && !path.includes('chat') && !path.includes('register') && !path.includes('reset')) {

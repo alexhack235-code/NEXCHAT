@@ -1369,11 +1369,11 @@
                 <div class="nex-member-info">
                   <img src="logo.jpg" alt="Member" class="nex-member-avatar">
                   <div>
-                    <div class="nex-member-name">demonalexander526</div>
+                    <div class="nex-member-name" id="nexGroupSelfMemberName">${(window.myUsername || localStorage.getItem('myUsername') || 'You')}</div>
                     <span class="nex-role-badge owner"><i class="fa-solid fa-crown"></i> OWNER</span>
                   </div>
                 </div>
-                <span style="font-size: 10px; color: #00ff88; font-family: monospace;">ROOT</span>
+                <span style="font-size: 10px; color: #00ff88; font-family: monospace;">ACTIVE</span>
               </div>
               <div class="nex-member-row">
                 <div class="nex-member-info">
@@ -1839,11 +1839,18 @@ ${text}`;
     }
 
     renderMentionCandidates(popup, query, input, atIndex) {
+      const selfName = (window.myUsername || localStorage.getItem('myUsername') || 'You').replace(/\s+/g, '_');
+      const liveContacts = Array.isArray(window.loadedContactData)
+        ? window.loadedContactData.slice(0, 8).map((c) => ({
+            name: (c.username || c.name || 'User').replace(/\s+/g, '_'),
+            role: 'member',
+            badge: '<span class="nex-role-badge vip"><i class="fa-solid fa-user"></i> MEMBER</span>'
+          }))
+        : [];
       const members = [
-        { name: 'demonalexander526', role: 'owner', badge: '<span class="nex-role-badge owner"><i class="fa-solid fa-crown"></i> OWNER</span>' },
+        { name: selfName, role: 'owner', badge: '<span class="nex-role-badge owner"><i class="fa-solid fa-crown"></i> YOU</span>' },
         { name: 'ChronEX_AI', role: 'admin', badge: '<span class="nex-role-badge admin"><i class="fa-solid fa-robot"></i> AI MOD</span>' },
-        { name: 'operator', role: 'vip', badge: '<span class="nex-role-badge vip"><i class="fa-solid fa-gem"></i> VIP</span>' },
-        { name: 'security_sentinel', role: 'moderator', badge: '<span class="nex-role-badge moderator"><i class="fa-solid fa-shield-halved"></i> SEC</span>' }
+        ...liveContacts
       ];
 
       const filtered = members.filter(m => m.name.toLowerCase().includes(query));

@@ -798,12 +798,24 @@
   // MODULE 5: SPATIAL AUDIO PROXIMITY LOUNGE
   // ---------------------------------------------------------------------------
   const SpatialLoungeModule = {
-    peers: [
-      { id: 'p1', name: 'Alexander Hacker', x: 260, y: 190, isSelf: true, avatar: 'logo.jpg' },
-      { id: 'p2', name: 'Sunnmisola', x: 120, y: 100, isSelf: false, avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=200&h=200&q=80' },
-      { id: 'p3', name: 'DemonAlex', x: 380, y: 120, isSelf: false, avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=200&h=200&q=80' },
-      { id: 'p4', name: 'Operative Vance', x: 180, y: 290, isSelf: false, avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&h=200&q=80' }
-    ],
+    get peers() {
+      const selfName = window.myUsername || localStorage.getItem('myUsername') || 'You';
+      const selfPic = window.myProfilePic || localStorage.getItem('myProfilePic') || 'logo.jpg';
+      const base = [{ id: 'p_self', name: selfName, x: 260, y: 190, isSelf: true, avatar: selfPic }];
+      const contacts = Array.isArray(window.loadedContactData) ? window.loadedContactData.slice(0, 4) : [];
+      const coords = [[120, 100], [380, 120], [180, 290], [360, 270]];
+      contacts.forEach((c, idx) => {
+        base.push({
+          id: c.uid || c.id || `peer_${idx}`,
+          name: c.name || c.username || 'Contact',
+          x: coords[idx][0],
+          y: coords[idx][1],
+          isSelf: false,
+          avatar: c.pic || c.profilePic || 'logo.jpg'
+        });
+      });
+      return base;
+    },
 
     openModal() {
       if (!state.config.spatial_proximity_lounge) {

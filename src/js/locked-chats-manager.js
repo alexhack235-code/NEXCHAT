@@ -24,9 +24,14 @@
   'use strict';
 
   const STORAGE_KEY_PIN = 'nex_locked_chats_pin';
-  const STORAGE_KEY_CACHE = 'nex_locked_chats_cache';
+  const STORAGE_KEY_CACHE_PREFIX = 'nex_locked_chats_cache_';
   const DEFAULT_PIN = '1337'; // Default PIN if none configured
   const DURESS_PIN = '9999';  // Panic Duress PIN
+
+  function getLockedCacheKey() {
+    const uid = global.myUID || global.auth?.currentUser?.uid || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
+    return uid ? `${STORAGE_KEY_CACHE_PREFIX}${uid}` : '';
+  }
 
   class NexLockedChatsManager {
     constructor() {
@@ -52,8 +57,12 @@
     }
 
     loadLocalCache() {
+      this.lockedChatIds = new Set();
       try {
-        const cached = localStorage.getItem(STORAGE_KEY_CACHE);
+        try { localStorage.removeItem('nex_locked_chats_cache'); } catch (_) {}
+        const key = getLockedCacheKey();
+        if (!key) return;
+        const cached = localStorage.getItem(key);
         if (cached) {
           const arr = JSON.parse(cached);
           if (Array.isArray(arr)) {
@@ -65,7 +74,9 @@
 
     saveLocalCache() {
       try {
-        localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify(Array.from(this.lockedChatIds)));
+        const key = getLockedCacheKey();
+        if (!key) return;
+        localStorage.setItem(key, JSON.stringify(Array.from(this.lockedChatIds)));
       } catch (_) {}
     }
 

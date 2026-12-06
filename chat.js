@@ -19115,28 +19115,25 @@ if (authRedirectTimer) {
       clearTimeout(authRedirectTimer);
 authRedirectTimer = null;
     }
-// Secondary Paired Device Support: Check if authenticated via QR Code / Session Pairing
+// Secondary Paired Device Support: ONLY adopt QR paired session when nexchat_linked_session explicitly exists
 if (!user) {
       const linkedSessionRaw = localStorage.getItem('nexchat_linked_session');
-      const savedUid = localStorage.getItem('auth_uid');
-if (linkedSessionRaw || savedUid) {
-        let sessionUid = savedUid;
+      if (linkedSessionRaw) {
+        let sessionUid = '';
         let sessionUser = {};
-if (linkedSessionRaw) {
-          try {
-            const parsed = JSON.parse(linkedSessionRaw);
-sessionUid = sessionUid || parsed.uid || parsed.primaryUid;
-sessionUser = parsed.user || {};
-          } catch (_) {}
-        }
-if (sessionUid) {
+        try {
+          const parsed = JSON.parse(linkedSessionRaw);
+          sessionUid = parsed.uid || parsed.primaryUid || '';
+          sessionUser = parsed.user || {};
+        } catch (_) {}
+        if (sessionUid) {
           console.log('[AUTH] Adopting paired secondary session identity:', sessionUid);
-user = {
+          user = {
             uid: sessionUid,
-email: sessionUser.email || localStorage.getItem('auth_email') || '',
-displayName: sessionUser.name || localStorage.getItem('auth_name') || 'Linked Device',
-photoURL: sessionUser.photoURL || 'favicon.png',
-isLinkedDevice: true
+            email: sessionUser.email || localStorage.getItem('auth_email') || '',
+            displayName: sessionUser.name || localStorage.getItem('auth_name') || 'Linked Device',
+            photoURL: sessionUser.photoURL || 'favicon.png',
+            isLinkedDevice: true
           };
         }
       }
@@ -19162,10 +19159,16 @@ if (pageInitializedForCurrentUser && myUID === user.uid) {
         console.log(" Page already initialized for user:", user.uid);
 return;
       }
+const contactListEl = document.getElementById('contactList');
+const domOwnerUid = contactListEl?.dataset?.ownerUid || '';
 const prevAccountUid = localStorage.getItem('last_active_chat_uid') || (myUID && myUID !== user.uid ? myUID : '');
-const isAccountSwitch = Boolean(prevAccountUid && prevAccountUid !== user.uid);
+const isAccountSwitch = Boolean((prevAccountUid && prevAccountUid !== user.uid) || (domOwnerUid && domOwnerUid !== user.uid));
 if (isAccountSwitch) {
   window.loadedContactData = [];
+  window._nexFreshUserDocCache = null;
+  if (typeof _contactUserProfileCache !== 'undefined' && _contactUserProfileCache.clear) {
+    _contactUserProfileCache.clear();
+  }
   directChatMessageCache.clear();
   groupChatMessageCache.clear();
   approvedChatUsers = [];
@@ -19181,10 +19184,12 @@ if (isAccountSwitch) {
       'nex_profile_pic', 'nex_global_drop_avatar', 'nex_global_drop_banner', 'nex_global_drop_banner_pos',
       'nex_global_drop_bio', 'nex_global_drop_location', 'nex_global_drop_links', 'nex_display_name',
       'nex_username', 'selected_chat_id', 'selected_chat_name', 'selected_chat_pic',
-      'selected_chat_type', 'active_chat_user', 'nex_deleted_chats', `nex_cached_contacts_${prevAccountUid}`
-    ].forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
+      'selected_chat_type', 'active_chat_user', 'nex_deleted_chats', 'nex_local_chats',
+      'nex_locked_chats_cache', 'nex_vanished_chats', 'chronex_ai_messages',
+      prevAccountUid ? `nex_cached_contacts_${prevAccountUid}` : '',
+      prevAccountUid ? `nex_local_chats_${prevAccountUid}` : ''
+    ].filter(Boolean).forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
   } catch (_) {}
-  const contactListEl = document.getElementById('contactList');
   if (contactListEl) {
     const chronexEl = contactListEl.querySelector('li[data-chat-id="chronex-ai"]');
     contactListEl.innerHTML = '';
@@ -19196,6 +19201,9 @@ if (isAccountSwitch) {
     window.broadcastChannelsEngine.loadStorage();
     window.broadcastChannelsEngine.renderChannelsInUpdates();
   }
+}
+if (contactListEl) {
+  contactListEl.dataset.ownerUid = user.uid;
 }
 // Prevent any redirect attempts
 authRedirectInProgress = false;
@@ -19235,6 +19243,7 @@ try {
         const userDoc = await getDoc(doc(db, "users", myUID));
 if (userDoc.exists()) {
           const userData = userDoc.data();
+          window._nexFreshUserDocCache = { uid: myUID, data: userData, fetchedAt: Date.now() };
           const freshUsername = userData.username || userData.name || userData.displayName || user.displayName || cachedUsername || "";
           if (freshUsername) {
             myUsername = freshUsername;
@@ -19474,6 +19483,9 @@ console.log("?? Marked user as online");
         }
 try {
           console.log("?? Loading chat list after authentication...");
+if (window.NexLockedChats?.loadLocalCache) window.NexLockedChats.loadLocalCache();
+if (window.NexChatVanish?.loadVanishedChats) window.NexChatVanish.loadVanishedChats();
+if (window.syncLocalChatsToDOM) window.syncLocalChatsToDOM();
 loadContacts();
 loadStatuses();
 if (window.loadUserBackgroundOnAuth) {
@@ -26965,16 +26977,25 @@ function _getCachedOrEmptyContactListPrev() {
   return map;
 }
 
+const _failedMsgOrderFields = new Set();
 async function _fetchMessagesResilientDirection(messagesRef, fieldName, uid) {
-  try {
-    return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("timestamp", "desc"), limit(50)));
-  } catch (_) {
+  const tsKey = `${fieldName}:timestamp`;
+  const tmKey = `${fieldName}:time`;
+  if (!_failedMsgOrderFields.has(tsKey)) {
+    try {
+      return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("timestamp", "desc"), limit(50)));
+    } catch (_) {
+      _failedMsgOrderFields.add(tsKey);
+    }
+  }
+  if (!_failedMsgOrderFields.has(tmKey)) {
     try {
       return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("time", "desc"), limit(50)));
     } catch (__) {
-      return await getDocs(query(messagesRef, where(fieldName, "==", uid), limit(150)));
+      _failedMsgOrderFields.add(tmKey);
     }
   }
+  return await getDocs(query(messagesRef, where(fieldName, "==", uid), limit(150)));
 }
 
 async function _fetchContactProfilesBatched(uids, batchSize = 10) {
@@ -27213,8 +27234,7 @@ function _reconcileContactListChildren(contactList, desiredDirectNodes) {
     if (
       child.classList.contains('group-item') ||
       child.getAttribute('data-chat-type') === 'group' ||
-      child.classList.contains('local-chat') ||
-      child.dataset.localChat === 'true'
+      ((child.classList.contains('local-chat') || child.dataset.localChat === 'true') && (!child.dataset.ownerUid || child.dataset.ownerUid === myUID))
     ) {
       preservedTail.push(child);
     }
@@ -27275,9 +27295,15 @@ try {
     if (typeof contactsListener === 'function') {
       try { contactsListener(); } catch (e) {  }
     }
-const myUserDoc = await getDoc(doc(db, "users", myUID));
-if (runGen !== _loadContactsGen) return;
-    const myUserData = myUserDoc.exists() ? (myUserDoc.data() || {}) : {};
+    const freshCache = window._nexFreshUserDocCache;
+    let myUserData;
+    if (freshCache && freshCache.uid === myUID && (Date.now() - freshCache.fetchedAt) < 5000 && freshCache.data) {
+      myUserData = freshCache.data;
+    } else {
+      const myUserDoc = await getDoc(doc(db, "users", myUID));
+      if (runGen !== _loadContactsGen) return;
+      myUserData = myUserDoc.exists() ? (myUserDoc.data() || {}) : {};
+    }
     let rawContacts = myUserData.contacts || [];
     const archivedChats = myUserData.archivedChats || [];
     const lockedChats = myUserData.lockedChats || [];

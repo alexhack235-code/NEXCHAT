@@ -23,7 +23,12 @@
   'use strict';
 
   const STORAGE_KEY_ENABLED = 'nex_chat_vanish_enabled';
-  const STORAGE_KEY_CHATS = 'nex_vanished_chats';
+  const STORAGE_KEY_CHATS_PREFIX = 'nex_vanished_chats_';
+
+  function getVanishedStorageKey() {
+    const uid = global.myUID || global.auth?.currentUser?.uid || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
+    return uid ? `${STORAGE_KEY_CHATS_PREFIX}${uid}` : '';
+  }
   const STORAGE_KEY_TAP_COUNT = 'nex_vanish_tap_count';
   const STORAGE_KEY_TAP_TARGET = 'nex_vanish_tap_target';
   const STORAGE_KEY_REQUIRE_PIN = 'nex_vanish_require_pin';
@@ -65,8 +70,12 @@
     }
 
     loadVanishedChats() {
+      this.vanishedChatIds = new Set();
       try {
-        const stored = localStorage.getItem(STORAGE_KEY_CHATS);
+        try { localStorage.removeItem('nex_vanished_chats'); } catch (_) {}
+        const key = getVanishedStorageKey();
+        if (!key) return;
+        const stored = localStorage.getItem(key);
         if (stored) {
           const arr = JSON.parse(stored);
           if (Array.isArray(arr)) {
@@ -78,7 +87,9 @@
 
     saveVanishedChats() {
       try {
-        localStorage.setItem(STORAGE_KEY_CHATS, JSON.stringify(Array.from(this.vanishedChatIds)));
+        const key = getVanishedStorageKey();
+        if (!key) return;
+        localStorage.setItem(key, JSON.stringify(Array.from(this.vanishedChatIds)));
         this.updateBadgeCounts();
       } catch (_) {}
     }
