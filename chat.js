@@ -319,13 +319,48 @@ function isGifFileOrAttachment(target) {
   return Boolean(target.isGif || mime === 'image/gif' || /\.gif(\?|#|$)/i.test(name) || /\.gif(\?|#|$)/i.test(url) || url.startsWith('data:image/gif'));
 }
 
+let _hiddenMsgIdsCacheUid = '';
+
+function getHiddenMsgStorageKey(explicitUid = null) {
+  const uid = explicitUid || (typeof myUID !== 'undefined' && myUID) || (typeof window !== 'undefined' && window.myUID) || (typeof auth !== 'undefined' && auth?.currentUser?.uid) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
+  return uid ? `nex_hidden_msg_ids_${uid}` : '';
+}
+
+function getDeletedChatsStorageKey(explicitUid = null) {
+  const uid = explicitUid || (typeof myUID !== 'undefined' && myUID) || (typeof window !== 'undefined' && window.myUID) || (typeof auth !== 'undefined' && auth?.currentUser?.uid) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
+  return uid ? `nex_deleted_chats_${uid}` : '';
+}
+
+async function getNexApiHeaders(extraHeaders = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  try {
+    const currentUser = (typeof auth !== 'undefined' && auth?.currentUser) || (typeof window !== 'undefined' && window.auth?.currentUser) || null;
+    const idToken = await currentUser?.getIdToken?.();
+    if (idToken) {
+      headers['Authorization'] = `Bearer ${idToken}`;
+    }
+  } catch (_) {}
+  return headers;
+}
+if (typeof window !== 'undefined') {
+  window.getNexApiHeaders = getNexApiHeaders;
+}
+
 function getHiddenMessageIdsSet() {
-  if (!_hiddenMsgIdsCache) {
+  const storageKey = getHiddenMsgStorageKey();
+  if (!storageKey) {
+    _hiddenMsgIdsCache = null;
+    _hiddenMsgIdsCacheUid = '';
+    return new Set();
+  }
+  if (!_hiddenMsgIdsCache || _hiddenMsgIdsCacheUid !== storageKey) {
     try {
-      const parsed = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
+      const parsed = JSON.parse(localStorage.getItem(storageKey) || '[]');
       _hiddenMsgIdsCache = new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+      _hiddenMsgIdsCacheUid = storageKey;
     } catch (_) {
       _hiddenMsgIdsCache = new Set();
+      _hiddenMsgIdsCacheUid = storageKey;
     }
   }
   return _hiddenMsgIdsCache;
@@ -333,6 +368,8 @@ function getHiddenMessageIdsSet() {
 
 function addHiddenMessageIdToCache(docId) {
   if (!docId) return;
+  const storageKey = getHiddenMsgStorageKey();
+  if (!storageKey) return;
   const idStr = String(docId);
   const cacheSet = getHiddenMessageIdsSet();
   if (cacheSet.has(idStr)) return;
@@ -342,14 +379,16 @@ function addHiddenMessageIdToCache(docId) {
     if (arr.length < cacheSet.size) {
       _hiddenMsgIdsCache = new Set(arr);
     }
-    localStorage.setItem('nex_hidden_msg_ids', JSON.stringify(arr));
+    localStorage.setItem(storageKey, JSON.stringify(arr));
   } catch (_) {}
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (ev) => {
-    if (ev.key === 'nex_hidden_msg_ids') {
+    const storageKey = getHiddenMsgStorageKey();
+    if (ev.key === 'nex_hidden_msg_ids' || (storageKey && ev.key === storageKey)) {
       _hiddenMsgIdsCache = null;
+      _hiddenMsgIdsCacheUid = '';
     }
   });
 }
@@ -7311,14 +7350,15 @@ contacts: arrayUnion(sendTargetUser)
 // Dispatch background FCM push to recipient if recipient is outside this chat
 try {
         if (sendTargetUser && sendTargetUser !== 'chronex-ai') {
-          getDoc(doc(db, 'users', sendTargetUser)).then((recipDoc) => {
+          getDoc(doc(db, 'users', sendTargetUser)).then(async (recipDoc) => {
             if (recipDoc.exists()) {
               const rData = recipDoc.data();
               const pushToken = rData.webPushToken || rData.fcmToken;
 if (pushToken) {
+                const headers = await getNexApiHeaders();
                 fetch('/api/notify', {
                   method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify({
                     recipientTokens: [pushToken],
 senderName: currentSenderName,
@@ -7503,9 +7543,10 @@ if (!translatedVoiceText && typeof window.fastTranslateAsync === 'function') {
       } else if (!translatedVoiceText && window.CyberFeatures && window.CyberFeatures.translator) {
         translatedVoiceText = await window.CyberFeatures.translator.translateText(transcript.trim(), targetVoiceLang);
       } else if (!translatedVoiceText) {
+        const headers = await getNexApiHeaders();
         const transResp = await fetch('/api/translate', {
           method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify({ text: transcript.trim(), targetLang: targetVoiceLang })
         });
 if (transResp.ok) {
@@ -8251,9 +8292,10 @@ audioMimeType: cleanMime,
 targetLang: 'en',
 attempt: attempts
           };
+          const headers = await getNexApiHeaders();
           const aiResp = await fetch('/api/transcribe', {
             method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify(payload)
           });
 if (aiResp.ok) {
@@ -8332,9 +8374,10 @@ if (finalTranslatedText) transSuccess = true;
             finalTranslatedText = await window.CyberFeatures.translator.translateText(transcribedText, targetLang);
 if (finalTranslatedText) transSuccess = true;
           } else {
+            const headers = await getNexApiHeaders();
             const aiResp = await fetch('/api/translate', {
               method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify({ text: transcribedText, targetLang })
             });
 if (aiResp.ok) {
@@ -8377,9 +8420,10 @@ try {
             rawSummary = await window.chronexAI.summarizeText(transcribedText);
 if (rawSummary) sumSuccess = true;
           } else {
+            const headers = await getNexApiHeaders();
             const aiResp = await fetch('/api/summarize', {
               method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify({ text: transcribedText })
             });
 if (aiResp.ok) {
@@ -9238,9 +9282,10 @@ if (window.chronexAI && typeof window.chronexAI.translateText === 'function') {
       } else if (window.CyberFeatures && window.CyberFeatures.translator) {
         currentTranslatedText = await window.CyberFeatures.translator.translateText(rawText, target);
       } else {
+        const headers = await getNexApiHeaders();
         const res = await fetch('/api/translate', {
           method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify({ text: rawText, targetLang: target })
         });
 if (res.ok) {
@@ -11834,7 +11879,7 @@ async function resolveGroupParticipantSubtitle(memberIds, groupId) {
   } catch (_) {}
 }
 async function openChat(uid, username, profilePic, chatType = 'direct') {
-  if (uid === 'chronex-ai' || uid === 'chronex' || (username && String(username).toLowerCase().includes('chronex'))) {
+  if (uid === 'chronex-ai') {
     chatType = 'ai';
   }
   const currentMyUid = (typeof myUID !== 'undefined' && myUID) || window.myUID || (typeof auth !== 'undefined' && auth?.currentUser ? auth.currentUser.uid : null) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
@@ -11919,11 +11964,9 @@ if (typeof window.resetGhostProtocol === 'function') {
   }
 if (window._chatBannerState) {
     window._chatBannerState.ghostProtocol = false;
-window._chatBannerState.adminOnly = (chatType === 'group' && Boolean(window._chatBannerState.adminOnly));
+window._chatBannerState.adminOnly = false;
   }
-if (typeof updateActiveChatBanner === 'function') {
-    updateActiveChatBanner();
-  }
+clearGroupChatRestrictions();
 // Extra Bug 19: Apply wallpaper to current chat & persist after reload
 try {
     const globalWallpaper = localStorage.getItem('nexchat_background');
@@ -11980,7 +12023,7 @@ try {
 // Instant reset of unread badge for this chat in conversation list
 const contactListEl = document.getElementById('contactList');
 if (contactListEl) {
-    const activeLi = contactListEl.querySelector(`li[data-chat-id="${uid}"]`);
+    const activeLi = contactListEl.querySelector(`li[data-chat-id="${CSS.escape(uid)}"]`);
 if (activeLi) {
       const unreadBadge = activeLi.querySelector('.unread-badge');
 if (unreadBadge) unreadBadge.remove();
@@ -17092,9 +17135,10 @@ sendBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Dispatching...'
 if (feedbackEl) feedbackEl.innerHTML = '<span style="color:#00d4ff;">Connecting to native TLS SMTP smtp.gmail.com:465...</span>';
 const t0 = performance.now();
 try {
+        const headers = await getNexApiHeaders();
         const res = await fetch('/api/test-email', {
           method: 'POST',
-headers: { 'Content-Type': 'application/json' },
+headers,
 body: JSON.stringify({ toEmail: target })
         });
         const elapsed = Math.round(performance.now() - t0);
@@ -19211,26 +19255,35 @@ if (authRedirectTimer) {
       clearTimeout(authRedirectTimer);
 authRedirectTimer = null;
     }
-// Secondary Paired Device Support: ONLY adopt QR paired session when nexchat_linked_session explicitly exists
+// Enforce authenticated Firebase Auth identity (allow explicit ?test_auth=true / ?preview=true test bypass only)
+const urlParamsBoot = new URLSearchParams(window.location.search);
+const isTestAuthSession = Boolean(
+  window.authRedirectDisabled ||
+  urlParamsBoot.get('test_auth') === 'true' ||
+  urlParamsBoot.get('preview') === 'true'
+);
+if (!isTestAuthSession) {
+  try { sessionStorage.removeItem('disable_auth_redirect'); } catch (_) {}
+}
 if (!user) {
-      const linkedSessionRaw = localStorage.getItem('nexchat_linked_session');
-      if (linkedSessionRaw) {
-        let sessionUid = '';
-        let sessionUser = {};
-        try {
-          const parsed = JSON.parse(linkedSessionRaw);
-          sessionUid = parsed.uid || parsed.primaryUid || '';
-          sessionUser = parsed.user || {};
-        } catch (_) {}
-        if (sessionUid) {
-          console.log('[AUTH] Adopting paired secondary session identity:', sessionUid);
-          user = {
-            uid: sessionUid,
-            email: sessionUser.email || localStorage.getItem('auth_email') || '',
-            displayName: sessionUser.name || localStorage.getItem('auth_name') || 'Linked Device',
-            photoURL: sessionUser.photoURL || 'favicon.png',
-            isLinkedDevice: true
-          };
+      // Do not fabricate an unauthenticated user object from stale localStorage.nexchat_linked_session without a Firebase Auth token
+      if (isTestAuthSession) {
+        const linkedSessionRaw = localStorage.getItem('nexchat_linked_session');
+        if (linkedSessionRaw) {
+          try {
+            const parsed = JSON.parse(linkedSessionRaw);
+            const sessionUid = parsed.uid || parsed.primaryUid || '';
+            const sessionUser = parsed.user || {};
+            if (sessionUid) {
+              user = {
+                uid: sessionUid,
+                email: sessionUser.email || localStorage.getItem('auth_email') || '',
+                displayName: sessionUser.name || localStorage.getItem('auth_name') || 'Linked Device',
+                photoURL: sessionUser.photoURL || 'favicon.png',
+                isLinkedDevice: true
+              };
+            }
+          } catch (_) {}
         }
       }
     }
@@ -19274,17 +19327,30 @@ if (isAccountSwitch) {
   myProfilePic = null;
   window.myUsername = '';
   window.myProfilePic = '';
+  _hiddenMsgIdsCache = null;
+  _hiddenMsgIdsCacheUid = '';
   try {
     [
       'myUsername', 'myProfilePic', 'auth_profile_pic', 'auth_photo', 'profilePic', 'photoURL',
       'nex_profile_pic', 'nex_global_drop_avatar', 'nex_global_drop_banner', 'nex_global_drop_banner_pos',
       'nex_global_drop_bio', 'nex_global_drop_location', 'nex_global_drop_links', 'nex_display_name',
       'nex_username', 'selected_chat_id', 'selected_chat_name', 'selected_chat_pic',
-      'selected_chat_type', 'active_chat_user', 'nex_deleted_chats', 'nex_local_chats',
+      'selected_chat_type', 'active_chat_user', 'nex_deleted_chats', 'nex_hidden_msg_ids', 'nex_local_chats',
       'nex_locked_chats_cache', 'nex_vanished_chats', 'chronex_ai_messages',
       prevAccountUid ? `nex_cached_contacts_${prevAccountUid}` : '',
-      prevAccountUid ? `nex_local_chats_${prevAccountUid}` : ''
+      prevAccountUid ? `nex_local_chats_${prevAccountUid}` : '',
+      prevAccountUid ? `nex_hidden_msg_ids_${prevAccountUid}` : '',
+      prevAccountUid ? `nex_deleted_chats_${prevAccountUid}` : ''
     ].filter(Boolean).forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
+    const scopedAccountPrefixes = ['nex_hidden_msg_ids_', 'nex_deleted_chats_'];
+    const keysToPurge = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && scopedAccountPrefixes.some((p) => k.startsWith(p) && !k.endsWith(`_${user.uid}`))) {
+        keysToPurge.push(k);
+      }
+    }
+    keysToPurge.forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
   } catch (_) {}
   if (contactListEl) {
     const chronexEl = contactListEl.querySelector('li[data-chat-id="chronex-ai"]');
@@ -19566,8 +19632,8 @@ if (auth.currentUser) {
 return;
       }
 console.warn("User not authenticated. Will verify before redirecting...");
-if (window.authRedirectDisabled || sessionStorage.getItem('disable_auth_redirect') === 'true') {
-        console.log(" Auth redirect disabled by flag — keeping UI active for testing");
+if (isTestAuthSession) {
+        console.log(" Auth redirect disabled by ?test_auth=true / ?preview=true flag — keeping UI active for testing");
         const fallbackTok = parseInt(String(localStorage.getItem('user_tokens') || localStorage.getItem('nexchat_user_tokens') || '2000').replace(/,/g, ''), 10);
         updateTokenBalanceUI(isNaN(fallbackTok) ? 2000 : fallbackTok);
 return;
@@ -19585,23 +19651,16 @@ authRedirectTimer = setTimeout(async () => {
 authRedirectTimer = null;
 return;
           }
-// Grace period check: give Firebase Auth time to restore session
-if (auth.currentUser) {
-            authRedirectInProgress = false;
-authRedirectTimer = null;
-return;
-          }
-const savedUid = localStorage.getItem('auth_uid');
-if (savedUid) {
-            authRedirectInProgress = false;
-authRedirectTimer = null;
-return;
-          }
-// Genuine unauthenticated visitor
-console.warn('[AUTH] No authenticated user detected, redirecting to login...');
+// Genuine unauthenticated or expired visitor (never trust stale localStorage.auth_uid without Firebase Auth session)
+console.warn('[AUTH] No authenticated Firebase user detected, purging stale auth cache and redirecting to login...');
+try {
+  localStorage.removeItem('auth_uid');
+  localStorage.removeItem('myUID');
+  localStorage.removeItem('nexchat_linked_session');
+} catch (_) {}
 authRedirectInProgress = false;
 authRedirectTimer = null;
-window.location.href = 'index.html';
+window.location.replace('index.html');
         }, 10000);
 } else {
         console.log(" Auth redirect already in progress or blocked — ignoring");
@@ -19793,7 +19852,8 @@ function setupSettingsListeners() {
   ];
 toggles.forEach(id => {
     const el = document.getElementById(id);
-if (el) {
+if (el && !el.dataset.settingsBound) {
+      el.dataset.settingsBound = "true";
       el.addEventListener("change", saveSettingsPreferences, false);
       el.addEventListener("touchstart", () => {
         el.style.opacity = "0.7";
@@ -19902,6 +19962,8 @@ if (window.NexChatPasscodeGate && typeof window.NexChatPasscodeGate.openPasscode
     });
   }
 document.querySelectorAll('input[name="theme"]').forEach(radio => {
+    if (radio.dataset.settingsBound) return;
+    radio.dataset.settingsBound = "true";
     radio.addEventListener("change", (e) => {
       applyThemeMode(e.target.value);
       saveSettingsPreferences();
@@ -19964,6 +20026,8 @@ const cardLight = document.getElementById("themeCardLight");
     }, false);
   }
 document.querySelectorAll('input[name="chatSize"]').forEach(radio => {
+    if (radio.dataset.settingsBound) return;
+    radio.dataset.settingsBound = "true";
     radio.addEventListener("change", saveSettingsPreferences, false);
   });
 const lastSeenSelect = document.getElementById("lastSeenPrivacySelect");
@@ -20003,7 +20067,8 @@ if (fontFamilySelect && !fontFamilySelect.dataset.bound) {
 fontFamilySelect.addEventListener("change", saveSettingsPreferences, false);
   }
 const letterSpacingRange = document.getElementById("letterSpacingRange");
-if (letterSpacingRange) {
+if (letterSpacingRange && !letterSpacingRange.dataset.settingsBound) {
+    letterSpacingRange.dataset.settingsBound = "true";
     letterSpacingRange.addEventListener("input", (e) => {
       const valEl = document.getElementById("letterSpacingValue");
 if (valEl) valEl.textContent = e.target.value;
@@ -20011,7 +20076,8 @@ saveSettingsPreferences();
     }, false);
   }
 const lineHeightRange = document.getElementById("lineHeightRange");
-if (lineHeightRange) {
+if (lineHeightRange && !lineHeightRange.dataset.settingsBound) {
+    lineHeightRange.dataset.settingsBound = "true";
     lineHeightRange.addEventListener("input", (e) => {
       const valEl = document.getElementById("lineHeightValue");
 if (valEl) valEl.textContent = e.target.value;
@@ -20020,6 +20086,8 @@ saveSettingsPreferences();
   }
 const alignButtons = document.querySelectorAll(".text-align-btn");
 alignButtons.forEach(btn => {
+    if (btn.dataset.settingsBound) return;
+    btn.dataset.settingsBound = "true";
     btn.addEventListener("click", (e) => {
       alignButtons.forEach(b => {
         b.style.background = "#444";
@@ -20445,34 +20513,38 @@ showNotif("Background removed!", "success");
 showNotif("Failed to remove background", "error");
   }
 });
-document.getElementById("logoutSettingsBtn")?.addEventListener("click", () => {
-  if (isAndroid && navigator.vibrate) {
-    navigator.vibrate([40, 20, 40]);
-  }
-if (confirm("Are you sure you want to logout?")) {
+const logoutSettingsBtnPrimary = document.getElementById("logoutSettingsBtn");
+if (logoutSettingsBtnPrimary && !logoutSettingsBtnPrimary.dataset.logoutBound) {
+  logoutSettingsBtnPrimary.dataset.logoutBound = "true";
+  logoutSettingsBtnPrimary.addEventListener("click", () => {
     if (isAndroid && navigator.vibrate) {
-      navigator.vibrate([50, 30, 50, 30, 50]);
+      navigator.vibrate([40, 20, 40]);
     }
-signOut(auth)
-.then(() => {
+    if (confirm("Are you sure you want to logout?")) {
+      if (isAndroid && navigator.vibrate) {
+        navigator.vibrate([50, 30, 50, 30, 50]);
+      }
+      signOut(auth)
+      .then(() => {
         try {
           resetAuthFlags(); // Reset auth flags before clearing storage
-localStorage.clear();
-sessionStorage.clear();
+          localStorage.clear();
+          sessionStorage.clear();
         } catch (e) {
           console.warn("Could not clear storage:", e);
         }
-showNotif(" Logged out successfully!", "success", 2000);
-setTimeout(() => {
+        showNotif(" Logged out successfully!", "success", 2000);
+        setTimeout(() => {
           window.location.href = "index.html";
         }, 1500);
       })
-.catch((err) => {
+      .catch((err) => {
         console.error("Logout error:", err);
-showNotif(" Logout error: " + err.message, "error", 3000);
+        showNotif(" Logout error: " + err.message, "error", 3000);
       });
-  }
-});
+    }
+  });
+}
 function getGoogleDriveToken() {
   const token = localStorage.getItem('driveAccessToken');
   const expiry = Number(localStorage.getItem('driveAccessTokenExpiry')) || 0;
@@ -25293,17 +25365,7 @@ document.getElementById('closeSettingsBtn')?.addEventListener('click', () => {
     const settingsModal = document.getElementById('settingsModal');
 if (settingsModal) settingsModal.style.display = 'none';
   });
-document.getElementById('logoutSettingsBtn')?.addEventListener('click', () => {
-    resetAuthFlags(); // Reset auth flags before logout
-signOut(auth).then(() => {
-      localStorage.clear();
-sessionStorage.clear();
-window.location.href = 'index.html';
-    }).catch(err => {
-      console.error("Logout error:", err);
-showNotif(" Logout error: " + err.message, "error");
-    });
-  });
+// logoutSettingsBtn is cleanly handled with confirm() guard above; avoid duplicate unconfirmed logout listener
 // logout-btn is cleanly handled by primary logoutUser listener to avoid duplicate triggers
 console.log("? All header button listeners attached");
 const sendBtn = document.getElementById('sendBtn') || document.querySelector(".send-btn");
@@ -25409,14 +25471,19 @@ if (fileInput) {
   }
 const messageInput = document.getElementById('message-input');
 if (messageInput) {
-    // Ultra-Fast RAF Throttled AutoResize (Zero Keypress Latency)
+    // Ultra-Fast RAF Throttled AutoResize (Zero Keypress Layout Thrash)
     let autoResizeRafId = 0;
     let lastTextLength = 0;
-    let cachedLineHeight = 0;
+    let lastMeasuredValue = '';
     let lastAssignedHeight = 44;
+    let widthDirty = false;
     const isSingleLineInput = messageInput.tagName === 'INPUT';
     if (isSingleLineInput) {
       messageInput.style.height = '44px';
+    }
+    if (!messageInput.dataset.autoResizeWinBound) {
+      messageInput.dataset.autoResizeWinBound = 'true';
+      window.addEventListener('resize', () => { widthDirty = true; }, { passive: true });
     }
 const autoResize = () => {
       if (!messageInput || isSingleLineInput) return;
@@ -25427,26 +25494,39 @@ const autoResize = () => {
         const text = messageInput.value;
         const len = text.length;
         if (len === 0) {
-          if (lastAssignedHeight !== 44 || messageInput.style.height !== '44px') {
+          if (lastAssignedHeight !== 44) {
             messageInput.style.setProperty('height', '44px', 'important');
             lastAssignedHeight = 44;
           }
+          lastMeasuredValue = '';
           lastTextLength = 0;
+          widthDirty = false;
           return;
         }
-        if (!cachedLineHeight) {
-          const computed = window.getComputedStyle(messageInput);
-          cachedLineHeight = parseFloat(computed.lineHeight) || 20;
+        if (text === lastMeasuredValue && !widthDirty) {
+          return;
         }
-        if (len < lastTextLength && lastAssignedHeight > 44) {
-          messageInput.style.height = '44px';
+        const mayHaveShrunk = widthDirty || len < lastTextLength;
+        if (!mayHaveShrunk && lastAssignedHeight >= 120) {
+          lastMeasuredValue = text;
+          lastTextLength = len;
+          widthDirty = false;
+          return;
         }
-        messageInput.style.setProperty('height', '44px', 'important');
+        // Only collapse height to 44px before measuring when shrinking from a taller box
+        const collapsedForMeasure = mayHaveShrunk && lastAssignedHeight > 44;
+        if (collapsedForMeasure) {
+          messageInput.style.setProperty('height', '44px', 'important');
+        }
         const scrollH = messageInput.scrollHeight;
         const clampedHeight = Math.min(Math.max(scrollH, 44), 120);
-        messageInput.style.setProperty('height', clampedHeight + 'px', 'important');
-        lastAssignedHeight = clampedHeight;
+        if (clampedHeight !== lastAssignedHeight || collapsedForMeasure) {
+          messageInput.style.setProperty('height', clampedHeight + 'px', 'important');
+          lastAssignedHeight = clampedHeight;
+        }
+        lastMeasuredValue = text;
         lastTextLength = len;
+        widthDirty = false;
       });
     };
 window.adjustTextareaHeight = autoResize;
@@ -25731,21 +25811,54 @@ if (messagesArea && scrollDownBtn && !messagesArea.dataset.scrollDownBtnBound) {
     messagesArea.dataset.scrollDownBtnBound = 'true';
     let scrollTicking = false;
     let lastScrollBtnDisplay = '';
+    let cachedScrollHeight = 0;
+    let cachedClientHeight = 0;
+    let lastMetricsAt = 0;
+    let metricsDirty = true;
+    let lastScrollTop = -1;
+    if (typeof ResizeObserver !== 'undefined') {
+      try {
+        const ro = new ResizeObserver((entries) => {
+          for (let i = 0; i < entries.length; i++) {
+            const h = entries[i].contentRect?.height;
+            if (h > 0) cachedClientHeight = h;
+          }
+          metricsDirty = true;
+        });
+        ro.observe(messagesArea);
+      } catch (_) {}
+    } else {
+      window.addEventListener('resize', () => { metricsDirty = true; }, { passive: true });
+    }
 messagesArea.addEventListener('scroll', () => {
       if (!scrollTicking) {
+        scrollTicking = true;
         window.requestAnimationFrame(() => {
-          const distFromBottom = messagesArea.scrollHeight - messagesArea.scrollTop - messagesArea.clientHeight;
+          scrollTicking = false;
+          const st = messagesArea.scrollTop;
+          const now = performance.now ? performance.now() : Date.now();
+          const nearCachedBottom = cachedScrollHeight > 0 && (cachedScrollHeight - st - cachedClientHeight) <= 320;
+          if (st === lastScrollTop && !metricsDirty && (now - lastMetricsAt) < 250) {
+            return;
+          }
+          lastScrollTop = st;
+          if (metricsDirty || lastMetricsAt === 0 || (now - lastMetricsAt) >= 180 || nearCachedBottom) {
+            cachedScrollHeight = messagesArea.scrollHeight;
+            cachedClientHeight = messagesArea.clientHeight;
+            lastMetricsAt = now;
+            metricsDirty = false;
+          }
+          const distFromBottom = cachedScrollHeight - st - cachedClientHeight;
           const nextDisplay = distFromBottom > 150 ? 'flex' : 'none';
           if (nextDisplay !== lastScrollBtnDisplay) {
             lastScrollBtnDisplay = nextDisplay;
             scrollDownBtn.style.display = nextDisplay;
           }
-scrollTicking = false;
         });
-scrollTicking = true;
       }
     }, { passive: true });
 scrollDownBtn.addEventListener('click', () => {
+      metricsDirty = true;
       messagesArea.scrollTo({ top: messagesArea.scrollHeight, behavior: 'smooth' });
 playLuxuryPopSound();
     });
@@ -26402,16 +26515,22 @@ if (typeof window.syncComposerIconsState === 'function') {
       msgArea.dataset.scrollElevBound = 'true';
       let elevRaf = 0;
       let lastScrolled = null;
-      const hdr = document.querySelector('#chatDetailView .chat-detail-header');
+      let lastElevScrollTop = -1;
+      let hdr = document.querySelector('#chatDetailView .chat-detail-header');
       msgArea.addEventListener('scroll', () => {
         if (elevRaf) return;
         elevRaf = requestAnimationFrame(() => {
           elevRaf = 0;
-          const isScrolled = msgArea.scrollTop > 12;
+          const st = msgArea.scrollTop;
+          if (st === lastElevScrollTop && lastScrolled !== null) return;
+          lastElevScrollTop = st;
+          const isScrolled = st > 12;
           if (isScrolled !== lastScrolled) {
             lastScrolled = isScrolled;
-            const targetHdr = hdr && hdr.isConnected ? hdr : document.querySelector('#chatDetailView .chat-detail-header');
-            if (targetHdr) targetHdr.classList.toggle('is-scrolled', isScrolled);
+            if (!hdr || !hdr.isConnected) {
+              hdr = document.querySelector('#chatDetailView .chat-detail-header');
+            }
+            if (hdr) hdr.classList.toggle('is-scrolled', isScrolled);
           }
         });
       }, { passive: true });
@@ -27407,7 +27526,8 @@ const runGen = ++_loadContactsGen;
 const chronexLi = _ensureChronexListItem(contactList.querySelector('li[data-chat-id="chronex-ai"]'));
 let localDeleted = [];
 try {
-  const parsedDeleted = JSON.parse(localStorage.getItem('nex_deleted_chats') || '[]');
+  const delKey = getDeletedChatsStorageKey(myUID);
+  const parsedDeleted = delKey ? JSON.parse(localStorage.getItem(delKey) || '[]') : [];
   localDeleted = Array.isArray(parsedDeleted) ? parsedDeleted : [];
 } catch (_) {}
 // Zero-latency instant hydration: reconcile cached contacts in a single DocumentFragment swap without stacking
@@ -27459,9 +27579,14 @@ try {
 const deletedChats = Array.from(new Set([...firestoreDeleted, ...localDeleted]));
 // Synchronize In-Memory Enclaves
 if (window.NexArchivedChats) window.NexArchivedChats.setArchivedIds(archivedChats);
-if (window.NexLockedChats && Array.isArray(lockedChats)) {
-      lockedChats.forEach(id => window.NexLockedChats.lockedChatIds.add(id));
-window.NexLockedChats.updateLockedChatsBadge();
+if (window.NexLockedChats) {
+      if (Array.isArray(myUserData.lockedChats)) {
+        window.NexLockedChats.lockedChatIds = new Set(myUserData.lockedChats);
+        if (typeof window.NexLockedChats.saveLocalCache === 'function') {
+          window.NexLockedChats.saveLocalCache();
+        }
+      }
+      window.NexLockedChats.updateLockedChatsBadge();
     }
 // Vanished chats filter list
 const vanishedChats = (window.NexChatVanish && typeof window.NexChatVanish.getVanishedChatsForFilter === 'function')
@@ -27784,10 +27909,14 @@ return;
     }
 // 1. Instantly remove from local storage & DOM cache
 try {
-      const localDeleted = JSON.parse(localStorage.getItem('nex_deleted_chats') || '[]');
-if (!localDeleted.includes(chatId)) {
-        localDeleted.push(chatId);
-localStorage.setItem('nex_deleted_chats', JSON.stringify(localDeleted));
+      const delKey = getDeletedChatsStorageKey(currentUid);
+      if (delKey) {
+        const localDeleted = JSON.parse(localStorage.getItem(delKey) || '[]');
+        const arr = Array.isArray(localDeleted) ? localDeleted : [];
+        if (!arr.includes(chatId)) {
+          arr.push(chatId);
+          localStorage.setItem(delKey, JSON.stringify(arr));
+        }
       }
     } catch (_) {}
 // Animate removal from DOM immediately

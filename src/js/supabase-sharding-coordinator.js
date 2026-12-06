@@ -15,9 +15,48 @@
 
 import { getActiveSupabaseSettings } from './supabase-config.js';
 
-// Cache of initialized Supabase client instances per shard
-const shardClientsCache = new Map();
-let mainClient = null;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SYNTHETIC_MOCK_ID_REGEX = /^(grp_prof_|u_prof_|mock_|demo_|test_)/i;
+
+function getCanonicalSupabaseRegistry() {
+  const root = typeof globalThis !== 'undefined' ? globalThis : window;
+  if (!root.__nexSupabaseRegistry) {
+    root.__nexSupabaseRegistry = {
+      sdkPromise: null,
+      clientsByKey: new Map(),
+      clientPromises: new Map(),
+      shardClientsCache: new Map(),
+      shardClientPromises: new Map(),
+      mainClientKey: ''
+    };
+  }
+  return root.__nexSupabaseRegistry;
+}
+
+export function isUuidString(val) {
+  return typeof val === 'string' && UUID_REGEX.test(val.trim());
+}
+
+export function isTestAuthOrMockId(rawId = '') {
+  if (typeof window !== 'undefined') {
+    try {
+      if (window.authRedirectDisabled) return true;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('test_auth') === 'true' || params.get('preview') === 'true') {
+        return true;
+      }
+    } catch (_) {}
+  }
+  const clean = String(rawId || '').replace(/^(group_|direct_|presence-group-|presence-direct-|chat_room_)/, '').trim();
+  if (!clean) return false;
+  if (SYNTHETIC_MOCK_ID_REGEX.test(clean)) return true;
+  if (/(?:^|_)(grp_prof_|u_prof_)/i.test(clean)) return true;
+  return false;
+}
+
+// Cache of initialized Supabase client instances per shard (backed by canonical global registry)
+const _registry = getCanonicalSupabaseRegistry();
+const shardClientsCache = _registry.shardClientsCache;
 
 // Local in-memory cache of group -> shard mappings to avoid redundant round-trips
 const groupShardRouteCache = new Map();
@@ -60,7 +99,12 @@ export function markShardUnhealthy(shardNameOrUrl, reason = 'Unreachable', coold
 
   if (name) {
     unhealthyShardsMap.set(name, entry);
+    const evicted = shardClientsCache.get(name);
     shardClientsCache.delete(name);
+    if (evicted) {
+      try { evicted.removeAllChannels?.(); } catch (_) {}
+      try { evicted.realtime?.disconnect?.(); } catch (_) {}
+    }
   }
   if (url) unhealthyShardsMap.set(url, entry);
   if (host) unhealthyShardsMap.set(host, entry);
@@ -123,20 +167,76 @@ export function isShardHealthy(shard) {
   return true;
 }
 
+async function loadSupabaseCreateClient() {
+  const reg = getCanonicalSupabaseRegistry();
+  if (!reg.sdkPromise) {
+    reg.sdkPromise = import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm')
+      .then((mod) => mod.createClient)
+      .catch((err) => {
+        reg.sdkPromise = null;
+        throw err;
+      });
+  }
+  return reg.sdkPromise;
+}
+
 /**
- * Initializes and returns the Supabase client for the MAIN project (nexchat-main).
+ * Returns a single canonical Supabase client per (url, anonKey) across the entire runtime.
+ * Disables GoTrue session persistence / visibility listeners / refresh intervals because
+ * NEXCHAT authenticates via Firebase Auth, preventing Multiple GoTrueClient leaks.
+ */
+export async function getOrCreateCanonicalSupabaseClient(url, anonKey, options = {}) {
+  const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+  const cleanKey = String(anonKey || '').trim();
+  if (!cleanUrl || !cleanKey || cleanUrl.includes('demo-nexchat')) return null;
+
+  const reg = getCanonicalSupabaseRegistry();
+  const cacheKey = `${cleanUrl}::${cleanKey}`;
+  if (reg.clientsByKey.has(cacheKey)) {
+    return reg.clientsByKey.get(cacheKey);
+  }
+  if (reg.clientPromises.has(cacheKey)) {
+    return reg.clientPromises.get(cacheKey);
+  }
+
+  const initPromise = (async () => {
+    try {
+      const createClient = await loadSupabaseCreateClient();
+      const eventsPerSecond = Number(options.eventsPerSecond || 20);
+      const client = createClient(cleanUrl, cleanKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          storageKey: `nex_sb_${Math.abs(hashString(cleanUrl)).toString(36)}`
+        },
+        realtime: {
+          params: { eventsPerSecond }
+        }
+      });
+      reg.clientsByKey.set(cacheKey, client);
+      return client;
+    } finally {
+      reg.clientPromises.delete(cacheKey);
+    }
+  })();
+
+  reg.clientPromises.set(cacheKey, initPromise);
+  return initPromise;
+}
+
+/**
+ * Initializes and returns the canonical singleton Supabase client for the MAIN project (nexchat-main).
  * @returns {Promise<any>}
  */
 export async function getMainClient() {
-  if (mainClient) return mainClient;
-
   try {
-    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
     const settings = getActiveSupabaseSettings();
-    mainClient = createClient(settings.url, settings.anonKey, {
-      realtime: { params: { eventsPerSecond: 20 } },
-    });
-    return mainClient;
+    const client = await getOrCreateCanonicalSupabaseClient(settings.url, settings.anonKey, { eventsPerSecond: 20 });
+    if (client) {
+      getCanonicalSupabaseRegistry().mainClientKey = `${String(settings.url || '').trim().replace(/\/+$/, '')}::${String(settings.anonKey || '').trim()}`;
+    }
+    return client;
   } catch (err) {
     console.error('[SHARDING] Failed to initialize nexchat-main client:', err);
     return null;
@@ -149,6 +249,7 @@ export async function getMainClient() {
  * @returns {Promise<Array<object>>}
  */
 export async function getAllShards(forceRefresh = false) {
+  if (isTestAuthOrMockId()) return [];
   if (!forceRefresh && cachedShardsList && cachedShardsList.length > 0) {
     return cachedShardsList.filter(isShardHealthy);
   }
@@ -182,7 +283,7 @@ export async function getAllShards(forceRefresh = false) {
  * @returns {Promise<{ shardName: string, accountLabel: string, url: string, anonKey: string } | null>}
  */
 export async function getShardForGroup(groupId) {
-  if (!groupId) return null;
+  if (!groupId || isTestAuthOrMockId(groupId)) return null;
 
   // Check in-memory route cache first (skip & evict if shard became unhealthy)
   if (groupShardRouteCache.has(groupId)) {
@@ -191,6 +292,15 @@ export async function getShardForGroup(groupId) {
       return cachedRoute;
     }
     groupShardRouteCache.delete(groupId);
+  }
+
+  // Skip RPC / PostgREST queries for non-UUID group IDs to prevent HTTP 400 uuid syntax errors
+  if (!isUuidString(groupId)) {
+    const fallbackRoute = await getShardForDirectChat(`group_${groupId}`);
+    if (fallbackRoute) {
+      groupShardRouteCache.set(groupId, fallbackRoute);
+    }
+    return fallbackRoute;
   }
 
   const main = await getMainClient();
@@ -292,7 +402,7 @@ function hashString(str) {
  * @returns {Promise<{ shardName: string, accountLabel: string, url: string, anonKey: string } | null>}
  */
 export async function getShardForDirectChat(roomId) {
-  if (!roomId) return null;
+  if (!roomId || isTestAuthOrMockId(roomId)) return null;
 
   if (directShardRouteCache.has(roomId)) {
     const cachedRoute = directShardRouteCache.get(roomId);
@@ -327,7 +437,7 @@ export async function getShardForDirectChat(roomId) {
  * @returns {Promise<{ shardName: string, accountLabel: string, url: string, anonKey: string } | null>}
  */
 export async function getShardForRoom(roomId) {
-  if (!roomId) return null;
+  if (!roomId || isTestAuthOrMockId(roomId)) return null;
   if (roomId.startsWith('group_')) {
     return getShardForGroup(roomId.replace(/^group_/, ''));
   }
@@ -390,26 +500,36 @@ export async function getShardClient(shardName, shardUrl, shardAnonKey, _allowFa
     return null;
   }
 
-  try {
-    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-    const client = createClient(shardUrl, shardAnonKey, {
-      realtime: { params: { eventsPerSecond: 20 } },
-    });
-    shardClientsCache.set(shardName, client);
-    console.log(`[SHARDING] Connected to Shard: ${shardName} (${shardUrl})`);
-    return client;
-  } catch (err) {
-    console.error(`[SHARDING] Could not connect to shard ${shardName}:`, err);
-    markShardUnhealthy({ name: shardName, url: shardUrl }, err?.message || 'Connection failed');
-    if (_allowFailover) {
-      const healthyShards = await getAllShards();
-      const fallback = healthyShards.find(s => s.name !== shardName && isShardHealthy(s));
-      if (fallback) {
-        return getShardClient(fallback.name, fallback.url, fallback.anon_key, false);
-      }
-    }
-    return null;
+  const reg = getCanonicalSupabaseRegistry();
+  if (reg.shardClientPromises.has(shardName)) {
+    return reg.shardClientPromises.get(shardName);
   }
+
+  const shardPromise = (async () => {
+    try {
+      const client = await getOrCreateCanonicalSupabaseClient(shardUrl, shardAnonKey, { eventsPerSecond: 20 });
+      if (!client) throw new Error('Failed to create canonical shard client');
+      shardClientsCache.set(shardName, client);
+      console.log(`[SHARDING] Connected to Shard: ${shardName} (${shardUrl})`);
+      return client;
+    } catch (err) {
+      console.error(`[SHARDING] Could not connect to shard ${shardName}:`, err);
+      markShardUnhealthy({ name: shardName, url: shardUrl }, err?.message || 'Connection failed');
+      if (_allowFailover) {
+        const healthyShards = await getAllShards();
+        const fallback = healthyShards.find(s => s.name !== shardName && isShardHealthy(s));
+        if (fallback) {
+          return getShardClient(fallback.name, fallback.url, fallback.anon_key, false);
+        }
+      }
+      return null;
+    } finally {
+      reg.shardClientPromises.delete(shardName);
+    }
+  })();
+
+  reg.shardClientPromises.set(shardName, shardPromise);
+  return shardPromise;
 }
 
 /**

@@ -4,13 +4,14 @@
  * Handles instant user typing indicators and online presence across direct chats.
  */
 
-// Default configuration (can be customized via window.SUPABASE_CONFIG)
-const DEFAULT_SUPABASE = {
-  url: window.SUPABASE_CONFIG?.url || 'https://ohsrsevoudwttudpvtpu.supabase.co',
-  anonKey: window.SUPABASE_CONFIG?.anonKey || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9oc3JzZXZvdWR3dHR1ZHB2dHB1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEyODgyMTUsImV4cCI6MjEwNjg2NDIxNX0.j5xCe7U2NCqVAEEPc6d40WIGKpbfRFj81RVueDkO4IU',
-};
+import {
+  getMainClient,
+  getOrCreateCanonicalSupabaseClient,
+  isTestAuthOrMockId
+} from './supabase-sharding-coordinator.js';
+import { getActiveSupabaseSettings } from './supabase-config.js';
 
-let supabaseClient = null;
+let supabaseClientPromise = null;
 let currentChannel = null;
 let activeChatId = null;
 let activeChatType = 'direct';
@@ -32,26 +33,24 @@ export function buildPresenceChannelName(chatId, chatType, userId) {
 }
 
 /**
- * Dynamically loads Supabase JS from CDN ESM
+ * Reuses the canonical singleton Supabase client across presence, chat, and sharding.
  */
 async function getSupabase() {
-  if (supabaseClient) return supabaseClient;
-
-  try {
-    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-    const config = window.SUPABASE_CONFIG || DEFAULT_SUPABASE;
-    supabaseClient = createClient(config.url, config.anonKey, {
-      realtime: {
-        params: {
-          eventsPerSecond: 10,
-        },
-      },
-    });
-    return supabaseClient;
-  } catch (err) {
-    console.warn('Could not load Supabase client via CDN:', err);
-    return null;
-  }
+  if (supabaseClientPromise) return supabaseClientPromise;
+  supabaseClientPromise = (async () => {
+    try {
+      const main = await getMainClient();
+      if (main) return main;
+      const config = getActiveSupabaseSettings();
+      return await getOrCreateCanonicalSupabaseClient(config.url, config.anonKey, { eventsPerSecond: 10 });
+    } catch (err) {
+      console.warn('Could not load canonical Supabase client:', err);
+      return null;
+    } finally {
+      supabaseClientPromise = null;
+    }
+  })();
+  return supabaseClientPromise;
 }
 
 /**
@@ -65,7 +64,7 @@ async function getSupabase() {
  * @param {function({isTyping: boolean, user: string, from: string}):void} params.onTypingUpdate - Typing callback
  */
 export async function subscribeToChatPresence({ chatId, chatType = 'direct', userId, userName, onTypingUpdate }) {
-  if (!chatId) return;
+  if (!chatId || isTestAuthOrMockId(chatId)) return;
   const resolvedChatType = chatType || 'direct';
   const myGen = ++presenceSubscriptionGen;
 
@@ -95,6 +94,7 @@ export async function subscribeToChatPresence({ chatId, chatType = 'direct', use
       const staleChannel = currentChannel;
       currentChannel = null;
       try { await staleChannel.unsubscribe(); } catch (_) {}
+      try { client.removeChannel?.(staleChannel); } catch (_) {}
       if (myGen !== presenceSubscriptionGen || activeChatId !== chatId || activeChatType !== resolvedChatType) {
         return;
       }
@@ -232,6 +232,10 @@ async function unsubscribeChatPresenceInternal(bumpGeneration = true) {
       } catch (_) {}
       await ch.untrack();
       await ch.unsubscribe();
+      try {
+        const client = await getMainClient();
+        client?.removeChannel?.(ch);
+      } catch (_) {}
     } catch {}
   }
 }

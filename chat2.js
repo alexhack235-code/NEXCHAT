@@ -94,7 +94,8 @@ function getChronexHistoryStorageKey() {
 async function getChat2ApiHeaders() {
   const headers = { 'Content-Type': 'application/json' };
   try {
-    const token = await window.auth?.currentUser?.getIdToken?.();
+    const user = (typeof auth !== 'undefined' && auth?.currentUser) || (typeof window !== 'undefined' && window.auth?.currentUser) || null;
+    const token = await user?.getIdToken?.();
     if (token) headers['Authorization'] = `Bearer ${token}`;
   } catch (_) {}
   return headers;

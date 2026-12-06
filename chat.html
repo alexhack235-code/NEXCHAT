@@ -9653,6 +9653,9 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <script>
     /* LAZY-STAGGERED NON-CRITICAL SUITES & ON-DEMAND AUTOCORRECT LOADER (Eliminates 1.1MB+ boot blocking on low-end CPUs) */
     (function() {
+      var predictiveCoreQueue = [
+        './src/js/predictive-input.js'
+      ];
       var autocorrectQueue = [
         './src/js/autocorrect/dictionary-30k.js',
         './src/js/autocorrect/dictionary-pidgin.js',
@@ -9674,8 +9677,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         './src/js/autocorrect/fuzzy-matcher.js',
         './src/js/autocorrect/prefix-trie-engine.js',
         './src/js/autocorrect/layout-slip-corrector.js',
-        './src/js/autocorrect/autocorrect-engine.js',
-        './src/js/predictive-input.js'
+        './src/js/autocorrect/autocorrect-engine.js'
       ];
       var secondarySuites = [
         './src/js/verification-badges-catalog.js',
@@ -9835,11 +9837,19 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           document.body.appendChild(s);
         });
       }
+      var predictiveCoreLoaded = false;
+      function loadPredictiveCoreOnce() {
+        if (predictiveCoreLoaded) return;
+        predictiveCoreLoaded = true;
+        loadScriptsSequentially(predictiveCoreQueue, 1, 0, 0);
+      }
       var acLoaded = false;
       function loadAutocorrectOnce() {
+        loadPredictiveCoreOnce();
         if (acLoaded) return;
         acLoaded = true;
-        loadScriptsSequentially(autocorrectQueue, 4, 30, 0);
+        var isLow = document.documentElement.classList.contains('nex-low-end');
+        loadScriptsSequentially(autocorrectQueue, isLow ? 1 : 2, isLow ? 60 : 20, 0);
       }
       document.addEventListener('focusin', function(e) {
         var t = e && e.target;
@@ -9847,8 +9857,18 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           loadAutocorrectOnce();
         }
       }, { passive: true });
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() {
+          scheduleIdle(loadPredictiveCoreOnce, 120);
+        }, { once: true });
+      } else {
+        scheduleIdle(loadPredictiveCoreOnce, 120);
+      }
       window.addEventListener('load', function() {
         var isLow = document.documentElement.classList.contains('nex-low-end');
+        scheduleIdle(function() {
+          loadAutocorrectOnce();
+        }, isLow ? 350 : 120);
         scheduleIdle(function() {
           loadScriptsSequentially(secondarySuites, isLow ? 1 : 2, isLow ? 220 : 90, 0);
         }, isLow ? 2400 : 1200);

@@ -142,10 +142,10 @@
         </a>
       </div>
       <h1 class="brand-title" id="pageTitle">RESET PASSWORD</h1>
-      <p class="brand-subtitle" id="pageSubtitle">Enter your registered email to receive your 6-digit recovery code.</p>
+      <p class="brand-subtitle" id="pageSubtitle">Enter your registered email to receive a secure password reset link.</p>
     </div>
 
-    <!-- 1. Request Recovery Code Form (Step 1) -->
+    <!-- 1. Request Recovery Link Form (Step 1) -->
     <form id="resetForm" aria-describedby="result" autocomplete="on">
       <div class="input-group">
         <label for="resetEmail" class="sr-only">Email address</label>
@@ -156,26 +156,26 @@
       </div>
 
       <button type="submit" class="auth-btn" id="resetSubmitBtn">
-        <span class="btn-text">Send 6-Digit Recovery Code</span>
+        <span class="btn-text">Send Password Reset Link</span>
         <i class="fa-solid fa-paper-plane btn-icon"></i>
       </button>
     </form>
 
-    <!-- 2. Verify 6-Digit Code & Set New Password Form (Step 2) -->
+    <!-- 2. Set New Password Form (Step 2, unlocked by verified ?oobCode= link) -->
     <form id="setNewPasswordForm" style="display: none;" autocomplete="off">
       <div class="verified-email-card">
         <i class="fa-solid fa-shield-halved"></i>
         <div>
-          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #94a3b8; font-weight: 700;">6-Digit Code Dispatched To</div>
+          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #94a3b8; font-weight: 700;">Verified Account</div>
           <strong id="verifiedEmailText">user@example.com</strong>
         </div>
       </div>
 
-      <div class="input-group" id="codeGroup">
-        <label for="resetVerificationCode" class="sr-only">6-Digit Recovery Code</label>
+      <div class="input-group" id="codeGroup" style="display: none;">
+        <label for="resetVerificationCode" class="sr-only">Verification Code</label>
         <div class="input-field-wrapper" style="position: relative;">
           <i class="fa-solid fa-key input-icon" aria-hidden="true"></i>
-          <input type="text" id="resetVerificationCode" class="code-input-field" placeholder="------" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required>
+          <input type="text" id="resetVerificationCode" class="code-input-field" placeholder="------" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
         </div>
       </div>
 
@@ -212,18 +212,18 @@
       </div>
 
       <button type="submit" class="auth-btn" id="setNewPasswordBtn">
-        <span class="btn-text">Verify Code &amp; Update Password</span>
+        <span class="btn-text">Update Password</span>
         <i class="fa-solid fa-check btn-icon"></i>
       </button>
 
       <div class="code-actions-cluster">
         <button type="button" class="code-action-link" id="resendCodeBtn">
           <i class="fa-solid fa-arrows-rotate"></i>
-          <span id="resendCodeText">Resend Code</span>
+          <span id="resendCodeText">Resend Reset Link</span>
         </button>
         <button type="button" class="code-action-link secondary" id="changeEmailBtn">
           <i class="fa-solid fa-pen-to-square"></i>
-          <span>Change Email</span>
+          <span>Request New Link</span>
         </button>
       </div>
     </form>
@@ -255,8 +255,8 @@
           <div class="loader-icon"></div>
           <div class="loader-pulse-ring"></div>
         </div>
-        <p class="loader-title" id="loaderTitle">Sending Code...</p>
-        <p class="loader-text" id="loaderText">Dispatching encrypted 6-digit recovery code to your email.</p>
+        <p class="loader-title" id="loaderTitle">Sending Reset Link...</p>
+        <p class="loader-text" id="loaderText">Dispatching secure password reset link to your email.</p>
         <div class="loader-progress-bar">
           <div class="loader-progress-fill"></div>
         </div>
@@ -273,26 +273,21 @@
 <script type="module" src="firebase-config.js"></script>
 
 <script type="module">
-  import { auth, db } from "./firebase-config.js";
+  import { auth } from "./firebase-config.js";
   import {
     confirmPasswordReset,
     verifyPasswordResetCode,
     sendPasswordResetEmail
   } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
-  import {
-    doc,
-    setDoc,
-    getDoc,
-    updateDoc
-  } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
 
-  // Tell auth.js that reset.html handles its own reset submission with 6-digit verification code
+  // Tell auth.js that reset.html handles its own reset submission
   window.__resetPageCustomHandler = true;
 
   // UI Elements
   const resetForm = document.getElementById('resetForm');
   const setNewPasswordForm = document.getElementById('setNewPasswordForm');
   const resetEmailInput = document.getElementById('resetEmail');
+  const resetSubmitBtn = document.getElementById('resetSubmitBtn');
   const codeInput = document.getElementById('resetVerificationCode');
   const newPassInput = document.getElementById('newPassword');
   const confirmPassInput = document.getElementById('confirmNewPassword');
@@ -301,7 +296,6 @@
   const brandPill = document.getElementById('brandPillLabel');
   const verifiedEmailText = document.getElementById('verifiedEmailText');
   const resultBox = document.getElementById('result');
-  const resetNote = document.getElementById('resetNote');
   const resendBtn = document.getElementById('resendCodeBtn');
   const resendText = document.getElementById('resendCodeText');
   const changeEmailBtn = document.getElementById('changeEmailBtn');
@@ -310,7 +304,17 @@
   const loaderText = document.getElementById('loaderText');
 
   let currentTargetEmail = '';
+  let verifiedOobCode = '';
   let resendCooldownTimer = null;
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   function showLoader(title, text) {
     if (loaderTitle && title) loaderTitle.textContent = title;
@@ -328,14 +332,22 @@
     }
   }
 
-  function showMessage(msg, isError = false) {
+  function showMessage(msg, isError = false, allowHtml = false) {
     if (!resultBox) return;
     resultBox.style.display = 'block';
     resultBox.className = 'result-box ' + (isError ? 'error' : 'success');
     resultBox.innerHTML = `
       <i class="fa-solid ${isError ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i>
-      <div>${msg}</div>
+      <div></div>
     `;
+    const contentDiv = resultBox.querySelector('div');
+    if (contentDiv) {
+      if (allowHtml) {
+        contentDiv.innerHTML = msg;
+      } else {
+        contentDiv.textContent = String(msg ?? '');
+      }
+    }
   }
 
   function hideMessage() {
@@ -401,26 +413,36 @@
     });
   }
 
-  // Switch to Step 2 (Verification code entry)
-  function transitionToStep2(email) {
-    currentTargetEmail = email.toLowerCase().trim();
+  // Switch to Step 2 ONLY when Firebase ?oobCode= verification succeeds
+  function transitionToStep2(email, oobCode) {
+    if (!oobCode) {
+      transitionToStep1();
+      return;
+    }
+    verifiedOobCode = oobCode;
+    currentTargetEmail = String(email || '').toLowerCase().trim();
     if (resetForm) resetForm.style.display = 'none';
     if (setNewPasswordForm) setNewPasswordForm.style.display = 'block';
     if (verifiedEmailText) verifiedEmailText.textContent = currentTargetEmail;
-    if (pageTitle) pageTitle.textContent = 'ENTER RECOVERY CODE';
-    if (pageSubtitle) pageSubtitle.textContent = 'Enter the 6-digit code sent to your email along with your new password.';
-    if (brandPill) brandPill.textContent = 'CODE DISPATCHED • VERIFICATION';
+    const codeGroup = document.getElementById('codeGroup');
+    if (codeGroup) codeGroup.style.display = 'none';
     if (codeInput) {
-      codeInput.focus();
+      codeInput.required = false;
+      codeInput.disabled = true;
     }
+    if (pageTitle) pageTitle.textContent = 'SET NEW PASSWORD';
+    if (pageSubtitle) pageSubtitle.textContent = 'Verification link confirmed. Enter your new master password below.';
+    if (brandPill) brandPill.textContent = 'LINK VERIFIED • KEY UPDATE';
+    if (newPassInput) newPassInput.focus();
   }
 
-  // Switch back to Step 1 (Request code)
+  // Switch back to Step 1 (Request Firebase reset link)
   function transitionToStep1() {
+    verifiedOobCode = '';
     if (resetForm) resetForm.style.display = 'block';
     if (setNewPasswordForm) setNewPasswordForm.style.display = 'none';
     if (pageTitle) pageTitle.textContent = 'RESET PASSWORD';
-    if (pageSubtitle) pageSubtitle.textContent = 'Enter your registered email to receive your 6-digit recovery code.';
+    if (pageSubtitle) pageSubtitle.textContent = 'Enter your registered email to receive a secure password reset link.';
     if (brandPill) brandPill.textContent = 'NEX_RECOVERY • SECURE KEY RESET';
     hideMessage();
     if (resetEmailInput) {
@@ -436,78 +458,52 @@
   }
 
   function startResendCooldown(seconds = 60) {
-    if (!resendBtn || !resendText) return;
-    resendBtn.disabled = true;
-    let remaining = seconds;
-    resendText.textContent = `Resend in ${remaining}s`;
+    const updateSubmitBtn = (disabled, label) => {
+      if (!resetSubmitBtn) return;
+      resetSubmitBtn.disabled = disabled;
+      const span = resetSubmitBtn.querySelector('.btn-text');
+      if (span) span.textContent = label;
+    };
 
+    if (resendBtn && resendText) {
+      resendBtn.disabled = true;
+      resendText.textContent = `Resend in ${seconds}s`;
+    }
+    updateSubmitBtn(true, `Resend Link in ${seconds}s`);
+
+    let remaining = seconds;
     clearInterval(resendCooldownTimer);
     resendCooldownTimer = setInterval(() => {
       remaining--;
       if (remaining <= 0) {
         clearInterval(resendCooldownTimer);
-        resendBtn.disabled = false;
-        resendText.textContent = 'Resend Code';
+        if (resendBtn && resendText) {
+          resendBtn.disabled = false;
+          resendText.textContent = 'Resend Reset Link';
+        }
+        updateSubmitBtn(false, 'Send Password Reset Link');
       } else {
-        resendText.textContent = `Resend in ${remaining}s`;
+        if (resendText) resendText.textContent = `Resend in ${remaining}s`;
+        updateSubmitBtn(true, `Resend Link in ${remaining}s`);
       }
     }, 1000);
   }
 
-  // Core function: Generate, store & dispatch 6-digit code to recipient email
-  async function dispatchRecoveryCode(email) {
-    const cleanEmail = email.toLowerCase().trim();
-    const pin = Math.floor(100000 + Math.random() * 900000).toString();
-    const docId = btoa(cleanEmail).replace(/=/g, '');
-
-    // 1. Store in Firestore collection password_reset_codes (15-min TTL)
+  async function dispatchFirebaseResetLink(email) {
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    currentTargetEmail = cleanEmail;
     try {
-      const codeRef = doc(db, 'password_reset_codes', docId);
-      await setDoc(codeRef, {
-        email: cleanEmail,
-        code: pin,
-        expiresAt: Date.now() + 15 * 60 * 1000,
-        createdAt: new Date().toISOString(),
-        used: false,
-        attempts: 0
-      });
-      console.log('[AUTH] Recovery PIN stored in secure vault for:', cleanEmail);
-    } catch (fsErr) {
-      console.warn('[AUTH] Firestore code write notice:', fsErr.message);
+      await sendPasswordResetEmail(auth, cleanEmail);
+    } catch (err) {
+      // Prevent user-enumeration while surfacing actionable validation/network/rate-limit errors
+      if (err?.code !== 'auth/user-not-found') {
+        throw err;
+      }
     }
-
-    // 2. Dispatch email via /api/send-email-alert (TLS SMTP)
-    const publicResetUrl = `https://nexchat-drab.vercel.app/reset.html?email=${encodeURIComponent(cleanEmail)}&token=${pin}`;
-    try {
-      await fetch('/api/send-email-alert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'password_reset',
-          toEmail: cleanEmail,
-          data: {
-            username: cleanEmail.split('@')[0],
-            resetUrl: publicResetUrl,
-            token: pin,
-            ipAddress: 'Client IP',
-            expiresMinutes: 15
-          }
-        })
-      });
-      console.log('[AUTH] Dispatched recovery email to:', cleanEmail);
-    } catch (mailErr) {
-      console.warn('[AUTH] Email alert fetch notice:', mailErr.message);
-    }
-
-    // 3. Optional secondary Firebase Auth link in background
-    try {
-      sendPasswordResetEmail(auth, cleanEmail).catch(() => {});
-    } catch (_) {}
-
-    return true;
+    return cleanEmail;
   }
 
-  // STEP 1: Handle Request Recovery Code Submission
+  // STEP 1: Send real Firebase standard password reset email link
   if (resetForm) {
     resetForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -518,198 +514,143 @@
         return;
       }
 
-      showLoader('Dispatching Code...', 'Generating secure 6-digit recovery code and dispatching to your email.');
+      showLoader('Sending Reset Link...', 'Dispatching secure Firebase password reset instructions to your email.');
       hideMessage();
 
       try {
-        await dispatchRecoveryCode(email);
+        const cleanEmail = await dispatchFirebaseResetLink(email);
         hideLoader();
-        transitionToStep2(email);
         startResendCooldown(60);
-        showMessage(`A 6-digit recovery code has been dispatched to <strong>${email}</strong>. Please check your inbox and Spam folder.`, false);
+        showMessage(
+          `If an account exists for <strong>${escapeHtml(cleanEmail)}</strong>, a password reset link has been sent. ` +
+          `Please check your inbox and Spam folder, then <strong>click the link in the email</strong> to set your new password.`,
+          false,
+          true
+        );
       } catch (err) {
         console.error('Dispatch error:', err);
         hideLoader();
-        showMessage(err.message || 'Failed to dispatch recovery code. Please try again.', true);
+        showMessage(err?.message || 'Failed to send password reset link. Please try again.', true);
       }
     });
   }
 
-  // Handle Resend Code Button Click
+  // Handle Resend Link Button Click
   if (resendBtn) {
     resendBtn.addEventListener('click', async (e) => {
       e.preventDefault();
-      if (!currentTargetEmail) return;
+      if (!currentTargetEmail) {
+        transitionToStep1();
+        return;
+      }
 
-      showLoader('Resending Code...', 'Dispatching a fresh 6-digit recovery code to your email.');
+      showLoader('Resending Reset Link...', 'Dispatching a fresh Firebase password reset link to your email.');
       hideMessage();
 
       try {
-        await dispatchRecoveryCode(currentTargetEmail);
+        const cleanEmail = await dispatchFirebaseResetLink(currentTargetEmail);
         hideLoader();
         startResendCooldown(60);
-        showMessage(`A fresh 6-digit recovery code has been dispatched to <strong>${currentTargetEmail}</strong>.`, false);
+        showMessage(
+          `A fresh password reset link has been sent to <strong>${escapeHtml(cleanEmail)}</strong>. Please click the link in your email to continue.`,
+          false,
+          true
+        );
       } catch (err) {
         console.error('Resend error:', err);
         hideLoader();
-        showMessage(err.message || 'Failed to resend code. Please try again.', true);
+        showMessage(err?.message || 'Failed to resend reset link. Please try again.', true);
       }
     });
   }
 
-  // STEP 2: Handle Verify Code & Set New Password Submission
+  // STEP 2: Confirm Password Reset with real Firebase oobCode ONLY
   if (setNewPasswordForm) {
     setNewPasswordForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const enteredCode = (codeInput ? codeInput.value : '').trim();
-      const newPass = (newPassInput ? newPassInput.value : '');
-      const confirmPass = (confirmPassInput ? confirmPassInput.value : '');
+      const params = new URLSearchParams(window.location.search);
+      const oobCode = verifiedOobCode || params.get('oobCode') || '';
+      const newPass = newPassInput ? newPassInput.value : '';
+      const confirmPass = confirmPassInput ? confirmPassInput.value : '';
       const submitBtn = document.getElementById('setNewPasswordBtn');
 
       hideMessage();
 
-      // Validate 6-digit code format
-      if (!enteredCode || !/^\d{6}$/.test(enteredCode)) {
-        showMessage('Please enter the valid 6-digit numeric recovery code sent to your email.', true);
-        if (codeInput) codeInput.focus();
+      if (!oobCode) {
+        transitionToStep1();
+        showMessage('Password reset requires a valid verification link (?oobCode=...) from your email. Please request a reset link below.', true);
         return;
       }
 
-      // Validate password length
       if (newPass.length < 6) {
         showMessage('Password must be at least 6 characters long.', true);
         if (newPassInput) newPassInput.focus();
         return;
       }
 
-      // Validate matching passwords
       if (newPass !== confirmPass) {
         showMessage('Passwords do not match. Please verify both fields.', true);
         if (confirmPassInput) confirmPassInput.focus();
         return;
       }
 
-      if (!currentTargetEmail) {
-        showMessage('Session expired. Please re-enter your email.', true);
-        transitionToStep1();
-        return;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="btn-text">Updating Password...</span> <i class="fa-solid fa-spinner fa-spin"></i>';
       }
 
-      submitBtn.disabled = true;
-      submitBtn.innerHTML = '<span class="btn-text">Verifying Code...</span> <i class="fa-solid fa-spinner fa-spin"></i>';
-
       try {
-        const docId = btoa(currentTargetEmail.toLowerCase().trim()).replace(/=/g, '');
-        const codeRef = doc(db, 'password_reset_codes', docId);
-        const codeSnap = await getDoc(codeRef);
+        await confirmPasswordReset(auth, oobCode, newPass);
 
-        let codeVerified = false;
-
-        if (codeSnap.exists()) {
-          const data = codeSnap.data();
-
-          if (data.used === true) {
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<span class="btn-text">Verify Code &amp; Update Password</span> <i class="fa-solid fa-check btn-icon"></i>';
-            showMessage('This recovery code has already been used. Please request a new code.', true);
-            return;
-          }
-
-          if (data.expiresAt && data.expiresAt < Date.now()) {
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<span class="btn-text">Verify Code &amp; Update Password</span> <i class="fa-solid fa-check btn-icon"></i>';
-            showMessage('This recovery code has expired (15-min limit). Please request a new code.', true);
-            return;
-          }
-
-          if (data.code === enteredCode) {
-            codeVerified = true;
-            // Mark code as used
-            await updateDoc(codeRef, {
-              used: true,
-              usedAt: new Date().toISOString()
-            }).catch(() => {});
-          } else {
-            // Increment attempts
-            await updateDoc(codeRef, {
-              attempts: (data.attempts || 0) + 1
-            }).catch(() => {});
-          }
+        if (submitBtn) {
+          submitBtn.innerHTML = '<span class="btn-text">Password Updated!</span> <i class="fa-solid fa-circle-check"></i>';
         }
-
-        const params = new URLSearchParams(window.location.search);
-        const oobCode = params.get('oobCode');
-
-        if (oobCode) {
-          // If user opened via Firebase email link with oobCode, execute confirmPasswordReset
-          await confirmPasswordReset(auth, oobCode, newPass);
-          codeVerified = true;
-        }
-
-        if (!codeVerified) {
-          submitBtn.disabled = false;
-          submitBtn.innerHTML = '<span class="btn-text">Verify Code &amp; Update Password</span> <i class="fa-solid fa-check btn-icon"></i>';
-          showMessage('Invalid 6-digit recovery code. Please check your email inbox and spam folder.', true);
-          return;
-        }
-
-        // Success state
-        submitBtn.innerHTML = '<span class="btn-text">Password Updated!</span> <i class="fa-solid fa-circle-check"></i>';
         showMessage(`
           <strong>Password Reset Successfully!</strong>
           <div style="font-size: 12px; margin-top: 4px; color: #cbd5e1;">Your master credentials have been updated. Redirecting to login in 2 seconds...</div>
-        `, false);
+        `, false, true);
 
         setTimeout(() => {
           window.location.href = 'index.html';
         }, 2000);
-
       } catch (err) {
-        console.error('Verification error:', err);
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = '<span class="btn-text">Verify Code &amp; Update Password</span> <i class="fa-solid fa-check btn-icon"></i>';
-        showMessage(err.message || 'Failed to verify recovery code. Please try again.', true);
+        console.error('Password reset confirmation error:', err);
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<span class="btn-text">Update Password</span> <i class="fa-solid fa-check btn-icon"></i>';
+        }
+        const safeErr = escapeHtml(err?.message || 'Reset link is invalid or expired. Please request a new password reset link.');
+        showMessage(safeErr, true, false);
       }
     });
   }
 
-  // Handle URL parameters (oobCode from Firebase or token/email from custom email)
+  // Handle URL parameters (?oobCode=... from Firebase email link)
   window.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const oobCode = params.get('oobCode');
-    const tokenParam = params.get('token');
     const emailParam = params.get('email');
 
-    // Case 1: Firebase standard reset link with oobCode
     if (oobCode) {
       try {
         const verifiedEmail = await verifyPasswordResetCode(auth, oobCode);
-        transitionToStep2(verifiedEmail);
-        if (codeInput) {
-          codeInput.value = '111111';
-          const codeGroup = document.getElementById('codeGroup');
-          if (codeGroup) codeGroup.style.display = 'none';
-        }
-        if (pageTitle) pageTitle.textContent = 'SET NEW PASSWORD';
-        if (pageSubtitle) pageSubtitle.textContent = 'Firebase verification confirmed. Enter your new password below.';
-        if (brandPill) brandPill.textContent = 'LINK VERIFIED • KEY UPDATE';
+        transitionToStep2(verifiedEmail, oobCode);
       } catch (err) {
         console.error('oobCode verification failed:', err);
-        showMessage('This recovery link has expired or has already been used. Please request a new recovery code below.', true);
+        transitionToStep1();
+        showMessage('This recovery link has expired or has already been used. Please request a new password reset link below.', true);
       }
       return;
     }
 
-    // Case 2: Sentinel 1-Click Recovery with token & email
     if (emailParam) {
       currentTargetEmail = emailParam.toLowerCase().trim();
       if (resetEmailInput) resetEmailInput.value = currentTargetEmail;
-
-      if (tokenParam) {
-        transitionToStep2(currentTargetEmail);
-        if (codeInput) codeInput.value = tokenParam;
-        if (pageSubtitle) pageSubtitle.textContent = 'Recovery code auto-loaded. Enter your new master password below.';
-      }
+      showMessage(
+        `Enter your email below to request a Firebase reset link for <strong>${escapeHtml(currentTargetEmail)}</strong>, then click the link sent to your inbox.`,
+        false,
+        true
+      );
     }
   });
 </script>

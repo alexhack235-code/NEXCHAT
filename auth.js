@@ -229,29 +229,49 @@ function checkGlobalRegisterThrottle() {
   return { allowed: true };
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function withTimeout(promise, ms, timeoutMessage = 'Operation timed out') {
+  let tid = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    tid = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (tid) clearTimeout(tid);
+  });
+}
+
+async function fetchJsonWithTimeout(url, timeoutMs = 2200) {
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) return null;
+    return await resp.json().catch(() => null);
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
 async function detectIPAndVPN() {
   let ipCandidate = null;
   // 1. Try ipify.org (ultra fast, CORS-safe, high availability worldwide)
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
-    const resp = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
-    clearTimeout(timeoutId);
-    if (resp.ok) {
-      const d = await resp.json();
-      if (d.ip) ipCandidate = d.ip;
-    }
-  } catch (_) { }
+    const d = await fetchJsonWithTimeout('https://api.ipify.org?format=json', 2000);
+    if (d?.ip) ipCandidate = d.ip;
+  } catch (_) {}
 
   // 2. Try ipapi.co for rich geolocation & ISP metadata
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
-
-    const response = await fetch('https://ipapi.co/json/', { signal: controller.signal });
-    clearTimeout(timeoutId);
-    if (response.ok) {
-      const data = await response.json();
+    const data = await fetchJsonWithTimeout('https://ipapi.co/json/', 2500);
+    if (data && (data.ip || ipCandidate)) {
       return {
         ip: data.ip || ipCandidate || 'unknown',
         country: data.country_name || 'unknown',
@@ -267,28 +287,30 @@ async function detectIPAndVPN() {
     console.warn('[AUTH] Geo IP telemetry note:', err.message);
   }
 
-  // 3. Fallback to ipwho.is if ipapi was rate-limited
+  // 3. Fallback to ipwho.is if ipapi was unavailable or rate-limited
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
-    const resp = await fetch('https://ipwho.is/', { signal: controller.signal });
-    clearTimeout(timeoutId);
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data && data.ip) {
-        return {
-          ip: data.ip,
-          country: data.country || 'unknown',
-          city: data.city || 'unknown',
-          isp: (data.connection && data.connection.isp) || 'unknown',
-          isVPN: false,
-          latitude: data.latitude || 0,
-          longitude: data.longitude || 0,
-          timezone: (data.timezone && data.timezone.id) || 'UTC'
-        };
-      }
+    const data = await fetchJsonWithTimeout('https://ipwho.is/', 2000);
+    if (data?.ip) {
+      return {
+        ip: data.ip,
+        country: data.country || 'unknown',
+        city: data.city || 'unknown',
+        isp: (data.connection && data.connection.isp) || 'unknown',
+        isVPN: false,
+        latitude: data.latitude || 0,
+        longitude: data.longitude || 0,
+        timezone: (data.timezone && data.timezone.id) || 'UTC'
+      };
     }
-  } catch (_) { }
+  } catch (_) {}
+
+  // 4. Fallback to BigDataCloud client-ip if earlier IP services failed or returned 429
+  if (!ipCandidate) {
+    try {
+      const bdc = await fetchJsonWithTimeout('https://api.bigdatacloud.net/data/client-ip', 2200);
+      if (bdc?.ipString) ipCandidate = bdc.ipString;
+    } catch (_) {}
+  }
 
   if (ipCandidate) {
     return {
@@ -327,16 +349,16 @@ async function checkIpRegistrationLimit(ip, email = '') {
   }
 
   let serverIpHash = null;
+  let serverVerified = false;
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), 2500);
   try {
-    const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 2000);
     const guardResp = await fetch('/api/register-guard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'preflight', email }),
       signal: controller.signal
     });
-    clearTimeout(tid);
     const contentType = guardResp.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
       const guardData = await guardResp.json().catch(() => null);
@@ -351,22 +373,32 @@ async function checkIpRegistrationLimit(ip, email = '') {
           count: Number(guardData?.count || 2)
         };
       }
+      if (guardResp.ok && guardData?.allowed === true) {
+        serverVerified = true;
+      }
     }
   } catch (_) {
     // Same-origin /api/register-guard unavailable on static hosts (Firebase Hosting / Capacitor)
+  } finally {
+    clearTimeout(tid);
   }
 
   const ipHash = serverIpHash || (ip && ip !== 'unknown' ? await computeIpHash(ip) : null);
   if (!ipHash) {
-    return { allowed: true, ipHash: null, count: localCount };
+    if (serverVerified) {
+      return { allowed: true, ipHash: null, count: localCount };
+    }
+    return {
+      allowed: false,
+      ipHash: null,
+      reason: 'Unable to verify network security quota. Please check your connection and try again.',
+      count: localCount
+    };
   }
 
   try {
     const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
-    const snap = await Promise.race([
-      getDoc(quotaRef),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('IP check timeout')), 2500))
-    ]);
+    const snap = await withTimeout(getDoc(quotaRef), 4500, 'IP check timeout');
 
     if (snap && snap.exists()) {
       const data = snap.data();
@@ -394,78 +426,95 @@ async function checkIpRegistrationLimit(ip, email = '') {
     }
     return { allowed: true, ipHash, count: 0 };
   } catch (err) {
-    console.warn('[AUTH] IP quota check note:', err.message);
-    return { allowed: true, ipHash, count: localCount };
+    console.warn('[AUTH] IP quota check failed:', err.message);
+    return {
+      allowed: false,
+      ipHash,
+      reason: 'Network registration quota verification timed out or failed. Please check your connection and try again.',
+      count: localCount
+    };
   }
 }
 
 async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash = null) {
-  try {
-    const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
-    localStorage.setItem('nex_reg_accounts_count', String(localCount + 1));
+  const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
+  localStorage.setItem('nex_reg_accounts_count', String(localCount + 1));
 
-    const ipHash = verifiedIpHash || (ipInfo?.ip && ipInfo.ip !== 'unknown' ? await computeIpHash(ipInfo.ip) : null);
-    if (ipHash) {
-      const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
-      const snap = await Promise.race([
-        getDoc(quotaRef),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
-      ]).catch(() => null);
+  const ipHash = verifiedIpHash || (ipInfo?.ip && ipInfo.ip !== 'unknown' ? await computeIpHash(ipInfo.ip) : null);
+  if (ipHash) {
+    const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
+    let snap;
+    try {
+      snap = await withTimeout(getDoc(quotaRef), 3500, 'IP quota read timeout');
+    } catch (firstErr) {
+      snap = await withTimeout(getDoc(quotaRef), 3500, firstErr?.message || 'IP quota retry timeout');
+    }
 
-      if (!snap || !snap.exists()) {
-        await setDoc(quotaRef, {
+    if (snap && !snap.exists()) {
+      await withTimeout(
+        setDoc(quotaRef, {
           count: 1,
           blocked: false,
           exempt: false,
           lastUid: uid,
           updatedAt: serverTimestamp()
-        });
-      } else {
-        const existing = snap.data();
-        const currentCount = Number(existing.count || 0);
-        await updateDoc(quotaRef, {
+        }),
+        3500,
+        'IP quota create timeout'
+      );
+    } else if (snap && snap.exists()) {
+      const existing = snap.data();
+      const currentCount = Number(existing.count || 0);
+      await withTimeout(
+        updateDoc(quotaRef, {
           count: currentCount + 1,
           blocked: Boolean(existing.blocked),
           exempt: Boolean(existing.exempt),
           lastUid: uid,
           updatedAt: serverTimestamp()
-        });
-      }
+        }),
+        3500,
+        'IP quota update timeout'
+      );
     }
-
-    // Write-once per-UID security log readable by SuperAdmin
-    await setDoc(doc(db, 'ip_registration_logs', uid), {
-      uid,
-      ipHash: ipHash || '',
-      country: ipInfo?.country || 'unknown',
-      city: ipInfo?.city || 'unknown',
-      isp: ipInfo?.isp || 'unknown',
-      createdAt: serverTimestamp()
-    }).catch(() => {});
-
-    // Notify server-side guard cleanly if present
-    try {
-      const token = await auth.currentUser?.getIdToken?.();
-      if (token) {
-        await fetch('/api/register-guard', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({ mode: 'commit', email })
-        }).catch(() => {});
-      }
-    } catch (_) {}
-  } catch (err) {
-    console.warn('[AUTH] Could not record IP registration:', err.message);
   }
+
+  // Write-once per-UID security log readable by SuperAdmin
+  await setDoc(doc(db, 'ip_registration_logs', uid), {
+    uid,
+    ipHash: ipHash || '',
+    country: ipInfo?.country || 'unknown',
+    city: ipInfo?.city || 'unknown',
+    isp: ipInfo?.isp || 'unknown',
+    createdAt: serverTimestamp()
+  }).catch(() => {});
+
+  // Notify server-side guard cleanly if present
+  try {
+    const token = await auth.currentUser?.getIdToken?.();
+    if (token) {
+      await fetch('/api/register-guard', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ mode: 'commit', email })
+      }).catch(() => {});
+    }
+  } catch (_) {}
+
+  return { ok: true, ipHash };
 }
 
-function showResult(msg, isError = false) {
+function showResult(msg, isError = false, allowHtml = false) {
   const el = document.getElementById('result');
   if (!el) return;
-  el.innerHTML = msg;
+  if (allowHtml) {
+    el.innerHTML = msg;
+  } else {
+    el.textContent = String(msg ?? '');
+  }
   el.classList.toggle('error', isError);
   el.classList.toggle('success', !isError);
   el.classList.toggle('result-box', Boolean(msg));
@@ -625,13 +674,13 @@ function attachRegisterHandler() {
             <i class="fa-solid fa-triangle-exclamation" style="color:#ff3366; font-size:18px; margin-top:2px;"></i>
             <div>
               <strong style="color:#ff3366; display:block; margin-bottom:4px;">Registration Quota Exceeded (Max 2 Accounts per IP)</strong>
-              <span>${ipLimitCheck.reason}</span>
+              <span>${escapeHtml(ipLimitCheck.reason)}</span>
               <div style="margin-top:6px; font-size:11px; opacity:0.85;">
                 Support &amp; Exemption Hotline: <a href="https://wa.me/2349054345858" target="_blank" style="color:#00f3ff; text-decoration:underline;">+234 905 434 5858</a>
               </div>
             </div>
           </div>
-        `, true);
+        `, true, true);
         return;
       }
 
@@ -646,12 +695,13 @@ function attachRegisterHandler() {
       syncAuthenticatedIdentityCache(cred.user.uid, { email, name, username, isFreshSignup: true });
       console.log('[AUTH] User created in Auth:', cred.user.uid);
 
-      // Record IP registration quota synchronously with a tight timeout before writing profile
-      await Promise.race([
+      // Record IP registration quota synchronously with a bounded timeout before writing profile
+      await withTimeout(
         recordIpRegistration(detectedIpData, cred.user.uid, email, username, ipLimitCheck.ipHash || null),
-        new Promise(res => setTimeout(res, 2200))
-      ]).catch(rErr => {
-        console.warn('[AUTH] IP registration record notice:', rErr?.message);
+        4500,
+        'IP registration record timed out'
+      ).catch(rErr => {
+        console.warn('[AUTH] IP registration record warning:', rErr?.message || rErr);
       });
 
       const selectedAvatarInput = document.getElementById('selectedAvatarData');
@@ -740,9 +790,11 @@ function attachRegisterHandler() {
       hideLoginLoader();
       console.error('[ERROR] Registration error:', err);
       let userFriendlyMessage = err.message || 'Registration failed. Please try again.';
+      let allowHtmlMessage = false;
 
       if (err.code === 'auth/email-already-in-use') {
         userFriendlyMessage = `This email is already registered. <a href="index.html" style="color: #00f3ff; text-decoration: underline; font-weight: 600;">Sign In here &rarr;</a>`;
+        allowHtmlMessage = true;
       } else if (err.code === 'auth/invalid-email') {
         userFriendlyMessage = 'Invalid email address. Please check and try again.';
       } else if (err.code === 'auth/weak-password') {
@@ -757,7 +809,7 @@ function attachRegisterHandler() {
         setTimeout(() => { window.location.replace('profile-upload.html'); }, 1500);
       }
 
-      showResult(userFriendlyMessage, true);
+      showResult(userFriendlyMessage, true, allowHtmlMessage);
     }
   });
 }
@@ -781,26 +833,6 @@ function attachResetHandler() {
 
     try {
       await sendPasswordResetEmail(auth, email);
-
-      const generatedPin = Math.floor(100000 + Math.random() * 900000).toString();
-      const origin = 'https://nexchat-drab.vercel.app';
-      const publicResetUrl = `${origin}/reset.html?email=${encodeURIComponent(email)}&token=${generatedPin}`;
-
-      fetch('/api/send-email-alert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'password_reset',
-          toEmail: email,
-          data: {
-            username: email.split('@')[0],
-            resetUrl: publicResetUrl,
-            token: generatedPin,
-            ipAddress: 'Current Client IP',
-            expiresMinutes: 15,
-          },
-        }),
-      }).catch((dispatchErr) => console.warn('[AUTH] Gmail recovery dispatch notice:', dispatchErr));
     } catch (err) {
       // Suppress enumeration errors completely to prevent attacker reconnaissance
       console.warn('[AUTH] Password reset notice:', err.code);
@@ -1062,6 +1094,46 @@ window.signInWithRedirectFallback = async function () {
   }
 };
 
+async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
+  const syncPromise = (async () => {
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      const userDoc = await getDoc(userRef).catch(() => null);
+      const writeOps = [];
+
+      if (!userDoc || !userDoc.exists()) {
+        writeOps.push(setDoc(userRef, primaryUserData, { merge: true }).catch(() => {}));
+        try {
+          writeOps.push(set(ref(rtdb, 'users/' + user.uid), primaryUserData).catch(() => {}));
+        } catch (_) {}
+      } else {
+        const updateData = {
+          online: true,
+          lastLogin: new Date().toISOString(),
+          ...(extras.firestoreFields || {})
+        };
+        writeOps.push(setDoc(userRef, updateData, { merge: true }).catch(() => {}));
+
+        try {
+          writeOps.push(set(ref(rtdb, 'users/' + user.uid + '/online'), true).catch(() => {}));
+          writeOps.push(set(ref(rtdb, 'users/' + user.uid + '/lastLogin'), Date.now()).catch(() => {}));
+          if (extras.rtdbPaths) {
+            for (const [subPath, val] of Object.entries(extras.rtdbPaths)) {
+              writeOps.push(set(ref(rtdb, `users/${user.uid}/${subPath}`), val).catch(() => {}));
+            }
+          }
+        } catch (_) {}
+      }
+
+      await Promise.allSettled(writeOps);
+    } catch (syncErr) {
+      console.warn('[AUTH] OAuth cloud sync note:', syncErr);
+    }
+  })();
+
+  await withTimeout(syncPromise, 3500, 'OAuth cloud sync timeout').catch(() => {});
+}
+
 async function processGoogleUser(user, credentialResult) {
   showLoginLoader('Setting up workspace...');
 
@@ -1111,36 +1183,12 @@ async function processGoogleUser(user, credentialResult) {
     console.warn('[AUTH] Credential token note:', tokenErr);
   }
 
-  // 2. Asynchronous background sync with Firestore & Realtime Database (non-blocking)
-  (async () => {
-    try {
-      const userRef = doc(db, 'users', user.uid);
-      const userDoc = await getDoc(userRef).catch(() => null);
-
-      if (!userDoc || !userDoc.exists()) {
-        setDoc(userRef, primaryUserData, { merge: true }).catch(() => { });
-        try {
-          set(ref(rtdb, 'users/' + user.uid), primaryUserData).catch(() => { });
-        } catch (_) { }
-      } else {
-        setDoc(userRef, {
-          online: true,
-          lastLogin: new Date().toISOString()
-        }, { merge: true }).catch(() => { });
-
-        try {
-          set(ref(rtdb, 'users/' + user.uid + '/online'), true).catch(() => { });
-          set(ref(rtdb, 'users/' + user.uid + '/lastLogin'), Date.now()).catch(() => { });
-        } catch (_) { }
-      }
-    } catch (syncErr) {
-      console.warn('[AUTH] Background cloud sync note:', syncErr);
-    }
-  })();
+  // 2. Await bounded Firestore & Realtime Database sync BEFORE redirecting
+  await syncOAuthUserProfile(user, primaryUserData);
 
   showResult('Google sign-in successful! Redirecting...', false);
 
-  // Instant redirect to chat.html with one-time clean cache purge
+  // Redirect to chat.html with one-time clean cache purge
   await clearCacheAndRedirectToChat('chat.html', true);
 }
 
@@ -1185,10 +1233,11 @@ async function handleGoogleSignIn() {
     console.error("Google Sign-in Error:", error);
 
     let errorHtml = '';
+    let allowHtmlError = true;
     const errCode = error?.code || '';
 
     if (errCode === 'auth/unauthorized-domain') {
-      const currentHost = location.hostname || 'this domain';
+      const currentHost = escapeHtml(location.hostname || 'this domain');
       errorHtml = `
         <div class="auth-error-detail">
           <strong><i class="fa-solid fa-triangle-exclamation"></i> Domain Unauthorized in Firebase</strong>
@@ -1215,6 +1264,7 @@ async function handleGoogleSignIn() {
       `;
     } else if (errCode === 'auth/popup-closed-by-user') {
       errorHtml = 'Google sign-in popup was closed before completing.';
+      allowHtmlError = false;
     } else if (errCode === 'auth/popup-blocked') {
       errorHtml = `
         <div class="auth-error-detail">
@@ -1227,10 +1277,13 @@ async function handleGoogleSignIn() {
       `;
     } else if (errCode === 'auth/cancelled-popup-request') {
       errorHtml = 'Sign-in request was cancelled.';
+      allowHtmlError = false;
     } else if (errCode === 'auth/account-exists-with-different-credential') {
       errorHtml = 'An account already exists with this email address using another login method.';
+      allowHtmlError = false;
     } else if (errCode === 'auth/network-request-failed') {
       errorHtml = 'Network connection failed. Please check your internet connection.';
+      allowHtmlError = false;
     } else {
       let rawMsg = error?.message || 'Google sign-in failed. Please try again.';
       rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
@@ -1247,13 +1300,13 @@ async function handleGoogleSignIn() {
       `
         : `
         <div class="auth-error-detail">
-          <strong>Authentication Notice (${errCode || 'Info'})</strong>
-          <p style="margin: 4px 0 8px; font-size: 12px;">${rawMsg}</p>
+          <strong>Authentication Notice (${escapeHtml(errCode || 'Info')})</strong>
+          <p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p>
         </div>
       `;
     }
 
-    showResult(errorHtml, true);
+    showResult(errorHtml, true, allowHtmlError);
   }
 }
 
@@ -1446,34 +1499,13 @@ async function processGitHubUser(user, credentialResult) {
     console.warn('[AUTH] Local storage session notice:', storageErr);
   }
 
-  (async () => {
-    try {
-      const userRef = doc(db, 'users', user.uid);
-      const userDoc = await getDoc(userRef).catch(() => null);
-
-      if (!userDoc || !userDoc.exists()) {
-        setDoc(userRef, primaryUserData, { merge: true }).catch(() => { });
-        try {
-          set(ref(rtdb, 'users/' + user.uid), primaryUserData).catch(() => { });
-        } catch (_) { }
-      } else {
-        setDoc(userRef, {
-          online: true,
-          lastLogin: new Date().toISOString(),
-          ...devFields
-        }, { merge: true }).catch(() => { });
-
-        try {
-          set(ref(rtdb, 'users/' + user.uid + '/online'), true).catch(() => { });
-          set(ref(rtdb, 'users/' + user.uid + '/lastLogin'), Date.now()).catch(() => { });
-          set(ref(rtdb, 'users/' + user.uid + '/isDeveloper'), true).catch(() => { });
-          set(ref(rtdb, 'users/' + user.uid + '/githubStats'), devFields.githubStats).catch(() => { });
-        } catch (_) { }
-      }
-    } catch (syncErr) {
-      console.warn('[AUTH] Background cloud sync note:', syncErr);
+  await syncOAuthUserProfile(user, primaryUserData, {
+    firestoreFields: devFields,
+    rtdbPaths: {
+      isDeveloper: true,
+      githubStats: devFields.githubStats
     }
-  })();
+  });
 
   const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ★ ${githubStats.totalStars})` : '';
   showResult(`GitHub Developer verified${starsTxt}! Redirecting...`, false);
@@ -1518,6 +1550,7 @@ async function handleGitHubSignIn() {
     console.error("GitHub Sign-in Error:", error);
     const errCode = error?.code || '';
     let errorHtml = '';
+    let allowHtmlError = true;
 
     if (errCode === 'auth/operation-not-allowed') {
       errorHtml = `
@@ -1530,15 +1563,17 @@ async function handleGitHubSignIn() {
       `;
     } else if (errCode === 'auth/account-exists-with-different-credential') {
       errorHtml = 'An account already exists with this email address using Google or Email/Password. Sign in with that method first.';
+      allowHtmlError = false;
     } else if (errCode === 'auth/popup-closed-by-user') {
       errorHtml = 'GitHub sign-in popup was closed before completing.';
+      allowHtmlError = false;
     } else {
       let rawMsg = error?.message || 'GitHub sign-in failed. Please try again.';
       rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
-      errorHtml = `<div class="auth-error-detail"><strong>GitHub Auth (${errCode || 'Notice'})</strong><p style="margin: 4px 0 8px; font-size: 12px;">${rawMsg}</p></div>`;
+      errorHtml = `<div class="auth-error-detail"><strong>GitHub Auth (${escapeHtml(errCode || 'Notice')})</strong><p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p></div>`;
     }
 
-    showResult(errorHtml, true);
+    showResult(errorHtml, true, allowHtmlError);
   }
 }
 
@@ -1570,10 +1605,10 @@ async function checkRedirectAuth() {
     rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
     showResult(`
       <div class="auth-error-detail">
-        <strong>Google Sign-In (${err.code || 'Notice'})</strong>
-        <p style="margin: 4px 0 8px; font-size: 12px;">${rawMsg}</p>
+        <strong>Google Sign-In (${escapeHtml(err.code || 'Notice')})</strong>
+        <p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p>
       </div>
-    `, true);
+    `, true, true);
   }
 }
 
@@ -1660,6 +1695,7 @@ function initNexshotFusionIntro() {
   let isMuted = false;
   let audioCtx = null;
   let canvasAnimId = null;
+  let canvasResizeHandler = null;
   let isIntroActive = false;
   let currentPhraseIdx = 0;
   let currentCharIdx = 0;
@@ -1707,15 +1743,22 @@ function initNexshotFusionIntro() {
   // Particle Starfield Canvas Engine
   function initParticleCanvas() {
     if (!canvas) return;
+    if (canvasAnimId) {
+      cancelAnimationFrame(canvasAnimId);
+      canvasAnimId = null;
+    }
     const ctx = canvas.getContext('2d');
     let width = canvas.width = window.innerWidth;
     let height = canvas.height = window.innerHeight;
 
-    window.addEventListener('resize', () => {
-      if (overlay.classList.contains('fusion-completed')) return;
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
-    });
+    if (!canvasResizeHandler) {
+      canvasResizeHandler = () => {
+        if (overlay.classList.contains('fusion-completed')) return;
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+      };
+      window.addEventListener('resize', canvasResizeHandler);
+    }
 
     const particles = [];
     const count = 75;

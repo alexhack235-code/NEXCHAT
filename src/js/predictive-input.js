@@ -661,6 +661,9 @@
     mount() {
       this.input = document.getElementById('message-input');
       if (!this.input) return;
+      if (this._mounted && this.input.isConnected && this.input.dataset.predictiveBound === 'true') return;
+      this._mounted = true;
+      this.input.dataset.predictiveBound = 'true';
 
       // 1. Enable standard keyboard autocomplete, autocorrect & spellcheck
       this.input.setAttribute('autocomplete', 'on');
@@ -703,29 +706,48 @@
 
       // 3. Attach keyboard listeners for Sub-Millisecond Inline Autocorrect on Spacebar & Punctuation
       this._layoutHidesBar = null;
+      if (!this._resizeCacheBound && typeof window !== 'undefined') {
+        this._resizeCacheBound = true;
+        window.addEventListener('resize', () => { this._layoutHidesBar = null; }, { passive: true });
+        window.addEventListener('load', () => { this._layoutHidesBar = null; }, { once: true });
+      }
       this.input.addEventListener('keydown', (e) => this.handleKeyDown(e));
       this.input.addEventListener('input', (e) => this.handleTyping(e), { passive: true });
       this.input.addEventListener('focus', () => {
-        if (!this._isBarSuppressedByLayout()) this.computePredictions(0);
+        if (!this._isBarSuppressedByLayout() && this.input.value && this.input.value.trim()) {
+          this.computePredictions(0);
+        }
       }, { passive: true });
 
       // Hide suggestions when clicking outside
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('#predictiveWordBar') && !e.target.closest('#message-input')) {
-          if (this.bar && this.bar.style.display !== 'none') this.bar.style.display = 'none';
-        }
-      });
+      if (!this._docClickBound) {
+        this._docClickBound = true;
+        document.addEventListener('click', (e) => {
+          if (this._layoutHidesBar === true) return;
+          if (!e.target.closest('#predictiveWordBar') && !e.target.closest('#message-input')) {
+            if (this.bar && this.bar.style.display !== 'none') this.bar.style.display = 'none';
+          }
+        });
+      }
     }
 
     _isBarSuppressedByLayout() {
+      if (this._layoutHidesBar !== null && this._layoutHidesBar !== undefined) {
+        return this._layoutHidesBar;
+      }
       if (!this.bar || typeof window === 'undefined' || !window.getComputedStyle) {
         return false;
       }
       const prev = this.bar.style.display;
-      this.bar.style.display = 'flex';
+      if (prev === 'none') {
+        this.bar.style.display = 'flex';
+      }
       const computed = window.getComputedStyle(this.bar).display;
-      this.bar.style.display = prev;
-      return (computed === 'none');
+      if (prev === 'none') {
+        this.bar.style.display = prev;
+      }
+      this._layoutHidesBar = (computed === 'none');
+      return this._layoutHidesBar;
     }
 
     /**
@@ -855,7 +877,7 @@
         try { navigator.vibrate(10); } catch (_) {}
       }
 
-      if (this.bar) this.bar.style.display = 'none';
+      if (this.bar && !this._isBarSuppressedByLayout()) this.bar.style.display = 'none';
       return true;
     }
 

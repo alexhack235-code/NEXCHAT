@@ -14,10 +14,13 @@ import { getActiveSupabaseSettings, SUPABASE_DEFAULTS } from './supabase-config.
 import {
   getShardForRoom,
   getShardClient,
-  getMainClient
+  getMainClient,
+  getOrCreateCanonicalSupabaseClient,
+  isTestAuthOrMockId
 } from './supabase-sharding-coordinator.js';
 
 let supabaseClient = null;
+let supabaseClientPromise = null;
 const activeSubscriptions = new Map();
 const pendingSubscriptions = new Map();
 const uuidToUidMap = new Map();
@@ -114,38 +117,39 @@ export function saveSupabaseConfig(url, anonKey) {
       localStorage.setItem('nexchat_supabase_config', JSON.stringify(config));
     } catch {}
   }
-  supabaseClient = null; // Reset cached client
+  supabaseClient = null; // Reset cached reference
+  supabaseClientPromise = null;
   return true;
 }
 
 /**
- * Initializes and returns the primary Supabase client instance (nexchat-main).
+ * Initializes and returns the canonical singleton Supabase client instance (nexchat-main).
  * @returns {Promise<any>}
  */
 export async function getSupabaseClient() {
   if (supabaseClient) return supabaseClient;
+  if (supabaseClientPromise) return supabaseClientPromise;
 
-  try {
-    supabaseClient = await getMainClient();
-    if (supabaseClient) {
-      console.log('[SUPABASE CHAT] Main client initialized.');
+  supabaseClientPromise = (async () => {
+    try {
+      const main = await getMainClient();
+      if (main) {
+        supabaseClient = main;
+        return supabaseClient;
+      }
+
+      const config = getSupabaseConfig();
+      supabaseClient = await getOrCreateCanonicalSupabaseClient(config.url, config.anonKey, { eventsPerSecond: 20 });
       return supabaseClient;
+    } catch (err) {
+      console.warn('[SUPABASE CHAT] Could not load Supabase client:', err.message);
+      return null;
+    } finally {
+      supabaseClientPromise = null;
     }
+  })();
 
-    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-    const config = getSupabaseConfig();
-    supabaseClient = createClient(config.url, config.anonKey, {
-      realtime: {
-        params: {
-          eventsPerSecond: 20,
-        },
-      },
-    });
-    return supabaseClient;
-  } catch (err) {
-    console.warn('[SUPABASE CHAT] Could not load Supabase client:', err.message);
-    return null;
-  }
+  return supabaseClientPromise;
 }
 
 /**
@@ -168,6 +172,9 @@ export function buildRoomId(uidA, uidB) {
  * @returns {Promise<{ client: any, shardName: string }>}
  */
 async function resolveRoomClient(roomId) {
+  if (!roomId || isTestAuthOrMockId(roomId)) {
+    return { client: null, shardName: 'mock-local' };
+  }
   try {
     const route = await getShardForRoom(roomId);
     if (route && route.shardName) {
@@ -396,7 +403,7 @@ export async function sendSupabaseMessage({
  * @returns {Promise<function():void>} Unsubscribe function
  */
 export async function subscribeToSupabaseRoom(roomId, { onNewMessage, onMessageUpdated, onReaction, knownUids = [] }) {
-  if (!roomId) return () => {};
+  if (!roomId || isTestAuthOrMockId(roomId)) return () => {};
   if (Array.isArray(knownUids)) knownUids.forEach(rememberKnownUid);
 
   // Clean existing subscription for this room if any
@@ -530,7 +537,7 @@ export async function subscribeToSupabaseRoom(roomId, { onNewMessage, onMessageU
  * @returns {Promise<function():void>} Unsubscribe function
  */
 export async function subscribeToUserInbox(userUid, { onIncomingMessage }) {
-  if (!userUid) return () => {};
+  if (!userUid || isTestAuthOrMockId(userUid)) return () => {};
   rememberKnownUid(userUid);
   localSelfUidSet.add(userUid);
   localSelfUidSet.add(deterministicUuid(userUid));
@@ -579,7 +586,7 @@ export async function subscribeToUserInbox(userUid, { onIncomingMessage }) {
  * @returns {Promise<Array<object>>}
  */
 export async function fetchSupabaseRoomMessages(roomId, limit = 50, beforeTimestamp = null, knownUids = []) {
-  if (!roomId) return [];
+  if (!roomId || isTestAuthOrMockId(roomId)) return [];
   if (Array.isArray(knownUids)) knownUids.forEach(rememberKnownUid);
 
   const { client, shardName } = await resolveRoomClient(roomId);
@@ -619,7 +626,7 @@ export async function fetchSupabaseRoomMessages(roomId, limit = 50, beforeTimest
  * @param {string} readerId 
  */
 export async function markSupabaseMessagesRead(roomId, readerId) {
-  if (!roomId || !readerId) return;
+  if (!roomId || !readerId || isTestAuthOrMockId(roomId)) return;
 
   const { client } = await resolveRoomClient(roomId);
   const config = getSupabaseConfig();
