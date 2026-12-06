@@ -86,6 +86,7 @@ import { getUserRole, hasPermission, PERMISSIONS, checkSlowMode, canSendMessage,
 import { VirtualScroller } from './components/virtual-scroller.js';
 import {
   renderMessageBubble,
+  updateMessageBubbleTick,
   renderSystemMessage,
   cleanupPollListenersInElement,
   cleanupDisconnectedPollListeners,
@@ -340,8 +341,10 @@ async function open(groupId, messagesContainer, options = {}) {
           } else if (fallback) {
             img = document.createElement('img');
             img.className = 'nex-msg-avatar';
-            img.loading = 'eager';
+            img.loading = 'lazy';
             img.decoding = 'async';
+            img.width = 30;
+            img.height = 30;
             img.alt = name || 'User';
             img.src = profile.avatar;
             img.onerror = function() {
@@ -718,6 +721,25 @@ function _processMessages(messages, currentUid) {
   return processed;
 }
 
+function _computeRenderBaseSig(item) {
+  if (!item) return '';
+  if (item.type === 'date-separator') {
+    const t = item.date?.getTime ? item.date.getTime() : String(item.date || '');
+    return `date:${t}`;
+  }
+  if (item.type === 'unread-divider') {
+    return `unread:${item.id || ''}:${item.count || 0}`;
+  }
+  if (item.type === 'system') {
+    return `system:${item.id || ''}:${item.text || ''}`;
+  }
+  const reactions = item.reactions ? JSON.stringify(item.reactions) : '';
+  const replyKey = item.replyTo ? (item.replyTo.messageId || item.replyTo.id || item.replyTo.text || '1') : '';
+  const attachmentKey = item.attachment ? JSON.stringify(item.attachment) : '';
+  const pollKey = `${item.isPoll ? '1' : '0'}|${item.pollId || ''}|${item.poll ? JSON.stringify(item.poll) : ''}`;
+  return `${item.id || item.clientMsgId || ''}|${item.senderId || item.from || ''}|${item.text || ''}|${item.message || ''}|${item.edited ? '1' : '0'}|${item.isDeleted ? '1' : '0'}|${item.deletedForEveryone ? '1' : '0'}|${item.hideSenderHeader ? '1' : '0'}|${item.hideAvatar ? '1' : '0'}|${item.senderName || ''}|${item.senderAvatar || ''}|${reactions}|${replyKey}|${attachmentKey}|${pollKey}`;
+}
+
 /**
  * Render a single item (message, date separator, or unread divider)
  * @param {Object} item
@@ -726,9 +748,24 @@ function _processMessages(messages, currentUid) {
  * @param {Object} options
  */
 function _renderItem(item, element, currentUid, options = {}) {
+  const baseSig = _computeRenderBaseSig(item);
+  if (element._nexBaseSig === baseSig && element.firstElementChild) {
+    if (item.type === 'date-separator' || item.type === 'unread-divider' || element._nexIsSystem) {
+      return;
+    }
+    const group = groupStore.getState().currentGroup;
+    const totalMembers = group?.members?.length || 1;
+    if (updateMessageBubbleTick(element, item, { isOwn: !!element._nexIsOwn, totalMembers })) {
+      return;
+    }
+  }
+
   cleanupPollListenersInElement(element);
   cleanupExpiredMessageTimersInElement(element);
   element.innerHTML = '';
+  element._nexBaseSig = baseSig;
+  element._nexIsSystem = false;
+  element._nexIsOwn = false;
 
   if (item.type === 'date-separator') {
     element.appendChild(createDateSeparator(item.date));
@@ -756,6 +793,7 @@ function _renderItem(item, element, currentUid, options = {}) {
     ));
 
   if (isSystem) {
+    element._nexIsSystem = true;
     let cleanText = String(item.text || item.message || '').trim();
     cleanText = cleanText.replace(/^Group Defense Bot:\s*/i, '');
     renderSystemMessage(cleanText, element);
@@ -782,6 +820,7 @@ function _renderItem(item, element, currentUid, options = {}) {
     item.from === currentUid ||
     (typeof window !== 'undefined' && window.isSameSupabaseUid && (window.isSameSupabaseUid(senderId, currentUid) || window.isSameSupabaseUid(item.from, currentUid)))
   ));
+  element._nexIsOwn = isOwn;
   const senderProfile = (senderId ? members?.get(senderId) : null) || (item.from ? members?.get(item.from) : null) || { username: item.senderName || item.senderUsername || 'Member', avatar: item.senderAvatar || 'favicon.png' };
   const senderName = isOwn ? ((typeof window !== 'undefined' && window.myUsername) || item.senderName || senderProfile.displayName || senderProfile.username || 'You') : (item.senderName || senderProfile.displayName || senderProfile.username || 'Member');
   const senderUsername = item.senderUsername || senderProfile.username || senderName;

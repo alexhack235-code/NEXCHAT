@@ -22,6 +22,8 @@
       this.currentUserName = localStorage.getItem('auth_username') || localStorage.getItem('username') || 'Operator';
       this.scheduledQueue = [];
       this.activeSchedule = null;
+      this.telemetryTimer = null;
+      this.schedulerWorkerTimer = null;
       this.init();
     }
 
@@ -66,7 +68,7 @@
       this.injectAiPromptsModal();
       this.startMessageObserver();
       this.startTelemetryLoop();
-      this.startSchedulerWorker();
+      this.bindTimerVisibilityGate();
       this.initWelcomeStageObserver();
       this.initErgonomicKeybindings();
       this.initChatHardwareAcceleration();
@@ -113,16 +115,42 @@
       headerText.appendChild(bar);
     }
 
+    bindTimerVisibilityGate() {
+      if (this._timerVisibilityBound || typeof document === 'undefined') return;
+      this._timerVisibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          this.stopTelemetryLoop();
+          this.stopSchedulerWorker();
+        } else {
+          this.startTelemetryLoop();
+          if (this.activeSchedule) {
+            this.checkScheduledDispatch();
+            this.startSchedulerWorker();
+          }
+        }
+      });
+    }
+
     startTelemetryLoop() {
+      if (this.telemetryTimer) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const pingEl = document.getElementById('nexTelemetryPingVal');
       if (!pingEl) return;
-      setInterval(() => {
+      this.telemetryTimer = setInterval(() => {
         if (document.hidden) return;
         if (!document.body?.classList.contains('in-conversation')) return;
         if (document.body?.classList.contains('nex-low-end')) return;
         const jitter = Math.floor(12 + Math.random() * 12);
         pingEl.textContent = jitter + 'ms';
       }, 4000);
+    }
+
+    stopTelemetryLoop() {
+      if (this.telemetryTimer) {
+        clearInterval(this.telemetryTimer);
+        this.telemetryTimer = null;
+      }
     }
 
     showTelemetryDetailsModal() {
@@ -899,6 +927,7 @@
     setScheduleForComposer(dateObj) {
       this.activeSchedule = dateObj;
       this.renderScheduledChip(dateObj);
+      this.startSchedulerWorker();
       this.showToast(`Dispatch scheduled for ${dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
     }
 
@@ -920,6 +949,7 @@
 
       chip.querySelector('.nex-scheduled-cancel-btn')?.addEventListener('click', () => {
         this.activeSchedule = null;
+        this.stopSchedulerWorker();
         chip.remove();
         this.showToast('Message schedule cleared');
       });
@@ -927,23 +957,42 @@
       inputArea.prepend(chip);
     }
 
-    startSchedulerWorker() {
-      setInterval(() => {
-        if (!this.activeSchedule) return;
-        if (Date.now() >= this.activeSchedule.getTime()) {
-          const input = document.getElementById('message-input');
-          const text = input ? input.value.trim() : '';
-          if (text) {
-            if (typeof window.appendLocalSentMessage === 'function') {
-              window.appendLocalSentMessage(text);
-              input.value = '';
-            }
-            this.showToast('Scheduled message transmitted!');
+    checkScheduledDispatch() {
+      if (!this.activeSchedule) {
+        this.stopSchedulerWorker();
+        return;
+      }
+      if (Date.now() >= this.activeSchedule.getTime()) {
+        const input = document.getElementById('message-input');
+        const text = input ? input.value.trim() : '';
+        if (text) {
+          if (typeof window.appendLocalSentMessage === 'function') {
+            window.appendLocalSentMessage(text);
+            input.value = '';
           }
-          this.activeSchedule = null;
-          document.getElementById('nexScheduledChip')?.remove();
+          this.showToast('Scheduled message transmitted!');
         }
+        this.activeSchedule = null;
+        this.stopSchedulerWorker();
+        document.getElementById('nexScheduledChip')?.remove();
+      }
+    }
+
+    startSchedulerWorker() {
+      if (this.schedulerWorkerTimer) return;
+      if (!this.activeSchedule) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      this.schedulerWorkerTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.checkScheduledDispatch();
       }, 5000);
+    }
+
+    stopSchedulerWorker() {
+      if (this.schedulerWorkerTimer) {
+        clearInterval(this.schedulerWorkerTimer);
+        this.schedulerWorkerTimer = null;
+      }
     }
 
     /* ------------------------------------------------------------------------

@@ -21,6 +21,9 @@
       this.streaks = this.loadStreaks();
       this.freezes = parseInt(localStorage.getItem(STREAK_FREEZE_KEY) || '1', 10);
       this.currentPartnerId = null;
+      this.countdownInterval = null;
+      this.readyDotTimeout = null;
+      this.isLootboxModalOpen = false;
 
       this.init();
     }
@@ -37,7 +40,21 @@
       this.injectModals();
       this.bindHeaderTriggers();
       this.updateLootboxButtonBadge();
-      this.startCountdownTimer();
+      this.scheduleReadyDotRefresh();
+      if (typeof document !== 'undefined' && !this._visibilityBound) {
+        this._visibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this.stopCountdownTimer();
+          } else {
+            this.updateLootboxButtonBadge();
+            if (this.isLootboxModalOpen) {
+              this.updateCountdownDisplay();
+              this.startCountdownTimer();
+            }
+          }
+        });
+      }
     }
 
     loadStreaks() {
@@ -228,6 +245,10 @@
         modal.inert = true;
         modal.setAttribute('inert', '');
         modal.style.display = 'none';
+        if (modal.id === 'cyberLootboxModal') {
+          this.isLootboxModalOpen = false;
+          this.stopCountdownTimer();
+        }
       }
     }
 
@@ -517,36 +538,69 @@
       }
     }
 
-    startCountdownTimer() {
-      setInterval(() => {
-        const timerEl = document.getElementById('lootboxCountdownTimer');
-        const claimBtn = document.getElementById('claimLootboxBtn');
-        const countdownBox = document.getElementById('lootboxCountdown');
-        if (!timerEl) return;
-
-        const lastClaim = parseInt(localStorage.getItem(LOOTBOX_KEY) || '0', 10);
-        const now = Date.now();
-        const diff = (lastClaim + 24 * 60 * 60 * 1000) - now;
-
-        if (diff <= 0) {
-          timerEl.textContent = 'READY NOW!';
-          if (claimBtn) {
-            claimBtn.disabled = false;
-            claimBtn.classList.add('ready');
-          }
-          if (countdownBox) countdownBox.classList.add('ready');
+    scheduleReadyDotRefresh() {
+      if (this.readyDotTimeout) {
+        clearTimeout(this.readyDotTimeout);
+        this.readyDotTimeout = null;
+      }
+      const lastClaim = parseInt(localStorage.getItem(LOOTBOX_KEY) || '0', 10);
+      const diff = (lastClaim + 24 * 60 * 60 * 1000) - Date.now();
+      if (diff > 0) {
+        this.readyDotTimeout = setTimeout(() => {
+          this.readyDotTimeout = null;
           this.updateLootboxButtonBadge();
-        } else {
-          const h = Math.floor(diff / (1000 * 60 * 60));
-          const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-          const s = Math.floor((diff % (1000 * 60)) / 1000);
-          timerEl.textContent = `${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
-          if (claimBtn) {
-            claimBtn.disabled = true;
-            claimBtn.classList.remove('ready');
-          }
+        }, Math.min(diff + 50, 2147483647));
+      }
+    }
+
+    updateCountdownDisplay() {
+      const timerEl = document.getElementById('lootboxCountdownTimer');
+      const claimBtn = document.getElementById('claimLootboxBtn');
+      const countdownBox = document.getElementById('lootboxCountdown');
+      if (!timerEl) return;
+
+      const lastClaim = parseInt(localStorage.getItem(LOOTBOX_KEY) || '0', 10);
+      const now = Date.now();
+      const diff = (lastClaim + 24 * 60 * 60 * 1000) - now;
+
+      if (diff <= 0) {
+        timerEl.textContent = 'READY NOW!';
+        if (claimBtn) {
+          claimBtn.disabled = false;
+          claimBtn.classList.add('ready');
         }
+        if (countdownBox) countdownBox.classList.add('ready');
+        this.updateLootboxButtonBadge();
+      } else {
+        const h = Math.floor(diff / (1000 * 60 * 60));
+        const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+        const s = Math.floor((diff % (1000 * 60)) / 1000);
+        timerEl.textContent = `${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+        if (claimBtn) {
+          claimBtn.disabled = true;
+          claimBtn.classList.remove('ready');
+        }
+      }
+    }
+
+    startCountdownTimer() {
+      if (this.countdownInterval) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.isLootboxModalOpen) return;
+      this.countdownInterval = setInterval(() => {
+        if ((typeof document !== 'undefined' && document.hidden) || !this.isLootboxModalOpen) {
+          this.stopCountdownTimer();
+          return;
+        }
+        this.updateCountdownDisplay();
       }, 1000);
+    }
+
+    stopCountdownTimer() {
+      if (this.countdownInterval) {
+        clearInterval(this.countdownInterval);
+        this.countdownInterval = null;
+      }
     }
 
     openLootboxModal() {
@@ -557,7 +611,10 @@
       if (stage) stage.style.display = 'block';
       if (rewardsWrap) rewardsWrap.style.display = 'none';
 
+      this.isLootboxModalOpen = true;
       this.setCyberModalState(modal, true);
+      this.updateCountdownDisplay();
+      this.startCountdownTimer();
       if (window.playLuxuryPopSound) window.playLuxuryPopSound();
     }
 
@@ -594,6 +651,7 @@
         // Save last claim
         localStorage.setItem(LOOTBOX_KEY, String(Date.now()));
         this.updateLootboxButtonBadge();
+        this.scheduleReadyDotRefresh();
 
         // Render rewards
         const stage = document.getElementById('lootboxStage');

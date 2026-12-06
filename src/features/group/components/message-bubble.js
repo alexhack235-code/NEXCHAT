@@ -450,6 +450,60 @@ export function highlightMentions(text, mentionedUserIds, currentUid) {
   return container;
 }
 
+function _computeBubbleTickState(message, totalMembers) {
+  const readCount = Array.isArray(message?.readBy)
+    ? message.readBy.length
+    : (message?.readBy && typeof message.readBy === 'object' ? Object.keys(message.readBy).length : 0);
+  if (readCount > 0) {
+    if (readCount >= (totalMembers || 1) - 1) {
+      return 'read-all';
+    }
+    return 'read';
+  }
+  return 'sent';
+}
+
+function _applyTickSpanState(tickSpan, tickState) {
+  if (!tickSpan || tickSpan.dataset.tickState === tickState) return;
+  tickSpan.classList.remove('sent', 'read', 'read-all');
+  tickSpan.classList.add(tickState);
+  tickSpan.dataset.tickState = tickState;
+  if (tickState === 'read-all' || tickState === 'read') {
+    tickSpan.innerHTML = '<i class="fa-solid fa-check-double"></i>';
+  } else {
+    tickSpan.innerHTML = '<i class="fa-solid fa-check"></i>';
+  }
+}
+
+/**
+ * In-place update for read receipt ticks and message reference without rebuilding DOM or re-binding listeners.
+ * @param {HTMLElement} container
+ * @param {Object} message
+ * @param {Object} [options]
+ * @returns {boolean} True if handled in place, false if a full re-render is required
+ */
+export function updateMessageBubbleTick(container, message, options = {}) {
+  const wrapper = container?.querySelector?.('.nex-msg-wrapper');
+  if (!wrapper || !message) return false;
+
+  wrapper._nexCurrentMsg = message;
+  if (typeof options.onTickClick === 'function') {
+    wrapper._nexOnTickClick = options.onTickClick;
+  }
+  if (wrapper._nexSwipeData) {
+    wrapper._nexSwipeData.msg = message;
+  }
+
+  if (!options.isOwn) return true;
+
+  const tickSpan = wrapper.querySelector('.nex-msg-tick');
+  if (!tickSpan) return false;
+
+  const nextState = _computeBubbleTickState(message, options.totalMembers);
+  _applyTickSpanState(tickSpan, nextState);
+  return true;
+}
+
 /**
  * Renders a complete message bubble matching WhatsApp Group specifications
  * @param {Object} message 
@@ -498,13 +552,16 @@ export function renderMessageBubble(message, container, options = {}) {
     wrapper.dataset.messageId = message.id;
     wrapper.dataset.senderId = effectiveSenderId;
     wrapper.id = 'msg-' + message.id;
+    wrapper._nexCurrentMsg = message;
+    wrapper._nexOnTickClick = options.onTickClick || null;
 
     // Context menu & Long-press handler to open Delete Modal
     const openDeleteForThis = () => {
+      const currentMsg = wrapper._nexCurrentMsg || message;
       if (window.NexChatFileManager && typeof window.NexChatFileManager.openDeleteMessageModal === 'function') {
-        window.NexChatFileManager.openDeleteMessageModal(message, options.isOwn, () => {
+        window.NexChatFileManager.openDeleteMessageModal(currentMsg, options.isOwn, () => {
           // Message modal handles delete for me or everyone; simply refresh view
-          const bubbleEl = document.getElementById('msg-' + message.id);
+          const bubbleEl = document.getElementById('msg-' + currentMsg.id);
           if (bubbleEl) {
             bubbleEl.style.transition = 'opacity 0.25s, transform 0.25s';
             bubbleEl.style.opacity = '0';
@@ -578,8 +635,10 @@ export function renderMessageBubble(message, container, options = {}) {
       if (hasCustomPic) {
         const avatarImg = document.createElement('img');
         avatarImg.className = 'nex-msg-avatar';
-        avatarImg.loading = 'eager';
+        avatarImg.loading = 'lazy';
         avatarImg.decoding = 'async';
+        avatarImg.width = 30;
+        avatarImg.height = 30;
         avatarImg.src = options.senderAvatar;
         avatarImg.alt = options.senderName || 'User';
         avatarImg.onerror = function() {
@@ -764,7 +823,10 @@ export function renderMessageBubble(message, container, options = {}) {
           stkImg.className = 'message-sticker-img';
           stkImg.style.cssText = 'width: 150px; height: 150px; max-width: 160px; max-height: 160px; object-fit: contain; background: transparent; display: block; border-radius: 8px;';
           stkImg.draggable = false;
+          stkImg.width = 150;
+          stkImg.height = 150;
           stkImg.loading = 'lazy';
+          stkImg.decoding = 'async';
           stkWrap.appendChild(stkImg);
           attDiv.appendChild(stkWrap);
         }
@@ -783,6 +845,20 @@ export function renderMessageBubble(message, container, options = {}) {
           : 'max-width: 100%; max-height: 320px; object-fit: cover; border-radius: 10px; display: block; cursor: pointer;';
         img.loading = 'lazy';
         img.decoding = 'async';
+        const attW = Number(att.width || att.w || att.dimensions?.width || 0);
+        const attH = Number(att.height || att.h || att.dimensions?.height || 0);
+        if (attW > 0 && attH > 0) {
+          img.width = attW;
+          img.height = attH;
+          img.style.height = 'auto';
+        } else if (!img.complete) {
+          img.style.minWidth = '160px';
+          img.style.minHeight = '120px';
+          img.addEventListener('load', () => {
+            img.style.minWidth = '';
+            img.style.minHeight = '';
+          }, { once: true });
+        }
 
         img.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -799,6 +875,8 @@ export function renderMessageBubble(message, container, options = {}) {
         });
 
         img.onerror = () => {
+          img.style.minWidth = '';
+          img.style.minHeight = '';
           img.style.display = 'none';
           if (!mediaWrap.querySelector('.nex-img-fallback')) {
             const fb = document.createElement('div');
@@ -852,6 +930,7 @@ export function renderMessageBubble(message, container, options = {}) {
         const vid = document.createElement('video');
         vid.src = (att.downloadURL || att.url || att.fileUrl || "");
         vid.controls = true;
+        vid.preload = 'metadata';
         vid.className = 'nex-attachment-video';
         attDiv.appendChild(vid);
       } else if (type && (type.startsWith('audio/') || att.viewOnceType === 'audio' || (att.fileName && att.fileName.startsWith('voice_note_')))) {
@@ -962,33 +1041,14 @@ export function renderMessageBubble(message, container, options = {}) {
     if (options.isOwn) {
       const tickSpan = document.createElement('span');
       tickSpan.className = 'nex-msg-tick';
-
-      let isRead = false;
-      let isReadAll = false;
-      const readCount = Array.isArray(message.readBy) ? message.readBy.length : (message.readBy && typeof message.readBy === 'object' ? Object.keys(message.readBy).length : 0);
-      if (readCount > 0) {
-        isRead = true;
-        if (readCount >= (options.totalMembers || 1) - 1) {
-          isReadAll = true;
-        }
-      }
-
-      if (isReadAll) {
-        tickSpan.classList.add('read-all');
-        tickSpan.innerHTML = '<i class="fa-solid fa-check-double"></i>';
-      } else if (isRead) {
-        tickSpan.classList.add('read');
-        tickSpan.innerHTML = '<i class="fa-solid fa-check-double"></i>';
-      } else {
-        tickSpan.classList.add('sent');
-        tickSpan.innerHTML = '<i class="fa-solid fa-check"></i>';
-      }
+      _applyTickSpanState(tickSpan, _computeBubbleTickState(message, options.totalMembers));
 
       if (options.onTickClick) {
         tickSpan.style.cursor = 'pointer';
         tickSpan.addEventListener('click', (e) => {
           e.stopPropagation();
-          options.onTickClick(message);
+          const cb = wrapper._nexOnTickClick || options.onTickClick;
+          cb(wrapper._nexCurrentMsg || message);
         });
       }
       metaRow.appendChild(tickSpan);

@@ -8,6 +8,7 @@
 
 const SCROLL_TO_BOTTOM_THRESHOLD = 150;
 const LOAD_MORE_THRESHOLD = 200;
+const ITEM_GAP_PX = 4;
 
 export class VirtualScroller {
   /**
@@ -22,6 +23,8 @@ export class VirtualScroller {
    */
   constructor(container, options = {}) {
     this._container = container;
+    this._estimatedItemHeight = Math.max(24, Number(options.estimatedItemHeight) || 72);
+    this._overscan = Math.max(2, Number(options.overscan) || 5);
     this._renderItem = options.renderItem;
     this._onLoadMore = options.onLoadMore;
     this._onBottomReached = options.onBottomReached;
@@ -30,8 +33,23 @@ export class VirtualScroller {
     /** @type {Array<Object>} All items */
     this._items = [];
 
-    /** @type {Map<string, HTMLElement>} DOM node pool keyed by item ID */
+    /** @type {Map<string, HTMLElement>} Active windowed DOM node pool keyed by item ID */
     this._nodePool = new Map();
+
+    /** @type {Map<string, number>} Measured heights keyed by item ID */
+    this._heightCache = new Map();
+
+    /** @type {Set<string>} Tracks previously seen IDs so scroll-windowing does not replay enter animations */
+    this._seenIds = new Set();
+
+    /** @type {number} Current visible window start index */
+    this._visibleStart = 0;
+
+    /** @type {number} Current visible window end index */
+    this._visibleEnd = -1;
+
+    /** @type {number} Cached container clientHeight */
+    this._clientHeight = 0;
 
     /** @type {number} Current scroll offset */
     this._scrollTop = 0;
@@ -56,6 +74,9 @@ export class VirtualScroller {
 
     /** @type {number|null} Scroll rAF throttle handle */
     this._scrollRafId = null;
+
+    /** @type {number|null} ResizeObserver rAF throttle handle */
+    this._resizeRafId = null;
 
     /** @type {boolean} Destroyed */
     this._destroyed = false;
@@ -128,8 +149,10 @@ export class VirtualScroller {
     this._onWheel = (e) => {
       if (e && e.deltaY < 0) {
         this._lastUserScrollUpAt = Date.now();
-        this._isNearBottom = false;
-        this._syncScrollToBottomButton();
+        if (this._isNearBottom) {
+          this._isNearBottom = false;
+          this._syncScrollToBottomButton();
+        }
       }
     };
     this._touchLastY = null;
@@ -141,8 +164,10 @@ export class VirtualScroller {
       if (typeof y === 'number' && typeof this._touchLastY === 'number') {
         if (y - this._touchLastY > 4) {
           this._lastUserScrollUpAt = Date.now();
-          this._isNearBottom = false;
-          this._syncScrollToBottomButton();
+          if (this._isNearBottom) {
+            this._isNearBottom = false;
+            this._syncScrollToBottomButton();
+          }
         }
       }
       if (typeof y === 'number') this._touchLastY = y;
@@ -152,16 +177,29 @@ export class VirtualScroller {
     this._container.addEventListener('touchstart', this._onTouchStart, { passive: true });
     this._container.addEventListener('touchmove', this._onTouchMove, { passive: true });
 
-    this._resizeObserver = new ResizeObserver(() => {
-      if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
-      if (Date.now() - this._lastUserScrollUpAt < 1200) return;
-      const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
-      if (!this._hasInitialScroll || distFromBottom < 48) {
-        this.scrollToBottom(false);
-      } else {
-        this._isNearBottom = false;
-        this._syncScrollToBottomButton();
+    this._resizeObserver = new ResizeObserver((entries) => {
+      if (this._destroyed) return;
+      const entry = entries && entries[0];
+      if (entry && entry.contentRect && entry.contentRect.height > 0) {
+        this._clientHeight = entry.contentRect.height;
       }
+      if (this._resizeRafId != null) return;
+      this._resizeRafId = requestAnimationFrame(() => {
+        this._resizeRafId = null;
+        if (this._destroyed || this._isPrepending || !this._container) return;
+        if (!this._isNearBottom) {
+          this._updateVisibleWindowIfNeeded();
+          return;
+        }
+        if (Date.now() - this._lastUserScrollUpAt < 1200) return;
+        const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
+        if (!this._hasInitialScroll || distFromBottom < 48) {
+          this.scrollToBottom(false);
+        } else {
+          this._isNearBottom = false;
+          this._syncScrollToBottomButton();
+        }
+      });
     });
     this._resizeObserver.observe(this._container);
   }
@@ -178,52 +216,69 @@ export class VirtualScroller {
    */
   isNearBottom() {
     if (this._destroyed || !this._container || !this._isNearBottom) return false;
-    if (!this._hasInitialScroll || this._nodePool.size === 0) return true;
+    if (!this._hasInitialScroll || this._items.length === 0) return true;
     const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
     return distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD;
   }
 
   /**
    * Handle scroll events throttled via requestAnimationFrame to prevent layout thrashing.
+   * Strictly zero synchronous layout reads here; all scrollTop/scrollHeight/clientHeight reads occur in _processScrollFrame.
    */
   _handleScroll() {
-    if (this._destroyed) return;
-    const prevTop = this._scrollTop;
-    const curTop = this._container.scrollTop;
-    if (curTop < prevTop - 1) {
-      this._lastUserScrollUpAt = Date.now();
-    }
-    this._scrollTop = curTop;
-    const distFromBottom = this._container.scrollHeight - curTop - this._container.clientHeight;
-    if (distFromBottom >= SCROLL_TO_BOTTOM_THRESHOLD) {
-      this._isNearBottom = false;
-    }
-    if (this._scrollRafId != null) return;
+    if (this._destroyed || this._scrollRafId != null) return;
     this._scrollRafId = requestAnimationFrame(() => {
       this._scrollRafId = null;
       this._processScrollFrame();
     });
   }
 
+  _measureMountedHeights() {
+    if (!this._rendered) return;
+    const children = this._rendered.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      const id = child?.dataset?.vsId;
+      if (!id) continue;
+      const h = child.offsetHeight;
+      if (h > 0) {
+        this._heightCache.set(id, h);
+      }
+    }
+  }
+
   _processScrollFrame() {
     if (this._destroyed || !this._container || this._isPrepending) return;
 
-    this._scrollTop = this._container.scrollTop;
+    // READ phase: gather all layout metrics before any DOM writes
+    const prevTop = this._scrollTop;
+    const curTop = this._container.scrollTop;
     const scrollHeight = this._container.scrollHeight;
     const clientHeight = this._container.clientHeight;
+    this._measureMountedHeights();
+
+    if (curTop < prevTop - 1) {
+      this._lastUserScrollUpAt = Date.now();
+    }
+    this._scrollTop = curTop;
+    if (clientHeight > 0) {
+      this._clientHeight = clientHeight;
+    }
 
     // Check if near bottom
     const wasNearBottom = this._isNearBottom;
-    this._isNearBottom = (scrollHeight - this._scrollTop - clientHeight) < SCROLL_TO_BOTTOM_THRESHOLD;
+    this._isNearBottom = (scrollHeight - curTop - clientHeight) < SCROLL_TO_BOTTOM_THRESHOLD;
 
-    // Show/hide scroll-to-bottom button only when state changes
+    // WRITE phase: update FAB & virtual window
     if (wasNearBottom !== this._isNearBottom) {
       this._syncScrollToBottomButton();
     }
 
+    this._updateVisibleWindowIfNeeded();
+
     // Trigger load-more when near top ONLY if there is actual scrollable overflow
     const hasScrollOverflow = scrollHeight > clientHeight + 60;
-    if (hasScrollOverflow && this._scrollTop < LOAD_MORE_THRESHOLD && !this._isLoadingMore && this._onLoadMore && this._items.length > 0) {
+    if (hasScrollOverflow && curTop < LOAD_MORE_THRESHOLD && !this._isLoadingMore && this._onLoadMore && this._items.length > 0) {
       this._isLoadingMore = true;
       this._onLoadMore();
     }
@@ -272,34 +327,138 @@ export class VirtualScroller {
     return `${item.id || item.clientMsgId || ''}|${item.text || ''}|${item.edited ? '1' : '0'}|${item.isDeleted ? '1' : '0'}|${item.deletedForEveryone ? '1' : '0'}|${item.status || ''}|${item.hideSenderHeader ? '1' : '0'}|${item.hideAvatar ? '1' : '0'}|${item.senderName || ''}|${item.senderAvatar || ''}|${reactions}|${replyKey}|${readByKey}|${attachmentKey}|${pollKey}`;
   }
 
-  _render() {
-    if (this._destroyed) return;
+  _getItemId(item, index) {
+    return String(item?.id || item?.clientMsgId || `idx-${index}`);
+  }
 
-    if (this._items.length === 0) {
-      if (this._rendered.childElementCount > 0) {
-        this._rendered.innerHTML = '';
-      }
-      this._nodePool.clear();
-      return;
+  _getItemHeight(item, index) {
+    if (!item) return this._estimatedItemHeight;
+    const id = this._getItemId(item, index);
+    const cached = this._heightCache.get(id);
+    if (cached && cached > 0) return cached;
+    if (item.type === 'date-separator') return 36;
+    if (item.type === 'unread-divider') return 34;
+    if (item.type === 'system') return 40;
+    return this._estimatedItemHeight;
+  }
+
+  _buildOffsets(items) {
+    const n = items.length;
+    const offsets = new Float64Array(n + 1);
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      offsets[i] = acc;
+      acc += this._getItemHeight(items[i], i) + ITEM_GAP_PX;
+    }
+    offsets[n] = acc;
+    return offsets;
+  }
+
+  _computeWindow(offsets) {
+    const n = this._items.length;
+    if (n === 0) {
+      return { start: 0, end: -1, topPad: 0, bottomPad: 0, firstVisible: 0, lastVisible: -1, totalHeight: 0 };
     }
 
-    const hadMountedItems = this._nodePool.size > 0;
+    const totalOffsets = offsets || this._buildOffsets(this._items);
+    const totalHeight = Math.max(0, totalOffsets[n] - ITEM_GAP_PX);
+    const smallListLimit = this._overscan * 2 + 12;
+
+    if (n <= smallListLimit) {
+      return {
+        start: 0,
+        end: n - 1,
+        topPad: 0,
+        bottomPad: 0,
+        firstVisible: 0,
+        lastVisible: n - 1,
+        totalHeight
+      };
+    }
+
+    const vpHeight = this._clientHeight > 0 ? this._clientHeight : 700;
+    const targetTop = (!this._hasInitialScroll || this._isNearBottom)
+      ? Math.max(0, totalHeight - vpHeight)
+      : Math.max(0, this._scrollTop);
+    const targetBottom = targetTop + vpHeight;
+
+    // Binary search for first item whose bottom edge > targetTop
+    let lo = 0;
+    let hi = n - 1;
+    let firstVisible = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const itemBottom = totalOffsets[mid + 1] - ITEM_GAP_PX;
+      if (itemBottom > targetTop) {
+        firstVisible = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+
+    // Scan forward for last item whose top edge < targetBottom
+    let lastVisible = firstVisible;
+    while (lastVisible + 1 < n && totalOffsets[lastVisible + 1] < targetBottom) {
+      lastVisible++;
+    }
+
+    const start = Math.max(0, firstVisible - this._overscan);
+    const end = Math.min(n - 1, lastVisible + this._overscan);
+    const topPad = start > 0 ? Math.round(totalOffsets[start]) : 0;
+    const lastBottom = totalOffsets[end] + this._getItemHeight(this._items[end], end);
+    const bottomPad = end < n - 1 ? Math.max(0, Math.round(totalHeight - lastBottom)) : 0;
+
+    return { start, end, topPad, bottomPad, firstVisible, lastVisible, totalHeight };
+  }
+
+  _updateVisibleWindowIfNeeded() {
+    const n = this._items.length;
+    if (n === 0 || this._destroyed) return;
+    const win = this._computeWindow();
+    const needsWindowUpdate =
+      this._visibleEnd < 0 ||
+      this._visibleEnd >= n ||
+      (this._visibleStart > 0 && win.firstVisible <= this._visibleStart + 1) ||
+      (this._visibleEnd < n - 1 && win.lastVisible >= this._visibleEnd - 1) ||
+      (this._isNearBottom && this._visibleEnd < n - 1) ||
+      (win.start > this._visibleStart + this._overscan + 4) ||
+      (win.end < this._visibleEnd - this._overscan - 4);
+
+    if (needsWindowUpdate) {
+      this._renderWindow(win, { animateNew: false });
+    }
+  }
+
+  _renderWindow(win, { animateNew = false } = {}) {
+    if (this._destroyed) return;
+
+    const { start, end, topPad, bottomPad } = win;
+    const prevTopPad = this._rendered.style.paddingTop;
+    const prevBottomPad = this._rendered.style.paddingBottom;
+    const nextTopPad = `${topPad}px`;
+    const nextBottomPad = `${bottomPad}px`;
+    if (prevTopPad !== nextTopPad) this._rendered.style.paddingTop = nextTopPad;
+    if (prevBottomPad !== nextBottomPad) this._rendered.style.paddingBottom = nextBottomPad;
+
     const desiredNodes = [];
     const activeIds = new Set();
 
-    for (let i = 0; i < this._items.length; i++) {
+    for (let i = start; i <= end; i++) {
       const item = this._items[i];
       if (!item) continue;
 
-      const itemId = String(item.id || item.clientMsgId || `idx-${i}`);
+      const itemId = this._getItemId(item, i);
       activeIds.add(itemId);
       const itemSig = this._computeItemSig(item);
+      const wasSeen = this._seenIds.has(itemId);
+      this._seenIds.add(itemId);
 
       let node = this._nodePool.get(itemId);
       if (!node) {
         node = document.createElement('div');
         node.classList.add('nex-vs-item');
-        if (hadMountedItems && item.type !== 'date-separator' && item.type !== 'system') {
+        if (animateNew && !wasSeen && item.type !== 'date-separator' && item.type !== 'system') {
           node.classList.add('nex-msg-enter');
         }
         node.dataset.vsId = itemId;
@@ -329,7 +488,7 @@ export class VirtualScroller {
       desiredNodes.push(node);
     }
 
-    // Garbage collect unmounted nodes from pool & remove from DOM
+    // Remove out-of-window or deleted nodes from pool & DOM to keep DOM node count bounded
     for (const [id, node] of this._nodePool.entries()) {
       if (!activeIds.has(id)) {
         if (node.parentNode) node.remove();
@@ -359,19 +518,60 @@ export class VirtualScroller {
       }
     }
 
+    this._visibleStart = start;
+    this._visibleEnd = end;
+
+    if (this._onVisibleRangeChange) {
+      this._onVisibleRangeChange({ start, end, total: this._items.length });
+    }
+  }
+
+  _render() {
+    if (this._destroyed) return;
+
+    if (this._items.length === 0) {
+      if (this._rendered.childElementCount > 0) {
+        this._rendered.innerHTML = '';
+      }
+      this._rendered.style.paddingTop = '0px';
+      this._rendered.style.paddingBottom = '0px';
+      this._nodePool.clear();
+      this._visibleStart = 0;
+      this._visibleEnd = -1;
+      return;
+    }
+
+    if (this._clientHeight <= 0 && this._container) {
+      const ch = this._container.clientHeight;
+      if (ch > 0) this._clientHeight = ch;
+    }
+
+    const hadMountedItems = this._nodePool.size > 0;
+    const isInitialMount = !hadMountedItems && !this._hasInitialScroll;
+    const win = this._computeWindow();
+
+    this._renderWindow(win, { animateNew: hadMountedItems && !this._isPrepending });
+
+    // Mark all items as seen after initial mount so scrolling up through history never replays enter animations
+    if (isInitialMount) {
+      for (let i = 0; i < this._items.length; i++) {
+        if (this._items[i]) this._seenIds.add(this._getItemId(this._items[i], i));
+      }
+    }
+
     // Auto-scroll down ONLY if user was at bottom, did not just scroll up, and not prepending
     if (this._isNearBottom && !this._isPrepending && (Date.now() - this._lastUserScrollUpAt >= 1200)) {
-      const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
-      if (!hadMountedItems || !this._hasInitialScroll || distFromBottom < 48) {
-        requestAnimationFrame(() => {
-          if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
-          if (Date.now() - this._lastUserScrollUpAt < 1200) return;
+      requestAnimationFrame(() => {
+        if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
+        if (Date.now() - this._lastUserScrollUpAt < 1200) return;
+        const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
+        if (!hadMountedItems || !this._hasInitialScroll || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD) {
           this.scrollToBottom(false);
-        });
-      } else {
-        this._isNearBottom = false;
-        this._syncScrollToBottomButton();
-      }
+        } else {
+          this._isNearBottom = false;
+          this._syncScrollToBottomButton();
+        }
+      });
     }
   }
 
@@ -384,8 +584,19 @@ export class VirtualScroller {
     this._scheduleRender();
   }
 
+  _findAnchorItem(items) {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it) continue;
+      if (it.id === 'system_enc_notice' || it.type === 'date-separator' || it.type === 'unread-divider' || it.type === 'system') continue;
+      const id = this._getItemId(it, i);
+      if (id) return { id, index: i };
+    }
+    return null;
+  }
+
   /**
-   * Prepend older messages (pagination) with synchronous + rAF scroll anchor restoration.
+   * Prepend older messages (pagination) with zero-forced-reflow scroll anchor restoration.
    * @param {Array<Object>} olderItems
    * @param {Object} [options]
    * @param {boolean} [options.replace=false] - When true, olderItems is the full recomputed array
@@ -403,25 +614,62 @@ export class VirtualScroller {
     }
 
     this._isPrepending = true;
+
+    // Single upfront READ phase before mutating DOM
     const prevScrollHeight = this._container.scrollHeight;
     const prevScrollTop = this._container.scrollTop;
+    const clientHeight = this._container.clientHeight;
+    if (clientHeight > 0) this._clientHeight = clientHeight;
+    this._measureMountedHeights();
 
-    this._items = options.replace ? olderItems : [...olderItems, ...this._items];
-    this._render();
+    const prevItems = this._items;
+    const prevAnchor = this._findAnchorItem(prevItems);
+    const prevOffsets = prevAnchor ? this._buildOffsets(prevItems) : null;
 
-    const newScrollHeight = this._container.scrollHeight;
-    const heightDiff = newScrollHeight - prevScrollHeight;
-    if (heightDiff !== 0) {
-      this._container.scrollTop = prevScrollTop + heightDiff;
+    const nextItems = options.replace ? olderItems : [...olderItems, ...prevItems];
+    this._items = nextItems;
+
+    // Mark prepended items as seen so they do not animate while scrolling up
+    for (let i = 0; i < nextItems.length; i++) {
+      if (nextItems[i]) this._seenIds.add(this._getItemId(nextItems[i], i));
     }
-    this._scrollTop = this._container.scrollTop;
-    this._isNearBottom = (this._container.scrollHeight - this._scrollTop - this._container.clientHeight) < SCROLL_TO_BOTTOM_THRESHOLD;
+
+    const nextOffsets = this._buildOffsets(nextItems);
+    let estimatedShift = 0;
+    if (prevAnchor && prevOffsets) {
+      let newAnchorIdx = -1;
+      for (let i = 0; i < nextItems.length; i++) {
+        if (this._getItemId(nextItems[i], i) === prevAnchor.id) {
+          newAnchorIdx = i;
+          break;
+        }
+      }
+      if (newAnchorIdx !== -1) {
+        estimatedShift = Math.max(0, nextOffsets[newAnchorIdx] - prevOffsets[prevAnchor.index]);
+      }
+    }
+    if (estimatedShift === 0 && !prevAnchor) {
+      const addedCount = options.replace ? Math.max(0, nextItems.length - prevItems.length) : olderItems.length;
+      estimatedShift = addedCount * (this._estimatedItemHeight + ITEM_GAP_PX);
+    }
+
+    // Update scrollTop target BEFORE _renderWindow so the window mounts around the anchored position
+    this._scrollTop = prevScrollTop + estimatedShift;
+    this._isNearBottom = (prevScrollHeight - prevScrollTop - clientHeight) < SCROLL_TO_BOTTOM_THRESHOLD;
+
+    const win = this._computeWindow(nextOffsets);
+    this._renderWindow(win, { animateNew: false });
+
+    // WRITE scrollTop without reading scrollHeight synchronously after DOM mutation (eliminates double forced reflow)
+    if (estimatedShift !== 0) {
+      this._container.scrollTop = this._scrollTop;
+    }
     this._syncScrollToBottomButton();
 
     requestAnimationFrame(() => {
       if (!this._destroyed && this._container) {
         const settledHeightDiff = this._container.scrollHeight - prevScrollHeight;
-        const delta = settledHeightDiff - heightDiff;
+        const delta = settledHeightDiff - estimatedShift;
         if (delta !== 0) {
           this._container.scrollTop += delta;
           this._scrollTop = this._container.scrollTop;
@@ -442,7 +690,7 @@ export class VirtualScroller {
     const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
     const wasNearBottom = this._isNearBottom
       && (Date.now() - this._lastUserScrollUpAt >= 1200)
-      && (!this._hasInitialScroll || this._nodePool.size === 0 || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD);
+      && (!this._hasInitialScroll || this._items.length === 0 || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD);
     if (!wasNearBottom && this._isNearBottom) {
       this._isNearBottom = false;
       this._syncScrollToBottomButton();
@@ -466,17 +714,18 @@ export class VirtualScroller {
    * @param {Object} updatedItem
    */
   updateItem(itemId, updatedItem) {
-    const index = this._items.findIndex(item => String(item.id || item.clientMsgId) === String(itemId));
+    const key = String(itemId);
+    const index = this._items.findIndex((item, idx) => this._getItemId(item, idx) === key);
     if (index === -1) return;
 
     this._items[index] = updatedItem;
 
-    const node = this._nodePool.get(String(itemId));
+    const node = this._nodePool.get(key);
     if (node && this._renderItem) {
       node._lastRenderedItem = updatedItem;
       node._lastRenderedSig = this._computeItemSig(updatedItem);
       this._renderItem(updatedItem, node, index);
-    } else {
+    } else if (this._visibleEnd < 0) {
       this._scheduleRender();
     }
   }
@@ -486,14 +735,25 @@ export class VirtualScroller {
    * @param {string} itemId
    */
   removeItem(itemId) {
-    const index = this._items.findIndex(item => String(item.id || item.clientMsgId) === String(itemId));
+    const key = String(itemId);
+    const index = this._items.findIndex((item, idx) => this._getItemId(item, idx) === key);
     if (index === -1) return;
 
     this._items.splice(index, 1);
-    const node = this._nodePool.get(String(itemId));
+    this._heightCache.delete(key);
+    this._seenIds.delete(key);
+    const node = this._nodePool.get(key);
     if (node) {
       node.remove();
-      this._nodePool.delete(String(itemId));
+      this._nodePool.delete(key);
+    }
+    if (this._items.length === 0) {
+      this._visibleStart = 0;
+      this._visibleEnd = -1;
+      this._rendered.style.paddingTop = '0px';
+      this._rendered.style.paddingBottom = '0px';
+    } else {
+      this._scheduleRender();
     }
   }
 
@@ -504,11 +764,14 @@ export class VirtualScroller {
   scrollToBottom(smooth = false) {
     if (this._destroyed || !this._container) return;
     this._hasInitialScroll = true;
+    this._isNearBottom = true;
+    if (this._items.length > 0 && this._visibleEnd < this._items.length - 1) {
+      this._renderWindow(this._computeWindow(), { animateNew: false });
+    }
     this._container.scrollTo({
       top: this._container.scrollHeight + 10000,
       behavior: smooth ? 'smooth' : 'auto'
     });
-    this._isNearBottom = true;
     this._syncScrollToBottomButton();
   }
 
@@ -518,7 +781,21 @@ export class VirtualScroller {
    * @param {string} [behavior='smooth']
    */
   scrollToItem(itemId, behavior = 'smooth') {
-    const node = this._nodePool.get(String(itemId));
+    const key = String(itemId);
+    let node = this._nodePool.get(key);
+    if (!node) {
+      const index = this._items.findIndex((item, idx) => this._getItemId(item, idx) === key);
+      if (index !== -1) {
+        const offsets = this._buildOffsets(this._items);
+        const vpHeight = this._clientHeight > 0 ? this._clientHeight : (this._container?.clientHeight || 500);
+        this._isNearBottom = false;
+        this._scrollTop = Math.max(0, offsets[index] - vpHeight / 2);
+        this._renderWindow(this._computeWindow(offsets), { animateNew: false });
+        if (this._container) this._container.scrollTop = this._scrollTop;
+        this._syncScrollToBottomButton();
+        node = this._nodePool.get(key);
+      }
+    }
     if (node) {
       node.scrollIntoView({ behavior, block: 'center' });
       node.classList.add('nex-vs-item-highlight');
@@ -546,6 +823,10 @@ export class VirtualScroller {
       cancelAnimationFrame(this._scrollRafId);
       this._scrollRafId = null;
     }
+    if (this._resizeRafId != null) {
+      cancelAnimationFrame(this._resizeRafId);
+      this._resizeRafId = null;
+    }
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -556,6 +837,8 @@ export class VirtualScroller {
     this._container?.removeEventListener('touchmove', this._onTouchMove);
     this._scrollToBottomBtn?.remove();
     this._nodePool.clear();
+    this._heightCache.clear();
+    this._seenIds.clear();
     this._items = [];
   }
 }

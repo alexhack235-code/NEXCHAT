@@ -613,6 +613,25 @@ class NexMobileAuditRuntimeController {
     }
 
     const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll';
+    const FAST_IGNORE_IDS = new Set([
+      'messages-area', 'chatMessagesContainer', 'messages', 'contactList',
+      'groupsList', 'archivedList', 'globalDropStreamList', 'announcementsFeed',
+      'statusTray', 'statusTrayScroll'
+    ]);
+    const ignoredContainerCache = new WeakSet();
+    const isIgnoredTarget = (target) => {
+      if (!target || target.nodeType !== 1) return false;
+      if (ignoredContainerCache.has(target)) return true;
+      if (target.id && FAST_IGNORE_IDS.has(target.id)) {
+        ignoredContainerCache.add(target);
+        return true;
+      }
+      if (target.closest && target.closest(FAST_IGNORE_NODE_SELECTOR) && !this.isModalRoot(target)) {
+        ignoredContainerCache.add(target);
+        return true;
+      }
+      return false;
+    };
     const pendingSubtreeNodes = new Set();
     const pendingAttrTargets = new Map();
     let flushRafId = 0;
@@ -688,14 +707,20 @@ class NexMobileAuditRuntimeController {
 
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
-        const targetIgnored = Boolean(m.target && m.target.nodeType === 1 && m.target.closest && m.target.closest(FAST_IGNORE_NODE_SELECTOR) && !this.isModalRoot(m.target));
+        const target = m.target;
+
         if (m.type === 'childList') {
-          if (!targetIgnored) {
-            const added = m.addedNodes;
+          const added = m.addedNodes;
+          if (added.length > 0 && !(target && target.nodeType === 1 && (ignoredContainerCache.has(target) || (target.id && FAST_IGNORE_IDS.has(target.id))))) {
+            let targetIgnored = null;
             for (let j = 0; j < added.length; j++) {
               const node = added[j];
               if (!node || node.nodeType !== 1) continue;
               if (NON_MODAL_TAGS.has(node.tagName)) continue;
+              if (targetIgnored === null) {
+                targetIgnored = isIgnoredTarget(target);
+              }
+              if (targetIgnored) break;
               if (this.isModalRoot(node)) {
                 handleModalCandidate(node);
               } else if (document.readyState !== 'loading' && node.firstElementChild) {
@@ -704,24 +729,28 @@ class NexMobileAuditRuntimeController {
               }
             }
           }
-          const removed = m.removedNodes;
-          for (let j = 0; j < removed.length; j++) {
-            const node = removed[j];
-            if (node && node.nodeType === 1 && node.id === 'statusMusicPickerModal' && this.suspendedStatusParent) {
-              this.suspendedStatusParent = false;
-              const statusModal = document.getElementById('createStatusModal');
-              if (statusModal) this.enforceSingleModalFor(statusModal);
+          if (this.suspendedStatusParent) {
+            const removed = m.removedNodes;
+            for (let j = 0; j < removed.length; j++) {
+              const node = removed[j];
+              if (node && node.nodeType === 1 && node.id === 'statusMusicPickerModal') {
+                this.suspendedStatusParent = false;
+                const statusModal = document.getElementById('createStatusModal');
+                if (statusModal) this.enforceSingleModalFor(statusModal);
+                break;
+              }
             }
           }
           continue;
         }
 
         if (m.type === 'attributes') {
-          if (targetIgnored) continue;
-          const el = m.target;
-          if (!el || el.nodeType !== 1 || NON_MODAL_TAGS.has(el.tagName)) continue;
-          if (!el.matches?.(MODAL_ROOT_SELECTOR) && el.getAttribute?.('aria-modal') !== 'true') continue;
-          if (!this.isModalRoot(el)) continue;
+          if (!target || target.nodeType !== 1 || NON_MODAL_TAGS.has(target.tagName)) continue;
+          if (ignoredContainerCache.has(target) || (target.id && FAST_IGNORE_IDS.has(target.id))) continue;
+          if (!target.matches?.(MODAL_ROOT_SELECTOR) && target.getAttribute?.('aria-modal') !== 'true') continue;
+          if (isIgnoredTarget(target)) continue;
+          if (!this.isModalRoot(target)) continue;
+          const el = target;
           // Immediately clear inert/hidden/aria-hidden if app code mutated style/class to open this modal
           const openNow = el.classList.contains('open') || el.classList.contains('active') || el.classList.contains('show') || (el.style.display && el.style.display !== 'none');
           if (openNow && (el.inert || el.hidden || el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('data-nex-modal-closed'))) {

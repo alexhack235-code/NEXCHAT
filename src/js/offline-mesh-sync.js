@@ -15,6 +15,7 @@ class OfflineMeshSyncEngine {
     this.offlineQueue = [];
     this.seenNonces = new Set();
     this.maxNonceCache = 1000;
+    this.heartbeatTimer = null;
     this.initBroadcastChannel();
     this.initNetworkListeners();
     this.initCRDTEngine();
@@ -26,11 +27,42 @@ class OfflineMeshSyncEngine {
       this.channel.onmessage = (event) => {
         this.handleIncomingMeshPacket(event.data);
       };
-      // Send discovery ping
-      this.broadcastHeartbeat();
-      setInterval(() => this.broadcastHeartbeat(), 5000);
+      // Send discovery ping & start gated heartbeat only while tab is visible
+      if (typeof document === 'undefined' || !document.hidden) {
+        this.broadcastHeartbeat();
+        this.startHeartbeat();
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this.stopHeartbeat();
+          } else {
+            this.broadcastHeartbeat();
+            this.startHeartbeat();
+          }
+        });
+      }
     } catch (err) {
       console.warn('[OFFLINE MESH] BroadcastChannel not supported in this runtime.');
+    }
+  }
+
+  startHeartbeat() {
+    if (this.heartbeatTimer || !this.channel) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    this.heartbeatTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.isOffGridActive && navigator.onLine && this.peerHeartbeats.size === 0 && this.messageListeners.length === 0) {
+        return;
+      }
+      this.broadcastHeartbeat();
+    }, 5000);
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
     }
   }
 
@@ -69,6 +101,7 @@ class OfflineMeshSyncEngine {
 
   broadcastHeartbeat() {
     if (!this.channel) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     const uid = this.localUser?.uid || 'peer_' + Math.floor(Math.random() * 10000);
     this.channel.postMessage({
       type: 'MESH_HEARTBEAT',

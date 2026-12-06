@@ -35,6 +35,7 @@
       this.currentReceiverContext = null;
       this.incomingOffer = null;
       this.beaconTimer = null;
+      this.isModalOpen = false;
 
       this.initBroadcastRadar();
       this.initDOM();
@@ -47,16 +48,44 @@
       try {
         this.radarChannel = new BroadcastChannel(this.radarChannelName);
         this.radarChannel.onmessage = (event) => this.handleRadarSignal(event.data);
-        this.broadcastPresenceBeacon();
-        if (this.beaconTimer) clearInterval(this.beaconTimer);
-        this.beaconTimer = setInterval(() => this.broadcastPresenceBeacon(), 3500);
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+              this.stopBeaconLoop();
+            } else if (this.isModalOpen || this.isTransferring) {
+              this.broadcastPresenceBeacon();
+              this.startBeaconLoop();
+            }
+          });
+        }
       } catch (err) {
         console.warn('[NEX-AIRDROP] BroadcastChannel unavailable for radar:', err);
       }
     }
 
+    startBeaconLoop() {
+      if (this.beaconTimer || !this.radarChannel) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.isModalOpen && !this.isTransferring) return;
+      this.beaconTimer = setInterval(() => {
+        if ((typeof document !== 'undefined' && document.hidden) || (!this.isModalOpen && !this.isTransferring)) {
+          this.stopBeaconLoop();
+          return;
+        }
+        this.broadcastPresenceBeacon();
+      }, 3500);
+    }
+
+    stopBeaconLoop() {
+      if (this.beaconTimer) {
+        clearInterval(this.beaconTimer);
+        this.beaconTimer = null;
+      }
+    }
+
     broadcastPresenceBeacon() {
       if (!this.radarChannel) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const uid = this.localUser?.uid || global.myUID || this.nodeId;
       const username = this.localUser?.username || global.myUsername || 'Local_Peer';
 
@@ -724,6 +753,7 @@
     }
 
     openModal() {
+      this.isModalOpen = true;
       const modal = document.getElementById('nexAirDropModal');
       if (modal) {
         modal.style.display = 'flex';
@@ -731,6 +761,7 @@
       }
       this.populateActiveChatPeer();
       this.broadcastPresenceBeacon();
+      this.startBeaconLoop();
       this.renderRadarBlips();
     }
 
@@ -743,12 +774,14 @@
     }
 
     closeModal() {
+      this.isModalOpen = false;
       const modal = document.getElementById('nexAirDropModal');
       if (modal) {
         modal.style.display = 'none';
         modal.setAttribute('aria-hidden', 'true');
       }
       this.isTransferring = false;
+      this.stopBeaconLoop();
     }
 
     stageFile(file) {

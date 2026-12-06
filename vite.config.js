@@ -228,6 +228,57 @@ function vercelApiDevPlugin() {
   };
 }
 
+function resolveManualChunk(id) {
+  const normalized = id.replace(/\\/g, '/');
+  if (normalized.includes('/node_modules/')) {
+    if (normalized.includes('/firebase/') || normalized.includes('/@firebase/')) {
+      return 'vendor-firebase';
+    }
+    if (normalized.includes('/livekit-client/') || normalized.includes('/@livekit/')) {
+      return 'vendor-livekit';
+    }
+    if (normalized.includes('/lucide-react/') || normalized.includes('/lucide/')) {
+      return 'vendor-lucide';
+    }
+    if (normalized.includes('/react/') || normalized.includes('/react-dom/') || normalized.includes('/scheduler/')) {
+      return 'vendor-react';
+    }
+    if (normalized.includes('/three/') || normalized.includes('/gsap/') || normalized.includes('/framer-motion/')) {
+      return 'vendor-motion';
+    }
+    if (normalized.includes('/@supabase/')) {
+      return 'vendor-supabase';
+    }
+    if (
+      normalized.includes('/lenis/') ||
+      normalized.includes('/idb/') ||
+      normalized.includes('/qrcode/') ||
+      normalized.includes('/zustand/') ||
+      normalized.includes('/clsx/') ||
+      normalized.includes('/tailwind-merge/')
+    ) {
+      return 'vendor-utils';
+    }
+    return 'vendor';
+  }
+  if (normalized.includes('/src/js/global-drop-engine.js') || normalized.includes('/src/js/global-drop-studio.js')) {
+    return 'chunk-global-drop';
+  }
+  if (normalized.includes('/src/features/group/')) {
+    return 'chunk-group-chat';
+  }
+  if (normalized.includes('/chronex-ai-service.js') || normalized.includes('/src/js/chronex-')) {
+    return 'chunk-chronex';
+  }
+  if (normalized.includes('/js/cyber-features-suite.js')) {
+    return 'chunk-cyber-suite';
+  }
+  if (normalized.includes('/src/js/i18n.js')) {
+    return 'chunk-i18n';
+  }
+  return undefined;
+}
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -248,9 +299,10 @@ export default defineConfig({
     rollupOptions: {
       input,
       output: {
-        manualChunks: undefined,
+        manualChunks: resolveManualChunk,
         entryFileNames: '[name].js',
-        chunkFileNames: '[name].js',
+        // Keep chunk files in dist root (not dist/src or dist/assets, which scripts/prepare_dist.js cleans)
+        chunkFileNames: 'chunk-[name]-[hash].js',
         assetFileNames: '[name].[ext]'
       }
     }

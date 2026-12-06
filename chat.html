@@ -341,23 +341,54 @@
           : (mode === 'light' ? (get('nex_light_variant') || 'light-theme-alabaster') : (get('nex_dark_variant') || 'dark-theme-obsidian'));
         var chatlistTheme = get('nex_chatlist_theme') || 'telegram-glass';
 
+        var savedPref = get('nex_low_end_mode');
+        var probeHit = false;
+        try { probeHit = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('nex_low_end_probe_hit') === 'true'; } catch (_) {}
+        var ua = String(navigator.userAgent || '');
+        var mem = typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null;
+        var cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : null;
+        var isAndroid = /\bAndroid\b/i.test(ua);
+        var isAppleTouch = /\b(iPhone|iPad|iPod)\b/i.test(ua);
+        var isSafari = /\bSafari\b/i.test(ua) && !/\b(Chrome|Chromium|CriOS|FxiOS|Edg|OPR|Android)\b/i.test(ua);
         var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-        var netConstrained = Boolean(conn && (conn.saveData || /(?:slow-2g|2g|3g)/i.test(String(conn.effectiveType || ''))));
-        var lowEndOverride = get('nex_low_end_mode');
-        var isLowEnd = lowEndOverride === 'true'
-          ? true
-          : (lowEndOverride === 'false'
-              ? false
-              : (((navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) || netConstrained)));
-        if (isLowEnd) {
-          root.classList.add('nex-low-end');
-          if (document.body) document.body.classList.add('nex-low-end');
-          document.addEventListener('DOMContentLoaded', function() {
-            if (root.classList.contains('nex-low-end') && document.body) {
-              document.body.classList.add('nex-low-end');
-            }
-          }, { once: true });
+        var eff = String((conn && conn.effectiveType) || '').toLowerCase();
+        var netConstrained = Boolean(conn && (conn.saveData === true || eff === 'slow-2g' || eff === '2g' || eff === '3g'));
+        var minDim = typeof screen !== 'undefined' ? Math.min(screen.width || 999, screen.height || 999) : 999;
+        var dpr = Number(window.devicePixelRatio) || 1;
+        var isLowEnd = false;
+        var lowEndReason = 'high-end';
+        if (savedPref === 'true' || savedPref === 'false') {
+          isLowEnd = savedPref === 'true';
+          lowEndReason = 'user-pref';
+        } else if (probeHit) {
+          isLowEnd = true;
+          lowEndReason = 'slow-frame-probe';
+        } else if (mem !== null && mem <= 4) {
+          isLowEnd = true;
+          lowEndReason = 'low-memory';
+        } else if (cores !== null && cores <= 4) {
+          isLowEnd = true;
+          lowEndReason = 'low-cores';
+        } else if ((isSafari || isAppleTouch) && mem === null) {
+          isLowEnd = true;
+          lowEndReason = 'safari-webkit';
+        } else if (isAndroid) {
+          if (netConstrained) {
+            isLowEnd = true;
+            lowEndReason = 'android-low-bandwidth';
+          } else if (mem === null && (cores === null || cores <= 8)) {
+            isLowEnd = true;
+            lowEndReason = 'android-budget-8core';
+          } else if ((cores === null || cores <= 8) && minDim <= 420 && dpr <= 2) {
+            isLowEnd = true;
+            lowEndReason = 'android-budget-screen';
+          }
         }
+        var glassActive = !isLowEnd && (get('nex_liquid_glass_fx') !== 'false');
+        var glassPreset = get('nex_glass_preset') || 'material';
+        root.classList.toggle('nex-low-end', isLowEnd);
+        root.dataset.lowEndReason = lowEndReason;
+        if (isLowEnd && document.body) document.body.classList.add('nex-low-end');
         var blur = isLowEnd ? 0 : Math.min(28, Math.max(4, parseInt(get('nex_chatlist_blur') || '16', 10) || 16));
         var alpha = Math.min(90, Math.max(18, parseInt(get('nex_chatlist_opacity') || '56', 10) || 56));
         var dim = Math.min(85, Math.max(0, parseInt(get('nex_chatlist_bg_dim') || '42', 10) || 42));
@@ -390,7 +421,11 @@
           chatlistTheme: chatlistTheme,
           bgUrl: bgUrl,
           cardStyle: cardStyle,
-          noRim: noRim
+          noRim: noRim,
+          isLowEnd: isLowEnd,
+          lowEndReason: lowEndReason,
+          glassActive: glassActive,
+          glassPreset: glassPreset
         };
         var releaseLock = function () { root.classList.remove('nex-prepaint-lock'); };
         if (typeof requestAnimationFrame === 'function') {
@@ -421,6 +456,10 @@
       b.classList.add(s.appTheme);
       if (s.chatlistTheme && s.chatlistTheme !== 'none') b.classList.add('chatlist-theme-' + s.chatlistTheme);
       if (s.noRim) b.classList.add('nex-chatlist-no-rim');
+      b.classList.toggle('nex-low-end', !!s.isLowEnd);
+      b.classList.toggle('nex-liquid-glass', !!s.glassActive);
+      b.dataset.glassPreset = s.glassPreset || 'material';
+      b.dataset.lowEndReason = s.lowEndReason || 'high-end';
     })();
   </script>
   <div class="app" data-active-section="chats">
@@ -9712,25 +9751,34 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
       ];
       var _dclCaptureInstalled = false;
       var _dclCaptured = [];
+      var _activeQueues = 0;
+      var _origDocAdd = null;
+      var _origWinAdd = null;
       function ensureDclReplayShim() {
         if (_dclCaptureInstalled || document.readyState === 'loading') return;
         _dclCaptureInstalled = true;
-        var origDocAdd = document.addEventListener.bind(document);
-        var origWinAdd = window.addEventListener.bind(window);
+        _origDocAdd = document.addEventListener.bind(document);
+        _origWinAdd = window.addEventListener.bind(window);
         document.addEventListener = function(type, fn, opts) {
           if (type === 'DOMContentLoaded' && typeof fn === 'function') {
             _dclCaptured.push(fn);
             return;
           }
-          return origDocAdd(type, fn, opts);
+          return _origDocAdd(type, fn, opts);
         };
         window.addEventListener = function(type, fn, opts) {
           if (type === 'DOMContentLoaded' && typeof fn === 'function') {
             _dclCaptured.push(fn);
             return;
           }
-          return origWinAdd(type, fn, opts);
+          return _origWinAdd(type, fn, opts);
         };
+      }
+      function restoreDclReplayShim() {
+        if (!_dclCaptureInstalled || _activeQueues > 0) return;
+        if (_origDocAdd) document.addEventListener = _origDocAdd;
+        if (_origWinAdd) window.addEventListener = _origWinAdd;
+        _dclCaptureInstalled = false;
       }
       function flushCapturedDcl() {
         if (!_dclCaptured.length) return;
@@ -9739,8 +9787,33 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           try { pending[i](new Event('DOMContentLoaded')); } catch (_) {}
         }
       }
-      function loadScriptsSequentially(list, chunkSize, delayMs, idx) {
-        if (idx >= list.length) return;
+      function scheduleIdle(fn, delayMs) {
+        setTimeout(function() {
+          if (document.hidden) {
+            document.addEventListener('visibilitychange', function onVis() {
+              if (!document.hidden) {
+                document.removeEventListener('visibilitychange', onVis);
+                scheduleIdle(fn, 60);
+              }
+            });
+            return;
+          }
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(function() { fn(); }, { timeout: 600 });
+          } else {
+            fn();
+          }
+        }, delayMs);
+      }
+      function loadScriptsSequentially(list, chunkSize, delayMs, idx, onDone) {
+        if (idx === 0) _activeQueues++;
+        if (idx >= list.length) {
+          _activeQueues = Math.max(0, _activeQueues - 1);
+          flushCapturedDcl();
+          restoreDclReplayShim();
+          if (typeof onDone === 'function') onDone();
+          return;
+        }
         ensureDclReplayShim();
         var batch = list.slice(idx, idx + chunkSize);
         var remaining = batch.length;
@@ -9748,7 +9821,9 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           flushCapturedDcl();
           remaining--;
           if (remaining <= 0) {
-            setTimeout(function() { loadScriptsSequentially(list, chunkSize, delayMs, idx + chunkSize); }, delayMs);
+            scheduleIdle(function() {
+              loadScriptsSequentially(list, chunkSize, delayMs, idx + chunkSize, onDone);
+            }, delayMs);
           }
         };
         batch.forEach(function(src) {
@@ -9767,17 +9842,16 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         loadScriptsSequentially(autocorrectQueue, 4, 30, 0);
       }
       document.addEventListener('focusin', function(e) {
-        if (e.target && (e.target.id === 'message-input' || e.target.tagName === 'TEXTAREA')) {
+        var t = e && e.target;
+        if (t && (t.id === 'message-input' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
           loadAutocorrectOnce();
         }
       }, { passive: true });
       window.addEventListener('load', function() {
         var isLow = document.documentElement.classList.contains('nex-low-end');
-        var schedule = window.requestIdleCallback || function(fn) { return setTimeout(fn, isLow ? 1600 : 700); };
-        schedule(function() {
-          loadScriptsSequentially(secondarySuites, isLow ? 2 : 4, isLow ? 160 : 60, 0);
-          if (!isLow) setTimeout(loadAutocorrectOnce, 4000);
-        });
+        scheduleIdle(function() {
+          loadScriptsSequentially(secondarySuites, isLow ? 1 : 2, isLow ? 220 : 90, 0);
+        }, isLow ? 2400 : 1200);
       }, { once: true });
     })();
   </script>

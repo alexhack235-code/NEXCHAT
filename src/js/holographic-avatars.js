@@ -8,12 +8,25 @@
 (function() {
   'use strict';
 
+  function isLowEndMode() {
+    if (typeof window !== 'undefined' && window.NexLowEndPerf && typeof window.NexLowEndPerf.isLowEndMode === 'function') {
+      return window.NexLowEndPerf.isLowEndMode();
+    }
+    return typeof document !== 'undefined' && Boolean(
+      document.documentElement?.classList.contains('nex-low-end') ||
+      document.body?.classList.contains('nex-low-end')
+    );
+  }
+
   class HolographicAvatarsEngine {
     constructor() {
       this.activeStyle = 'cyber_helmet';
       this.canvas = null;
       this.ctx = null;
       this.animId = null;
+      this.running = false;
+      this._pendingSingleFrame = false;
+      this._lifecycleBound = false;
       this.rotX = 0;
       this.rotY = 0;
       this.targetRotX = 0;
@@ -92,6 +105,11 @@
         const y = (e.clientY - rect.top) / rect.height - 0.5;
         this.targetRotY = x * 1.5;
         this.targetRotX = -y * 1.5;
+        if (isLowEndMode()) {
+          this.rotX = this.targetRotX;
+          this.rotY = this.targetRotY;
+          this.scheduleStaticFrame();
+        }
       });
 
       modal.querySelectorAll('.holo-style-btn').forEach(btn => {
@@ -99,8 +117,11 @@
           modal.querySelectorAll('.holo-style-btn').forEach(b => b.classList.remove('active'));
           btn.classList.add('active');
           this.activeStyle = btn.dataset.style;
+          if (isLowEndMode()) this.scheduleStaticFrame();
         });
       });
+
+      this.bindLifecycleEvents();
 
       document.getElementById('saveHoloAvatarBtn')?.addEventListener('click', () => {
         if (typeof window.showNotif === 'function') {
@@ -128,10 +149,59 @@
     }
 
     
+    bindLifecycleEvents() {
+      if (this._lifecycleBound) return;
+      this._lifecycleBound = true;
+
+      document.addEventListener('visibilitychange', () => {
+        const modal = document.getElementById('holographicAvatarModal');
+        const modalOpen = Boolean(modal && modal.style.display !== 'none');
+        if (document.hidden) {
+          if (this.animId) {
+            cancelAnimationFrame(this.animId);
+            this.animId = null;
+          }
+        } else if (this.running && modalOpen) {
+          this.startRenderer();
+        }
+      });
+
+      window.addEventListener('nex:low-end:change', () => {
+        const modal = document.getElementById('holographicAvatarModal');
+        const modalOpen = Boolean(modal && modal.style.display !== 'none');
+        if (!this.running || !modalOpen) return;
+        if (isLowEndMode()) {
+          if (this.animId) {
+            cancelAnimationFrame(this.animId);
+            this.animId = null;
+          }
+          this.scheduleStaticFrame();
+        } else {
+          this.startRenderer();
+        }
+      });
+    }
+
+    scheduleStaticFrame() {
+      if (document.hidden || this._pendingSingleFrame) return;
+      this._pendingSingleFrame = true;
+      requestAnimationFrame(() => {
+        this._pendingSingleFrame = false;
+        const modal = document.getElementById('holographicAvatarModal');
+        if (document.hidden || !modal || modal.style.display === 'none') return;
+        if (!this.canvas) this.canvas = document.getElementById('holoAvatarCanvas');
+        if (this.canvas && !this.ctx) this.ctx = this.canvas.getContext('2d');
+        if (!this.ctx) return;
+        const lbl = document.getElementById('holoCoordsLabel');
+        if (lbl) lbl.textContent = `ROT X: ${this.rotX.toFixed(2)} • ROT Y: ${this.rotY.toFixed(2)}`;
+        this.drawHoloBust(0);
+      });
+    }
+
     closeModal() {
       const modal = document.getElementById('holographicAvatarModal');
       if (modal) modal.style.display = 'none';
-      if (this.animId) cancelAnimationFrame(this.animId);
+      this.stopRenderer();
     }
     openModal() {
       const modal = document.getElementById('holographicAvatarModal');
@@ -147,10 +217,25 @@
       this.ctx = this.canvas.getContext('2d');
       if (!this.ctx) return;
 
-      if (this.animId) cancelAnimationFrame(this.animId);
+      this.running = true;
+      if (this.animId) {
+        cancelAnimationFrame(this.animId);
+        this.animId = null;
+      }
+
+      if (document.hidden) return;
+      if (isLowEndMode()) {
+        this.scheduleStaticFrame();
+        return;
+      }
 
       let step = 0;
       const render = () => {
+        const modal = document.getElementById('holographicAvatarModal');
+        if (!this.running || !modal || modal.style.display === 'none' || document.hidden || isLowEndMode()) {
+          this.animId = null;
+          return;
+        }
         step++;
         // Smooth rotation damping
         this.rotX += (this.targetRotX - this.rotX) * 0.1;
@@ -167,6 +252,7 @@
     }
 
     stopRenderer() {
+      this.running = false;
       if (this.animId) {
         cancelAnimationFrame(this.animId);
         this.animId = null;
@@ -192,7 +278,7 @@
       ctx.strokeStyle = themeColor;
       ctx.lineWidth = 1.8;
       ctx.shadowColor = themeColor;
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = isLowEndMode() ? 0 : 10;
 
       // 3D Isometric projection simulated vertices
       const ox = this.rotY * 45;

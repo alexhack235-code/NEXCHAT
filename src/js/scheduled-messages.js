@@ -19,7 +19,20 @@
     }
 
     init() {
-      this.startClock();
+      if (this.getAllPending().length > 0 && (typeof document === 'undefined' || !document.hidden)) {
+        this.startClock();
+      }
+      if (typeof document !== 'undefined' && !this._visibilityBound) {
+        this._visibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this.stopClock();
+          } else if (this.getAllPending().length > 0) {
+            this.evaluateQueue();
+            this.startClock();
+          }
+        });
+      }
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => this.bindDOM());
       } else {
@@ -46,17 +59,31 @@
     }
 
     startClock() {
-      if (this.timerInterval) clearInterval(this.timerInterval);
-      // Precision check every 1 second
+      if (this.timerInterval) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (this.getAllPending().length === 0) return;
+      // Precision check every 1 second only while pending items exist and tab is visible
       this.timerInterval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         this.evaluateQueue();
       }, 1000);
+    }
+
+    stopClock() {
+      if (this.timerInterval) {
+        clearInterval(this.timerInterval);
+        this.timerInterval = null;
+      }
     }
 
     /**
      * Evaluates pending items in queue against current epoch time
      */
     async evaluateQueue() {
+      if (this.getAllPending().length === 0) {
+        this.stopClock();
+        return;
+      }
       const now = Date.now();
       let hasChanges = false;
 
@@ -85,6 +112,9 @@
       if (hasChanges) {
         this.saveToStorage();
         this.updateUI();
+      }
+      if (this.getAllPending().length === 0) {
+        this.stopClock();
       }
     }
 
@@ -197,6 +227,7 @@
 
       this.messages.push(entry);
       this.saveToStorage();
+      this.startClock();
       this.updateUI();
 
       if (typeof playLuxuryChimeSound === 'function') playLuxuryChimeSound();
@@ -259,6 +290,9 @@
       if (idx === -1) return;
       this.messages.splice(idx, 1);
       this.saveToStorage();
+      if (this.getAllPending().length === 0) {
+        this.stopClock();
+      }
       this.updateUI();
       if (typeof showNotif === 'function') {
         showNotif('Scheduled message cancelled.', 'info', 2000);
@@ -436,6 +470,7 @@
         
         let pressTimer = null;
         let didLongPress = false;
+        let skipNextClickUntil = 0;
 
         const startPress = (e) => {
           didLongPress = false;
@@ -458,13 +493,19 @@
         sendBtn.addEventListener('mouseleave', cancelPress);
 
         sendBtn.addEventListener('touchstart', startPress, { passive: true });
-        sendBtn.addEventListener('touchend', (e) => {
+        sendBtn.addEventListener('touchend', () => {
           cancelPress();
           if (didLongPress) {
-            e.preventDefault();
-            e.stopPropagation();
+            skipNextClickUntil = Date.now() + 450;
           }
-        });
+        }, { passive: true });
+        sendBtn.addEventListener('click', (e) => {
+          if (Date.now() < skipNextClickUntil) {
+            skipNextClickUntil = 0;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+        }, true);
 
         sendBtn.addEventListener('contextmenu', (e) => {
           e.preventDefault();

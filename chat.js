@@ -71,7 +71,8 @@ function createCyberStickerElement(url, altText, isOwn, attachment = null) {
     stkImg.className = "w-[160px] h-[160px] object-contain bg-transparent rounded-lg message-sticker-img";
     stkImg.style.cssText = "width: 160px; height: 160px; object-fit: contain; background: transparent; border-radius: 8px; display: block;";
     stkImg.draggable = false;
-    stkImg.loading = "eager";
+    stkImg.loading = "lazy";
+    stkImg.decoding = "async";
     mediaNode = stkImg;
   }
 
@@ -209,11 +210,6 @@ import {
   rafThrottle,
   debounceRaf
 } from "./src/js/low-end-perf.js";
-import {
-  GlobalDropPhotoStudio,
-  createOfflineGifFile
-} from "./src/js/global-drop-studio.js";
-import "./src/js/image-annotator.js";
 import "./src/js/nex-crypto-master-vault.js";
 import "./src/js/security-guard.js";
 import { fortressShield } from "./src/js/security-shield.js";
@@ -225,9 +221,43 @@ import {
   upgradePollDataMessage
 } from "./src/features/group/components/message-bubble.js";
 import { renderPoll as renderGroupPollComponent } from "./src/features/group/components/poll-component.js";
-import { chronexBriefEngine } from "./src/js/chronex-brief-engine.js";
-import { chronexLiveVcEngine } from "./src/js/chronex-live-vc-engine.js";
 import { applyUiTranslations } from "./src/js/i18n.js";
+
+// Lazy dynamic module loaders for heavy optional studios/modals (keeps boot TBT minimal)
+const _lazyFeatureLoaders = {
+  globalDropStudio: () => import("./src/js/global-drop-studio.js"),
+  imageAnnotator: () => import("./src/js/image-annotator.js"),
+  chronexBrief: () => import("./src/js/chronex-brief-engine.js"),
+  chronexLiveVc: () => import("./src/js/chronex-live-vc-engine.js"),
+  chatExperienceStudio: () => import("./src/js/chat-experience-studio.js"),
+  vibeClash: () => import("./src/js/vibe-clash-engine.js"),
+  beatboxChain: () => import("./src/js/beatbox-chain-engine.js"),
+  captionRoulette: () => import("./src/js/caption-roulette-engine.js"),
+  moodRipple: () => import("./src/js/mood-ripple-status.js"),
+  groupVibeSync: () => import("./src/js/group-vibe-sync.js")
+};
+const _lazyFeatureCache = Object.create(null);
+let _globalDropStudioMod = null;
+function _loadLazyFeature(key) {
+  if (!_lazyFeatureCache[key] && _lazyFeatureLoaders[key]) {
+    _lazyFeatureCache[key] = _lazyFeatureLoaders[key]()
+      .then((mod) => {
+        if (key === 'globalDropStudio') _globalDropStudioMod = mod;
+        return mod;
+      })
+      .catch((err) => {
+        delete _lazyFeatureCache[key];
+        throw err;
+      });
+  }
+  return _lazyFeatureCache[key] || Promise.resolve(null);
+}
+function _scheduleIdleTask(fn, timeoutMs = 2500) {
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    return window.requestIdleCallback(fn, { timeout: timeoutMs });
+  }
+  return setTimeout(fn, Math.min(timeoutMs, 1200));
+}
 
 // Monotonic conversation generation counter + lifecycle cleanup registry
 let chatSwitchGen = 0;
@@ -403,12 +433,6 @@ import {
   registerCurrentLoggedDevice, getCachedRememberedDevices, getOrCreateDeviceSessionId, listenForCurrentDeviceRevocation
 } from "./src/js/link-device.js";
 import { openWallpaperModal, applyActiveWallpaper, WALLPAPER_PRESETS } from "./src/js/wallpaper-presets.js";
-import { initChatExperienceStudio } from "./src/js/chat-experience-studio.js";
-import "./src/js/vibe-clash-engine.js";
-import "./src/js/beatbox-chain-engine.js";
-import "./src/js/caption-roulette-engine.js";
-import "./src/js/mood-ripple-status.js";
-import "./src/js/group-vibe-sync.js";
 import {
   sendSupabaseMessage,
 subscribeToSupabaseRoom,
@@ -4759,7 +4783,7 @@ document.removeEventListener('touchstart', initAudioOnInteraction);
 document.removeEventListener('keydown', initAudioOnInteraction);
   };
 document.addEventListener('click', initAudioOnInteraction);
-document.addEventListener('touchstart', initAudioOnInteraction);
+document.addEventListener('touchstart', initAudioOnInteraction, { passive: true });
 document.addEventListener('keydown', initAudioOnInteraction);
 const requestNotificationsOnInteraction = async () => {
     await requestNotificationPermission();
@@ -4768,7 +4792,7 @@ document.removeEventListener('touchstart', requestNotificationsOnInteraction);
 document.removeEventListener('keydown', requestNotificationsOnInteraction);
   };
 document.addEventListener('click', requestNotificationsOnInteraction);
-document.addEventListener('touchstart', requestNotificationsOnInteraction);
+document.addEventListener('touchstart', requestNotificationsOnInteraction, { passive: true });
 document.addEventListener('keydown', requestNotificationsOnInteraction);
 // testRingtone decommissioned
 });
@@ -8593,6 +8617,14 @@ if (attachment.isVibeClash || attachment.fileType === 'vibe_clash' || attachment
         container.appendChild(clashEl);
         return container;
       }
+    } else {
+      container.style.cssText = "margin-bottom: 6px; border-radius: 16px; overflow: visible; max-width: 100%; width: 100%;";
+      _loadLazyFeature('vibeClash').then(() => {
+        if (!container.isConnected) return;
+        const clashEl = window.NexVibeClash?.renderBubble?.(attachment.clashData || attachment);
+        if (clashEl) container.replaceChildren(clashEl);
+      }).catch(() => {});
+      return container;
     }
   }
 // Beatbox Loop Chain — Pass The Beat
@@ -8604,6 +8636,14 @@ if (attachment.isBeatChain || attachment.fileType === 'beat_chain' || attachment
         container.appendChild(beatEl);
         return container;
       }
+    } else {
+      container.style.cssText = "margin-bottom: 6px; border-radius: 16px; overflow: visible; max-width: 100%; width: 100%;";
+      _loadLazyFeature('beatboxChain').then(() => {
+        if (!container.isConnected) return;
+        const beatEl = window.NexBeatChain?.renderBubble?.(attachment.chainData || attachment);
+        if (beatEl) container.replaceChildren(beatEl);
+      }).catch(() => {});
+      return container;
     }
   }
 // Caption Roulette — Co-Op Meme Factory
@@ -8615,6 +8655,14 @@ if (attachment.isCaptionRoulette || attachment.fileType === 'caption_roulette' |
         container.appendChild(memeEl);
         return container;
       }
+    } else {
+      container.style.cssText = "margin-bottom: 6px; border-radius: 16px; overflow: visible; max-width: 100%; width: 100%;";
+      _loadLazyFeature('captionRoulette').then(() => {
+        if (!container.isConnected) return;
+        const memeEl = window.NexCaptionRoulette?.renderBubble?.(attachment.roundData || attachment);
+        if (memeEl) container.replaceChildren(memeEl);
+      }).catch(() => {});
+      return container;
     }
   }
 const fileType = (attachment.fileType || '').toLowerCase();
@@ -8690,7 +8738,7 @@ imgWrap.style.cssText = "position: relative; border-radius: 10px; overflow: hidd
 const img = document.createElement("img");
 img.src = url;
 img.alt = altText || attachment.fileName || "Photo attachment";
-img.loading = "eager";
+img.loading = "lazy";
 img.decoding = "async";
 img.style.cssText = `max-width: 290px; max-height: 320px; width: 100%; object-fit: ${isGifMedia ? 'contain' : 'cover'}; border-radius: 10px; cursor: pointer; display: block; ${isGifMedia ? 'background:#070d16;' : ''} box-shadow: 0 4px 16px rgba(0,0,0,0.35); transition: transform 0.25s ease;`;
 if (!isLowEndMode()) {
@@ -12259,13 +12307,16 @@ showNotif(' Poll created successfully!', 'success');
   }
 });
 let _lastToggleChatOptionsTime = 0;
+let _menuBtnTouchStart = null;
 const toggleChatOptionsMenu = (e) => {
   if (e) {
     e.stopPropagation();
-    e.preventDefault();
+    if (e.type !== 'touchend' && e.cancelable) {
+      e.preventDefault();
+    }
   }
 const now = Date.now();
-  if (now - _lastToggleChatOptionsTime < 250) {
+  if (now - _lastToggleChatOptionsTime < 350) {
     return;
   }
   _lastToggleChatOptionsTime = now;
@@ -12301,7 +12352,19 @@ window.toggleChatOptionsMenu = toggleChatOptionsMenu;
 const menuBtnEl = document.getElementById("menuBtn");
 if (menuBtnEl) {
   menuBtnEl.addEventListener("click", toggleChatOptionsMenu);
-menuBtnEl.addEventListener("touchend", toggleChatOptionsMenu);
+  menuBtnEl.addEventListener("touchstart", (e) => {
+    const t = e.touches && e.touches[0];
+    _menuBtnTouchStart = t ? { x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  menuBtnEl.addEventListener("touchend", (e) => {
+    const t = e.changedTouches && e.changedTouches[0];
+    if (_menuBtnTouchStart && t && Math.hypot(t.clientX - _menuBtnTouchStart.x, t.clientY - _menuBtnTouchStart.y) > 10) {
+      _menuBtnTouchStart = null;
+      return;
+    }
+    _menuBtnTouchStart = null;
+    toggleChatOptionsMenu(e);
+  }, { passive: true });
 }
 document.addEventListener("click", (e) => {
   const menu = document.getElementById("chatOptionsMenu");
@@ -14148,9 +14211,22 @@ function autoResizePhotoCaption() {
 }
 
 let _sharedChatPhotoStudio = null;
+async function getSharedChatPhotoStudioAsync() {
+  if (!_sharedChatPhotoStudio) {
+    const mod = _globalDropStudioMod || await _loadLazyFeature('globalDropStudio').catch(() => null);
+    const StudioCtor = mod?.GlobalDropPhotoStudio || window.GlobalDropPhotoStudio;
+    if (typeof StudioCtor === 'function') {
+      _sharedChatPhotoStudio = new StudioCtor();
+    }
+  }
+  return _sharedChatPhotoStudio;
+}
 function getSharedChatPhotoStudio() {
-  if (!_sharedChatPhotoStudio && typeof GlobalDropPhotoStudio === 'function') {
-    _sharedChatPhotoStudio = new GlobalDropPhotoStudio();
+  if (!_sharedChatPhotoStudio) {
+    const StudioCtor = _globalDropStudioMod?.GlobalDropPhotoStudio || window.GlobalDropPhotoStudio;
+    if (typeof StudioCtor === 'function') {
+      _sharedChatPhotoStudio = new StudioCtor();
+    }
   }
   return _sharedChatPhotoStudio;
 }
@@ -14173,9 +14249,9 @@ function syncPhotoComposerAltBadgeUI(item) {
   }
 }
 
-function openPhotoComposerItemInStudio(item) {
+async function openPhotoComposerItemInStudio(item) {
   if (!item) return;
-  const studio = getSharedChatPhotoStudio();
+  const studio = await getSharedChatPhotoStudioAsync();
   if (studio && typeof studio.open === 'function') {
     studio.open({
       file: item.file,
@@ -14208,6 +14284,7 @@ function openPhotoComposerItemInStudio(item) {
     });
     return;
   }
+  await _loadLazyFeature('imageAnnotator').catch(() => {});
   if (window.NexImageAnnotator && typeof window.NexImageAnnotator.open === 'function') {
     window.NexImageAnnotator.open(item.file || item.previewUrl, (annotatedBlob) => {
       const origName = item.name || 'photo.jpg';
@@ -14242,8 +14319,9 @@ function convertStickerOrGifItemToFile(item) {
   if (!item) return null;
   if (item.file instanceof File) return item.file;
   if (item.blob instanceof Blob) {
-    if (typeof createOfflineGifFile === 'function' && item.mimeType === 'image/gif') {
-      const f = createOfflineGifFile(item);
+    const offlineGifFn = _globalDropStudioMod?.createOfflineGifFile || window.createOfflineGifFile;
+    if (typeof offlineGifFn === 'function' && item.mimeType === 'image/gif') {
+      const f = offlineGifFn(item);
       if (f) return f;
     }
     const ext = item.mimeType === 'image/gif' ? 'gif' : (item.mimeType === 'image/svg+xml' ? 'svg' : 'webp');
@@ -14922,7 +15000,7 @@ else if (isSheet) typeLabel = "Spreadsheet";
         } else {
           preview.querySelector(".attachment-item")?.appendChild(penBtn);
         }
-        penBtn.addEventListener("click", (e) => {
+        penBtn.addEventListener("click", async (e) => {
           e.preventDefault();
           e.stopPropagation();
           const curFile = getSelectedFileState();
@@ -14951,7 +15029,7 @@ else if (isSheet) typeLabel = "Spreadsheet";
             if (typeof showNotif === 'function') showNotif("Image updated in Photo Studio!", "success", 1500);
             try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
           };
-          const studio = getSharedChatPhotoStudio();
+          const studio = await getSharedChatPhotoStudioAsync();
           if (curFile && studio && typeof studio.open === 'function') {
             studio.open({
               file: curFile,
@@ -14961,18 +15039,21 @@ else if (isSheet) typeLabel = "Spreadsheet";
             }, (result) => {
               if (result && result.file) applyAnnotatedFile(result.file, result.altText || '', result.isEdited);
             });
-          } else if (window.NexImageAnnotator && typeof window.NexImageAnnotator.open === 'function') {
-            window.NexImageAnnotator.open(curFile || currentAttachmentPreviewUrl, (annotatedBlob) => {
-              const origName = curFile?.name || 'photo.jpg';
-              const baseName = origName.replace(/\.[^/.]+$/, '');
-              const isPng = annotatedBlob.type?.includes('png');
-              const newExt = isPng ? 'png' : 'jpg';
-              const newFile = new File([annotatedBlob], `${baseName}_annotated.${newExt}`, {
-                type: annotatedBlob.type || 'image/jpeg',
-                lastModified: Date.now()
+          } else {
+            await _loadLazyFeature('imageAnnotator').catch(() => {});
+            if (window.NexImageAnnotator && typeof window.NexImageAnnotator.open === 'function') {
+              window.NexImageAnnotator.open(curFile || currentAttachmentPreviewUrl, (annotatedBlob) => {
+                const origName = curFile?.name || 'photo.jpg';
+                const baseName = origName.replace(/\.[^/.]+$/, '');
+                const isPng = annotatedBlob.type?.includes('png');
+                const newExt = isPng ? 'png' : 'jpg';
+                const newFile = new File([annotatedBlob], `${baseName}_annotated.${newExt}`, {
+                  type: annotatedBlob.type || 'image/jpeg',
+                  lastModified: Date.now()
+                });
+                applyAnnotatedFile(newFile, curFile?._nexAltText || '', true);
               });
-              applyAnnotatedFile(newFile, curFile?._nexAltText || '', true);
-            });
+            }
           }
         });
       } else {
@@ -19243,7 +19324,8 @@ try {
         const userDoc = await getDoc(doc(db, "users", myUID));
 if (userDoc.exists()) {
           const userData = userDoc.data();
-          window._nexFreshUserDocCache = { uid: myUID, data: userData, fetchedAt: Date.now() };
+          window._nexFreshUserDocCache = { uid: myUID, data: userData, fetchedAt: Date.now(), fromSnapshot: false };
+          window.myContacts = userData.contacts || [];
           const freshUsername = userData.username || userData.name || userData.displayName || user.displayName || cachedUsername || "";
           if (freshUsername) {
             myUsername = freshUsername;
@@ -19380,6 +19462,8 @@ messageInput.focus();
 const tokenSnapshotUnsubscribe = onSnapshot(doc(db, "users", myUID), (userDocSnapshot) => {
           if (userDocSnapshot.exists()) {
             const snapshotData = userDocSnapshot.data();
+            window._nexFreshUserDocCache = { uid: myUID, data: snapshotData, fetchedAt: Date.now(), fromSnapshot: true };
+            window.myContacts = snapshotData.contacts || [];
             const currentTokens = snapshotData.tokens;
 if (typeof currentTokens === 'number' && currentTokens >= 0) {
               let safeTokens = currentTokens;
@@ -19403,75 +19487,23 @@ updateTokenBalanceUI(safeTokens);
         });
 window.tokenSnapshotUnsubscribe = tokenSnapshotUnsubscribe;
 loadChatApprovalSettings();
-        const incomingMessagesQuery = query(
-          collection(db, "messages"),
-where("to", "==", myUID),
-orderBy("timestamp", "desc"),
-limit(50)
-        );
-let incomingMessagesInitialLoad = true;
-        const incomingMessagesUnsubscribe = onSnapshot(incomingMessagesQuery, async (snapshot) => {
-          const newSenders = new Set();
-          const newMessages = [];
-snapshot.docChanges().forEach(change => {
-            if (change.type === 'added') {
-              const data = change.doc.data();
-if (data.from && data.from !== myUID) {
-                newSenders.add(data.from);
-if (data.to === myUID) {
-                  newMessages.push({ docId: change.doc.id, ...data });
-                }
-              }
-            }
-          });
-if (!incomingMessagesInitialLoad && newMessages.length > 0) {
-            handleSelfAIReplies(newMessages).catch((err) => {
-              console.warn("? Self AI auto reply error:", err);
-            });
+        // Attach a single unified incoming message listener (also handles Self AI replies & contact sync)
+        setupGlobalIncomingMessageListener();
+        window.incomingMessagesUnsubscribe = () => {
+          if (typeof globalSupabaseInboxUnsub === 'function') {
+            try { globalSupabaseInboxUnsub(); } catch (_) {}
+            globalSupabaseInboxUnsub = null;
           }
-incomingMessagesInitialLoad = false;
-if (newSenders.size === 0) return;
-try {
-            const myUserRef = doc(db, "users", myUID);
-            const myUserDoc = await getDoc(myUserRef);
-if (!myUserDoc.exists()) return;
-// Telegram Privacy: Sync contacts without silently auto-adding senders
-window.myContacts = myUserDoc.data()?.contacts || [];
-if (typeof safeLoadContacts === 'function') safeLoadContacts();
-          } catch (err) {
-            console.warn("Could not auto-add sender to contacts:", err);
+          if (typeof globalIncomingMessagesUnsub === 'function') {
+            try { globalIncomingMessagesUnsub(); } catch (_) {}
+            globalIncomingMessagesUnsub = null;
           }
-        }, (error) => {
-          if (error.code === 'failed-precondition') {
-            console.warn("?? Index missing for incoming messages query. Attaching resilient unindexed fallback...");
-try {
-              const fallbackAuthQ = query(collection(db, "messages"), where("to", "==", myUID));
-              let fbInit = true;
-window.incomingMessagesUnsubscribe = onSnapshot(fallbackAuthQ, (snap) => {
-                if (fbInit) { fbInit = false; return; }
-const newSenders = new Set();
-                const newMessages = [];
-snap.docChanges().forEach(c => {
-                  if (c.type === 'added') {
-                    const d = c.doc.data();
-if (d.from && d.from !== myUID) {
-                      newSenders.add(d.from);
-newMessages.push({ docId: c.doc.id, ...d });
-                    }
-                  }
-                });
-if (newMessages.length > 0 && typeof handleSelfAIReplies === 'function') {
-                  handleSelfAIReplies(newMessages).catch(() => {});
-                }
-if (newSenders.size > 0 && typeof safeLoadContacts === 'function') {
-                  safeLoadContacts();
-                }
-              });
-            } catch (_) {}
+          if (typeof globalIncomingGroupsUnsub === 'function') {
+            try { globalIncomingGroupsUnsub(); } catch (_) {}
+            globalIncomingGroupsUnsub = null;
           }
-console.warn("Error listening to incoming messages:", error);
-        });
-window.incomingMessagesUnsubscribe = incomingMessagesUnsubscribe;
+          _globalIncomingListenerUID = null;
+        };
 try {
           await updateDoc(doc(db, "users", myUID), {
             online: true,
@@ -19748,12 +19780,12 @@ toggles.forEach(id => {
     const el = document.getElementById(id);
 if (el) {
       el.addEventListener("change", saveSettingsPreferences, false);
-el.addEventListener("touchstart", () => {
+      el.addEventListener("touchstart", () => {
         el.style.opacity = "0.7";
-      }, false);
-el.addEventListener("touchend", () => {
+      }, { passive: true });
+      el.addEventListener("touchend", () => {
         el.style.opacity = "1";
-      }, false);
+      }, { passive: true });
     }
   });
 // Horizon lock target angle slider live label update
@@ -25102,16 +25134,27 @@ console.log("? Message form listener attached");
   } else {
     console.warn("?? Message form element not found");
   }
-// Header horizontal wheel scrolling support
+// Header horizontal wheel scrolling support (passive + rAF-batched to remain scroll-safe)
 const headerScroll = document.querySelector('.header-right-scroll');
 if (headerScroll && !headerScroll.dataset.wheelBound) {
     headerScroll.dataset.wheelBound = 'true';
-headerScroll.addEventListener('wheel', (e) => {
+    let _headerWheelDelta = 0;
+    let _headerWheelRaf = 0;
+    headerScroll.addEventListener('wheel', (e) => {
       if (e.deltaY !== 0) {
-        e.preventDefault();
-headerScroll.scrollLeft += e.deltaY;
+        _headerWheelDelta += e.deltaY;
+        if (!_headerWheelRaf) {
+          _headerWheelRaf = requestAnimationFrame(() => {
+            _headerWheelRaf = 0;
+            const delta = _headerWheelDelta;
+            _headerWheelDelta = 0;
+            if (delta !== 0) {
+              headerScroll.scrollTo({ left: headerScroll.scrollLeft + delta, behavior: 'auto' });
+            }
+          });
+        }
       }
-    }, { passive: false });
+    }, { passive: true });
   }
 // Profile Sticker in header
 const profileStickerBtn = document.getElementById('profile-sticker');
@@ -25958,19 +26001,38 @@ mobileDropdownMenu.classList.remove('show');
     });
   }
 // Mobile Search Button triggers main search overlay directly
+let _lastMobileSearchTriggerAt = 0;
+let _mobileSearchTouchStart = null;
 const triggerGlobalSearch = (e) => {
     if (e) {
-      e.preventDefault();
-e.stopPropagation();
+      if (e.type !== 'touchend' && e.cancelable) {
+        e.preventDefault();
+      }
+      e.stopPropagation();
     }
-if (typeof openSearch === 'function') {
+    const now = Date.now();
+    if (now - _lastMobileSearchTriggerAt < 350) return;
+    _lastMobileSearchTriggerAt = now;
+    if (typeof openSearch === 'function') {
       openSearch();
     }
   };
 const mobileSearchBtnEl = document.getElementById('mobileSearchBtn');
 if (mobileSearchBtnEl) {
     mobileSearchBtnEl.addEventListener('click', triggerGlobalSearch);
-mobileSearchBtnEl.addEventListener('touchend', triggerGlobalSearch);
+    mobileSearchBtnEl.addEventListener('touchstart', (e) => {
+      const t = e.touches && e.touches[0];
+      _mobileSearchTouchStart = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    mobileSearchBtnEl.addEventListener('touchend', (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (_mobileSearchTouchStart && t && Math.hypot(t.clientX - _mobileSearchTouchStart.x, t.clientY - _mobileSearchTouchStart.y) > 10) {
+        _mobileSearchTouchStart = null;
+        return;
+      }
+      _mobileSearchTouchStart = null;
+      triggerGlobalSearch(e);
+    }, { passive: true });
   }
 const desktopSearchBtnEl = document.getElementById('search-btn-header');
 if (desktopSearchBtnEl) {
@@ -26040,6 +26102,8 @@ if (fabPanel && fabHandle) {
     let touchStartY = 0;
     let touchCurrentY = 0;
     let isSwiping = false;
+    let fabDragRaf = 0;
+    let pendingDeltaY = 0;
 fabHandle.addEventListener('touchstart', (e) => {
       touchStartY = e.touches[0].clientY;
 touchCurrentY = touchStartY;
@@ -26050,19 +26114,33 @@ fabHandle.addEventListener('touchmove', (e) => {
 touchCurrentY = e.touches[0].clientY;
       const deltaY = touchCurrentY - touchStartY;
 if (deltaY > 0) {
-        fabPanel.style.transform = `translateY(${deltaY}px)`;
+        pendingDeltaY = deltaY;
+        if (!fabDragRaf) {
+          fabDragRaf = requestAnimationFrame(() => {
+            fabDragRaf = 0;
+            if (isSwiping) {
+              fabPanel.style.transform = `translateY(${pendingDeltaY}px)`;
+            }
+          });
+        }
       }
     }, { passive: true });
-fabHandle.addEventListener('touchend', () => {
+const onFabTouchEnd = () => {
       if (!isSwiping) return;
-isSwiping = false;
+      isSwiping = false;
+      if (fabDragRaf) {
+        cancelAnimationFrame(fabDragRaf);
+        fabDragRaf = 0;
+      }
       const deltaY = touchCurrentY - touchStartY;
-if (deltaY > 50) {
+      if (deltaY > 50) {
         closeFabActionSheet();
       } else {
         fabPanel.style.transform = '';
       }
-    });
+    };
+fabHandle.addEventListener('touchend', onFabTouchEnd, { passive: true });
+fabHandle.addEventListener('touchcancel', onFabTouchEnd, { passive: true });
   }
 // Tapping outside panel closes sheet
 document.getElementById('fabActionSheet')?.addEventListener('click', (e) => {
@@ -26573,7 +26651,7 @@ function _buildSafeAvatarHtml(pic, initialChar, { imgClass = 'chat-avatar', plac
   const safeInit = escapeHtml(String(initialChar || 'U').charAt(0).toUpperCase());
   if (_isValidChatAvatarUrl(pic)) {
     const safePic = escapeHtml(pic);
-    return `<img src="${safePic}" class="${imgClass}" loading="eager" decoding="async" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}"><div class="chat-avatar avatar-placeholder hidden" style="display:none !important;${placeholderStyle}">${safeInit}</div>`;
+    return `<img src="${safePic}" class="${imgClass}" loading="lazy" decoding="async" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}"><div class="chat-avatar avatar-placeholder hidden" style="display:none !important;${placeholderStyle}">${safeInit}</div>`;
   }
   return `<div class="chat-avatar avatar-placeholder" style="display:flex !important;${placeholderStyle}">${safeInit}</div>`;
 }
@@ -26830,9 +26908,10 @@ if (total > 0) {
     }
   } catch (_) {}
 }
+let _globalSupabaseInboxStartedForUID = null;
 function setupGlobalIncomingMessageListener() {
   if (!myUID) return;
-if (globalIncomingMessagesUnsub && _globalIncomingListenerUID === myUID && globalSupabaseInboxUnsub) {
+if (globalIncomingMessagesUnsub && _globalIncomingListenerUID === myUID) {
     return;
   }
 if (typeof globalSupabaseInboxUnsub === 'function') {
@@ -26850,38 +26929,63 @@ globalIncomingGroupsUnsub = null;
 _globalIncomingListenerUID = myUID;
 try {
     // 1. Supabase Realtime User Inbox (Sub-15ms push for direct messages)
-if (typeof subscribeToUserInbox === 'function') {
+if (typeof subscribeToUserInbox === 'function' && _globalSupabaseInboxStartedForUID !== myUID) {
+      _globalSupabaseInboxStartedForUID = myUID;
       subscribeToUserInbox(myUID, {
         onIncomingMessage: (incoming) => {
           handleGlobalIncomingMessage(incoming, false);
         }
       }).then(unsub => {
-        globalSupabaseInboxUnsub = unsub;
+        if (_globalIncomingListenerUID === myUID) {
+          globalSupabaseInboxUnsub = unsub;
+        } else if (typeof unsub === 'function') {
+          try { unsub(); } catch (_) {}
+        }
       }).catch(err => {
+        _globalSupabaseInboxStartedForUID = null;
         console.warn('[SUPABASE INBOX] Subscribe notice:', err?.message);
       });
     }
-// 2. Direct Messages Firestore real-time tail
+// 2. Single unified Direct Messages Firestore real-time tail
 const messagesRef = collection(db, 'messages');
-const attachDirectMessagesListener = (queryToUse, isFallback = false) => {
+const attachDirectMessagesListener = (queryToUse, fallbackStep = 0) => {
       let initDone = false;
 return onSnapshot(queryToUse, (snapshot) => {
         if (!initDone) {
           initDone = true;
 return;
         }
+        const newMessages = [];
+        const newSenders = new Set();
 for (const change of snapshot.docChanges()) {
           if (change.type === 'added') {
-            const msg = { docId: change.doc.id, ...change.doc.data() };
+            const data = change.doc.data();
+            const msg = { docId: change.doc.id, ...data };
+            if (data.from && data.from !== myUID) {
+              newSenders.add(data.from);
+              if (data.to === myUID) {
+                newMessages.push(msg);
+              }
+            }
 handleGlobalIncomingMessage(msg, false);
           }
         }
+        if (newMessages.length > 0 && typeof handleSelfAIReplies === 'function') {
+          handleSelfAIReplies(newMessages).catch((err) => {
+            console.warn("? Self AI auto reply error:", err);
+          });
+        }
+        if (newSenders.size > 0 && window._nexFreshUserDocCache?.uid === myUID && window._nexFreshUserDocCache.data) {
+          window.myContacts = window._nexFreshUserDocCache.data.contacts || [];
+        }
       }, (err) => {
-        if (!isFallback && err && err.code === 'failed-precondition') {
+        if (err && err.code === 'failed-precondition' && fallbackStep < 2) {
           console.warn('[GLOBAL INCOMING DIRECT] Missing index, switching to resilient fallback listener:', err.message);
 try {
-            const fallbackQ = query(messagesRef, where('to', '==', myUID));
-globalIncomingMessagesUnsub = attachDirectMessagesListener(fallbackQ, true);
+            const nextQ = fallbackStep === 0
+              ? query(messagesRef, where('to', '==', myUID), orderBy('time', 'desc'), limit(25))
+              : query(messagesRef, where('to', '==', myUID));
+globalIncomingMessagesUnsub = attachDirectMessagesListener(nextQ, fallbackStep + 1);
           } catch (_) {}
         } else {
           console.warn('[GLOBAL INCOMING DIRECT] Listener notice:', err?.message);
@@ -26890,11 +26994,11 @@ globalIncomingMessagesUnsub = attachDirectMessagesListener(fallbackQ, true);
     };
 let q;
 try {
-      q = query(messagesRef, where('to', '==', myUID), orderBy('time', 'desc'), limit(25));
+      q = query(messagesRef, where('to', '==', myUID), orderBy('timestamp', 'desc'), limit(25));
     } catch (_) {
       q = query(messagesRef, where('to', '==', myUID));
     }
-globalIncomingMessagesUnsub = attachDirectMessagesListener(q, false);
+globalIncomingMessagesUnsub = attachDirectMessagesListener(q, 0);
 // 3. Group Chats real-time tail (Firestore)
 const groupsRef = collection(db, 'groups');
     const qGroups = query(groupsRef, where('members', 'array-contains', myUID), limit(25));
@@ -26943,28 +27047,48 @@ if (!window._realtimePollInterval) {
   }
 }
 window.setupGlobalIncomingMessageListener = setupGlobalIncomingMessageListener;
-async function preWarmRecentChatsFromIndexedDB(chatItems) {
-  if (!myUID || !Array.isArray(chatItems) || chatItems.length === 0) return;
+let _preWarmIdleToken = 0;
+function preWarmRecentChatsFromIndexedDB(chatItems) {
+  if (!myUID || !Array.isArray(chatItems) || chatItems.length === 0) return Promise.resolve();
+  if (typeof loadChatHistoryFromIndexedDB !== 'function') return Promise.resolve();
   const items = chatItems.slice(0, 20);
-for (const item of items) {
-    const id = typeof item === 'string' ? item : (item.uid || item.id);
-if (!id || id === myUID) continue;
-    const isGroup = typeof item === 'object' && (item.type === 'group' || item.isGroup);
-    const key = isGroup ? getGroupChatCacheKey(id) : getDirectChatCacheKey(myUID, id);
-    const hasMem = isGroup ? groupChatMessageCache.has(key) : directChatMessageCache.has(key);
-if (!hasMem && typeof loadChatHistoryFromIndexedDB === 'function') {
-      try {
-        const msgs = await loadChatHistoryFromIndexedDB(key);
-if (msgs && msgs.length > 0) {
-          if (isGroup) {
-            cacheGroupChatMessages(id, msgs);
-          } else {
-            cacheDirectChatMessages(myUID, id, msgs);
-          }
+  const runToken = ++_preWarmIdleToken;
+  const uidSnapshot = myUID;
+  const BATCH_SIZE = 5;
+
+  return new Promise((resolve) => {
+    const runNextBatch = (startIdx) => {
+      if (runToken !== _preWarmIdleToken || myUID !== uidSnapshot || startIdx >= items.length) {
+        resolve();
+        return;
+      }
+      _scheduleIdleTask(async () => {
+        if (runToken !== _preWarmIdleToken || myUID !== uidSnapshot) {
+          resolve();
+          return;
         }
-      } catch (_) {}
-    }
-  }
+        const slice = items.slice(startIdx, startIdx + BATCH_SIZE);
+        await Promise.all(slice.map(async (item) => {
+          const id = typeof item === 'string' ? item : (item.uid || item.id);
+          if (!id || id === uidSnapshot) return;
+          const isGroup = typeof item === 'object' && (item.type === 'group' || item.isGroup);
+          const key = isGroup ? getGroupChatCacheKey(id) : getDirectChatCacheKey(uidSnapshot, id);
+          const hasMem = isGroup ? groupChatMessageCache.has(key) : directChatMessageCache.has(key);
+          if (!hasMem) {
+            try {
+              const msgs = await loadChatHistoryFromIndexedDB(key);
+              if (msgs && msgs.length > 0 && myUID === uidSnapshot) {
+                if (isGroup) cacheGroupChatMessages(id, msgs);
+                else cacheDirectChatMessages(uidSnapshot, id, msgs);
+              }
+            } catch (_) {}
+          }
+        }));
+        runNextBatch(startIdx + BATCH_SIZE);
+      }, 2000);
+    };
+    runNextBatch(0);
+  });
 }
 window.preWarmRecentChatsFromIndexedDB = preWarmRecentChatsFromIndexedDB;
 function _getCachedOrEmptyContactListPrev() {
@@ -27259,15 +27383,16 @@ if (!contactList || !myUID) return;
 window._bindChatListDelegation?.(contactList);
 const runGen = ++_loadContactsGen;
 const chronexLi = _ensureChronexListItem(contactList.querySelector('li[data-chat-id="chronex-ai"]'));
+let localDeleted = [];
+try {
+  const parsedDeleted = JSON.parse(localStorage.getItem('nex_deleted_chats') || '[]');
+  localDeleted = Array.isArray(parsedDeleted) ? parsedDeleted : [];
+} catch (_) {}
 // Zero-latency instant hydration: reconcile cached contacts in a single DocumentFragment swap without stacking
 if (!contactList.querySelector('li[data-bound-direct="true"]')) {
   try {
     const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
-    let localDeleted = [];
-    try {
-      localDeleted = JSON.parse(localStorage.getItem('nex_deleted_chats') || '[]');
-    } catch (_) {}
-    const deletedSet = new Set(Array.isArray(localDeleted) ? localDeleted : []);
+    const deletedSet = new Set(localDeleted);
     if (Array.isArray(cached) && cached.length > 0) {
       if (!Array.isArray(window.loadedContactData) || window.loadedContactData.length === 0) {
         window.loadedContactData = cached;
@@ -27297,21 +27422,18 @@ try {
     }
     const freshCache = window._nexFreshUserDocCache;
     let myUserData;
-    if (freshCache && freshCache.uid === myUID && (Date.now() - freshCache.fetchedAt) < 5000 && freshCache.data) {
+    if (freshCache && freshCache.uid === myUID && freshCache.data && (freshCache.fromSnapshot || (Date.now() - freshCache.fetchedAt) < 30000)) {
       myUserData = freshCache.data;
     } else {
       const myUserDoc = await getDoc(doc(db, "users", myUID));
       if (runGen !== _loadContactsGen) return;
       myUserData = myUserDoc.exists() ? (myUserDoc.data() || {}) : {};
+      window._nexFreshUserDocCache = { uid: myUID, data: myUserData, fetchedAt: Date.now(), fromSnapshot: false };
     }
     let rawContacts = myUserData.contacts || [];
     const archivedChats = myUserData.archivedChats || [];
     const lockedChats = myUserData.lockedChats || [];
     const firestoreDeleted = Array.isArray(myUserData.deletedChats) ? myUserData.deletedChats : [];
-    let localDeleted = [];
-try {
-      localDeleted = JSON.parse(localStorage.getItem('nex_deleted_chats') || '[]');
-    } catch (_) {}
 const deletedChats = Array.from(new Set([...firestoreDeleted, ...localDeleted]));
 // Synchronize In-Memory Enclaves
 if (window.NexArchivedChats) window.NexArchivedChats.setArchivedIds(archivedChats);
@@ -28733,34 +28855,46 @@ MODULAR SUBSYSTEMS MIGRATED TO chat2.js (2,488 lines extracted)
 - Cipher Vault & Encrypted Rooms
 - Neural Protocols & Mesh Settings
 ========================================================================== */
-// Automatically mount new features on boot
-const bootAllFeatures = () => {
-  const subsystems = [
-    ['NexbotStudio', () => (typeof initNexbotStudio === 'function' ? initNexbotStudio() : window.initNexbotStudio?.())],
-['NeuralRadar', () => (typeof initNeuralRadar === 'function' ? initNeuralRadar() : window.initNeuralRadar?.())],
-['VipVault', () => (typeof initVipVault === 'function' ? initVipVault() : window.initVipVault?.())],
-['GhostProtocol', () => (typeof initGhostProtocol === 'function' ? initGhostProtocol() : window.initGhostProtocol?.())],
-['CyberStreak', () => (typeof initCyberStreak === 'function' ? initCyberStreak() : window.initCyberStreak?.())],
-['SmartReplyAndPolish', () => (typeof initSmartReplyAndPolish === 'function' ? initSmartReplyAndPolish() : window.initSmartReplyAndPolish?.())],
-['NeuralSoundboard', () => (typeof initNeuralSoundboard === 'function' ? initNeuralSoundboard() : window.initNeuralSoundboard?.())],
-['AudioSpaces', () => (typeof initAudioSpaces === 'function' ? initAudioSpaces() : window.initAudioSpaces?.())],
-['CyberDrop', () => (typeof initCyberDrop === 'function' ? initCyberDrop() : window.initCyberDrop?.())],
-['CipherVault', () => (typeof initCipherVault === 'function' ? initCipherVault() : window.initCipherVault?.())],
-['MeshSettings', () => (typeof initMeshSettings === 'function' ? initMeshSettings() : window.initMeshSettings?.())],
-['MobileFeatures', () => (typeof setupMobileFeatures === 'function' ? setupMobileFeatures() : window.setupMobileFeatures?.())],
-['LanguageOnboarding', () => (typeof setupNewUserLanguageOnboarding === 'function' ? setupNewUserLanguageOnboarding() : window.setupNewUserLanguageOnboarding?.())],
-['StorageSettings', () => (typeof setupStorageSettingsListeners === 'function' ? setupStorageSettingsListeners() : window.setupStorageSettingsListeners?.())],
-['BiometricSecurity', () => (typeof setupBiometricSecurityListeners === 'function' ? setupBiometricSecurityListeners() : window.setupBiometricSecurityListeners?.())],
-['LinkedDevicesManager', () => (typeof setupLinkedDevicesManager === 'function' ? setupLinkedDevicesManager() : window.setupLinkedDevicesManager?.())],
-['EnhancedSoundAlerts', () => (typeof setupEnhancedSoundAlertListeners === 'function' ? setupEnhancedSoundAlertListeners() : window.setupEnhancedSoundAlertListeners?.())]
+// Mount critical mobile interaction handlers promptly; defer dormant modal/settings suites to idle
+let _deferredBootFeaturesDone = false;
+const runDeferredBootFeatures = () => {
+  if (_deferredBootFeaturesDone) return;
+  _deferredBootFeaturesDone = true;
+  const deferredSubsystems = [
+    ['LanguageOnboarding', () => (typeof setupNewUserLanguageOnboarding === 'function' ? setupNewUserLanguageOnboarding() : window.setupNewUserLanguageOnboarding?.())],
+    ['StorageSettings', () => (typeof setupStorageSettingsListeners === 'function' ? setupStorageSettingsListeners() : window.setupStorageSettingsListeners?.())],
+    ['BiometricSecurity', () => (typeof setupBiometricSecurityListeners === 'function' ? setupBiometricSecurityListeners() : window.setupBiometricSecurityListeners?.())],
+    ['LinkedDevicesManager', () => (typeof setupLinkedDevicesManager === 'function' ? setupLinkedDevicesManager() : window.setupLinkedDevicesManager?.())],
+    ['EnhancedSoundAlerts', () => (typeof setupEnhancedSoundAlertListeners === 'function' ? setupEnhancedSoundAlertListeners() : window.setupEnhancedSoundAlertListeners?.())]
   ];
-subsystems.forEach(([name, fn]) => {
+  deferredSubsystems.forEach(([name, fn]) => {
     try {
       if (typeof fn === 'function') fn();
     } catch (err) {
-      console.warn(`[NexChat Boot] Subsystem ${name} init skipped:`, err);
+      console.warn(`[NexChat Boot] Deferred subsystem ${name} init skipped:`, err);
     }
   });
+  // Warm optional heavy engines only when the main thread is idle
+  _scheduleIdleTask(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    _loadLazyFeature('chronexBrief').catch(() => {});
+    _loadLazyFeature('chronexLiveVc').catch(() => {});
+    _loadLazyFeature('groupVibeSync').catch(() => {});
+  }, 3000);
+};
+const bootAllFeatures = () => {
+  try {
+    if (typeof setupMobileFeatures === 'function') setupMobileFeatures();
+    else window.setupMobileFeatures?.();
+  } catch (err) {
+    console.warn('[NexChat Boot] MobileFeatures init skipped:', err);
+  }
+  const settingsBtn = document.getElementById('settingsBtn') || document.getElementById('mobileSettingsBtn');
+  if (settingsBtn && !settingsBtn.dataset.deferredBootPreload) {
+    settingsBtn.dataset.deferredBootPreload = 'true';
+    settingsBtn.addEventListener('click', runDeferredBootFeatures, { once: true, passive: true });
+  }
+  _scheduleIdleTask(runDeferredBootFeatures, 1800);
 };
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bootAllFeatures);
@@ -29389,27 +29523,32 @@ hubActionP2pMesh: () => {
         window.NextGenSuite.p2pMesh.openModal();
       }
     },
-hubActionVibeClash: () => {
+hubActionVibeClash: async () => {
+      await _loadLazyFeature('vibeClash').catch(() => {});
       if (window.NexVibeClash && typeof window.NexVibeClash.openCreator === 'function') {
         window.NexVibeClash.openCreator();
       }
     },
-    hubActionBeatChain: () => {
+    hubActionBeatChain: async () => {
+      await _loadLazyFeature('beatboxChain').catch(() => {});
       if (window.NexBeatChain && typeof window.NexBeatChain.openStartModal === 'function') {
         window.NexBeatChain.openStartModal();
       }
     },
-    hubActionCaptionRoulette: () => {
+    hubActionCaptionRoulette: async () => {
+      await _loadLazyFeature('captionRoulette').catch(() => {});
       if (window.NexCaptionRoulette && typeof window.NexCaptionRoulette.openStartModal === 'function') {
         window.NexCaptionRoulette.openStartModal();
       }
     },
-    hubActionMoodRipple: () => {
+    hubActionMoodRipple: async () => {
+      await _loadLazyFeature('moodRipple').catch(() => {});
       if (window.NexMoodRipple && typeof window.NexMoodRipple.openComposer === 'function') {
         window.NexMoodRipple.openComposer();
       }
     },
-    hubActionGroupVibe: () => {
+    hubActionGroupVibe: async () => {
+      await _loadLazyFeature('groupVibeSync').catch(() => {});
       if (window.NexGroupVibeSync && typeof window.NexGroupVibeSync.openPicker === 'function') {
         window.NexGroupVibeSync.openPicker();
       }
@@ -29879,6 +30018,14 @@ gyroBound = true;
 window.setupCyberLabDisplayPanel = setupCyberLabDisplayPanel;
 // Eagerly apply hardware display tier on boot before settings drawer is opened
 if (typeof document !== 'undefined') {
+  const scheduleDisplayStudioInit = () => {
+    _scheduleIdleTask(() => {
+      try { setupCyberLabDisplayPanel(); } catch (_) {}
+      _loadLazyFeature('chatExperienceStudio')
+        .then((mod) => mod?.initChatExperienceStudio?.())
+        .catch(() => {});
+    }, 1800);
+  };
   const applyBootTier = () => {
     try {
       if (typeof applyBubbleTheme === 'function') {
@@ -29886,20 +30033,14 @@ if (typeof document !== 'undefined') {
       }
       applyLowEndTierClasses();
       if (document.readyState !== 'loading') {
-        setupCyberLabDisplayPanel();
-        if (typeof initChatExperienceStudio === 'function') initChatExperienceStudio();
+        scheduleDisplayStudioInit();
       }
     } catch (_) {}
   };
   if (document.body) applyBootTier();
   else document.addEventListener('DOMContentLoaded', applyBootTier);
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-      try {
-        setupCyberLabDisplayPanel();
-        if (typeof initChatExperienceStudio === 'function') initChatExperienceStudio();
-      } catch (_) {}
-    }, { once: true });
+    document.addEventListener('DOMContentLoaded', scheduleDisplayStudioInit, { once: true });
   }
 }
 // =============================================================================

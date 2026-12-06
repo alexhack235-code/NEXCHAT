@@ -95,6 +95,16 @@
   const NEUTRAL_AVATAR =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E";
 
+  function isLowEndMode() {
+    if (typeof window !== 'undefined' && window.NexLowEndPerf && typeof window.NexLowEndPerf.isLowEndMode === 'function') {
+      return window.NexLowEndPerf.isLowEndMode();
+    }
+    return typeof document !== 'undefined' && Boolean(
+      document.documentElement?.classList.contains('nex-low-end') ||
+      document.body?.classList.contains('nex-low-end')
+    );
+  }
+
   function escapeHtml(str) {
     if (str == null) return '';
     return String(str)
@@ -550,9 +560,13 @@
       this.time = 0;
       this.lastNow = 0;
       this.rafId = 0;
+      this.lowEndTimerId = 0;
       this.running = false;
       this.frameHook = null;
       this.resizeCounter = 0;
+      this._staticRendered = false;
+      this._onVisibilityChange = null;
+      this._onLowEndChange = null;
 
       this.seedParticles();
       this.syncCanvasSize();
@@ -616,7 +630,7 @@
       if (!this.canvas || !this.ctx) return;
       const cw = this.canvas.clientWidth || this.canvas.width || 360;
       const ch = this.canvas.clientHeight || this.canvas.height || 480;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = isLowEndMode() ? 1 : Math.min(2, window.devicePixelRatio || 1);
       const targetW = Math.max(120, Math.round(cw * dpr));
       const targetH = Math.max(120, Math.round(ch * dpr));
       if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
@@ -633,20 +647,92 @@
       this.frameHook = frameHook;
       if (this.running) return;
       this.running = true;
+      this._staticRendered = false;
       this.lastNow = performance.now();
-      const loop = (now) => {
+
+      const scheduleNext = (delayMs = 0) => {
         if (!this.running || !this.canvas || !this.canvas.isConnected) {
-          this.running = false;
-          this.rafId = 0;
+          this.stop();
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (delayMs > 0) {
+          if (this.lowEndTimerId) clearTimeout(this.lowEndTimerId);
+          this.lowEndTimerId = setTimeout(() => {
+            this.lowEndTimerId = 0;
+            if (!this.running || (typeof document !== 'undefined' && document.hidden)) return;
+            this.rafId = requestAnimationFrame(loop);
+          }, delayMs);
           return;
         }
         this.rafId = requestAnimationFrame(loop);
+      };
+
+      const loop = (now) => {
+        this.rafId = 0;
+        if (!this.running || !this.canvas || !this.canvas.isConnected) {
+          this.stop();
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) {
+          return;
+        }
         if (typeof this.frameHook === 'function') {
           this.frameHook(now);
         }
+        const lowEnd = isLowEndMode();
+        if (lowEnd) {
+          const isIdle = this.targetEnergy <= 0.16 && this.glitchBurst < 0.05 && this.blendAmount < 0.05;
+          if (!isIdle || !this._staticRendered) {
+            this.renderFrame(now);
+            this._staticRendered = true;
+          }
+          scheduleNext(isIdle ? 450 : 120);
+          return;
+        }
+        this._staticRendered = false;
         this.renderFrame(now);
+        scheduleNext(0);
       };
-      this.rafId = requestAnimationFrame(loop);
+
+      if (!this._onVisibilityChange && typeof document !== 'undefined') {
+        this._onVisibilityChange = () => {
+          if (document.hidden) {
+            if (this.rafId) {
+              cancelAnimationFrame(this.rafId);
+              this.rafId = 0;
+            }
+            if (this.lowEndTimerId) {
+              clearTimeout(this.lowEndTimerId);
+              this.lowEndTimerId = 0;
+            }
+          } else if (this.running && !this.rafId && !this.lowEndTimerId) {
+            this.lastNow = performance.now();
+            scheduleNext(0);
+          }
+        };
+        document.addEventListener('visibilitychange', this._onVisibilityChange);
+      }
+
+      if (!this._onLowEndChange && typeof window !== 'undefined') {
+        this._onLowEndChange = () => {
+          this._staticRendered = false;
+          this.syncCanvasSize();
+          if (this.running && !(typeof document !== 'undefined' && document.hidden)) {
+            if (this.lowEndTimerId) {
+              clearTimeout(this.lowEndTimerId);
+              this.lowEndTimerId = 0;
+            }
+            if (!this.rafId) {
+              this.lastNow = performance.now();
+              scheduleNext(0);
+            }
+          }
+        };
+        window.addEventListener('nex:low-end:change', this._onLowEndChange);
+      }
+
+      scheduleNext(0);
     }
 
     stop() {
@@ -654,6 +740,18 @@
       if (this.rafId) {
         cancelAnimationFrame(this.rafId);
         this.rafId = 0;
+      }
+      if (this.lowEndTimerId) {
+        clearTimeout(this.lowEndTimerId);
+        this.lowEndTimerId = 0;
+      }
+      if (this._onVisibilityChange && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', this._onVisibilityChange);
+        this._onVisibilityChange = null;
+      }
+      if (this._onLowEndChange && typeof window !== 'undefined') {
+        window.removeEventListener('nex:low-end:change', this._onLowEndChange);
+        this._onLowEndChange = null;
       }
     }
 
@@ -1942,6 +2040,12 @@
 
         clearInterval(this.composerTimerId);
         this.composerTimerId = setInterval(() => {
+          if (!this.composerModal || !this.composerModal.isConnected) {
+            clearInterval(this.composerTimerId);
+            this.composerTimerId = null;
+            return;
+          }
+          if (document.hidden) return;
           this.recordDuration++;
           const timerEl = this.composerModal?.querySelector('#nexMoodComposerTimer');
           if (timerEl) {
@@ -2661,6 +2765,11 @@
 
             clearInterval(vibeTimer);
             vibeTimer = setInterval(() => {
+              if (!card.isConnected) {
+                clearInterval(vibeTimer);
+                return;
+              }
+              if (document.hidden) return;
               vibeSec++;
               if (vibeBackLabel) vibeBackLabel.textContent = `Recording ${vibeSec}s / ${MAX_VIBE_BACK_SECONDS}s`;
               if (vibeSec >= MAX_VIBE_BACK_SECONDS) {

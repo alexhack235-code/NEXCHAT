@@ -352,7 +352,7 @@ html, body {
   overflow-y: hidden;
   scrollbar-width: thin;
   scrollbar-color: rgba(0, 243, 255, 0.35) transparent;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   padding: 4px 6px;
   -webkit-overflow-scrolling: touch;
 }
@@ -1075,9 +1075,9 @@ body.light-mode .app[data-custom-bg="true"] .messages-area {
 
 /* Off-screen rendering containment and layout isolation */
 .message-wrapper {
-  contain: none !important;
-  content-visibility: visible !important;
-  transform: translateZ(0);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
 }
 
 .messages-list {
@@ -5994,15 +5994,15 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
 
 .ai-message-bubble-wrapper {
   animation: chronexFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  content-visibility: visible !important;
-  contain: none !important;
-  transform: translateZ(0);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
 }
 
 .chronex-user-msg-wrapper {
-  content-visibility: visible !important;
-  contain: none !important;
-  transform: translateZ(0);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
 }
 
 .chronex-user-bubble,
@@ -10752,9 +10752,9 @@ html[data-chat-size="extra-large"] .nex-msg-text {
    LOW-END DEVICE ACCELERATION & ZERO-LAG CONTAINMENT
    ======================================================== */
 .message-wrapper {
-  contain: none !important;
-  content-visibility: visible !important;
-  transform: translateZ(0);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
 }
 
 #messages-area {
@@ -11949,9 +11949,11 @@ html[data-chat-size="extra-large"] .nex-msg-text {
 
 /* Contact and Conversation List virtualization */
 #contactList li,
-.chat-item {
-  contain: none !important;
-  content-visibility: visible !important;
+.chat-item,
+.chat-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
 }
 
 /* Call history row virtualization */
@@ -13139,12 +13141,17 @@ body:not(.group-active) #tacticalMeshBanner {
   }
 
   /* Universal Contact & Message Visibility Guarantees */
-  #contactList,
+  #contactList {
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+
   #contactList li,
   .chat-list-item,
   .chat-item {
-    contain: none !important;
-    content-visibility: visible !important;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 74px;
+    contain: layout style;
     opacity: 1 !important;
     visibility: visible !important;
   }
@@ -13206,8 +13213,9 @@ body:not(.group-active) #tacticalMeshBanner {
   .message-wrapper,
   .ai-message-bubble-wrapper,
   .chronex-user-msg-wrapper {
-    contain: none !important;
-    content-visibility: visible !important;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 74px;
+    contain: layout style;
     opacity: 1 !important;
     visibility: visible !important;
   }
@@ -19734,9 +19742,12 @@ body.oled-mode .cyber-hub-modal {
 }
 
 /* ProMotion 120Hz Hyper-Smooth Motion (avoid global * transform: translateZ(0) / scroll-behavior override on scrollers) */
-body.motion-120hz #messages-area:not(.nex-virtual-scroller),
-body.motion-120hz #contactList {
+body.motion-120hz #messages-area:not(.nex-virtual-scroller) {
   scroll-behavior: smooth;
+}
+
+#contactList {
+  scroll-behavior: auto;
 }
 
 /* ==========================================================================
@@ -20840,6 +20851,9 @@ textarea {
 }
 
 /* Low-End Turbo Boost (Zero Blur, Zero Infinite GPU Loops) + Default Zero-Blur Scroll Protection */
+html.nex-low-end *,
+html.nex-low-end *::before,
+html.nex-low-end *::after,
 body.nex-low-end *,
 body.nex-low-end *::before,
 body.nex-low-end *::after,
@@ -20860,6 +20874,54 @@ body:not(.nex-liquid-glass) .status-row-item {
   -webkit-backdrop-filter: none !important;
 }
 
+html.nex-low-end .nex-msg-wrapper,
+body.nex-low-end .nex-msg-wrapper,
+html.nex-low-end .message-wrapper,
+body.nex-low-end .message-wrapper,
+html.nex-low-end .chat-list-item,
+body.nex-low-end .chat-list-item,
+html.nex-low-end #contactList li,
+body.nex-low-end #contactList li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
+}
+
+html.nex-low-end .nex-msg-enter,
+html.nex-low-end .status-dot::before,
+html.nex-low-end .typing-dot,
+html.nex-low-end .audio-recording-beacon,
+html.nex-low-end .audio-timer,
+html.nex-low-end .audio-waveform-bars span,
+html.nex-low-end .nex-online-pulse,
+html.nex-low-end #chronex-ai-loading .ai-avatar i,
+html.nex-low-end #chronex-ai-loading .ai-typing-indicator span,
+html.nex-low-end .tick-pending,
+html.nex-low-end .ai-stream-cursor,
+html.nex-low-end .neural-core-ring.ring-1,
+html.nex-low-end .neural-core-ring.ring-2,
+html.nex-low-end .neural-core-ring.ring-3,
+html.nex-low-end .neural-live-dot,
+html.nex-low-end .deg-270,
+html.nex-low-end .radar-sweep-beam,
+html.nex-low-end .origin-ping,
+html.nex-low-end .radar-blip::after,
+html.nex-low-end .ghost-countdown-pill.critical,
+html.nex-low-end .disappearing-countdown-badge.critical-urgency,
+html.nex-low-end .group-meta-pill.group-online-pill i,
+html.nex-low-end .chronex-scanline-fx,
+html.nex-low-end .chronex-progress-bar-fill,
+html.nex-low-end .chronex-pulse-dot,
+html.nex-low-end .live-vc-speaking-ring,
+html.nex-low-end .live-vc-active-beacon,
+html.nex-low-end .chronex-brief-refresh-pill,
+html.nex-low-end .chronex-brief-refresh-dot,
+html.nex-low-end .fa-spin-slow,
+html.nex-low-end .btn-stegano-record.recording,
+html.nex-low-end .nex-typing-indicator .hash-dot,
+html.nex-low-end .chronex-neural-dot,
+html.nex-low-end .chronex-voice-waveform.animating span,
+html.nex-low-end .token-balance-skeleton,
 body.nex-low-end .nex-msg-enter,
 body.nex-low-end .status-dot::before,
 body.nex-low-end .typing-dot,
@@ -20876,6 +20938,7 @@ body.nex-low-end .neural-core-ring.ring-2,
 body.nex-low-end .neural-core-ring.ring-3,
 body.nex-low-end .neural-live-dot,
 body.nex-low-end .deg-270,
+body.nex-low-end .radar-sweep-beam,
 body.nex-low-end .origin-ping,
 body.nex-low-end .radar-blip::after,
 body.nex-low-end .ghost-countdown-pill.critical,

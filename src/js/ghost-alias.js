@@ -43,11 +43,43 @@
   }
 
   const NexGhostAlias = {
+    expiryTimer: null,
+
     init() {
       this.checkExpiry();
       this.renderPill();
       this.bindTriggers();
-      setInterval(() => this.checkExpiry(), 10000);
+      if (this.isGhostActive()) {
+        this.startExpiryMonitor();
+      }
+      if (!this._visibilityBound && typeof document !== 'undefined') {
+        this._visibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this.stopExpiryMonitor();
+          } else if (this.isGhostActive()) {
+            this.checkExpiry();
+            this.startExpiryMonitor();
+          }
+        });
+      }
+    },
+
+    startExpiryMonitor() {
+      if (this.expiryTimer) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.isGhostActive()) return;
+      this.expiryTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.checkExpiry();
+      }, 10000);
+    },
+
+    stopExpiryMonitor() {
+      if (this.expiryTimer) {
+        clearInterval(this.expiryTimer);
+        this.expiryTimer = null;
+      }
     },
 
     getActiveSession() {
@@ -82,10 +114,12 @@
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
       this.renderPill();
+      this.startExpiryMonitor();
       return session;
     },
 
     deactivate() {
+      this.stopExpiryMonitor();
       localStorage.removeItem(STORAGE_KEY);
       this.renderPill();
       window.location.reload();
@@ -93,8 +127,11 @@
 
     checkExpiry() {
       const sess = this.getActiveSession();
-      if (!sess && document.getElementById('ghostAliasPill')) {
-        this.renderPill();
+      if (!sess) {
+        this.stopExpiryMonitor();
+        if (document.getElementById('ghostAliasPill')) {
+          this.renderPill();
+        }
       }
     },
 

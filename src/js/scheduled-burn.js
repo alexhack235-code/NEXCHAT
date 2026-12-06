@@ -22,7 +22,20 @@
       } else {
         this.bindDOM();
       }
-      this.startSchedulerLoop();
+      if (this.scheduledList.length > 0 && (typeof document === 'undefined' || !document.hidden)) {
+        this.startSchedulerLoop();
+      }
+      if (typeof document !== 'undefined' && !this._visibilityBound) {
+        this._visibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this.stopSchedulerLoop();
+          } else if (this.scheduledList.length > 0) {
+            this.processDueScheduled();
+            this.startSchedulerLoop();
+          }
+        });
+      }
     }
 
     bindDOM() {
@@ -182,6 +195,7 @@
 
       this.scheduledList.push(schedItem);
       this.saveScheduledList();
+      this.startSchedulerLoop();
 
       if (typeof window.showNotif === 'function') {
         const dueFormatted = new Date(dueTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -190,16 +204,38 @@
       if (typeof window.playCyberSfx === 'function') window.playCyberSfx('affirm');
     }
 
+    processDueScheduled() {
+      if (this.scheduledList.length === 0) {
+        this.stopSchedulerLoop();
+        return;
+      }
+      const now = Date.now();
+      const dueItems = this.scheduledList.filter(item => item.dueTime <= now);
+      if (dueItems.length > 0) {
+        dueItems.forEach(item => this.dispatchDueMessage(item));
+        this.scheduledList = this.scheduledList.filter(item => item.dueTime > now);
+        this.saveScheduledList();
+      }
+      if (this.scheduledList.length === 0) {
+        this.stopSchedulerLoop();
+      }
+    }
+
     startSchedulerLoop() {
+      if (this.checkInterval) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (this.scheduledList.length === 0) return;
       this.checkInterval = setInterval(() => {
-        const now = Date.now();
-        const dueItems = this.scheduledList.filter(item => item.dueTime <= now);
-        if (dueItems.length > 0) {
-          dueItems.forEach(item => this.dispatchDueMessage(item));
-          this.scheduledList = this.scheduledList.filter(item => item.dueTime > now);
-          this.saveScheduledList();
-        }
-      }, 5000); // Check every 5s
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.processDueScheduled();
+      }, 5000); // Check every 5s while pending items exist and tab is visible
+    }
+
+    stopSchedulerLoop() {
+      if (this.checkInterval) {
+        clearInterval(this.checkInterval);
+        this.checkInterval = null;
+      }
     }
 
     dispatchDueMessage(item) {

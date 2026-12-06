@@ -34,7 +34,9 @@
   class TelegramWhatsAppPresence {
     constructor() {
       this.heartbeatTimer = null;
+      this.contactTickerTimer = null;
       this.idleTimer = null;
+      this.authReady = false;
       this.activePartnerListener = null;
       this.currentPartnerUid = null;
       this.isOnlineState = false;
@@ -109,11 +111,13 @@
           console.log('[PRESENCE] App minimized/hidden. Marking offline & stopping heartbeat.');
           this.setPresence(false);
           this.stopHeartbeat();
+          this.stopContactPresenceTicker();
         } else if (document.visibilityState === 'visible') {
           console.log('[PRESENCE] App foregrounded. Marking online & resuming heartbeat.');
           this.lastInteractionTime = Date.now();
           this.setPresence(true);
           this.startHeartbeat();
+          if (this.authReady) this.startContactPresenceTicker();
         }
       });
 
@@ -182,15 +186,26 @@
     }
 
     startPresenceEngine() {
-      // Delay initial presence check until auth state is loaded
-      const checkAuthInterval = setInterval(() => {
-        const uid = this.getMyUid();
-        if (uid && window.db) {
-          clearInterval(checkAuthInterval);
+      const activate = () => {
+        this.authReady = true;
+        if (document.visibilityState === 'visible' && !document.hidden) {
           this.setPresence(true);
           this.startHeartbeat();
           this.resetIdleTimer();
           this.startContactPresenceTicker();
+        }
+      };
+      if (this.getMyUid() && window.db) {
+        activate();
+        return;
+      }
+      // Delay initial presence check until auth state is loaded
+      const checkAuthInterval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const uid = this.getMyUid();
+        if (uid && window.db) {
+          clearInterval(checkAuthInterval);
+          activate();
         }
       }, 500);
 
@@ -244,9 +259,10 @@
 
     startHeartbeat() {
       this.stopHeartbeat();
+      if (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) return;
       this.heartbeatTimer = setInterval(() => {
         // Send heartbeat ONLY when data is actively flowing
-        if (document.visibilityState === 'visible' && this.isOnlineState) {
+        if (document.visibilityState === 'visible' && !document.hidden && this.isOnlineState) {
           const idleTime = Date.now() - this.lastInteractionTime;
           if (idleTime < IDLE_TIMEOUT) {
             this.setPresence(true);
@@ -398,11 +414,20 @@
     }
 
     /**
-     * Periodic ticker every 10 seconds to update contact list status dots
+     * Periodic ticker every 8 seconds to update contact list status dots (active & visible only)
      */
+    stopContactPresenceTicker() {
+      if (this.contactTickerTimer) {
+        clearInterval(this.contactTickerTimer);
+        this.contactTickerTimer = null;
+      }
+    }
+
     startContactPresenceTicker() {
+      if (this.contactTickerTimer) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (!this._lastBeaconState) this._lastBeaconState = new Map();
-      setInterval(() => {
+      this.contactTickerTimer = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return;
         // Re-evaluate active chat partner if open to expire stale presence
         if (this.currentPartnerUid && window.currentChatType === 'direct') {

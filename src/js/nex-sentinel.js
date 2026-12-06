@@ -426,16 +426,52 @@
     init24x7Guardian() {
       if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] Continuous High-Availability Supervisor initialized.');
 
-      // 1. Proactive Auth Token Keep-Alive (every 45 minutes)
-      // Firebase ID tokens expire at 60 min. Refreshing at 45 min guarantees continuous 24/7 access.
-      this.tokenRefreshTimer = setInterval(() => {
-        this.refreshAuthToken();
-      }, 45 * 60 * 1000);
+      const startGuardianTimers = () => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        // 1. Proactive Auth Token Keep-Alive (every 45 minutes)
+        if (!this.tokenRefreshTimer) {
+          this.tokenRefreshTimer = setInterval(() => {
+            if (!document.hidden) this.refreshAuthToken();
+          }, 45 * 60 * 1000);
+        }
+        // 3. UI Alive State & Dead-Page Watchdog (every 60s when visible)
+        if (!this.domWatchdogTimer) {
+          this.domWatchdogTimer = setInterval(() => {
+            if (!document.hidden) this.ensureAliveState();
+          }, 60000);
+        }
+        // 4. Memory & Garbage Collection (every 15 minutes when visible)
+        if (!this.memoryGcTimer) {
+          this.memoryGcTimer = setInterval(() => {
+            if (!document.hidden) this.runMemoryGarbageCollection();
+          }, 15 * 60 * 1000);
+        }
+      };
+
+      const stopGuardianTimers = () => {
+        if (this.tokenRefreshTimer) {
+          clearInterval(this.tokenRefreshTimer);
+          this.tokenRefreshTimer = null;
+        }
+        if (this.domWatchdogTimer) {
+          clearInterval(this.domWatchdogTimer);
+          this.domWatchdogTimer = null;
+        }
+        if (this.memoryGcTimer) {
+          clearInterval(this.memoryGcTimer);
+          this.memoryGcTimer = null;
+        }
+      };
+
+      startGuardianTimers();
 
       // 2. Mobile Device Wake & Network Interruption Recovery
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
+        if (document.hidden) {
+          stopGuardianTimers();
+        } else {
           if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] App foregrounded / unlocked. Running wake recovery sweep...');
+          startGuardianTimers();
           this.handleWakeRecovery();
         }
       });
@@ -444,18 +480,6 @@
         if (__isNexDebug()) console.log('[NEX-SENTINEL 24/7] Internet connection restored. Resyncing live state...');
         this.handleWakeRecovery();
       });
-
-      // 3. UI Alive State & Dead-Page Watchdog (every 60s when visible)
-      // Ensures mobile header icons and dual FAB stay visible without style-thrashing.
-      this.domWatchdogTimer = setInterval(() => {
-        if (!document.hidden) this.ensureAliveState();
-      }, 60000);
-
-      // 4. Memory & Garbage Collection (every 15 minutes)
-      // Prevents RAM accumulation and browser tab kills on mobile devices.
-      this.memoryGcTimer = setInterval(() => {
-        this.runMemoryGarbageCollection();
-      }, 15 * 60 * 1000);
 
       // 5. Dynamic Deployment / Stale Chunk 404 Recovery
       window.addEventListener('error', (event) => {

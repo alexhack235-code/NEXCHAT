@@ -18,6 +18,9 @@
       this.phaseTimer = null;
       this.canvasPattern = null;
       this.overlayElement = null;
+      this.wiped = false;
+      this._lifecycleBound = false;
+      this._duressBound = false;
 
       // Defer non-critical watermark lattice setup past first paint & interactive boot;
       // on low-end devices avoid synchronous 33k-pixel PNG encoding and full-screen mix-blend-mode compositing.
@@ -31,19 +34,44 @@
       }
     }
 
+    isLowEndMode() {
+      if (typeof global !== 'undefined' && global.NexLowEndPerf && typeof global.NexLowEndPerf.isLowEndMode === 'function') {
+        return global.NexLowEndPerf.isLowEndMode();
+      }
+      return typeof document !== 'undefined' && Boolean(
+        document.documentElement?.classList.contains('nex-low-end') ||
+        document.body?.classList.contains('nex-low-end')
+      );
+    }
+
     init() {
-      const isLowEnd = typeof document !== 'undefined' &&
-        (document.documentElement?.classList.contains('nex-low-end') || document.body?.classList.contains('nex-low-end'));
       this.resolveViewerIdentity();
-      if (isLowEnd) {
-        this.bindDuressWipe();
+      this.bindDuressWipe();
+      this.bindLifecycleListeners();
+      if (this.isLowEndMode()) {
+        this.teardownOverlay();
         return;
       }
-      this.createProceduralPattern();
+      this.activateOverlay();
+      console.log('[NEX-WATERMARK-TRAP] Anti-Forensic Lattice Initialized. Session Hash:', this.sessionHash.substring(0, 10));
+    }
+
+    activateOverlay() {
+      if (this.wiped || this.isLowEndMode()) return;
+      if (!this.canvasPattern) this.createProceduralPattern();
       this.injectGlobalOverlay();
       this.startDynamicPhaseShift();
-      this.bindDuressWipe();
-      console.log('[NEX-WATERMARK-TRAP] Anti-Forensic Lattice Initialized. Session Hash:', this.sessionHash.substring(0, 10));
+    }
+
+    teardownOverlay() {
+      if (this.phaseTimer) {
+        clearInterval(this.phaseTimer);
+        this.phaseTimer = null;
+      }
+      if (this.overlayElement) {
+        this.overlayElement.remove();
+        this.overlayElement = null;
+      }
     }
 
     resolveViewerIdentity() {
@@ -135,8 +163,17 @@
     // 3. DYNAMIC PERIODIC PHASE-SHIFT (Anti-Stitching & Anti-Blending)
     // -------------------------------------------------------------------------
     startDynamicPhaseShift() {
-      if (this.phaseTimer) clearInterval(this.phaseTimer);
+      if (this.phaseTimer) {
+        clearInterval(this.phaseTimer);
+        this.phaseTimer = null;
+      }
+      if (this.wiped || this.isLowEndMode() || (typeof document !== 'undefined' && document.hidden)) return;
       this.phaseTimer = setInterval(() => {
+        if (this.wiped || this.isLowEndMode()) {
+          this.teardownOverlay();
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) return;
         this.phaseOffset = (this.phaseOffset + 13) % 240;
         if (this.overlayElement) {
           this.overlayElement.style.backgroundPosition = `${this.phaseOffset}px ${this.phaseOffset / 2}px`;
@@ -148,6 +185,7 @@
     // 4. ATTACH WATERMARK TO MEDIA & PROTECTED BUBBLES
     // -------------------------------------------------------------------------
     protectMediaNode(mediaContainer) {
+      if (this.wiped || this.isLowEndMode() || !this.canvasPattern) return;
       if (!mediaContainer || mediaContainer.dataset.watermarked === 'true') return;
       mediaContainer.dataset.watermarked = 'true';
 
@@ -185,10 +223,41 @@
       }
     }
 
+    bindLifecycleListeners() {
+      if (this._lifecycleBound) return;
+      this._lifecycleBound = true;
+
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            if (this.phaseTimer) {
+              clearInterval(this.phaseTimer);
+              this.phaseTimer = null;
+            }
+          } else if (!this.wiped && !this.isLowEndMode() && this.overlayElement) {
+            this.startDynamicPhaseShift();
+          }
+        });
+      }
+
+      if (typeof window !== 'undefined') {
+        window.addEventListener('nex:low-end:change', (e) => {
+          const isLow = Boolean(e?.detail?.active) || this.isLowEndMode();
+          if (isLow) {
+            this.teardownOverlay();
+          } else if (!this.wiped) {
+            this.activateOverlay();
+          }
+        });
+      }
+    }
+
     bindDuressWipe() {
+      if (this._duressBound) return;
+      this._duressBound = true;
       window.addEventListener('nex:duress:wipe', () => {
-        if (this.phaseTimer) clearInterval(this.phaseTimer);
-        if (this.overlayElement) this.overlayElement.remove();
+        this.wiped = true;
+        this.teardownOverlay();
         console.warn('[NEX-WATERMARK-TRAP] Forensic watermark layers sanitized under duress wipe.');
       });
     }

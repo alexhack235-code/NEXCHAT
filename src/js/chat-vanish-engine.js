@@ -112,9 +112,6 @@
       }
 
       this.notifyStateChanged();
-      if (typeof window.loadContacts === 'function') {
-        window.loadContacts();
-      }
     }
 
     getTapCount() {
@@ -197,9 +194,6 @@
       }
 
       this.notifyStateChanged();
-      if (typeof window.loadContacts === 'function') {
-        window.loadContacts();
-      }
 
       if (typeof window.safeShowNotification === 'function') {
         window.safeShowNotification('Conversation vanished from feed', 'info');
@@ -212,9 +206,6 @@
       this.saveVanishedChats();
 
       this.notifyStateChanged();
-      if (typeof window.loadContacts === 'function') {
-        window.loadContacts();
-      }
 
       if (typeof window.safeShowNotification === 'function') {
         window.safeShowNotification('Conversation restored to feed', 'success');
@@ -639,9 +630,6 @@
       }, 1000);
 
       this.notifyStateChanged();
-      if (typeof window.loadContacts === 'function') {
-        window.loadContacts();
-      }
 
       if (typeof window.safeShowNotification === 'function') {
         window.safeShowNotification('Stealth session active: Vanished chats revealed', 'success');
@@ -672,9 +660,6 @@
       }
 
       this.notifyStateChanged();
-      if (typeof window.loadContacts === 'function') {
-        window.loadContacts();
-      }
 
       if (typeof window.safeShowNotification === 'function') {
         window.safeShowNotification('Stealth session terminated: Chats vanished', 'info');

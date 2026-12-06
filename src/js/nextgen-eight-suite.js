@@ -61,6 +61,16 @@
     liveBroadcastActive: false
   };
 
+  function isLowEndMode() {
+    if (typeof window !== 'undefined' && window.NexLowEndPerf && typeof window.NexLowEndPerf.isLowEndMode === 'function') {
+      return window.NexLowEndPerf.isLowEndMode();
+    }
+    return typeof document !== 'undefined' && Boolean(
+      document.documentElement?.classList.contains('nex-low-end') ||
+      document.body?.classList.contains('nex-low-end')
+    );
+  }
+
   function getAudioContext() {
     if (!state.audioCtx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -183,10 +193,18 @@
     },
 
     closeModal() {
+      if (this.animationFrameId) {
+        cancelAnimationFrame(this.animationFrameId);
+        this.animationFrameId = null;
+      }
+      if (this._onLifecycleChange) {
+        document.removeEventListener('visibilitychange', this._onLifecycleChange);
+        window.removeEventListener('nex:low-end:change', this._onLifecycleChange);
+        this._onLifecycleChange = null;
+      }
       const existing = document.getElementById('nextgenVoiceModal');
       if (existing) {
         this.stopRecording();
-        if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
         existing.remove();
       }
     },
@@ -194,12 +212,12 @@
     drawIdleSpectrogram(canvas) {
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
+      if (!ctx) return;
       const w = canvas.width;
       const h = canvas.height;
       let phase = 0;
 
-      const render = () => {
-        if (!document.getElementById('nextgenVoiceModal')) return;
+      const drawFrame = () => {
         ctx.fillStyle = '#05080e';
         ctx.fillRect(0, 0, w, h);
 
@@ -212,10 +230,34 @@
           else ctx.lineTo(x, y);
         }
         ctx.stroke();
+      };
 
+      const render = () => {
+        this.animationFrameId = null;
+        if (!document.getElementById('nextgenVoiceModal') || state.isRecordingVoice) return;
+        if (document.hidden) return;
+        drawFrame();
+        if (isLowEndMode()) return;
         phase += 0.04;
         this.animationFrameId = requestAnimationFrame(render);
       };
+
+      if (!this._onLifecycleChange) {
+        this._onLifecycleChange = () => {
+          if (!document.getElementById('nextgenVoiceModal')) return;
+          if (document.hidden) {
+            if (this.animationFrameId) {
+              cancelAnimationFrame(this.animationFrameId);
+              this.animationFrameId = null;
+            }
+          } else if (!state.isRecordingVoice && !this.animationFrameId) {
+            render();
+          }
+        };
+        document.addEventListener('visibilitychange', this._onLifecycleChange);
+        window.addEventListener('nex:low-end:change', this._onLifecycleChange);
+      }
+
       render();
     },
 
@@ -290,9 +332,17 @@
       const h = canvas.height;
       const bufferLength = this.analyser.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
+      let lastDrawAt = 0;
 
-      const draw = () => {
+      const draw = (now = 0) => {
+        this.animationFrameId = null;
         if (!state.isRecordingVoice || !document.getElementById('nextgenVoiceModal')) return;
+        if (document.hidden) return;
+        if (isLowEndMode() && now - lastDrawAt < 66) {
+          this.animationFrameId = requestAnimationFrame(draw);
+          return;
+        }
+        lastDrawAt = now;
         this.analyser.getByteFrequencyData(dataArray);
 
         ctx.fillStyle = '#05080e';
@@ -315,6 +365,20 @@
 
         this.animationFrameId = requestAnimationFrame(draw);
       };
+      if (this._onSpectrogramVis) {
+        document.removeEventListener('visibilitychange', this._onSpectrogramVis);
+      }
+      this._onSpectrogramVis = () => {
+        if (!state.isRecordingVoice || !document.getElementById('nextgenVoiceModal')) {
+          document.removeEventListener('visibilitychange', this._onSpectrogramVis);
+          this._onSpectrogramVis = null;
+          return;
+        }
+        if (!document.hidden && !this.animationFrameId) {
+          this.animationFrameId = requestAnimationFrame(draw);
+        }
+      };
+      document.addEventListener('visibilitychange', this._onSpectrogramVis);
       draw();
     },
 
@@ -601,6 +665,11 @@
       element.appendChild(timerPill);
 
       const interval = setInterval(() => {
+        if (!element.isConnected) {
+          clearInterval(interval);
+          return;
+        }
+        if (document.hidden) return;
         remaining--;
         if (remaining <= 0) {
           clearInterval(interval);
@@ -652,14 +721,28 @@
         if (this.canvas) this.canvas.style.display = 'none';
         return;
       }
+      if (document.hidden) {
+        if (!this._onBurnVis) {
+          this._onBurnVis = () => {
+            if (!document.hidden) {
+              document.removeEventListener('visibilitychange', this._onBurnVis);
+              this._onBurnVis = null;
+              this.animateParticles();
+            }
+          };
+          document.addEventListener('visibilitychange', this._onBurnVis);
+        }
+        return;
+      }
 
+      const lowEnd = isLowEndMode();
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const p = this.particles[i];
         p.x += p.vx;
         p.y += p.vy;
-        p.alpha -= 0.02;
+        p.alpha -= lowEnd ? 0.05 : 0.02;
 
         if (p.alpha <= 0) {
           this.particles.splice(i, 1);
@@ -669,8 +752,10 @@
         this.ctx.save();
         this.ctx.globalAlpha = p.alpha;
         this.ctx.fillStyle = p.color;
-        this.ctx.shadowBlur = 8;
-        this.ctx.shadowColor = p.color;
+        if (!lowEnd) {
+          this.ctx.shadowBlur = 8;
+          this.ctx.shadowColor = p.color;
+        }
         this.ctx.beginPath();
         this.ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         this.ctx.fill();
@@ -764,22 +849,34 @@
     },
 
     closeModal() {
+      if (this.transferInterval) {
+        clearInterval(this.transferInterval);
+        this.transferInterval = null;
+      }
       const existing = document.getElementById('nextgenP2pModal');
       if (existing) existing.remove();
     },
 
     simulateTransfer(modal) {
+      if (this.transferInterval) clearInterval(this.transferInterval);
       const bar = modal.querySelector('#p2pProgressBar');
       const bytes = modal.querySelector('#p2pBytesVal');
       const speed = modal.querySelector('#p2pSpeedVal');
       const blocks = modal.querySelectorAll('.p2p-chunk-block');
 
       let pct = 65;
-      const int = setInterval(() => {
+      this.transferInterval = setInterval(() => {
+        if (!modal.isConnected) {
+          clearInterval(this.transferInterval);
+          this.transferInterval = null;
+          return;
+        }
+        if (document.hidden) return;
         pct += 5;
         if (pct > 100) {
           pct = 100;
-          clearInterval(int);
+          clearInterval(this.transferInterval);
+          this.transferInterval = null;
           showToast('P2P Direct Chunk Mesh Transfer Complete!', 'success');
         }
         if (bar) bar.style.width = pct + '%';
@@ -1256,19 +1353,38 @@
       };
       resize();
       this.particles = [];
-      this.startParticleLoop();
+      if (!this._onFxLifecycle) {
+        this._onFxLifecycle = () => {
+          if (document.hidden) {
+            if (this.fxAnimId) {
+              cancelAnimationFrame(this.fxAnimId);
+              this.fxAnimId = null;
+            }
+          } else if (this.particles && this.particles.length > 0 && !this.fxAnimId) {
+            this.startParticleLoop();
+          }
+        };
+        document.addEventListener('visibilitychange', this._onFxLifecycle);
+        window.addEventListener('nex:low-end:change', this._onFxLifecycle);
+      }
     },
 
     startParticleLoop() {
+      if (this.fxAnimId || !this.fxCanvas || !this.fxCtx || !this.particles || this.particles.length === 0) return;
+      if (document.hidden) return;
       const loop = () => {
-        if (!this.fxCanvas || !this.fxCtx) return;
+        this.fxAnimId = null;
+        if (!this.fxCanvas || !this.fxCtx || !this.fxCanvas.isConnected) return;
+        if (document.hidden) return;
         this.fxCtx.clearRect(0, 0, this.fxCanvas.width, this.fxCanvas.height);
+        if (!this.particles.length) return;
 
+        const lowEnd = isLowEndMode();
         for (let i = this.particles.length - 1; i >= 0; i--) {
           const p = this.particles[i];
           p.x += p.vx;
           p.y += p.vy;
-          p.life -= p.decay;
+          p.life -= lowEnd ? p.decay * 1.5 : p.decay;
 
           if (p.life <= 0) {
             this.particles.splice(i, 1);
@@ -1278,8 +1394,10 @@
           this.fxCtx.save();
           this.fxCtx.globalAlpha = p.life;
           this.fxCtx.fillStyle = p.color;
-          this.fxCtx.shadowColor = p.color;
-          this.fxCtx.shadowBlur = 10;
+          if (!lowEnd) {
+            this.fxCtx.shadowColor = p.color;
+            this.fxCtx.shadowBlur = 10;
+          }
 
           if (p.type === 'text') {
             this.fxCtx.font = `${p.size}px monospace`;
@@ -1294,7 +1412,9 @@
           this.fxCtx.restore();
         }
 
-        this.fxAnimId = requestAnimationFrame(loop);
+        if (this.particles.length > 0) {
+          this.fxAnimId = requestAnimationFrame(loop);
+        }
       };
       this.fxAnimId = requestAnimationFrame(loop);
     },
@@ -1395,6 +1515,7 @@
       }
 
       // Display floating tip banner
+      this.startParticleLoop();
       const banner = document.getElementById('nexLiveTipBanner');
       if (banner) {
         banner.textContent = `GIFT SENT: +${coins} CR [${preset.toUpperCase()}]`;
@@ -1464,6 +1585,11 @@
       if (this.fxAnimId) {
         cancelAnimationFrame(this.fxAnimId);
         this.fxAnimId = null;
+      }
+      if (this._onFxLifecycle) {
+        document.removeEventListener('visibilitychange', this._onFxLifecycle);
+        window.removeEventListener('nex:low-end:change', this._onFxLifecycle);
+        this._onFxLifecycle = null;
       }
       this.particles = [];
       this.pkActive = false;

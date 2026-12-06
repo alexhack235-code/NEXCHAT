@@ -197,13 +197,13 @@
 
       // Direct gesture listeners on mic button (onMouseDown / onTouchStart)
       this.recordBtn.addEventListener('mousedown', handleUserPressStart);
-      this.recordBtn.addEventListener('touchstart', handleUserPressStart, { passive: false });
+      this.recordBtn.addEventListener('touchstart', handleUserPressStart, { passive: true });
 
       // Stop on onMouseUp / onMouseLeave / onTouchEnd
       this.recordBtn.addEventListener('mouseup', handleUserPressEnd);
       this.recordBtn.addEventListener('mouseleave', handleUserPressLeave);
-      this.recordBtn.addEventListener('touchend', handleUserPressEnd, { passive: false });
-      this.recordBtn.addEventListener('touchcancel', handleUserPressEnd, { passive: false });
+      this.recordBtn.addEventListener('touchend', handleUserPressEnd, { passive: true });
+      this.recordBtn.addEventListener('touchcancel', handleUserPressEnd, { passive: true });
 
       // Global window release catchers to ensure mic stops if pointer leaves button while recording
       window.addEventListener('mouseup', (e) => {
@@ -211,7 +211,7 @@
       });
       window.addEventListener('touchend', (e) => {
         if (this.isPressedOnMic) handleUserPressEnd(e);
-      }, { passive: false });
+      }, { passive: true });
 
       // Prevent click from auto-triggering recording
       this.recordBtn.addEventListener('click', (e) => {

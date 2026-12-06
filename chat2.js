@@ -1070,22 +1070,121 @@ export function initChat2() {
     syncLocalChatsToDOM();
   });
 
-      // 6. Boot migrated modular subsystems
-    try { initNexbotStudio(); } catch (_) {}
-    try { initNeuralRadar(); } catch (_) {}
-    try { initVipVault(); } catch (_) {}
-    try { initGhostProtocol(); } catch (_) {}
-    try { initCyberStreak(); } catch (_) {}
-    try { initSmartReplyAndPolish(); } catch (_) {}
-    try { initNeuralSoundboard(); } catch (_) {}
-    try { initAudioSpaces(); } catch (_) {}
-    try { initCyberDrop(); } catch (_) {}
-    try { initCipherVault(); } catch (_) {}
-    try { initMeshSettings(); } catch (_) {}
-    try { initGlobalDropEngine(); } catch (err) { console.error('[GLOBAL DROP] Engine init error:', err); }
-    try { setupGlobalDropNavigation(); } catch (_) {}
+  // 6. Defer heavy secondary subsystem initialization until idle or feature interaction
+  //    so initial boot and contact-list rendering stay unblocked.
+  setupGlobalDropNavigation();
+  scheduleDeferredSubsystemsBoot();
 
-    console.log('[NEXCHAT] chat2.js secondary modular controller initialized successfully.');
+  console.log('[NEXCHAT] chat2.js secondary modular controller initialized successfully.');
+}
+
+const _bootedSubsystems = new Set();
+let _deferredSubsystemsScheduled = false;
+
+function runSubsystemOnce(name, fn) {
+  if (_bootedSubsystems.has(name)) return;
+  _bootedSubsystems.add(name);
+  try {
+    fn();
+  } catch (err) {
+    if (name === 'GlobalDropEngine') {
+      console.error('[GLOBAL DROP] Engine init error:', err);
+    }
+  }
+}
+
+function ensureGlobalDropInitialized() {
+  runSubsystemOnce('GlobalDropEngine', () => initGlobalDropEngine());
+}
+
+function scheduleDeferredSubsystemsBoot() {
+  if (_deferredSubsystemsScheduled) return;
+  _deferredSubsystemsScheduled = true;
+
+  const queue = [
+    ['NexbotStudio', initNexbotStudio],
+    ['NeuralRadar', initNeuralRadar],
+    ['VipVault', initVipVault],
+    ['GhostProtocol', initGhostProtocol],
+    ['CyberStreak', initCyberStreak],
+    ['SmartReplyAndPolish', initSmartReplyAndPolish],
+    ['NeuralSoundboard', initNeuralSoundboard],
+    ['AudioSpaces', initAudioSpaces],
+    ['CyberDrop', initCyberDrop],
+    ['CipherVault', initCipherVault],
+    ['MeshSettings', initMeshSettings],
+    ['GlobalDropEngine', initGlobalDropEngine]
+  ];
+
+  const triggerMap = [
+    ['#nexbotStudioBtnHeader, #mobileNexbotStudioBtn, #sheetNexbotBtn', 'NexbotStudio', initNexbotStudio],
+    ['#radarBtnHeader, #mobileRadarBtn, #sheetRadarBtn', 'NeuralRadar', initNeuralRadar],
+    ['#vipVaultBtnHeader, #mobileVipVaultBtn, #sheetVipVaultBtn', 'VipVault', initVipVault],
+    ['#ghostProtocolBtn', 'GhostProtocol', initGhostProtocol],
+    ['#cyberStreakBtn, #cyberStreakBtnHeader, #mobileStreakBtn', 'CyberStreak', initCyberStreak],
+    ['#aiPolishBtn, #smartChipsWrapper, #message-input', 'SmartReplyAndPolish', initSmartReplyAndPolish],
+    ['#soundboardToggleBtn', 'NeuralSoundboard', initNeuralSoundboard],
+    ['#audioSpacesBtnHeader, #mobileAudioSpacesBtn', 'AudioSpaces', initAudioSpaces],
+    ['#cyberDropBtnHeader, #mobileCyberDropBtn', 'CyberDrop', initCyberDrop],
+    ['#cipherVaultBtnHeader, #mobileCipherVaultBtn', 'CipherVault', initCipherVault],
+    ['#settingsBtn, #mobileSettingsBtn, #openCipherFromSettingsBtn, #openCyberDropFromSettingsBtn, #openAudioSpacesFromSettingsBtn', 'MeshSettings', initMeshSettings],
+    ['#nav-global-drop, [data-nav="global-drop"]', 'GlobalDropEngine', initGlobalDropEngine]
+  ];
+
+  const onEarlyInteraction = (e) => {
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    for (let i = 0; i < triggerMap.length; i++) {
+      const [selector, name, fn] = triggerMap[i];
+      if (target.closest(selector)) {
+        runSubsystemOnce(name, fn);
+      }
+    }
+    if (_bootedSubsystems.size >= queue.length) {
+      document.removeEventListener('pointerdown', onEarlyInteraction, true);
+      document.removeEventListener('click', onEarlyInteraction, true);
+    }
+  };
+
+  document.addEventListener('pointerdown', onEarlyInteraction, true);
+  document.addEventListener('click', onEarlyInteraction, true);
+
+  let idx = 0;
+  const scheduleNextSlice = (cb) => {
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(cb, { timeout: 2500 });
+    } else {
+      setTimeout(cb, 120);
+    }
+  };
+
+  const runBatch = () => {
+    const batchEnd = Math.min(idx + 3, queue.length);
+    while (idx < batchEnd) {
+      const [name, fn] = queue[idx++];
+      runSubsystemOnce(name, fn);
+    }
+    if (idx < queue.length) {
+      scheduleNextSlice(runBatch);
+    } else {
+      document.removeEventListener('pointerdown', onEarlyInteraction, true);
+      document.removeEventListener('click', onEarlyInteraction, true);
+    }
+  };
+
+  const startIdleBoot = () => {
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(runBatch, { timeout: 2500 });
+    } else {
+      setTimeout(runBatch, 1200);
+    }
+  };
+
+  if (document.readyState === 'complete') {
+    startIdleBoot();
+  } else {
+    window.addEventListener('load', startIdleBoot, { once: true });
+  }
 }
 
 function setupGlobalDropNavigation() {
@@ -1094,6 +1193,7 @@ function setupGlobalDropNavigation() {
   const fab = document.getElementById('globalDropMobileFab');
 
   const showGlobalDrop = () => {
+    ensureGlobalDropInitialized();
     // Cleanly tear down any active DM / Group listeners, composers & presence before switching to Global Drop
     if (typeof window.cleanupActiveConversationListeners === 'function') {
       try { window.cleanupActiveConversationListeners({ clearSelectedChat: true }); } catch (_) {}
@@ -3813,21 +3913,21 @@ function initMeshSettings() {
 // EXPORTS & WINDOW MOUNT FOR MIGRATED SUBSYSTEMS
 // ============================================================================
 if (typeof window !== 'undefined') {
-  window.initNexbotStudio = initNexbotStudio;
-  window.initNeuralRadar = initNeuralRadar;
-  window.initVipVault = initVipVault;
+  window.initNexbotStudio = () => runSubsystemOnce('NexbotStudio', initNexbotStudio);
+  window.initNeuralRadar = () => runSubsystemOnce('NeuralRadar', initNeuralRadar);
+  window.initVipVault = () => runSubsystemOnce('VipVault', initVipVault);
   window.playCyberSfx = playCyberSfx;
   window.attachGhostCountdown = attachGhostCountdown;
-  window.initGhostProtocol = initGhostProtocol;
+  window.initGhostProtocol = () => runSubsystemOnce('GhostProtocol', initGhostProtocol);
   window.getCyberStreakData = getCyberStreakData;
   window.saveCyberStreakData = saveCyberStreakData;
-  window.initCyberStreak = initCyberStreak;
-  window.initSmartReplyAndPolish = initSmartReplyAndPolish;
-  window.initNeuralSoundboard = initNeuralSoundboard;
-  window.initAudioSpaces = initAudioSpaces;
-  window.initCyberDrop = initCyberDrop;
-  window.initCipherVault = initCipherVault;
-  window.initMeshSettings = initMeshSettings;
+  window.initCyberStreak = () => runSubsystemOnce('CyberStreak', initCyberStreak);
+  window.initSmartReplyAndPolish = () => runSubsystemOnce('SmartReplyAndPolish', initSmartReplyAndPolish);
+  window.initNeuralSoundboard = () => runSubsystemOnce('NeuralSoundboard', initNeuralSoundboard);
+  window.initAudioSpaces = () => runSubsystemOnce('AudioSpaces', initAudioSpaces);
+  window.initCyberDrop = () => runSubsystemOnce('CyberDrop', initCyberDrop);
+  window.initCipherVault = () => runSubsystemOnce('CipherVault', initCipherVault);
+  window.initMeshSettings = () => runSubsystemOnce('MeshSettings', initMeshSettings);
 }
 
 export {
