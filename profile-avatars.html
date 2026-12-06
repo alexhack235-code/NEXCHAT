@@ -121,7 +121,9 @@
     .header-actions {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 10px;
+      max-width: 100%;
     }
 
     .status-pill,
@@ -593,6 +595,17 @@
       body {
         overflow: auto;
         padding: 12px;
+      }
+
+      .identity-header {
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 16px;
+      }
+
+      .header-actions {
+        width: 100%;
+        justify-content: space-between;
       }
 
       .identity-shell {

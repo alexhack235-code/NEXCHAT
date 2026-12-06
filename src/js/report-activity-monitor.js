@@ -148,59 +148,118 @@
     modal.style.cssText = `
       display: none;
       position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
+      inset: 0;
       background: rgba(4, 7, 15, 0.85);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
-      z-index: 10000;
-      align-items: center;
+      z-index: 99999;
+      align-items: flex-start;
       justify-content: center;
-      padding: 16px;
+      padding: max(12px, env(safe-area-inset-top)) 12px 24px;
       overflow-y: auto;
+      overflow-x: hidden;
+      box-sizing: border-box;
     `;
 
     modal.innerHTML = `
-      <div class="nex-report-card" style="
-        background: linear-gradient(135deg, #090e1a 0%, #0f172a 100%);
-        border: 1px solid rgba(255, 59, 48, 0.35);
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 30px rgba(255, 59, 48, 0.15);
-        border-radius: 18px;
-        max-width: 620px;
-        width: 100%;
-        max-height: 90vh;
-        overflow-y: auto;
-        padding: 24px;
-        color: #f8fafc;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      ">
+      <style>
+        #nexAdvancedReportModal * { box-sizing: border-box; }
+        #nexAdvancedReportModal .nex-report-card {
+          background: linear-gradient(135deg, #090e1a 0%, #0f172a 100%);
+          border: 1px solid rgba(255, 59, 48, 0.35);
+          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 30px rgba(255, 59, 48, 0.15);
+          border-radius: 18px;
+          max-width: 620px;
+          width: 100%;
+          margin: auto 0;
+          padding: 20px;
+          color: #f8fafc;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+          overflow-x: hidden;
+        }
+        #nexAdvancedReportModal .nex-report-cat-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+          gap: 8px;
+        }
+        #nexAdvancedReportModal .nex-report-cat-grid > button {
+          width: 100%;
+          min-width: 0;
+          white-space: normal;
+          word-break: break-word;
+        }
+        #nexAdvancedReportModal .luxury-switch {
+          position: relative;
+          display: inline-block;
+          width: 44px;
+          height: 24px;
+          flex-shrink: 0;
+        }
+        #nexAdvancedReportModal .luxury-switch input {
+          opacity: 0;
+          width: 0;
+          height: 0;
+          position: absolute;
+        }
+        #nexAdvancedReportModal .luxury-switch .slider {
+          position: absolute;
+          cursor: pointer;
+          inset: 0;
+          background-color: rgba(148, 163, 184, 0.35);
+          transition: background-color 0.25s ease;
+          border-radius: 999px;
+        }
+        #nexAdvancedReportModal .luxury-switch .slider::before {
+          content: "";
+          position: absolute;
+          height: 18px;
+          width: 18px;
+          left: 3px;
+          top: 3px;
+          background-color: #fff;
+          border-radius: 50%;
+          transition: transform 0.25s ease;
+        }
+        #nexAdvancedReportModal .luxury-switch input:checked + .slider {
+          background-color: #00f2ff;
+        }
+        #nexAdvancedReportModal .luxury-switch input:checked + .slider::before {
+          transform: translateX(20px);
+        }
+        @media (max-width: 480px) {
+          #nexAdvancedReportModal .nex-report-card { padding: 14px; border-radius: 14px; }
+          #nexAdvancedReportModal .nex-report-actions-row { flex-direction: column; }
+        }
+      </style>
+      <div class="nex-report-card">
         <!-- Header -->
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <div style="width: 42px; height: 42px; border-radius: 12px; background: rgba(255, 59, 48, 0.15); border: 1px solid #ff3b30; color: #ff3b30; display: flex; align-items: center; justify-content: center; font-size: 19px;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08);">
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1;">
+            <div style="width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; background: rgba(255, 59, 48, 0.15); border: 1px solid #ff3b30; color: #ff3b30; display: flex; align-items: center; justify-content: center; font-size: 19px;">
               <i class="fa-solid fa-shield-halved"></i>
             </div>
-            <div>
-              <h3 style="margin: 0; font-size: 17px; font-weight: 800; color: #fff; letter-spacing: 0.3px;">
+            <div style="min-width: 0;">
+              <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #fff; letter-spacing: 0.2px; line-height: 1.25;">
                 Cryptographic Incident Report Console
               </h3>
-              <div style="font-size: 11.5px; color: #94a3b8; margin-top: 2px;">
+              <div style="font-size: 11.5px; color: #94a3b8; margin-top: 3px; line-height: 1.35;">
                 Verified provenance report dispatched to SuperAdmin &amp; Security Sentinel
               </div>
             </div>
           </div>
-          <button type="button" id="btnNexReportClose" style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #94a3b8; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 15px;">
+          <button type="button" id="btnNexReportClose" style="flex-shrink: 0; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #94a3b8; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 15px;">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
 
         <!-- Target Banner -->
-        <div style="background: rgba(255, 59, 48, 0.06); border: 1px solid rgba(255, 59, 48, 0.25); border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;">
-          <div>
+        <div style="background: rgba(255, 59, 48, 0.06); border: 1px solid rgba(255, 59, 48, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+          <div style="min-width: 0; flex: 1;">
             <div style="font-size: 11px; text-transform: uppercase; color: #ff3b30; font-weight: 700; letter-spacing: 0.5px;">Target of Report</div>
-            <div style="font-size: 14px; font-weight: 700; color: #fff; margin-top: 2px;" id="nexReportTargetName">@user</div>
-            <div style="font-size: 10.5px; font-family: monospace; color: #94a3b8; margin-top: 1px;" id="nexReportTargetMeta">UID: --</div>
+            <div style="font-size: 14px; font-weight: 700; color: #fff; margin-top: 2px; overflow-wrap: anywhere; word-break: break-word;" id="nexReportTargetName">@user</div>
+            <div style="font-size: 10.5px; font-family: monospace; color: #94a3b8; margin-top: 1px; overflow-wrap: anywhere; word-break: break-all;" id="nexReportTargetMeta">UID: --</div>
           </div>
-          <span id="nexReportTargetTypeBadge" class="badge" style="background: rgba(255, 59, 48, 0.2); border: 1px solid #ff3b30; color: #ff3b30; font-size: 10px; font-weight: 800; padding: 4px 10px; border-radius: 6px;">
+          <span id="nexReportTargetTypeBadge" class="badge" style="flex-shrink: 0; background: rgba(255, 59, 48, 0.2); border: 1px solid #ff3b30; color: #ff3b30; font-size: 10px; font-weight: 800; padding: 4px 10px; border-radius: 6px;">
             DIRECT USER
           </span>
         </div>
@@ -210,7 +269,7 @@
           <label style="display: block; font-size: 12px; font-weight: 700; color: #cbd5e1; margin-bottom: 8px;">
             1. Select Primary Violation Category
           </label>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;" id="nexReportCategoriesGrid">
+          <div class="nex-report-cat-grid" id="nexReportCategoriesGrid">
             <!-- Injected via JS -->
           </div>
         </div>
@@ -237,40 +296,40 @@
 
         <!-- Evidence: Last 5 Messages Toggle -->
         <div style="background: rgba(0, 242, 255, 0.04); border: 1px solid rgba(0, 242, 255, 0.2); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <div>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+            <div style="min-width: 0; flex: 1;">
               <strong style="font-size: 12.5px; color: #00f2ff; display: flex; align-items: center; gap: 6px;">
                 <i class="fa-solid fa-clock-rotate-left"></i> Attach Chat Context Snapshot
               </strong>
-              <p style="font-size: 11px; color: #94a3b8; margin: 3px 0 0 0;">
+              <p style="font-size: 11px; color: #94a3b8; margin: 3px 0 0 0; line-height: 1.35;">
                 Cryptographically snapshots the last 5 messages as tamper-evident proof
               </p>
             </div>
-            <label class="luxury-switch" style="position: relative; display: inline-block; width: 44px; height: 24px;">
-              <input type="checkbox" id="nexReportIncludeHistoryToggle" checked style="opacity: 0; width: 0; height: 0;">
-              <span style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #00f2ff; transition: .3s; border-radius: 24px;"></span>
+            <label class="luxury-switch" aria-label="Attach Chat Context Snapshot">
+              <input type="checkbox" id="nexReportIncludeHistoryToggle" checked>
+              <span class="slider"></span>
             </label>
           </div>
-          <div id="nexReportMessagesPreviewBox" style="margin-top: 10px; max-height: 100px; overflow-y: auto; background: rgba(0,0,0,0.4); border-radius: 8px; padding: 8px 10px; font-family: monospace; font-size: 10.5px; color: #cbd5e1; line-height: 1.4;">
+          <div id="nexReportMessagesPreviewBox" style="margin-top: 10px; max-height: 110px; overflow-y: auto; overflow-x: hidden; background: rgba(0,0,0,0.4); border-radius: 8px; padding: 8px 10px; font-family: monospace; font-size: 10.5px; color: #cbd5e1; line-height: 1.4;">
             <!-- Populated via JS -->
           </div>
         </div>
 
         <!-- Evidence Attachment (Screenshot / Image) -->
         <div style="margin-bottom: 16px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px;">
             <label style="font-size: 12px; font-weight: 700; color: #cbd5e1;">
               4. Evidence Screenshot (Optional)
             </label>
             <span style="font-size: 10.5px; color: #94a3b8;">PNG, JPG, WebP up to 5MB</span>
           </div>
           <div style="display: flex; gap: 10px; align-items: center;">
-            <label style="flex: 1; border: 1px dashed rgba(255,255,255,0.2); border-radius: 10px; padding: 10px; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: #00f2ff;">
-              <i class="fa-solid fa-camera"></i>
-              <span id="nexReportFileInputLabel">Select or drop screenshot</span>
+            <label style="flex: 1; min-width: 0; border: 1px dashed rgba(255,255,255,0.2); border-radius: 10px; padding: 10px; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: #00f2ff; overflow: hidden;">
+              <i class="fa-solid fa-camera" style="flex-shrink: 0;"></i>
+              <span id="nexReportFileInputLabel" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Select or drop screenshot</span>
               <input type="file" id="nexReportEvidenceFileInput" accept="image/*" style="display: none;">
             </label>
-            <div id="nexReportThumbPreview" style="display: none; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; border: 1px solid #00f2ff; position: relative;">
+            <div id="nexReportThumbPreview" style="display: none; flex-shrink: 0; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; border: 1px solid #00f2ff; position: relative;">
               <img id="nexReportThumbImg" src="" style="width: 100%; height: 100%; object-fit: cover;">
               <button type="button" id="btnRemoveReportThumb" style="position: absolute; top: 0; right: 0; background: rgba(255,0,0,0.85); color: #fff; border: none; font-size: 9px; width: 14px; height: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">
                 <i class="fa-solid fa-xmark"></i>
@@ -281,13 +340,13 @@
 
         <!-- Description & Detailed Explanation -->
         <div style="margin-bottom: 16px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px;">
             <label style="font-size: 12px; font-weight: 800; color: #ff3b30; display: flex; align-items: center; gap: 6px;">
-              <i class="fa-solid fa-align-left"></i> 5. Detailed Explanation &amp; Incident Context (Sent to Admin Dashboard)
+              <i class="fa-solid fa-align-left"></i> 5. Detailed Explanation &amp; Incident Context
             </label>
             <span id="nexReportCharCounter" style="font-size: 10.5px; color: #94a3b8;">0 / 1000</span>
           </div>
-          <p style="margin: 0 0 6px 0; font-size: 11px; color: #94a3b8;">
+          <p style="margin: 0 0 6px 0; font-size: 11px; color: #94a3b8; line-height: 1.35;">
             Please explain in detail what happened so administrators can review this incident immediately:
           </p>
           <textarea id="nexReportDescriptionInput" rows="3" placeholder="Explain what happened in detail. Include quotes of what was said, context of the infraction, and any details to assist the Admin Review Desk..." style="
@@ -308,7 +367,7 @@
 
         <!-- Action Buttons -->
         <div style="display: flex; flex-direction: column; gap: 8px;">
-          <div style="display: flex; gap: 10px;">
+          <div class="nex-report-actions-row" style="display: flex; gap: 10px;">
             <button type="button" id="btnSubmitNexReport" style="
               flex: 1.5;
               padding: 12px;
@@ -549,11 +608,14 @@
     const recentMsgs = captureRecentMessagesEvidence(5);
     if (previewBox) {
       if (recentMsgs.length > 0) {
+        const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         previewBox.innerHTML = recentMsgs.map(m => `
-          <div style="margin-bottom: 4px; padding-bottom: 3px; border-bottom: 1px solid rgba(255,255,255,0.06);">
-            <span style="color: #00f2ff; font-weight: 700;">${m.sender}:</span>
-            <span style="color: #cbd5e1;"> ${m.text}</span>
-            <span style="color: #64748b; font-size: 9.5px; float: right;">${m.timestamp}</span>
+          <div style="margin-bottom: 5px; padding-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+            <div style="min-width: 0; flex: 1; overflow-wrap: anywhere;">
+              <span style="color: #00f2ff; font-weight: 700;">${esc(m.sender)}:</span>
+              <span style="color: #cbd5e1;"> ${esc(m.text)}</span>
+            </div>
+            <span style="color: #64748b; font-size: 9.5px; flex-shrink: 0; white-space: nowrap;">${esc(m.timestamp)}</span>
           </div>
         `).join('');
       } else {
