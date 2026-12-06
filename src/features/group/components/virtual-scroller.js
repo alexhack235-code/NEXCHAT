@@ -15,7 +15,7 @@ export class VirtualScroller {
    * @param {HTMLElement} container - The scroll container element
    * @param {Object} options
    * @param {number} [options.estimatedItemHeight=72]
-   * @param {number} [options.overscan=5]
+   * @param {number} [options.overscan=16]
    * @param {Function} options.renderItem - (item, element, index) => void
    * @param {Function} [options.onLoadMore] - Called when scrolled near top
    * @param {Function} [options.onBottomReached] - Called when scrolled to bottom
@@ -24,7 +24,7 @@ export class VirtualScroller {
   constructor(container, options = {}) {
     this._container = container;
     this._estimatedItemHeight = Math.max(24, Number(options.estimatedItemHeight) || 72);
-    this._overscan = Math.max(2, Number(options.overscan) || 5);
+    this._overscan = Math.max(16, Number(options.overscan) || 16);
     this._renderItem = options.renderItem;
     this._onLoadMore = options.onLoadMore;
     this._onBottomReached = options.onBottomReached;
@@ -100,6 +100,7 @@ export class VirtualScroller {
     this._container.style.setProperty('scroll-behavior', 'auto', 'important');
     this._container.style.touchAction = 'pan-y';
     this._container.style.webkitOverflowScrolling = 'touch';
+    this._container.style.contain = 'layout style paint';
 
     // Content wrapper in natural document flow
     this._content = document.createElement('div');
@@ -114,6 +115,7 @@ export class VirtualScroller {
     this._content.style.boxSizing = 'border-box';
     this._content.style.padding = '8px 12px 24px 12px';
     this._content.style.gap = '6px';
+    this._content.style.contain = 'layout style';
 
     // Rendered items container (flex column, pushed down by margin-top:auto so upward overflow always scrolls)
     this._rendered = document.createElement('div');
@@ -125,6 +127,7 @@ export class VirtualScroller {
     this._rendered.style.position = 'relative';
     this._rendered.style.boxSizing = 'border-box';
     this._rendered.style.gap = '4px';
+    this._rendered.style.contain = 'layout style';
 
     this._content.appendChild(this._rendered);
 
@@ -250,12 +253,11 @@ export class VirtualScroller {
   _processScrollFrame() {
     if (this._destroyed || !this._container || this._isPrepending) return;
 
-    // READ phase: gather all layout metrics before any DOM writes
+    // READ phase: gather container scroll metrics before any DOM writes
     const prevTop = this._scrollTop;
     const curTop = this._container.scrollTop;
     const scrollHeight = this._container.scrollHeight;
     const clientHeight = this._container.clientHeight;
-    this._measureMountedHeights();
 
     if (curTop < prevTop - 1) {
       this._lastUserScrollUpAt = Date.now();
@@ -269,7 +271,7 @@ export class VirtualScroller {
     const wasNearBottom = this._isNearBottom;
     this._isNearBottom = (scrollHeight - curTop - clientHeight) < SCROLL_TO_BOTTOM_THRESHOLD;
 
-    // WRITE phase: update FAB & virtual window
+    // WRITE phase: update FAB & virtual window (only when hysteresis thresholds cross)
     if (wasNearBottom !== this._isNearBottom) {
       this._syncScrollToBottomButton();
     }
@@ -415,17 +417,23 @@ export class VirtualScroller {
   _updateVisibleWindowIfNeeded() {
     const n = this._items.length;
     if (n === 0 || this._destroyed) return;
-    const win = this._computeWindow();
+    let win = this._computeWindow();
+    const renderedStart = this._visibleStart;
+    const renderedEnd = this._visibleEnd;
+    const nextStart = win.firstVisible;
+    const nextEnd = win.lastVisible;
+
     const needsWindowUpdate =
-      this._visibleEnd < 0 ||
-      this._visibleEnd >= n ||
-      (this._visibleStart > 0 && win.firstVisible <= this._visibleStart + 1) ||
-      (this._visibleEnd < n - 1 && win.lastVisible >= this._visibleEnd - 1) ||
-      (this._isNearBottom && this._visibleEnd < n - 1) ||
-      (win.start > this._visibleStart + this._overscan + 4) ||
-      (win.end < this._visibleEnd - this._overscan - 4);
+      renderedEnd < 0 ||
+      renderedEnd >= n ||
+      (renderedStart > 0 && nextStart < renderedStart + 4) ||
+      (renderedEnd < n - 1 && nextEnd > renderedEnd - 4) ||
+      (this._isNearBottom && renderedEnd < n - 1);
 
     if (needsWindowUpdate) {
+      // Measure mounted heights only right before a window shift so steady scroll frames stay DOM/layout-free
+      this._measureMountedHeights();
+      win = this._computeWindow();
       this._renderWindow(win, { animateNew: false });
     }
   }
@@ -468,6 +476,7 @@ export class VirtualScroller {
         node.style.flexDirection = 'column';
         node.style.width = '100%';
         node.style.boxSizing = 'border-box';
+        node.style.contain = item.type === 'date-separator' ? 'layout style' : 'layout style paint';
         node._lastRenderedItem = item;
         node._lastRenderedSig = itemSig;
 
@@ -509,11 +518,38 @@ export class VirtualScroller {
         const child = this._rendered.children[i];
         if (!desiredSet.has(child)) child.remove();
       }
-      for (let i = 0; i < desiredNodes.length; i++) {
-        const node = desiredNodes[i];
-        const currentAtIdx = this._rendered.children[i];
-        if (currentAtIdx !== node) {
-          this._rendered.insertBefore(node, currentAtIdx || null);
+
+      const firstExisting = this._rendered.firstElementChild;
+      if (firstExisting) {
+        const firstExistingIdx = desiredNodes.indexOf(firstExisting);
+        if (firstExistingIdx > 0) {
+          const leadingFrag = document.createDocumentFragment();
+          for (let i = 0; i < firstExistingIdx; i++) {
+            leadingFrag.appendChild(desiredNodes[i]);
+          }
+          this._rendered.insertBefore(leadingFrag, firstExisting);
+        }
+      }
+
+      const lastExisting = this._rendered.lastElementChild;
+      if (lastExisting) {
+        const lastExistingIdx = desiredNodes.indexOf(lastExisting);
+        if (lastExistingIdx !== -1 && lastExistingIdx < desiredNodes.length - 1) {
+          const trailingFrag = document.createDocumentFragment();
+          for (let i = lastExistingIdx + 1; i < desiredNodes.length; i++) {
+            trailingFrag.appendChild(desiredNodes[i]);
+          }
+          this._rendered.appendChild(trailingFrag);
+        }
+      }
+
+      if (this._rendered.children.length !== desiredNodes.length) {
+        for (let i = 0; i < desiredNodes.length; i++) {
+          const node = desiredNodes[i];
+          const currentAtIdx = this._rendered.children[i];
+          if (currentAtIdx !== node) {
+            this._rendered.insertBefore(node, currentAtIdx || null);
+          }
         }
       }
     }
