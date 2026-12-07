@@ -62,7 +62,7 @@ const rootFiles = fs.readdirSync('.').filter(file => {
   return rootFileExtensions.includes(ext) && file !== 'vite.config.js';
 });
 
-const forceOverwriteRootFiles = ['dom.html', 'admin-dashboard.html'];
+const forceOverwriteRootFiles = ['admin-dashboard.html'];
 for (const file of rootFiles) {
   const destPath = path.join(distDir, file);
   // Never overwrite any JS file that Vite already built into dist
