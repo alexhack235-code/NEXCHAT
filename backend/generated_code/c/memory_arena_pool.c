@@ -22,7 +22,7 @@ static inline MemoryArena arena_create(size_t capacity) {
 }
 
 static inline void *arena_alloc(MemoryArena *arena, size_t size, size_t align) {
-    if (!arena || !arena->buffer || align == 0 || (align & (align - 1u)) != 0) {
+    if (!arena || !arena->buffer || size == 0 || align == 0 || (align & (align - 1u)) != 0) {
         return NULL;
     }
     if (arena->offset > arena->capacity) {
@@ -42,7 +42,7 @@ static inline void *arena_alloc(MemoryArena *arena, size_t size, size_t align) {
 
     uintptr_t aligned_ptr = (current_ptr + mask) & ~mask;
     size_t aligned_offset = (size_t)(aligned_ptr - base);
-    if (aligned_offset > arena->capacity || size > arena->capacity - aligned_offset) {
+    if (aligned_offset >= arena->capacity || size > arena->capacity - aligned_offset) {
         return NULL; // Out of memory in arena
     }
 

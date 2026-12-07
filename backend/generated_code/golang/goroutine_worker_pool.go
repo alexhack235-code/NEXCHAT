@@ -14,11 +14,19 @@ type WorkerPool struct {
 	maxWorkers int
 	taskQueue  chan Task
 	wg         sync.WaitGroup
+	mu         sync.RWMutex
+	closed     bool
 	ctx        context.Context
 	cancel     context.CancelFunc
 }
 
 func NewWorkerPool(workers int, queueSize int) *WorkerPool {
+	if workers <= 0 {
+		workers = 1
+	}
+	if queueSize <= 0 {
+		queueSize = 1
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &WorkerPool{
 		maxWorkers: workers,
@@ -51,6 +59,14 @@ func (p *WorkerPool) start() {
 }
 
 func (p *WorkerPool) Submit(t Task) bool {
+	if t == nil {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.closed {
+		return false
+	}
 	select {
 	case p.taskQueue <- t:
 		return true
@@ -60,7 +76,12 @@ func (p *WorkerPool) Submit(t Task) bool {
 }
 
 func (p *WorkerPool) Shutdown() {
-	close(p.taskQueue)
+	p.mu.Lock()
+	if !p.closed {
+		p.closed = true
+		close(p.taskQueue)
+	}
+	p.mu.Unlock()
 	p.wg.Wait()
 	p.cancel()
 }

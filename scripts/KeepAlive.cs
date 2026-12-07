@@ -9,12 +9,6 @@ namespace KeepAliveApp
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern uint SetThreadExecutionState(uint esFlags);
 
-        [DllImport("user32.dll")]
-        public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
-
-        [DllImport("user32.dll")]
-        public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
 
@@ -24,6 +18,9 @@ namespace KeepAliveApp
         private delegate bool EventHandler(CtrlType sig);
         private static EventHandler _handler;
         private static uint _mainThreadId = 0;
+
+        private static readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
+        private static readonly ManualResetEvent _cleanupDoneEvent = new ManualResetEvent(false);
 
         enum CtrlType
         {
@@ -38,10 +35,6 @@ namespace KeepAliveApp
         public const uint ES_SYSTEM_REQUIRED = 0x00000001;
         public const uint ES_DISPLAY_REQUIRED = 0x00000002;
         public const uint ES_AWAYMODE_REQUIRED = 0x00000040;
-
-        private const byte VK_F15 = 0x7E;
-        private const uint KEYEVENTF_KEYUP = 0x0002;
-        private const uint MOUSEEVENTF_MOVE = 0x0001;
 
         private static volatile bool _running = true;
 
@@ -62,35 +55,48 @@ namespace KeepAliveApp
             Console.Write(text);
         }
 
-        private static bool Handler(CtrlType sig)
+        private static void RequestShutdownAndWaitForOwnerCleanup(int waitMs)
         {
             _running = false;
-            RestorePower();
-            return false;
+            try { _stopEvent.Set(); } catch { }
+            if (GetCurrentThreadId() != _mainThreadId && waitMs > 0)
+            {
+                try { _cleanupDoneEvent.WaitOne(waitMs); } catch { }
+            }
         }
 
-        private static void RestorePower()
+        private static bool Handler(CtrlType sig)
         {
-            // SetThreadExecutionState applies per-thread; clear current thread state safely
-            SetThreadExecutionState(ES_CONTINUOUS);
+            // Signal owner thread so SetThreadExecutionState(ES_CONTINUOUS) runs on _mainThreadId
+            RequestShutdownAndWaitForOwnerCleanup(1500);
+            return sig == CtrlType.CTRL_C_EVENT || sig == CtrlType.CTRL_BREAK_EVENT;
+        }
+
+        private static void RestorePowerOnOwnerThread()
+        {
+            // SetThreadExecutionState is per-thread; only the thread that asserted
+            // ES_CONTINUOUS | ES_*_REQUIRED can properly clear its own state.
+            if (GetCurrentThreadId() == _mainThreadId)
+            {
+                SetThreadExecutionState(ES_CONTINUOUS);
+            }
         }
 
         static void Main(string[] args)
         {
             _mainThreadId = GetCurrentThreadId();
-            _handler += new EventHandler(Handler);
+            _handler = new EventHandler(Handler);
             SetConsoleCtrlHandler(_handler, true);
 
             Console.CancelKeyPress += (sender, e) =>
             {
-                _running = false;
-                RestorePower();
+                e.Cancel = true;
+                RequestShutdownAndWaitForOwnerCleanup(0);
             };
 
             AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
             {
-                _running = false;
-                RestorePower();
+                RequestShutdownAndWaitForOwnerCleanup(1000);
             };
 
             int intervalSeconds = 30;
@@ -111,61 +117,50 @@ namespace KeepAliveApp
             try { Console.ResetColor(); } catch { }
             SafeWriteLine(ConsoleColor.Cyan, "============================================================");
             SafeWriteLine(ConsoleColor.Green, "[STATUS] Active and running");
-            SafeWriteLine(ConsoleColor.Yellow, "[POWER]  Display sleep and system standby: BLOCKED");
-            SafeWriteLine(ConsoleColor.Yellow, "[TABS]   Inactivity pulse: Active (VK_F15 virtual key + micro-nudge)");
-            SafeWriteLine(ConsoleColor.Gray, "[CYCLE]  Pulse interval: Every " + intervalSeconds + " seconds");
+            SafeWriteLine(ConsoleColor.Yellow, "[POWER]  Display sleep and system standby: BLOCKED (SetThreadExecutionState)");
+            SafeWriteLine(ConsoleColor.Gray, "[CYCLE]  Refresh interval: Every " + intervalSeconds + " seconds");
             SafeWriteLine(ConsoleColor.Cyan, "[EXIT]   Press CTRL+C or close this window to stop anytime");
             SafeWriteLine(ConsoleColor.DarkGray, "------------------------------------------------------------");
             Console.WriteLine();
 
-            // Set continuous awake state on main thread
-            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED);
-
             var monotonicWatch = System.Diagnostics.Stopwatch.StartNew();
             int pulseCount = 0;
 
-            while (_running)
+            try
             {
-                pulseCount++;
-                DateTime wallNow = DateTime.Now;
-                TimeSpan elapsed = monotonicWatch.Elapsed;
-                string uptime = string.Format("{0:D2}h {1:D2}m {2:D2}s", (int)elapsed.TotalHours, elapsed.Minutes, elapsed.Seconds);
-
-                // Refresh power state on main thread
+                // Assert continuous awake state on the owner thread
                 SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED);
 
-                // Send F15 key down & up
-                keybd_event(VK_F15, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(10);
-                keybd_event(VK_F15, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-
-                // Micro mouse nudge: 1px right and back in 15ms
-                mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(15);
-                mouse_event(MOUSEEVENTF_MOVE, -1, 0, 0, UIntPtr.Zero);
-
-                SafeWrite(ConsoleColor.Green, "[" + wallNow.ToString("HH:mm:ss") + "] ");
-                SafeWrite(ConsoleColor.White, "Pulse #" + pulseCount);
-                SafeWrite(ConsoleColor.DarkGray, " | ");
-                SafeWrite(ConsoleColor.Cyan, "Uptime: " + uptime);
-                SafeWrite(ConsoleColor.DarkGray, " | ");
-                SafeWriteLine(ConsoleColor.Green, "Tab & Desktop Active");
-
-                // Overflow-safe interval sleep in 500ms slices
-                long slices = (long)intervalSeconds * 2L;
-                for (long i = 0; i < slices; i++)
+                while (_running)
                 {
-                    if (!_running) break;
-                    Thread.Sleep(500);
+                    pulseCount++;
+                    DateTime wallNow = DateTime.Now;
+                    TimeSpan elapsed = monotonicWatch.Elapsed;
+                    string uptime = string.Format("{0:D2}h {1:D2}m {2:D2}s", (int)elapsed.TotalHours, elapsed.Minutes, elapsed.Seconds);
+
+                    // Refresh power state on owner thread without injecting global foreground input
+                    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED);
+
+                    SafeWrite(ConsoleColor.Green, "[" + wallNow.ToString("HH:mm:ss") + "] ");
+                    SafeWrite(ConsoleColor.White, "Pulse #" + pulseCount);
+                    SafeWrite(ConsoleColor.DarkGray, " | ");
+                    SafeWrite(ConsoleColor.Cyan, "Uptime: " + uptime);
+                    SafeWrite(ConsoleColor.DarkGray, " | ");
+                    SafeWriteLine(ConsoleColor.Green, "System Awake Active");
+
+                    if (_stopEvent.WaitOne(intervalSeconds * 1000))
+                    {
+                        break;
+                    }
                 }
             }
-
-            // Guaranteed cleanup on main thread before exiting
-            if (GetCurrentThreadId() == _mainThreadId)
+            finally
             {
-                RestorePower();
+                RestorePowerOnOwnerThread();
+                try { _cleanupDoneEvent.Set(); } catch { }
+                try { SetConsoleCtrlHandler(_handler, false); } catch { }
+                try { Console.ResetColor(); } catch { }
             }
-            try { Console.ResetColor(); } catch { }
         }
     }
 }

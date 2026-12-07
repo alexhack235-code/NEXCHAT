@@ -142,6 +142,45 @@ class RustEngine:
                     dll.nexium_micro_thinking_run.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]
                     dll.nexium_micro_thinking_run.restype = ctypes.c_int
 
+                # Safe length-bounded (_n) FFI exports
+                if hasattr(dll, "nexium_chunk_text_n"):
+                    dll.nexium_chunk_text_n.argtypes = [
+                        ctypes.c_char_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t
+                    ]
+                    dll.nexium_chunk_text_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_safety_scan_n"):
+                    dll.nexium_safety_scan_n.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+                    dll.nexium_safety_scan_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_mask_pii_n"):
+                    dll.nexium_mask_pii_n.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+                    dll.nexium_mask_pii_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_bm25_score_batch_n"):
+                    dll.nexium_bm25_score_batch_n.argtypes = [
+                        ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t
+                    ]
+                    dll.nexium_bm25_score_batch_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_str_similarity_n"):
+                    dll.nexium_str_similarity_n.argtypes = [
+                        ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int
+                    ]
+                    dll.nexium_str_similarity_n.restype = ctypes.c_double
+                if hasattr(dll, "nexium_cot_decompose_n"):
+                    dll.nexium_cot_decompose_n.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+                    dll.nexium_cot_decompose_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_tot_evaluate_branches_n"):
+                    dll.nexium_tot_evaluate_branches_n.argtypes = [
+                        ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t
+                    ]
+                    dll.nexium_tot_evaluate_branches_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_symbolic_verify_n"):
+                    dll.nexium_symbolic_verify_n.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+                    dll.nexium_symbolic_verify_n.restype = ctypes.c_int
+                if hasattr(dll, "nexium_micro_thinking_run_n"):
+                    dll.nexium_micro_thinking_run_n.argtypes = [
+                        ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t
+                    ]
+                    dll.nexium_micro_thinking_run_n.restype = ctypes.c_int
+
                 self._dll = dll
                 self._is_native = True
                 logger.info(f"NEXIUM Native Rust Engine loaded successfully from {DLL_PATH}")
@@ -156,12 +195,17 @@ class RustEngine:
     def is_native(self) -> bool:
         return self._is_native
 
-    def _call_string_fn(self, fn, *args, buf_size: int = 131072) -> str:
-        buf = ctypes.create_string_buffer(buf_size)
-        written = fn(*args, buf, buf_size)
-        if written < 0:
-            return ""
-        return buf.value.decode("utf-8", errors="replace")
+    def _call_string_fn(self, fn, *args, buf_size: int = 131072, max_buf_size: int = 67108864) -> str:
+        cur_size = max(16, int(buf_size))
+        while True:
+            buf = ctypes.create_string_buffer(cur_size)
+            written = fn(*args, buf, cur_size)
+            if written < 0:
+                return ""
+            if written >= cur_size - 4 and cur_size < max_buf_size:
+                cur_size = min(cur_size * 2, max_buf_size)
+                continue
+            return bytes(buf.raw[:written]).decode("utf-8", errors="replace")
 
     def get_version(self) -> str:
         if self._is_native:
@@ -189,24 +233,26 @@ class RustEngine:
         self, query: List[float], docs: List[List[float]], k: int = 5
     ) -> List[Tuple[int, float]]:
         num_docs = len(docs)
-        if not query or num_docs == 0:
+        if not query or num_docs == 0 or k <= 0:
             return []
         dim = len(query)
         k = min(k, num_docs)
 
-        if self._is_native:
+        is_rectangular = all(hasattr(doc, "__len__") and len(doc) == dim for doc in docs)
+        if self._is_native and is_rectangular:
             q_arr = (ctypes.c_float * dim)(*query)
             flat_docs = [val for doc in docs for val in doc]
-            docs_arr = (ctypes.c_float * len(flat_docs))(*flat_docs)
+            if len(flat_docs) == num_docs * dim:
+                docs_arr = (ctypes.c_float * len(flat_docs))(*flat_docs)
 
-            indices_arr = (ctypes.c_size_t * k)()
-            scores_arr = (ctypes.c_float * k)()
+                indices_arr = (ctypes.c_size_t * k)()
+                scores_arr = (ctypes.c_float * k)()
 
-            ret = self._dll.nexium_top_k_rerank(
-                q_arr, docs_arr, num_docs, dim, k, indices_arr, scores_arr
-            )
-            if ret == 0:
-                return [(int(indices_arr[i]), float(scores_arr[i])) for i in range(k)]
+                ret = self._dll.nexium_top_k_rerank(
+                    q_arr, docs_arr, num_docs, dim, k, indices_arr, scores_arr
+                )
+                if ret == 0:
+                    return [(int(indices_arr[i]), float(scores_arr[i])) for i in range(k)]
 
         # Python fallback
         scored = []
@@ -220,17 +266,29 @@ class RustEngine:
     # 2. Semantic Document Chunking (Pure Rust)
     # =========================================================================
     def chunk_text(self, text: str, max_chars: int = 1000, overlap: int = 150) -> List[Dict[str, Any]]:
-        if not text:
+        if not text or max_chars <= 0:
             return []
+        safe_overlap = max(0, overlap)
         if self._is_native:
-            needed_buf = max(len(text) * 4, 65536)
-            json_str = self._call_string_fn(
-                self._dll.nexium_chunk_text,
-                text.encode("utf-8"),
-                max_chars,
-                overlap,
-                buf_size=needed_buf,
-            )
+            raw_bytes = text.encode("utf-8")
+            needed_buf = max(len(raw_bytes) * 4, 65536)
+            if hasattr(self._dll, "nexium_chunk_text_n"):
+                json_str = self._call_string_fn(
+                    self._dll.nexium_chunk_text_n,
+                    raw_bytes,
+                    len(raw_bytes),
+                    max_chars,
+                    safe_overlap,
+                    buf_size=needed_buf,
+                )
+            else:
+                json_str = self._call_string_fn(
+                    self._dll.nexium_chunk_text,
+                    raw_bytes,
+                    max_chars,
+                    safe_overlap,
+                    buf_size=needed_buf,
+                )
             if json_str:
                 try:
                     return json.loads(json_str)
@@ -245,12 +303,22 @@ class RustEngine:
             p = p.strip()
             if not p:
                 continue
-            if len(current) + len(p) + 2 <= max_chars:
-                current = (current + "\n\n" + p).strip()
+            sep_len = 2 if current else 0
+            if len(current) + sep_len + len(p) <= max_chars:
+                current = (current + "\n\n" + p) if current else p
             else:
                 if current:
                     chunks.append(current)
-                current = p
+                    current = ""
+                if len(p) <= max_chars:
+                    current = p
+                else:
+                    for i in range(0, len(p), max_chars):
+                        piece = p[i:i + max_chars]
+                        if len(piece) == max_chars:
+                            chunks.append(piece)
+                        else:
+                            current = piece
         if current:
             chunks.append(current)
         return [{"index": i, "chars": len(c), "text": c} for i, c in enumerate(chunks)]
@@ -266,11 +334,20 @@ class RustEngine:
         if not text:
             return {"safe": True, "risk_score": 0.0, "flags": []}
         if self._is_native:
-            json_str = self._call_string_fn(
-                self._dll.nexium_safety_scan,
-                text.encode("utf-8"),
-                buf_size=4096,
-            )
+            raw_bytes = text.encode("utf-8")
+            if hasattr(self._dll, "nexium_safety_scan_n"):
+                json_str = self._call_string_fn(
+                    self._dll.nexium_safety_scan_n,
+                    raw_bytes,
+                    len(raw_bytes),
+                    buf_size=4096,
+                )
+            else:
+                json_str = self._call_string_fn(
+                    self._dll.nexium_safety_scan,
+                    raw_bytes,
+                    buf_size=4096,
+                )
             if json_str:
                 try:
                     return json.loads(json_str)
@@ -294,12 +371,21 @@ class RustEngine:
         if not text:
             return ""
         if self._is_native:
-            needed_buf = max(len(text) * 2, 4096)
-            masked = self._call_string_fn(
-                self._dll.nexium_mask_pii,
-                text.encode("utf-8"),
-                buf_size=needed_buf,
-            )
+            raw_bytes = text.encode("utf-8")
+            needed_buf = max(len(raw_bytes) * 2, 4096)
+            if hasattr(self._dll, "nexium_mask_pii_n"):
+                masked = self._call_string_fn(
+                    self._dll.nexium_mask_pii_n,
+                    raw_bytes,
+                    len(raw_bytes),
+                    buf_size=needed_buf,
+                )
+            else:
+                masked = self._call_string_fn(
+                    self._dll.nexium_mask_pii,
+                    raw_bytes,
+                    buf_size=needed_buf,
+                )
             if masked:
                 return masked
         return text
@@ -311,17 +397,30 @@ class RustEngine:
         if not query or not docs:
             return [0.0] * len(docs)
         if self._is_native:
+            q_bytes = query.encode("utf-8")
             docs_json = json.dumps(docs).encode("utf-8")
             needed_buf = max(len(docs) * 32, 4096)
-            json_str = self._call_string_fn(
-                self._dll.nexium_bm25_score_batch,
-                query.encode("utf-8"),
-                docs_json,
-                buf_size=needed_buf,
-            )
+            if hasattr(self._dll, "nexium_bm25_score_batch_n"):
+                json_str = self._call_string_fn(
+                    self._dll.nexium_bm25_score_batch_n,
+                    q_bytes,
+                    len(q_bytes),
+                    docs_json,
+                    len(docs_json),
+                    buf_size=needed_buf,
+                )
+            else:
+                json_str = self._call_string_fn(
+                    self._dll.nexium_bm25_score_batch,
+                    q_bytes,
+                    docs_json,
+                    buf_size=needed_buf,
+                )
             if json_str:
                 try:
-                    return json.loads(json_str)
+                    parsed = json.loads(json_str)
+                    if isinstance(parsed, list) and len(parsed) == len(docs):
+                        return parsed
                 except Exception:
                     pass
 
@@ -382,7 +481,11 @@ class RustEngine:
     def str_similarity(self, s1: str, s2: str, algo: str = "jaro_winkler") -> float:
         if self._is_native:
             code = 0 if algo == "jaro_winkler" else 1
-            return float(self._dll.nexium_str_similarity(s1.encode("utf-8"), s2.encode("utf-8"), code))
+            b1 = s1.encode("utf-8")
+            b2 = s2.encode("utf-8")
+            if hasattr(self._dll, "nexium_str_similarity_n"):
+                return float(self._dll.nexium_str_similarity_n(b1, len(b1), b2, len(b2), code))
+            return float(self._dll.nexium_str_similarity(b1, b2, code))
         return 1.0 if s1 == s2 else 0.0
 
     # =========================================================================
@@ -416,7 +519,11 @@ class RustEngine:
 
         if self._is_native and hasattr(self._dll, "nexium_cot_decompose"):
             try:
-                raw_json = self._call_string_fn(self._dll.nexium_cot_decompose, thought.encode("utf-8"))
+                t_bytes = thought.encode("utf-8")
+                if hasattr(self._dll, "nexium_cot_decompose_n"):
+                    raw_json = self._call_string_fn(self._dll.nexium_cot_decompose_n, t_bytes, len(t_bytes))
+                else:
+                    raw_json = self._call_string_fn(self._dll.nexium_cot_decompose, t_bytes)
                 if raw_json:
                     return json.loads(raw_json)
             except Exception as e:
@@ -466,8 +573,13 @@ class RustEngine:
 
         if self._is_native and hasattr(self._dll, "nexium_tot_evaluate_branches"):
             try:
-                payload = json.dumps([{"branch": b} for b in branches])
-                raw_json = self._call_string_fn(self._dll.nexium_tot_evaluate_branches, payload.encode("utf-8"))
+                payload = json.dumps([{"branch": b} for b in branches]).encode("utf-8")
+                if hasattr(self._dll, "nexium_tot_evaluate_branches_n"):
+                    raw_json = self._call_string_fn(
+                        self._dll.nexium_tot_evaluate_branches_n, payload, len(payload)
+                    )
+                else:
+                    raw_json = self._call_string_fn(self._dll.nexium_tot_evaluate_branches, payload)
                 if raw_json:
                     return json.loads(raw_json)
             except Exception as e:
@@ -507,7 +619,11 @@ class RustEngine:
 
         if self._is_native and hasattr(self._dll, "nexium_symbolic_verify"):
             try:
-                raw_json = self._call_string_fn(self._dll.nexium_symbolic_verify, expression.encode("utf-8"))
+                e_bytes = expression.encode("utf-8")
+                if hasattr(self._dll, "nexium_symbolic_verify_n"):
+                    raw_json = self._call_string_fn(self._dll.nexium_symbolic_verify_n, e_bytes, len(e_bytes))
+                else:
+                    raw_json = self._call_string_fn(self._dll.nexium_symbolic_verify, e_bytes)
                 if raw_json:
                     return json.loads(raw_json)
             except Exception as e:
@@ -542,7 +658,7 @@ class RustEngine:
     def mcts_cognitive_rollout(self, simulations: int = 100, exploration_constant: float = 1.414) -> Dict[str, Any]:
         """Runs MCTS UCB1 rollout to find the globally optimal reasoning path."""
         sims = max(10, min(10000, simulations))
-        c = 1.414 if exploration_constant <= 0.0 else exploration_constant
+        c = 1.414 if (not math.isfinite(exploration_constant) or exploration_constant <= 0.0) else exploration_constant
 
         if self._is_native and hasattr(self._dll, "nexium_mcts_thought_rollout"):
             try:
@@ -629,7 +745,11 @@ class RustEngine:
 
         if self._is_native and hasattr(self._dll, "nexium_micro_thinking_run"):
             try:
-                raw_json = self._call_string_fn(self._dll.nexium_micro_thinking_run, prompt.encode("utf-8"))
+                p_bytes = prompt.encode("utf-8")
+                if hasattr(self._dll, "nexium_micro_thinking_run_n"):
+                    raw_json = self._call_string_fn(self._dll.nexium_micro_thinking_run_n, p_bytes, len(p_bytes))
+                else:
+                    raw_json = self._call_string_fn(self._dll.nexium_micro_thinking_run, p_bytes)
                 if raw_json:
                     return json.loads(raw_json)
             except Exception as e:

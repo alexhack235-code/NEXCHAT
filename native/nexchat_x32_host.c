@@ -84,6 +84,7 @@ __declspec(dllimport) DWORD __stdcall GetCurrentProcessId(void);
 __declspec(dllimport) void *__stdcall VirtualAlloc(void *lpAddress, SIZE_T dwSize, DWORD flAllocationType, DWORD flProtect);
 __declspec(dllimport) BOOL __stdcall VirtualProtect(void *lpAddress, SIZE_T dwSize, DWORD flNewProtect, DWORD *lpflOldProtect);
 __declspec(dllimport) BOOL __stdcall VirtualFree(void *lpAddress, SIZE_T dwSize, DWORD dwFreeType);
+__declspec(dllimport) BOOL __stdcall FlushInstructionCache(HANDLE hProcess, const void *lpBaseAddress, SIZE_T dwSize);
 __declspec(dllimport) HANDLE __stdcall GetProcessHeap(void);
 __declspec(dllimport) DWORD __stdcall GetProcessHeaps(DWORD NumberOfHeaps, HANDLE *ProcessHeaps);
 __declspec(dllimport) void *__stdcall HeapAlloc(HANDLE hHeap, DWORD dwFlags, SIZE_T dwBytes);
@@ -257,7 +258,7 @@ static void out_hex32(uint32_t v) {
     out_str(buf);
 }
 
-static void out_hex64(uint64_t v) {
+static void __attribute__((unused)) out_hex64(uint64_t v) {
     static const char H[] = "0123456789ABCDEF";
     char buf[19];
     buf[0] = '0';
@@ -271,20 +272,29 @@ static void out_hex64(uint64_t v) {
 
 static uint64_t NOINLINE nex_x32_rdtsc(void) {
     uint32_t lo = 0, hi = 0;
-    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    __asm__ __volatile__("lfence; rdtsc" : "=a"(lo), "=d"(hi));
     return ((uint64_t)hi << 32) | lo;
 }
 
 static void resolve_paths(void) {
     char exePath[512];
     exePath[0] = '\0';
-    DWORD n = GetModuleFileNameA(NULL, exePath, sizeof(exePath));
-    if (n > 0) {
-        size_t lastSlash = 0;
+    DWORD n = GetModuleFileNameA(NULL, exePath, (DWORD)sizeof(exePath));
+    if (n == 0) {
+        cstr_copy(exePath, ".", sizeof(exePath));
+    } else if (n >= (DWORD)sizeof(exePath)) {
+        exePath[sizeof(exePath) - 1] = '\0';
+        size_t lastSlash = (size_t)-1;
         for (size_t i = 0; exePath[i]; i++) {
             if (exePath[i] == '\\' || exePath[i] == '/') lastSlash = i;
         }
-        if (lastSlash > 0) exePath[lastSlash] = '\0';
+        if (lastSlash != (size_t)-1 && lastSlash > 0) exePath[lastSlash] = '\0';
+    } else {
+        size_t lastSlash = (size_t)-1;
+        for (size_t i = 0; i < (size_t)n && exePath[i]; i++) {
+            if (exePath[i] == '\\' || exePath[i] == '/') lastSlash = i;
+        }
+        if (lastSlash != (size_t)-1 && lastSlash > 0) exePath[lastSlash] = '\0';
     }
     cstr_copy(g_baseDir, exePath, sizeof(g_baseDir));
     cstr_copy(g_distDir, g_baseDir, sizeof(g_distDir));
@@ -419,6 +429,7 @@ NOINLINE void nex_x32_stage_heap_and_wx_probe(void) {
         DWORD oldProt = 0;
         vpOk = VirtualProtect(wxPage, 4096, PAGE_EXECUTE_READ, &oldProt);
         if (vpOk) {
+            FlushInstructionCache(GetCurrentProcess(), wxPage, 4096);
             wxRet = ((int (*)(void))wxPage)();
         }
         g_x32Report.wx_canary_addr = (uint32_t)(uintptr_t)wxPage;
@@ -445,7 +456,7 @@ NOINLINE void nex_x32_stage_heap_and_wx_probe(void) {
    STAGE 4: Hardened 32-bit MemoryArena Alignment & Overflow Edge Checks
    ========================================================================= */
 static void *arena_alloc_safe_x32(NexArenaX32 *arena, size_t size, size_t align) {
-    if (!arena || !arena->buffer) return NULL;
+    if (!arena || !arena->buffer || size == 0) return NULL;
     if (align == 0 || (align & (align - 1u)) != 0) return NULL;
     if (arena->offset > arena->capacity) return NULL;
 
@@ -458,7 +469,7 @@ static void *arena_alloc_safe_x32(NexArenaX32 *arena, size_t size, size_t align)
 
     uintptr_t aligned = (cur + mask) & ~mask;
     size_t aligned_offset = (size_t)(aligned - base);
-    if (aligned_offset > arena->capacity) return NULL;
+    if (aligned_offset >= arena->capacity) return NULL;
     if (size > arena->capacity - aligned_offset) return NULL;
 
     size_t nextOff = aligned_offset + size;
@@ -541,7 +552,10 @@ NOINLINE void nex_x32_stage_arena_edge_checks(void) {
    STAGE 5: Scan Compiled dist/ Web Bundle Footprint
    ========================================================================= */
 static uint64_t scan_dir_files(const char *dirPath, uint32_t *outCount, uint32_t depth) {
-    if (depth > 16) return 0;
+    if (!dirPath || depth > 16u) return 0;
+
+    size_t dirLen = cstr_len(dirPath);
+    if (dirLen + 3u >= 512u) return 0;
 
     char pattern[512];
     cstr_copy(pattern, dirPath, sizeof(pattern));
@@ -556,6 +570,9 @@ static uint64_t scan_dir_files(const char *dirPath, uint32_t *outCount, uint32_t
         if (fd.cFileName[0] == '.' && (fd.cFileName[1] == '\0' || (fd.cFileName[1] == '.' && fd.cFileName[2] == '\0'))) {
             continue;
         }
+        size_t nameLen = cstr_len(fd.cFileName);
+        if (dirLen + 1u + nameLen + 1u > 512u) continue;
+
         char full[512];
         cstr_copy(full, dirPath, sizeof(full));
         cstr_cat(full, "\\", sizeof(full));
@@ -592,6 +609,7 @@ int main(void) {
     resolve_paths();
 
     const char *cmd = GetCommandLineA();
+    bool wantAudit = cstr_contains_ci(cmd, "--audit");
     bool wantPause = cstr_contains_ci(cmd, "--pause");
     bool noPause   = cstr_contains_ci(cmd, "--nopause");
     bool dbgAttached = false;
@@ -607,10 +625,11 @@ int main(void) {
     nex_x32_stage_scan_dist_footprint();
 
     out_str("\n==================================================================\n");
-    out_str("  X32DBG DIAGNOSTIC RUN COMPLETE - EXIT 0\n");
+    out_str("  X32DBG DIAGNOSTIC RUN COMPLETE (dbg="); out_u32(dbgAttached ? 1u : 0u);
+    out_str(") - EXIT 0\n");
     out_str("==================================================================\n");
 
-    if (!noPause && wantPause) {
+    if (!noPause && (wantPause || (dbgAttached && !wantAudit))) {
         out_str("\n[x32dbg Pause] Press Enter to exit...\n");
         HANDLE hIn = GetStdHandle((DWORD)-10);
         char buf[8];

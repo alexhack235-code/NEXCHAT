@@ -164,9 +164,26 @@ function verifyAntiDebug() {
  * Constant-Time ARX ChaCha20 Stream Cipher (Layer 50)
  */
 function encryptChaCha20ConstantTime(key32, nonce12, counter, inputBuf) {
+  const keyBuf = Buffer.isBuffer(key32) ? key32 : Buffer.from(key32 || []);
+  const nonceBuf = Buffer.isBuffer(nonce12) ? nonce12 : Buffer.from(nonce12 || []);
+  const inBuf = Buffer.isBuffer(inputBuf) ? inputBuf : Buffer.from(inputBuf || []);
+
+  if (keyBuf.length < 32) {
+    throw new RangeError(`ChaCha20 key must be at least 32 bytes (got ${keyBuf.length})`);
+  }
+  if (nonceBuf.length < 12) {
+    throw new RangeError(`ChaCha20 nonce must be at least 12 bytes (got ${nonceBuf.length})`);
+  }
+  if (inBuf.length === 0) {
+    return Buffer.alloc(0);
+  }
+
+  const keySlice = keyBuf.subarray(0, 32);
+  const nonceSlice = nonceBuf.subarray(0, 12);
+
   if (nativeLoaded && fortress_vault_chacha20_stream) {
-    const outBuf = Buffer.alloc(inputBuf.length);
-    fortress_vault_chacha20_stream(key32, nonce12, counter, inputBuf, outBuf, inputBuf.length);
+    const outBuf = Buffer.alloc(inBuf.length);
+    fortress_vault_chacha20_stream(keySlice, nonceSlice, counter >>> 0, inBuf, outBuf, inBuf.length);
     return outBuf;
   }
 
@@ -174,9 +191,9 @@ function encryptChaCha20ConstantTime(key32, nonce12, counter, inputBuf) {
   const crypto = require('crypto');
   const iv16 = Buffer.alloc(16);
   iv16.writeUInt32LE((counter >>> 0), 0);
-  Buffer.from(nonce12).copy(iv16, 4, 0, 12);
-  const cipher = crypto.createCipheriv('chacha20', key32, iv16);
-  return Buffer.concat([cipher.update(inputBuf), cipher.final()]);
+  nonceSlice.copy(iv16, 4, 0, 12);
+  const cipher = crypto.createCipheriv('chacha20', keySlice, iv16);
+  return Buffer.concat([cipher.update(inBuf), cipher.final()]);
 }
 
 module.exports = {

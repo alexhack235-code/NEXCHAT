@@ -316,7 +316,7 @@ static void out_hex64(uint64_t v) {
 
 static uint64_t NOINLINE nex_rdtsc(void) {
     uint32_t lo = 0, hi = 0;
-    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    __asm__ __volatile__("lfence; rdtsc" : "=a"(lo), "=d"(hi));
     return ((uint64_t)hi << 32) | lo;
 }
 
@@ -329,14 +329,21 @@ static void resolve_paths(void) {
     char exePath[512];
     exePath[0] = '\0';
     DWORD n = GetModuleFileNameA(NULL, exePath, (DWORD)sizeof(exePath));
-    if (n > 0 && n < (DWORD)sizeof(exePath)) {
+    if (n == 0) {
+        cstr_copy(exePath, ".", sizeof(exePath));
+    } else if (n >= (DWORD)sizeof(exePath)) {
+        exePath[sizeof(exePath) - 1] = '\0';
+        size_t lastSlash = (size_t)-1;
+        for (size_t i = 0; exePath[i]; i++) {
+            if (exePath[i] == '\\' || exePath[i] == '/') lastSlash = i;
+        }
+        if (lastSlash != (size_t)-1 && lastSlash > 0) exePath[lastSlash] = '\0';
+    } else {
         size_t lastSlash = (size_t)-1;
         for (size_t i = 0; i < (size_t)n && exePath[i]; i++) {
             if (exePath[i] == '\\' || exePath[i] == '/') lastSlash = i;
         }
         if (lastSlash != (size_t)-1 && lastSlash > 0) exePath[lastSlash] = '\0';
-    } else if (n == (DWORD)sizeof(exePath)) {
-        exePath[sizeof(exePath) - 1] = '\0';
     }
     cstr_copy(g_baseDir, exePath, sizeof(g_baseDir));
     cstr_copy(g_distDir, g_baseDir, sizeof(g_distDir));
@@ -380,13 +387,16 @@ NOINLINE void nex_stage_load_native_dlls(void) {
     uint64_t t0 = nex_rdtsc();
     char pathBuf[512];
 
-    cstr_copy(pathBuf, g_baseDir, sizeof(pathBuf));
-    cstr_cat(pathBuf, "\\fortress_native.dll", sizeof(pathBuf));
-    g_hFortressDll = LoadLibraryA(pathBuf);
+    size_t baseLen = cstr_len(g_baseDir);
+    if (baseLen + 24 < sizeof(pathBuf)) {
+        cstr_copy(pathBuf, g_baseDir, sizeof(pathBuf));
+        cstr_cat(pathBuf, "\\fortress_native.dll", sizeof(pathBuf));
+        g_hFortressDll = LoadLibraryA(pathBuf);
 
-    cstr_copy(pathBuf, g_baseDir, sizeof(pathBuf));
-    cstr_cat(pathBuf, "\\nexium_core.dll", sizeof(pathBuf));
-    g_hNexiumDll = LoadLibraryA(pathBuf);
+        cstr_copy(pathBuf, g_baseDir, sizeof(pathBuf));
+        cstr_cat(pathBuf, "\\nexium_core.dll", sizeof(pathBuf));
+        g_hNexiumDll = LoadLibraryA(pathBuf);
+    }
 
     uint32_t fResolved = 0;
     uint32_t rResolved = 0;
@@ -423,12 +433,14 @@ NOINLINE void nex_stage_load_native_dlls(void) {
         p_nex_mask_pii = (fn_nexium_mask_pii_t)GetProcAddress(g_hNexiumDll, "nexium_mask_pii");
         p_nex_chunk    = (fn_nexium_chunk_text_t)GetProcAddress(g_hNexiumDll, "nexium_chunk_text");
 
-        static const char *allRustExports[9] = {
+        static const char *allRustExports[15] = {
             "nexium_version", "nexium_cosine_similarity", "nexium_batch_cosine_similarity",
             "nexium_top_k_rerank", "nexium_chunk_text", "nexium_safety_scan",
-            "nexium_mask_pii", "nexium_bm25_score_batch", "nexium_str_similarity"
+            "nexium_mask_pii", "nexium_bm25_score_batch", "nexium_str_similarity",
+            "nexium_cot_decompose", "nexium_tot_evaluate_branches", "nexium_symbolic_verify",
+            "nexium_mcts_thought_rollout", "nexium_supercomputer_gemm_benchmark", "nexium_micro_thinking_run"
         };
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < 15; i++) {
             if (GetProcAddress(g_hNexiumDll, allRustExports[i])) rResolved++;
         }
     }
@@ -436,14 +448,14 @@ NOINLINE void nex_stage_load_native_dlls(void) {
     uint64_t t1 = nex_rdtsc();
     g_report.rdtsc_dll_load = t1 - t0;
     g_report.fortress_exports_resolved = fResolved;
-    g_report.fortress_exports_dormant  = (fResolved > 8) ? (fResolved - 8) : 0; /* Only ~8 bound by JS/koffi bridge */
+    g_report.fortress_exports_dormant  = (fResolved > 7) ? (fResolved - 7) : 0; /* 7 bound by fortress-native-engine.cjs */
     g_report.rust_exports_resolved     = rResolved;
 
     out_str("\n[STAGE 2] Native DLL Load & Dormant Symbol Audit\n");
     out_str("  fortress_native.dll  : "); out_hex64((uint64_t)(uintptr_t)g_hFortressDll);
     out_str(" (exports resolved: "); out_u64(fResolved); out_str("/32)\n");
     out_str("  nexium_core.dll      : "); out_hex64((uint64_t)(uintptr_t)g_hNexiumDll);
-    out_str(" (exports resolved: "); out_u64(rResolved); out_str("/9)\n");
+    out_str(" (exports resolved: "); out_u64(rResolved); out_str("/15)\n");
     out_str("  RDTSC Load Latency   : "); out_u64(g_report.rdtsc_dll_load); out_str(" cycles\n");
 }
 
@@ -534,14 +546,15 @@ NOINLINE void nex_stage_bench_fortress_and_rust(void) {
         for (int i = 0; i < 2000; i++) {
             sim += p_nex_cosine(v1, v2, 8);
         }
-        p_nex_safety("SELECT * FROM users; <script>alert(1)</script>", outBuf, sizeof(outBuf));
-        if (p_nex_mask_pii) p_nex_mask_pii("Contact test@example.com or 555-123-4567", piiBuf, sizeof(piiBuf));
-        if (p_nex_chunk) p_nex_chunk("NEXCHAT native diagnostic container telemetry check.", 24, 4, chunkBuf, sizeof(chunkBuf));
+        int32_t rcSafety = p_nex_safety("SELECT * FROM users; <script>alert(1)</script>", outBuf, sizeof(outBuf));
+        int32_t rcPii = p_nex_mask_pii ? p_nex_mask_pii("Contact test@example.com or 555-123-4567", piiBuf, sizeof(piiBuf)) : 0;
+        int32_t rcChunk = p_nex_chunk ? p_nex_chunk("NEXCHAT native diagnostic container telemetry check.", 24, 4, chunkBuf, sizeof(chunkBuf)) : 0;
         uint64_t c1 = nex_rdtsc();
         g_report.rdtsc_rust_calls = c1 - c0;
         uint64_t simAccum = (sim >= 0.0f && sim < 1.0e18f) ? (uint64_t)sim : 0ULL;
         out_str("  Rust Core (") ; out_str(verBuf); out_str(") : "); out_u64(g_report.rdtsc_rust_calls);
-        out_str(" cycles (sim_accum="); out_u64(simAccum); out_str(")\n");
+        out_str(" cycles (sim_accum="); out_u64(simAccum);
+        out_str(", rc="); out_u64((uint64_t)(rcSafety >= 0 && rcPii >= 0 && rcChunk >= 0)); out_str(")\n");
     }
 }
 
@@ -549,7 +562,7 @@ NOINLINE void nex_stage_bench_fortress_and_rust(void) {
    STAGE 4: Low-Level Memory Containers, Unused Slack & VirtualAlloc W^X Probe
    ========================================================================= */
 static void* arena_alloc_aligned(NexMemoryArena *arena, size_t size, size_t align) {
-    if (!arena || !arena->buffer || align == 0 || (align & (align - 1)) != 0) return NULL;
+    if (!arena || !arena->buffer || size == 0 || align == 0 || (align & (align - 1)) != 0) return NULL;
     if (arena->offset > arena->capacity) return NULL;
 
     uintptr_t base = (uintptr_t)arena->buffer;
@@ -561,7 +574,7 @@ static void* arena_alloc_aligned(NexMemoryArena *arena, size_t size, size_t alig
 
     uintptr_t aligned = (cur + mask) & ~mask;
     size_t alignedOff = (size_t)(aligned - base);
-    if (alignedOff > arena->capacity || size > arena->capacity - alignedOff) return NULL;
+    if (alignedOff >= arena->capacity || size > arena->capacity - alignedOff) return NULL;
 
     size_t nextOff = alignedOff + size;
     arena->offset = nextOff;
@@ -707,7 +720,11 @@ NOINLINE void nex_stage_scan_dist_bundle_footprint(void) {
    STAGE 6: Optional Launch of 64-bit Desktop Wrapper (--launch)
    ========================================================================= */
 NOINLINE void nex_stage_launch_desktop_host(void) {
-    char cmdLine[512];
+    char cmdLine[1024];
+    if (cstr_len(g_baseDir) + 16 >= sizeof(cmdLine)) {
+        out_str("\n[STAGE 6] Base path too long to launch NEXCHAT.exe safely.\n");
+        return;
+    }
     cstr_copy(cmdLine, "\"", sizeof(cmdLine));
     cstr_cat(cmdLine, g_baseDir, sizeof(cmdLine));
     cstr_cat(cmdLine, "\\NEXCHAT.exe\"", sizeof(cmdLine));

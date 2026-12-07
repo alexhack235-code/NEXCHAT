@@ -296,6 +296,10 @@ typedef int32_t (*fn_nex_sym_t)(const char*, char*, size_t);
 typedef int32_t (*fn_nex_mcts_t)(int32_t, float, char*, size_t);
 typedef int32_t (*fn_nex_gemm_t)(int32_t, int32_t, char*, size_t);
 typedef int32_t (*fn_nex_micro_t)(const char*, char*, size_t);
+typedef int32_t (*fn_nex_safety_n_t)(const char*, size_t, char*, size_t);
+typedef int32_t (*fn_nex_chunk_n_t)(const char*, size_t, size_t, size_t, char*, size_t);
+typedef int32_t (*fn_nex_mask_pii_n_t)(const char*, size_t, char*, size_t);
+typedef int32_t (*fn_nex_bm25_n_t)(const char*, size_t, const char*, size_t, char*, size_t);
 
 /* =========================================================================
    Globals (inspectable in x64dbg symbol watch)
@@ -376,6 +380,10 @@ static fn_nex_sym_t       r_sym = NULL;
 static fn_nex_mcts_t      r_mcts = NULL;
 static fn_nex_gemm_t      r_gemm = NULL;
 static fn_nex_micro_t     r_micro = NULL;
+static fn_nex_safety_n_t  r_safety_n = NULL;
+static fn_nex_chunk_n_t   r_chunk_n = NULL;
+static fn_nex_mask_pii_n_t r_mask_pii_n = NULL;
+static fn_nex_bm25_n_t    r_bm25_n = NULL;
 
 /* =========================================================================
    Minimal Helpers
@@ -497,15 +505,22 @@ static void record_bug(const char* label, const char* detail) {
 
 static void resolve_paths(void) {
     g_exePath[0] = '\0';
-    DWORD n = GetModuleFileNameA(NULL, g_exePath, sizeof(g_exePath));
-    cstr_copy(g_baseDir, g_exePath, sizeof(g_baseDir));
-    if (n > 0) {
-        size_t lastSlash = 0;
-        for (size_t i = 0; g_baseDir[i]; i++) {
-            if (g_baseDir[i] == '\\' || g_baseDir[i] == '/') lastSlash = i;
-        }
-        if (lastSlash > 0) g_baseDir[lastSlash] = '\0';
+    DWORD n = GetModuleFileNameA(NULL, g_exePath, (DWORD)sizeof(g_exePath));
+    if (n == 0) {
+        cstr_copy(g_exePath, "NEXCHAT_x64_BugProbe.exe", sizeof(g_exePath));
+        cstr_copy(g_baseDir, ".", sizeof(g_baseDir));
+        return;
     }
+    if (n >= (DWORD)sizeof(g_exePath)) {
+        g_exePath[sizeof(g_exePath) - 1] = '\0';
+    }
+    cstr_copy(g_baseDir, g_exePath, sizeof(g_baseDir));
+    size_t lastSlash = (size_t)-1;
+    for (size_t i = 0; g_baseDir[i]; i++) {
+        if (g_baseDir[i] == '\\' || g_baseDir[i] == '/') lastSlash = i;
+    }
+    if (lastSlash != (size_t)-1 && lastSlash > 0) g_baseDir[lastSlash] = '\0';
+    else cstr_copy(g_baseDir, ".", sizeof(g_baseDir));
 }
 
 /* =========================================================================
@@ -555,6 +570,10 @@ static uint64_t snapshot_vm_private_bytes(void) {
 NOINLINE void probe_stage_load_dlls(bool quiet) {
     if (!quiet) out_str("\n[PROBE 1] Loading fortress_native.dll & nexium_core.dll\n");
     char path[512];
+    if (cstr_len(g_baseDir) + 24 >= sizeof(path)) {
+        if (!quiet) out_str("  [WARN] Base directory path exceeds buffer capacity\n");
+        return;
+    }
 
     cstr_copy(path, g_baseDir, sizeof(path));
     cstr_cat(path, "\\fortress_native.dll", sizeof(path));
@@ -629,6 +648,10 @@ NOINLINE void probe_stage_load_dlls(bool quiet) {
         r_mcts      = (fn_nex_mcts_t)GetProcAddress(g_hNexium, "nexium_mcts_thought_rollout");
         r_gemm      = (fn_nex_gemm_t)GetProcAddress(g_hNexium, "nexium_supercomputer_gemm_benchmark");
         r_micro     = (fn_nex_micro_t)GetProcAddress(g_hNexium, "nexium_micro_thinking_run");
+        r_safety_n  = (fn_nex_safety_n_t)GetProcAddress(g_hNexium, "nexium_safety_scan_n");
+        r_chunk_n   = (fn_nex_chunk_n_t)GetProcAddress(g_hNexium, "nexium_chunk_text_n");
+        r_mask_pii_n= (fn_nex_mask_pii_n_t)GetProcAddress(g_hNexium, "nexium_mask_pii_n");
+        r_bm25_n    = (fn_nex_bm25_n_t)GetProcAddress(g_hNexium, "nexium_bm25_score_batch_n");
 
         const void* rptrs[15] = {
             r_version, r_cosine, r_batch_cos, r_topk, r_chunk,
@@ -913,7 +936,10 @@ NOINLINE void probe_stage_fortress_edge_cases(void) {
    STAGE 3: nexium_core.dll Rust FFI Edge-Case & Bug Probes + Child Faults
    ========================================================================= */
 static DWORD run_isolated_child_probe(const char* probe_name, DWORD timeout_ms) {
-    char cmd[640];
+    char cmd[1024];
+    if (cstr_len(g_exePath) + cstr_len(probe_name) + 32 >= sizeof(cmd)) {
+        return 0xFFFFFFFFu;
+    }
     cstr_copy(cmd, "\"", sizeof(cmd));
     cstr_cat(cmd, g_exePath, sizeof(cmd));
     cstr_cat(cmd, "\" --child-probe=", sizeof(cmd));
@@ -963,28 +989,77 @@ NOINLINE void probe_stage_rust_ffi_edge_cases(void) {
         }
     }
 
-    /* 2. Invalid UTF-8 rejected by CStr::to_str */
-    if (r_safety && r_mask_pii) {
+    /* 2. Invalid UTF-8 handling across Rust FFI exports */
+    if (r_safety && r_mask_pii && r_bm25 && r_cot && r_sym) {
         const uint8_t bad_utf8[8] = { 'A', 0xFF, 0xFE, 'B', 0 };
         int32_t rc_bad = r_safety((const char*)bad_utf8, big, sizeof(big));
-        if (rc_bad == -1) {
-            record_bug("Rust nexium_safety_scan non-UTF-8 input", "returns -1 (refuses scan) on raw bytes 0xFF 0xFE");
+        int32_t rc_bm = r_bm25((const char*)bad_utf8, "[\"A\"]", big, sizeof(big));
+        int32_t rc_cot = r_cot((const char*)bad_utf8, big, sizeof(big));
+        int32_t rc_sym = r_sym((const char*)bad_utf8, big, sizeof(big));
+        if (rc_bad == -1 || rc_bm < 0 || rc_cot < 0 || rc_sym < 0) {
+            record_bug("Rust FFI non-UTF-8 input", "one or more exports failed on raw bytes 0xFF 0xFE");
+        } else {
+            record_pass("Rust FFI raw non-UTF-8 inputs handled via lossy cow");
         }
     }
 
-    /* 3. nexium_mask_pii phone 555-123-4567 miss & whitespace collapse */
+    /* 3. nexium_mask_pii quoted/paren/prefixed phones & secrets + dash non-PII */
     if (r_mask_pii) {
         int32_t n = r_mask_pii("Call   555-123-4567\tnow", big, sizeof(big));
-        if (n > 0 && cstr_contains(big, "555-123-4567")) {
-            record_bug("Rust nexium_mask_pii", "12-char phone 555-123-4567 NOT redacted & tabs/spaces collapsed");
+        if (n <= 0 || cstr_contains(big, "555-123-4567") || !cstr_contains(big, "\tnow")) {
+            record_bug("Rust nexium_mask_pii", "12-char phone 555-123-4567 NOT redacted or whitespace collapsed");
+        }
+        int32_t n2 = r_mask_pii("(\"sk-1234567890abcdef\") (\"555-123-4567\") +1-555-123-4567 (555) 123-4567 a@b.c ------------", big, sizeof(big));
+        if (n2 <= 0 || cstr_contains(big, "sk-1234567890abcdef") || cstr_contains(big, "555-123-4567") ||
+            cstr_contains(big, "123-4567") || cstr_contains(big, "a@b.c") || !cstr_contains(big, "------------")) {
+            record_bug("Rust nexium_mask_pii edge cases", "missed quoted/paren/short-email PII or false-positived dashes");
+        } else {
+            record_pass("Rust nexium_mask_pii quoted/paren/email/dash cases accurate");
         }
     }
 
-    /* 4. nexium_symbolic_verify crossing brackets ([)] */
-    if (r_sym) {
+    /* 4. nexium_symbolic_verify crossing brackets + JSON escaping + chunk max_chars */
+    if (r_sym && r_cot && r_chunk && r_bm25 && r_mcts && r_gemm) {
         int32_t n = r_sym("([)]", big, sizeof(big));
         if (n > 0 && cstr_contains(big, "\"valid\":true")) {
             record_bug("Rust nexium_symbolic_verify(\"([)]\")", "falsely reports valid:true for mismatched crossing brackets");
+        }
+        int32_t n_esc = r_sym(")\\", big, sizeof(big));
+        if (n_esc <= 0 || !cstr_contains(big, "\\\\")) {
+            record_bug("Rust nexium_symbolic_verify backslash", "failed to escape trailing backslash in JSON");
+        }
+        int32_t n_cot = r_cot("Goal: step\t\x07\\", big, sizeof(big));
+        if (n_cot <= 0 || !cstr_contains(big, "\\u0007") || !cstr_contains(big, "\\\\")) {
+            record_bug("Rust nexium_cot_decompose escaping", "raw control char or unescaped backslash in JSON");
+        }
+        int32_t n_chk = (r_chunk_n ? r_chunk_n("Line one paragraph.\n\nLine two paragraph.", 41, 24, 4, big, sizeof(big))
+                                   : r_chunk("Line one paragraph.\n\nLine two paragraph.", 24, 4, big, sizeof(big)));
+        if (n_chk <= 0 || cstr_contains(big, "\"chars\":25")) {
+            record_bug("Rust nexium_chunk_text overlap", "chunk exceeded max_chars=24 when prepending overlap");
+        }
+        int32_t n_bm = (r_bm25_n ? r_bm25_n("hello", 5, "[{\"hello\":\"world\"}]", 19, big, sizeof(big))
+                                 : r_bm25("hello", "[{\"hello\":\"world\"}]", big, sizeof(big)));
+        if (n_bm <= 0 || !cstr_contains(big, "[]")) {
+            record_bug("Rust nexium_bm25_score_batch object JSON", "tokenized object keys/values as docs");
+        }
+        if (r_mask_pii_n) {
+            const uint8_t raw_pii[18] = { 'a', '@', 'b', '.', 'c', ' ', '5', '5', '5', '-', '1', '2', '3', '-', '4', '5', '6', '7' };
+            int32_t n_pn = r_mask_pii_n((const char*)raw_pii, sizeof(raw_pii), big, sizeof(big));
+            if (n_pn <= 0 || !cstr_contains(big, "[REDACTED_EMAIL]") || !cstr_contains(big, "[REDACTED_NUMBER]")) {
+                record_bug("Rust nexium_mask_pii_n", "length-bounded non-NUL PII masking failed");
+            }
+        }
+        union { uint32_t u; float f; } nan_v;
+        nan_v.u = 0x7FC00000u;
+        int32_t n_mcts = r_mcts(100, nan_v.f, big, sizeof(big));
+        if (n_mcts <= 0 || cstr_contains(big, "NaN")) {
+            record_bug("Rust nexium_mcts_thought_rollout(NaN)", "propagated NaN into JSON output");
+        }
+        int32_t n_gemm = r_gemm(1024, 50, NULL, 0);
+        if (n_gemm != -1) {
+            record_bug("Rust nexium_supercomputer_gemm_benchmark(NULL,0)", "did not return -1 on null out_buf");
+        } else {
+            record_pass("Rust JSON escape, chunk max_chars, BM25, MCTS NaN, GEMM guard passed");
         }
     }
 
@@ -1025,11 +1100,15 @@ NOINLINE void probe_stage_rust_ffi_edge_cases(void) {
         }
     }
 
-    /* 7. Isolated destructive child probes (guard-page OOB read + panic=abort + max_chars=0 hang) */
+    /* 7. Isolated destructive child probes (length-bounded non-NUL guard-page + panic=abort + max_chars=0 hang) */
     DWORD ec_oob = run_isolated_child_probe("non_nul_oob", 3000);
     out_str("  Child probe [non_nul_oob]     exit code: "); out_hex32(ec_oob); out_str("\n");
     if (ec_oob == 0xC0000005u) {
-        record_bug("Rust FFI CStr::from_ptr non-NUL input", "walked into guard page -> STATUS_ACCESS_VIOLATION (0xC0000005)");
+        record_bug("Rust FFI non-NUL input", "walked into guard page -> STATUS_ACCESS_VIOLATION (0xC0000005)");
+    } else if (ec_oob != 0) {
+        record_bug("Rust FFI nexium_safety_scan_n non_nul_oob", "length-bounded scan unavailable or failed");
+    } else {
+        record_pass("Rust FFI nexium_safety_scan_n bounded read passed against PAGE_NOACCESS");
     }
 
     DWORD ec_utf8 = run_isolated_child_probe("chunk_utf8_panic", 3000);
@@ -1134,18 +1213,27 @@ NOINLINE void probe_stage_heap_and_rdtsc_stress(void) {
 static int run_child_probe_entry(const char* cmd) {
     SetErrorMode(0x0001u | 0x0002u); /* SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX */
     probe_stage_load_dlls(true);
-    if (cstr_contains(cmd, "--child-probe=non_nul_oob") && r_safety) {
+    if (cstr_contains(cmd, "--child-probe=non_nul_oob") && (r_safety_n || r_safety)) {
         uint8_t* pages = (uint8_t*)VirtualAlloc(NULL, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!pages) return 2;
         DWORD oldProt = 0;
-        VirtualProtect(pages + 4096, 4096, PAGE_NOACCESS, &oldProt);
+        if (!VirtualProtect(pages + 4096, 4096, PAGE_NOACCESS, &oldProt)) {
+            VirtualFree(pages, 0, MEM_RELEASE);
+            return 2;
+        }
         /* Write 64 'A' bytes at end of page 1 with NO null terminator */
         uint8_t* non_nul = pages + 4096 - 64;
         mem_set8(non_nul, 'A', 64);
         char out[512];
-        r_safety((const char*)non_nul, out, sizeof(out));
+        int32_t rc = -1;
+        if (r_safety_n) {
+            rc = r_safety_n((const char*)non_nul, 64, out, sizeof(out));
+        } else {
+            VirtualFree(pages, 0, MEM_RELEASE);
+            return 4;
+        }
         VirtualFree(pages, 0, MEM_RELEASE);
-        return 0;
+        return (rc > 0) ? 0 : 5;
     }
     if (cstr_contains(cmd, "--child-probe=chunk_utf8_panic") && r_chunk) {
         const char utf8_text[] = "h\xC3\xA9llo_world_utf8"; /* 'é' spans bytes [1..2] */

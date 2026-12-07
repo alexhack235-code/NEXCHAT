@@ -25,25 +25,66 @@ impl TreeOfThought {
 
     pub fn add_thought(&mut self, parent_id: Option<usize>, proposition: &str, confidence: f32) -> usize {
         let id = self.nodes.len();
-        let logic_score = confidence.clamp(0.0, 1.0);
+        let safe_conf = if confidence.is_finite() {
+            confidence.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let safe_parent = parent_id.filter(|&pid| pid < id);
         self.nodes.push(ThoughtNode {
             id,
-            parent_id,
+            parent_id: safe_parent,
             proposition: proposition.to_string(),
-            confidence,
-            logic_score,
+            confidence: safe_conf,
+            logic_score: safe_conf,
         });
         id
     }
 
+    pub fn beam_candidates(&self) -> Vec<&ThoughtNode> {
+        if self.nodes.is_empty() {
+            return Vec::new();
+        }
+        let mut is_parent = vec![false; self.nodes.len()];
+        for n in &self.nodes {
+            if let Some(pid) = n.parent_id {
+                if pid < is_parent.len() {
+                    is_parent[pid] = true;
+                }
+            }
+        }
+        let mut leaves: Vec<&ThoughtNode> = self
+            .nodes
+            .iter()
+            .filter(|n| !is_parent[n.id])
+            .collect();
+        if leaves.is_empty() {
+            leaves = self.nodes.iter().collect();
+        }
+        leaves.sort_by(|a, b| b.logic_score.total_cmp(&a.logic_score));
+        leaves.truncate(self.beam_width);
+        leaves
+    }
+
     pub fn select_best_trajectory(&self) -> Vec<usize> {
-        if self.nodes.is_empty() { return Vec::new(); }
-        let best_node = self.nodes.iter().max_by(|a, b| a.logic_score.partial_cmp(&b.logic_score).unwrap());
+        let candidates = self.beam_candidates();
+        let Some(best_node) = candidates.first().copied() else {
+            return Vec::new();
+        };
+
         let mut path = Vec::new();
-        let mut curr = best_node.map(|n| n.id);
+        let mut curr = Some(best_node.id);
+        let mut steps = 0usize;
         while let Some(id) = curr {
+            if steps >= self.nodes.len() {
+                break;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                break;
+            };
             path.push(id);
-            curr = self.nodes[id].parent_id;
+            curr = node.parent_id.filter(|&pid| pid < id);
+            steps += 1;
         }
         path.reverse();
         path
@@ -61,5 +102,13 @@ mod tests {
         let b1 = tot.add_thought(Some(root), "Deduction: Therefore Y is true", 0.92);
         let path = tot.select_best_trajectory();
         assert_eq!(path, vec![root, b1]);
+    }
+
+    #[test]
+    fn test_tot_nan_and_invalid_parent_safe() {
+        let mut tot = TreeOfThought::new(2);
+        let root = tot.add_thought(Some(999), "Invalid parent sanitized", f32::NAN);
+        let c1 = tot.add_thought(Some(root), "Child branch", 0.85);
+        assert_eq!(tot.select_best_trajectory(), vec![root, c1]);
     }
 }

@@ -1,10 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 
 namespace NexChatDesktopHost
@@ -22,6 +20,9 @@ namespace NexChatDesktopHost
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool VirtualFree(IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool FlushInstructionCache(IntPtr hProcess, IntPtr lpBaseAddress, UIntPtr dwSize);
 
         [DllImport("kernel32.dll")]
         static extern bool IsDebuggerPresent();
@@ -42,10 +43,20 @@ namespace NexChatDesktopHost
         private static string _webRoot;
         private static int _port = 18492;
         private static volatile bool _running = true;
+        private static long _lastRequestTicks = DateTime.UtcNow.Ticks;
 
         [STAThread]
         static int Main(string[] args)
         {
+            Console.CancelKeyPress += (sender, e) =>
+            {
+                _running = false;
+            };
+            AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
+            {
+                _running = false;
+            };
+
             // 1. Check if diagnostic or sandbox audit flag was passed
             bool isAudit = false;
             foreach (var a in args)
@@ -72,7 +83,7 @@ namespace NexChatDesktopHost
             if (string.IsNullOrEmpty(_webRoot) || !Directory.Exists(_webRoot))
             {
                 string errMsg = "Could not locate NEXCHAT 'dist' directory. Please build first using 'npm run build'.";
-                System.Windows.Forms.MessageBox.Show(errMsg, "NEXCHAT Desktop Launcher Error", 
+                System.Windows.Forms.MessageBox.Show(errMsg, "NEXCHAT Desktop Launcher Error",
                     System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Error);
                 return 1;
             }
@@ -101,7 +112,10 @@ namespace NexChatDesktopHost
                         Marshal.Copy(canary, 0, mem, canary.Length);
 
                         uint oldProtect;
-                        VirtualProtect(mem, size, PAGE_EXECUTE_READ, out oldProtect);
+                        if (VirtualProtect(mem, size, PAGE_EXECUTE_READ, out oldProtect))
+                        {
+                            FlushInstructionCache(GetCurrentProcess(), mem, size);
+                        }
                     }
                     finally
                     {
@@ -123,18 +137,21 @@ namespace NexChatDesktopHost
         private static string ResolveWebRoot()
         {
             string appDir = AppDomain.CurrentDomain.BaseDirectory;
+            string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
             string[] candidates = new string[]
             {
                 Path.Combine(appDir, "dist"),
                 Path.Combine(appDir, "..\\dist"),
+                Path.Combine(appDir, "..\\..\\dist"),
+                Path.Combine(Environment.CurrentDirectory, "dist"),
                 Path.Combine(appDir, "..\\NEXCHAT-main\\dist"),
-                @"C:\Users\USER\Desktop\NEXCHAT-main\dist",
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "NEXCHAT-main\\dist")
+                string.IsNullOrEmpty(desktopDir) ? null : Path.Combine(desktopDir, "NEXCHAT-main\\dist")
             };
 
             foreach (var cand in candidates)
             {
+                if (string.IsNullOrEmpty(cand)) continue;
                 try
                 {
                     string full = Path.GetFullPath(cand);
@@ -203,20 +220,79 @@ namespace NexChatDesktopHost
             }
         }
 
+        private static bool IsHexDigit(char c)
+        {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        }
+
+        private static bool HasValidPercentEncoding(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] == '%')
+                {
+                    if (i + 2 >= s.Length || !IsHexDigit(s[i + 1]) || !IsHexDigit(s[i + 2]))
+                    {
+                        return false;
+                    }
+                    i += 2;
+                }
+            }
+            return true;
+        }
+
+        private static void SendStatusAndClose(HttpListenerContext ctx, int statusCode)
+        {
+            try
+            {
+                ctx.Response.StatusCode = statusCode;
+                ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                ctx.Response.ContentLength64 = 0;
+                ctx.Response.Close();
+            }
+            catch { }
+        }
+
         private static void HandleRequest(HttpListenerContext ctx)
         {
             try
             {
-                string rawPath = ctx.Request.Url != null ? ctx.Request.Url.AbsolutePath : "/";
-                string decodedPath = Uri.UnescapeDataString(rawPath ?? "/");
+                Interlocked.Exchange(ref _lastRequestTicks, DateTime.UtcNow.Ticks);
+
+                string rawUrl = ctx.Request.RawUrl ?? "/";
+                int qIdx = rawUrl.IndexOf('?');
+                string rawPathOnly = qIdx >= 0 ? rawUrl.Substring(0, qIdx) : rawUrl;
+                if (string.IsNullOrEmpty(rawPathOnly)) rawPathOnly = "/";
+
+                if (!HasValidPercentEncoding(rawPathOnly))
+                {
+                    SendStatusAndClose(ctx, 400);
+                    return;
+                }
+
+                string decodedPath;
+                try
+                {
+                    decodedPath = Uri.UnescapeDataString(rawPathOnly);
+                }
+                catch (UriFormatException)
+                {
+                    SendStatusAndClose(ctx, 400);
+                    return;
+                }
+                catch (ArgumentException)
+                {
+                    SendStatusAndClose(ctx, 400);
+                    return;
+                }
+
                 string relUrl = decodedPath.TrimStart('/', '\\');
                 if (string.IsNullOrEmpty(relUrl)) relUrl = "chat.html";
 
                 // Decode-before-check path traversal, rooted drive injection, and sensitive dotfiles (.env, .git, etc.)
                 if (relUrl.Contains("\0") || relUrl.Contains("..") || Path.IsPathRooted(relUrl) || relUrl.Contains(":"))
                 {
-                    ctx.Response.StatusCode = 403;
-                    ctx.Response.Close();
+                    SendStatusAndClose(ctx, 403);
                     return;
                 }
 
@@ -224,10 +300,9 @@ namespace NexChatDesktopHost
                 foreach (string seg in segments)
                 {
                     if (seg == "." || seg == ".." || seg.StartsWith(".", StringComparison.Ordinal) ||
-                        seg.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) && seg.IndexOf("API_KEYS", StringComparison.OrdinalIgnoreCase) >= 0)
+                        (seg.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) && seg.IndexOf("API_KEYS", StringComparison.OrdinalIgnoreCase) >= 0))
                     {
-                        ctx.Response.StatusCode = 403;
-                        ctx.Response.Close();
+                        SendStatusAndClose(ctx, 403);
                         return;
                     }
                 }
@@ -241,28 +316,35 @@ namespace NexChatDesktopHost
 
                 if (!filePath.StartsWith(webRootPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    ctx.Response.StatusCode = 403;
-                    ctx.Response.Close();
+                    SendStatusAndClose(ctx, 403);
                     return;
                 }
 
                 if (!File.Exists(filePath))
                 {
-                    // Fallback to chat.html for SPA/clean URLs
+                    // Return true 404 for missing static assets (with extension) or API routes;
+                    // only clean extensionless SPA routes fall back to chat.html.
+                    bool hasExtension = Path.HasExtension(normalizedRel);
+                    bool isApiRoute = segments.Length > 0 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase);
+                    if (hasExtension || isApiRoute)
+                    {
+                        SendStatusAndClose(ctx, 404);
+                        return;
+                    }
                     filePath = Path.Combine(webRootFull, "chat.html");
                 }
 
                 if (!File.Exists(filePath))
                 {
-                    ctx.Response.StatusCode = 404;
-                    ctx.Response.Close();
+                    SendStatusAndClose(ctx, 404);
                     return;
                 }
 
                 string ext = Path.GetExtension(filePath).ToLowerInvariant();
                 ctx.Response.ContentType = GetMimeType(ext);
-                ctx.Response.Headers.Add("Access-Control-Allow-Origin", string.Format("http://127.0.0.1:{0}", _port));
-                ctx.Response.Headers.Add("Cache-Control", "no-cache, no-store, must-revalidate");
+                ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                ctx.Response.Headers["Access-Control-Allow-Origin"] = string.Format("http://127.0.0.1:{0}", _port);
+                ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
 
                 using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
                 {
@@ -305,6 +387,24 @@ namespace NexChatDesktopHost
             }
         }
 
+        private static void WaitWhileServingGraceWindow()
+        {
+            // When browser launch hands off to an existing instance (or ShellExecute returns null),
+            // keep the local HTTP server alive while page assets finish loading and settle.
+            DateTime startUtc = DateTime.UtcNow;
+            while (_running)
+            {
+                long ticks = Interlocked.Read(ref _lastRequestTicks);
+                double idleSec = (DateTime.UtcNow - new DateTime(ticks, DateTimeKind.Utc)).TotalSeconds;
+                double totalSec = (DateTime.UtcNow - startUtc).TotalSeconds;
+                if (totalSec >= 15.0 && idleSec >= 15.0)
+                {
+                    break;
+                }
+                Thread.Sleep(500);
+            }
+        }
+
         private static void LaunchDesktopWindow()
         {
             string targetUrl = string.Format("http://127.0.0.1:{0}/chat.html", _port);
@@ -340,22 +440,46 @@ namespace NexChatDesktopHost
                     UseShellExecute = false
                 };
 
+                DateTime launchedAt = DateTime.UtcNow;
+                Interlocked.Exchange(ref _lastRequestTicks, launchedAt.Ticks);
                 using (Process p = Process.Start(psi))
                 {
                     if (p != null)
                     {
                         p.WaitForExit();
+                        double aliveSec = (DateTime.UtcNow - launchedAt).TotalSeconds;
+                        // Browser processes often exit < 3s when handing off --app to an existing instance
+                        if (aliveSec < 3.0)
+                        {
+                            WaitWhileServingGraceWindow();
+                        }
+                    }
+                    else
+                    {
+                        WaitWhileServingGraceWindow();
                     }
                 }
             }
             else
             {
-                // Fallback to default shell handler without prematurely tearing down server in 5s
+                DateTime launchedAt = DateTime.UtcNow;
+                Interlocked.Exchange(ref _lastRequestTicks, launchedAt.Ticks);
                 using (Process fallbackProc = Process.Start(new ProcessStartInfo { FileName = targetUrl, UseShellExecute = true }))
                 {
-                    while (_running && (fallbackProc == null || !fallbackProc.HasExited))
+                    if (fallbackProc != null)
                     {
-                        Thread.Sleep(500);
+                        while (_running && !fallbackProc.HasExited)
+                        {
+                            Thread.Sleep(500);
+                        }
+                        if ((DateTime.UtcNow - launchedAt).TotalSeconds < 3.0)
+                        {
+                            WaitWhileServingGraceWindow();
+                        }
+                    }
+                    else
+                    {
+                        WaitWhileServingGraceWindow();
                     }
                 }
             }
