@@ -15,8 +15,9 @@ export class VirtualScroller {
    * @param {HTMLElement} container - The scroll container element
    * @param {Object} options
    * @param {number} [options.estimatedItemHeight=72]
-   * @param {number} [options.overscan=16]
+   * @param {number} [options.overscan=8]
    * @param {Function} options.renderItem - (item, element, index) => void
+   * @param {Function} [options.onRemoveItem] - Called when an item DOM node is recycled/removed/destroyed
    * @param {Function} [options.onLoadMore] - Called when scrolled near top
    * @param {Function} [options.onBottomReached] - Called when scrolled to bottom
    * @param {Function} [options.onVisibleRangeChange]
@@ -24,8 +25,14 @@ export class VirtualScroller {
   constructor(container, options = {}) {
     this._container = container;
     this._estimatedItemHeight = Math.max(24, Number(options.estimatedItemHeight) || 72);
-    this._overscan = Math.max(16, Number(options.overscan) || 16);
+    const rawOverscan = Number(options.overscan);
+    this._overscan = Number.isFinite(rawOverscan) && rawOverscan > 0
+      ? Math.min(16, Math.max(2, Math.floor(rawOverscan)))
+      : 8;
     this._renderItem = options.renderItem;
+    this._onRemoveItem = typeof options.onRemoveItem === 'function'
+      ? options.onRemoveItem
+      : (typeof options.cleanupItem === 'function' ? options.cleanupItem : null);
     this._onLoadMore = options.onLoadMore;
     this._onBottomReached = options.onBottomReached;
     this._onVisibleRangeChange = options.onVisibleRangeChange;
@@ -63,6 +70,12 @@ export class VirtualScroller {
     /** @type {boolean} Suppresses auto-scroll during prepend anchor restoration */
     this._isPrepending = false;
 
+    /** @type {boolean} Tracks active smooth scroll-to-bottom animation */
+    this._isScrollingToBottom = false;
+
+    /** @type {number|null} Safety timer for smooth scroll-to-bottom completion */
+    this._scrollToBottomTimer = null;
+
     /** @type {boolean} Tracks whether initial scrollToBottom has run */
     this._hasInitialScroll = false;
 
@@ -77,6 +90,15 @@ export class VirtualScroller {
 
     /** @type {number|null} ResizeObserver rAF throttle handle */
     this._resizeRafId = null;
+
+    /** @type {number|null} Auto-scroll rAF handle */
+    this._autoScrollRafId = null;
+
+    /** @type {number|null} Prepend anchor settle rAF handle */
+    this._prependRafId = null;
+
+    /** @type {number} Last observed contentRect height */
+    this._lastObservedHeight = 0;
 
     /** @type {number|null} Last measured container clientHeight for resize anchoring */
     this._lastClientHeight = 0;
@@ -169,7 +191,8 @@ export class VirtualScroller {
     this._scrollToBottomBtn.classList.add('nex-scroll-to-bottom');
     this._scrollToBottomBtn.innerHTML = '<i class="fa-solid fa-chevron-down"></i>';
     this._scrollToBottomBtn.style.display = 'none';
-    this._scrollToBottomBtn.addEventListener('click', () => this.scrollToBottom(true));
+    this._onScrollToBottomClick = () => this.scrollToBottom(true);
+    this._scrollToBottomBtn.addEventListener('click', this._onScrollToBottomClick);
     this._container.parentElement?.appendChild(this._scrollToBottomBtn);
   }
 
@@ -180,6 +203,7 @@ export class VirtualScroller {
     this._onScroll = this._handleScroll.bind(this);
     this._onWheel = (e) => {
       if (e && e.deltaY < 0) {
+        this._isScrollingToBottom = false;
         this._lastUserScrollUpAt = Date.now();
         if (this._isNearBottom) {
           this._isNearBottom = false;
@@ -200,6 +224,7 @@ export class VirtualScroller {
         const stepUp = typeof this._touchLastY === 'number' && (y - this._touchLastY > 4);
         const cumulativeUp = typeof this._touchStartY === 'number' && (y - this._touchStartY > 8);
         if (stepUp || cumulativeUp) {
+          this._isScrollingToBottom = false;
           this._lastUserScrollUpAt = Date.now();
           if (this._isNearBottom) {
             this._isNearBottom = false;
@@ -224,25 +249,26 @@ export class VirtualScroller {
       if (this._destroyed) return;
       const prevClientHeight = this._lastClientHeight || this._clientHeight;
       const entry = entries && entries[0];
-      if (entry && entry.contentRect && entry.contentRect.height > 0) {
-        this._clientHeight = entry.contentRect.height;
+      const obsHeight = entry && entry.contentRect ? entry.contentRect.height : 0;
+      this._lastObservedHeight = obsHeight;
+      if (obsHeight > 0) {
+        this._clientHeight = obsHeight;
       }
       if (this._resizeRafId != null) return;
       this._resizeRafId = requestAnimationFrame(() => {
         this._resizeRafId = null;
-        if (this._destroyed || this._isPrepending || !this._container) return;
-        const curClientHeight = this._container.clientHeight || this._clientHeight;
-        if (curClientHeight > 0) {
-          this._clientHeight = curClientHeight;
-          this._lastClientHeight = curClientHeight;
-        }
+        if (this._destroyed || this._isPrepending || !this._container || !this._container.isConnected) return;
+        const curClientHeight = this._container.clientHeight || this._lastObservedHeight;
+        if (curClientHeight <= 0) return;
+        this._clientHeight = curClientHeight;
+        this._lastClientHeight = curClientHeight;
         if (!this._isNearBottom) {
           this._updateVisibleWindowIfNeeded();
           return;
         }
         if (Date.now() - this._lastUserScrollUpAt < 1200) return;
-        const distFromBottom = this._container.scrollHeight - this._container.scrollTop - this._container.clientHeight;
-        const shrunkWhileAnchored = prevClientHeight > 0 && curClientHeight > 0 && curClientHeight < prevClientHeight;
+        const distFromBottom = this._container.scrollHeight - this._container.scrollTop - curClientHeight;
+        const shrunkWhileAnchored = prevClientHeight > 0 && curClientHeight < prevClientHeight;
         if (!this._hasInitialScroll || distFromBottom < SCROLL_TO_BOTTOM_THRESHOLD || shrunkWhileAnchored) {
           this.scrollToBottom(false);
         } else {
@@ -307,11 +333,25 @@ export class VirtualScroller {
     const clientHeight = this._container.clientHeight;
 
     if (curTop < prevTop - 1) {
+      this._isScrollingToBottom = false;
       this._lastUserScrollUpAt = Date.now();
     }
     this._scrollTop = curTop;
     if (clientHeight > 0) {
       this._clientHeight = clientHeight;
+    }
+
+    // While smooth-scrolling to bottom, keep bottom window mounted so mid-flight window shifts never abort scrollTo()
+    if (this._isScrollingToBottom) {
+      this._isNearBottom = true;
+      if (scrollHeight - curTop - clientHeight <= 2) {
+        this._isScrollingToBottom = false;
+        if (this._scrollToBottomTimer) {
+          clearTimeout(this._scrollToBottomTimer);
+          this._scrollToBottomTimer = null;
+        }
+      }
+      return;
     }
 
     // Check if near bottom
@@ -470,12 +510,15 @@ export class VirtualScroller {
     const nextStart = win.firstVisible;
     const nextEnd = win.lastVisible;
 
+    const hysteresis = Math.min(4, Math.max(1, Math.floor(this._overscan / 2)));
     const needsWindowUpdate =
       renderedEnd < 0 ||
       renderedEnd >= n ||
-      (renderedStart > 0 && nextStart < renderedStart + 4) ||
-      (renderedEnd < n - 1 && nextEnd > renderedEnd - 4) ||
-      (this._isNearBottom && renderedEnd < n - 1);
+      (renderedStart > 0 && nextStart < renderedStart + hysteresis) ||
+      (renderedEnd < n - 1 && nextEnd > renderedEnd - hysteresis) ||
+      (this._isNearBottom && renderedEnd < n - 1) ||
+      (win.start > renderedStart + this._overscan + hysteresis) ||
+      (win.end < renderedEnd - this._overscan - hysteresis);
 
     if (needsWindowUpdate) {
       // Preserve exact visual position of the topmost visible mounted item across window shifts
@@ -514,6 +557,14 @@ export class VirtualScroller {
         }
       }
     }
+  }
+
+  _cleanupNode(node) {
+    if (!node) return;
+    if (this._onRemoveItem) {
+      try { this._onRemoveItem(node); } catch (_) {}
+    }
+    if (node.parentNode) node.remove();
   }
 
   _renderWindow(win, { animateNew = false } = {}) {
@@ -579,7 +630,7 @@ export class VirtualScroller {
     // Remove out-of-window or deleted nodes from pool & DOM to keep DOM node count bounded
     for (const [id, node] of this._nodePool.entries()) {
       if (!activeIds.has(id)) {
-        if (node.parentNode) node.remove();
+        this._cleanupNode(node);
         this._nodePool.delete(id);
       }
     }
@@ -645,6 +696,9 @@ export class VirtualScroller {
     if (this._destroyed) return;
 
     if (this._items.length === 0) {
+      for (const node of this._nodePool.values()) {
+        this._cleanupNode(node);
+      }
       if (this._rendered.childElementCount > 0) {
         this._rendered.innerHTML = '';
       }
@@ -682,7 +736,9 @@ export class VirtualScroller {
     // Auto-scroll down ONLY if user was at bottom BEFORE this render expanded padding/height,
     // did not just scroll up, and is not prepending.
     if (wasNearBottomBeforeRender && !this._isPrepending && (Date.now() - this._lastUserScrollUpAt >= 1200)) {
-      requestAnimationFrame(() => {
+      if (this._autoScrollRafId != null) cancelAnimationFrame(this._autoScrollRafId);
+      this._autoScrollRafId = requestAnimationFrame(() => {
+        this._autoScrollRafId = null;
         if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
         if (Date.now() - this._lastUserScrollUpAt < 1200) return;
         this.scrollToBottom(false);
@@ -784,7 +840,9 @@ export class VirtualScroller {
     }
     this._syncScrollToBottomButton();
 
-    requestAnimationFrame(() => {
+    if (this._prependRafId != null) cancelAnimationFrame(this._prependRafId);
+    this._prependRafId = requestAnimationFrame(() => {
+      this._prependRafId = null;
       if (!this._destroyed && this._container) {
         const settledHeightDiff = this._container.scrollHeight - prevScrollHeight;
         const delta = settledHeightDiff - estimatedShift;
@@ -818,7 +876,9 @@ export class VirtualScroller {
     this._render();
 
     if (wasNearBottom) {
-      requestAnimationFrame(() => {
+      if (this._autoScrollRafId != null) cancelAnimationFrame(this._autoScrollRafId);
+      this._autoScrollRafId = requestAnimationFrame(() => {
+        this._autoScrollRafId = null;
         if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
         if (Date.now() - this._lastUserScrollUpAt < 1200) return;
         this.scrollToBottom(true);
@@ -862,7 +922,7 @@ export class VirtualScroller {
     this._seenIds.delete(key);
     const node = this._nodePool.get(key);
     if (node) {
-      node.remove();
+      this._cleanupNode(node);
       this._nodePool.delete(key);
     }
     if (this._items.length === 0) {
@@ -883,16 +943,32 @@ export class VirtualScroller {
     if (this._destroyed || !this._container) return;
     this._hasInitialScroll = true;
     this._isNearBottom = true;
+    if (this._scrollToBottomTimer) {
+      clearTimeout(this._scrollToBottomTimer);
+      this._scrollToBottomTimer = null;
+    }
     if (this._items.length > 0 && this._visibleEnd < this._items.length - 1) {
       this._renderWindow(this._computeWindow(), { animateNew: false });
     }
     const maxScroll = Math.max(0, this._container.scrollHeight - this._container.clientHeight);
     if (smooth) {
+      this._isScrollingToBottom = true;
       this._container.scrollTo({
         top: maxScroll,
         behavior: 'smooth'
       });
+      this._scrollToBottomTimer = setTimeout(() => {
+        this._scrollToBottomTimer = null;
+        if (this._destroyed || !this._container || !this._isScrollingToBottom) return;
+        this._isScrollingToBottom = false;
+        const settledMax = Math.max(0, this._container.scrollHeight - this._container.clientHeight);
+        if (Math.abs(settledMax - this._container.scrollTop) > 2) {
+          this._container.scrollTop = settledMax;
+          this._scrollTop = this._container.scrollTop;
+        }
+      }, 650);
     } else {
+      this._isScrollingToBottom = false;
       this._container.scrollTop = maxScroll;
       this._scrollTop = this._container.scrollTop;
     }
@@ -939,6 +1015,11 @@ export class VirtualScroller {
    */
   destroy() {
     this._destroyed = true;
+    this._isScrollingToBottom = false;
+    if (this._scrollToBottomTimer) {
+      clearTimeout(this._scrollToBottomTimer);
+      this._scrollToBottomTimer = null;
+    }
     if (this._rafHandle != null) {
       cancelAnimationFrame(this._rafHandle);
       this._rafHandle = null;
@@ -951,6 +1032,14 @@ export class VirtualScroller {
       cancelAnimationFrame(this._resizeRafId);
       this._resizeRafId = null;
     }
+    if (this._autoScrollRafId != null) {
+      cancelAnimationFrame(this._autoScrollRafId);
+      this._autoScrollRafId = null;
+    }
+    if (this._prependRafId != null) {
+      cancelAnimationFrame(this._prependRafId);
+      this._prependRafId = null;
+    }
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -961,6 +1050,17 @@ export class VirtualScroller {
     this._container?.removeEventListener('touchmove', this._onTouchMove);
     this._container?.removeEventListener('touchend', this._onTouchEnd);
     this._container?.removeEventListener('touchcancel', this._onTouchEnd);
+    if (this._scrollToBottomBtn && this._onScrollToBottomClick) {
+      this._scrollToBottomBtn.removeEventListener('click', this._onScrollToBottomClick);
+      this._onScrollToBottomClick = null;
+    }
+    for (const node of this._nodePool.values()) {
+      this._cleanupNode(node);
+    }
+    this._nodePool.clear();
+    if (this._rendered) {
+      this._rendered.innerHTML = '';
+    }
     if (this._container) {
       this._container.classList.remove('nex-virtual-scroller');
       if (this._savedContainerStyles) {
@@ -979,7 +1079,6 @@ export class VirtualScroller {
       }
     }
     this._scrollToBottomBtn?.remove();
-    this._nodePool.clear();
     this._heightCache.clear();
     this._seenIds.clear();
     this._items = [];

@@ -23,8 +23,50 @@ import { parseMentions } from './components/mention-autocomplete.js';
 let _realtimeUnsubscribe = null;
 let _openGeneration = 0;
 let _userProfileCache = new Map();
+const _explicitDeletedIds = new Set();
 const PAGE_SIZE = 40;
 const PROFILE_FETCH_BATCH_SIZE = 15;
+
+function _markExplicitDeleted(msgId) {
+  if (!msgId) return;
+  const key = String(msgId);
+  _explicitDeletedIds.add(key);
+  if (_explicitDeletedIds.size > 500) {
+    const oldest = _explicitDeletedIds.values().next().value;
+    if (oldest !== undefined) _explicitDeletedIds.delete(oldest);
+  }
+}
+
+function _isExplicitlyDeletedLocally(msgId) {
+  if (!msgId) return false;
+  const key = String(msgId);
+  if (_explicitDeletedIds.has(key)) return true;
+  return typeof window !== 'undefined' && window.deletedMessageIds instanceof Set && window.deletedMessageIds.has(key);
+}
+
+function _isDeletedTombstone(data) {
+  return Boolean(data && (data.deletedForEveryone === true || (data.isDeleted && data.deletedForEveryone)));
+}
+
+function _areMessageListsEquivalent(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const mA = a[i];
+    const mB = b[i];
+    if (!mA || !mB) return false;
+    if ((mA.id || mA.clientMsgId) !== (mB.id || mB.clientMsgId)) return false;
+    if ((mA.text || '') !== (mB.text || '')) return false;
+    if (!!mA.edited !== !!mB.edited) return false;
+    if (!!mA.isDeleted !== !!mB.isDeleted || !!mA.deletedForEveryone !== !!mB.deletedForEveryone) return false;
+    if ((mA.status || '') !== (mB.status || '')) return false;
+    if ((mA.pollId || '') !== (mB.pollId || '')) return false;
+    if ((mA.readBy?.length || 0) !== (mB.readBy?.length || 0)) return false;
+    if (JSON.stringify(mA.reactions || []) !== JSON.stringify(mB.reactions || [])) return false;
+    if (JSON.stringify(mA.attachment || null) !== JSON.stringify(mB.attachment || null)) return false;
+  }
+  return true;
+}
 
 /**
  * Open a group chat — performs initial message load
@@ -42,12 +84,23 @@ export async function openGroupChat(groupId) {
   const gen = ++_openGeneration;
 
   // Reset store with cached messages if available to prevent blank screen flicker
-  const initialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
+  const prevState = groupStore.getState();
+  const rawInitialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
+  const initialCached = Array.isArray(rawInitialCached) && rawInitialCached.length > 0 ? rawInitialCached : null;
+  const keepExistingCached = Boolean(
+    initialCached &&
+    prevState.currentGroupId === groupId &&
+    _areMessageListsEquivalent(prevState.messages, initialCached)
+  );
+  const emptySeed = (!initialCached && Array.isArray(prevState.messages) && prevState.messages.length === 0)
+    ? prevState.messages
+    : [];
+
   groupStore.setState({
     currentGroupId: groupId,
     currentGroup: null,
-    messages: initialCached && initialCached.length > 0 ? initialCached : [],
-    isLoadingMessages: !initialCached || initialCached.length === 0,
+    messages: initialCached ? (keepExistingCached ? prevState.messages : initialCached) : emptySeed,
+    isLoadingMessages: !initialCached,
     isLoadingOlder: false,
     hasOlderMessages: true,
     pinnedMessages: [],
@@ -56,15 +109,17 @@ export async function openGroupChat(groupId) {
     newestLoadedTimestamp: null
   });
 
-  // 1. Try cache first for instant render
-  try {
-    const cached = initialCached || await getCachedMessages(groupId, PAGE_SIZE);
-    if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
-    if (cached && cached.length > 0) {
-      groupStore.setState({ messages: cached, isLoadingMessages: false });
+  // 1. Try IndexedDB cache only if in-memory cache was empty
+  if (!initialCached) {
+    try {
+      const cached = await getCachedMessages(groupId, PAGE_SIZE);
+      if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
+      if (cached && cached.length > 0) {
+        groupStore.setState({ messages: cached, isLoadingMessages: false });
+      }
+    } catch (e) {
+      console.warn('[GroupMsg] Cache read failed:', e);
     }
-  } catch (e) {
-    console.warn('[GroupMsg] Cache read failed:', e);
   }
 
   // 2. Fetch from Firestore
@@ -98,6 +153,9 @@ export async function openGroupChat(groupId) {
     const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
     for (const docSnap of snapshot.docs) {
       const data = docSnap.data();
+      if (_isDeletedTombstone(data) || _isExplicitlyDeletedLocally(docSnap.id)) {
+        continue;
+      }
       // Skip messages deleted for current user
       if (currentUid && Array.isArray(data.deletedFor) && data.deletedFor.includes(currentUid)) {
         continue;
@@ -121,13 +179,20 @@ export async function openGroupChat(groupId) {
     const oldest = messages.length > 0 ? messages[0] : null;
     const newest = messages.length > 0 ? messages[messages.length - 1] : null;
 
-    groupStore.setState({
-      messages,
+    const currentMessages = groupStore.getState().messages;
+    const isUnchangedNonEmpty = messages.length > 0 && _areMessageListsEquivalent(currentMessages, messages);
+    const nextStateUpdate = {
       isLoadingMessages: false,
       hasOlderMessages: hasOlder,
       oldestLoadedTimestamp: oldest?.timestamp || null,
       newestLoadedTimestamp: newest?.timestamp || null
-    });
+    };
+    if (!isUnchangedNonEmpty) {
+      // Pass a fresh array when empty so initial empty-state subscribers render the encryption banner once
+      nextStateUpdate.messages = messages.length === 0 ? [] : messages;
+    }
+
+    groupStore.setState(nextStateUpdate);
 
     // Resolve user profiles concurrently in the background (non-blocking)
     _resolveUserProfiles(messages).catch(console.warn);
@@ -211,9 +276,16 @@ export async function loadOlderMessages() {
     }
 
     const olderMessages = [];
+    const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
 
     for (const docSnap of snapshot.docs) {
       const data = docSnap.data();
+      if (_isDeletedTombstone(data) || _isExplicitlyDeletedLocally(docSnap.id)) {
+        continue;
+      }
+      if (currentUid && Array.isArray(data.deletedFor) && data.deletedFor.includes(currentUid)) {
+        continue;
+      }
       if (data.expiresAt) {
         const expiresAt = data.expiresAt.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt);
         if (expiresAt <= new Date()) {
@@ -584,17 +656,30 @@ export async function deleteMessage(messageId) {
   if (!msgSnap.exists()) return;
 
   const msgData = msgSnap.data();
-  const isOwn = msgData.from === uid;
+  const isOwn = msgData.from === uid || msgData.senderId === uid;
+  const targetGroupId = msgData.groupId || groupId;
 
   if (!isOwn) {
-    const groupDoc = await getDoc(doc(db, 'groups', groupId));
+    const groupDoc = await getDoc(doc(db, 'groups', targetGroupId));
     if (!groupDoc.exists()) return;
     if (!hasPermission(groupDoc.data(), uid, PERMISSIONS.DELETE_ANY_MESSAGE)) {
       throw new Error('You do not have permission to delete this message');
     }
   }
 
+  _markExplicitDeleted(messageId);
   await deleteDoc(doc(db, 'groupMessages', messageId));
+
+  // Ensure paginated messages outside the latest realtime window also disappear immediately
+  const latestState = groupStore.getState();
+  if (latestState.currentGroupId === targetGroupId && Array.isArray(latestState.messages)) {
+    const filtered = latestState.messages.filter(m => m.id !== messageId);
+    if (filtered.length !== latestState.messages.length) {
+      groupStore.setState({ messages: filtered });
+      const last40 = filtered.slice(-PAGE_SIZE);
+      cacheMessages(targetGroupId, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+    }
+  }
 }
 
 /**
@@ -677,12 +762,42 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
     if (gen !== _openGeneration || currentState.currentGroupId !== groupId) return;
 
     const changes = snapshot.docChanges();
+    if (!changes || changes.length === 0) return;
+
     let messages = [...currentState.messages];
     let changed = false;
 
     const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
+    const windowLimit = useIndexedOrder ? PAGE_SIZE : Math.max(PAGE_SIZE * 2, 80);
+    const isWindowFull = snapshot.docs.length >= windowLimit;
+    let oldestWindowTs = null;
+    if (useIndexedOrder && snapshot.docs.length > 0) {
+      const tailData = snapshot.docs[snapshot.docs.length - 1]?.data?.();
+      if (tailData && tailData.timestamp != null) {
+        oldestWindowTs = _getTimestampMs(tailData.timestamp);
+      }
+    }
+
+    const triggerDomDeleteAndFilter = (list, targetId) => {
+      if (typeof document !== 'undefined') {
+        const target = document.getElementById('msg-' + targetId) || document.querySelector('[data-message-id="' + targetId + '"]');
+        if (target && typeof window !== 'undefined') {
+          if (typeof window.nexDeleteUnified === 'function') {
+            window.nexDeleteUnified(target, targetId);
+          } else if (typeof window.nexDeleteGroup === 'function') {
+            window.nexDeleteGroup(target, targetId);
+          } else if (typeof window.nexDeleteAdvanced === 'function') {
+            window.nexDeleteAdvanced(target, targetId);
+          }
+        }
+      }
+      return list.filter(m => m.id !== targetId);
+    };
+
+    const verifyRemovedItems = [];
+
     for (const change of changes) {
-      const data = change.doc.data();
+      const data = change.doc.data() || {};
       const msgId = change.doc.id;
 
       // Skip messages deleted for current user
@@ -695,16 +810,34 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
         continue;
       }
 
-      // Skip expired
-      if (data.expiresAt) {
+      // Explicit delete-for-everyone tombstone (added, modified, or removed)
+      if (_isDeletedTombstone(data)) {
+        _markExplicitDeleted(msgId);
+        const filtered = triggerDomDeleteAndFilter(messages, msgId);
+        if (filtered.length !== messages.length) {
+          messages = filtered;
+          changed = true;
+        }
+        continue;
+      }
+
+      // Skip expired (avoid re-triggering deleteDoc on removal snapshots)
+      if (change.type !== 'removed' && data.expiresAt) {
         const exp = data.expiresAt.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt);
         if (exp <= new Date()) {
           deleteDoc(doc(db, 'groupMessages', msgId)).catch(() => {});
+          const filtered = messages.filter(m => m.id !== msgId);
+          if (filtered.length !== messages.length) {
+            messages = filtered;
+            changed = true;
+          }
           continue;
         }
       }
 
       if (change.type === 'added') {
+        if (_isExplicitlyDeletedLocally(msgId)) continue;
+
         // Check for duplicates and optimistic messages
         const isSameUid = (a, b) => !!(a && b && (a === b || (typeof window !== 'undefined' && window.isSameSupabaseUid && window.isSameSupabaseUid(a, b))));
         const existingIdx = messages.findIndex(m => m.id === msgId || (data.clientMsgId && (m.clientMsgId === data.clientMsgId || m.id === data.clientMsgId)));
@@ -755,20 +888,29 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
           messages[idx] = { id: msgId, ...data };
           changed = true;
         }
-      } else if (change.type === 'removed' || (data.isDeleted && data.deletedForEveryone)) {
-        const target = document.getElementById('msg-' + msgId) || document.querySelector('[data-message-id="' + msgId + '"]');
-        if (target && typeof window.nexDeleteUnified === 'function') {
-          window.nexDeleteUnified(target, msgId);
-        } else if (target && typeof window.nexDeleteGroup === 'function') {
-          window.nexDeleteGroup(target, msgId);
-        } else if (target && typeof window.nexDeleteAdvanced === 'function') {
-          window.nexDeleteAdvanced(target, msgId);
+      } else if (change.type === 'removed') {
+        // Explicit local delete events can remove immediately
+        if (_isExplicitlyDeletedLocally(msgId)) {
+          _markExplicitDeleted(msgId);
+          const filtered = triggerDomDeleteAndFilter(messages, msgId);
+          if (filtered.length !== messages.length) {
+            messages = filtered;
+            changed = true;
+          }
+          continue;
         }
-        const filtered = messages.filter(m => m.id !== msgId);
-        if (filtered.length !== messages.length) {
-          messages = filtered;
-          changed = true;
+
+        // Ignore limit(40) sliding-window evictions so older paginated messages stay visible
+        if (useIndexedOrder && isWindowFull && oldestWindowTs !== null && data.timestamp != null) {
+          const removedTs = _getTimestampMs(data.timestamp);
+          if (removedTs < oldestWindowTs) {
+            continue;
+          }
         }
+
+        // Verify in-window or ambiguous removals via getDoc before deleting
+        const isInWindow = !isWindowFull || (useIndexedOrder && oldestWindowTs !== null && data.timestamp != null && _getTimestampMs(data.timestamp) > oldestWindowTs);
+        verifyRemovedItems.push({ msgId, isInWindow });
       }
     }
 
@@ -785,6 +927,48 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
       // Cache
       const last40 = messages.slice(-PAGE_SIZE);
       cacheMessages(groupId, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+    }
+
+    if (verifyRemovedItems.length > 0) {
+      Promise.all(verifyRemovedItems.map(async ({ msgId, isInWindow }) => {
+        try {
+          const snap = await getDoc(doc(db, 'groupMessages', msgId));
+          if (!snap.exists()) return msgId;
+          const docData = snap.data() || {};
+          if (_isDeletedTombstone(docData)) {
+            _markExplicitDeleted(msgId);
+            return msgId;
+          }
+          if (currentUid && Array.isArray(docData.deletedFor) && docData.deletedFor.includes(currentUid)) {
+            return msgId;
+          }
+          return null;
+        } catch (err) {
+          if (err?.code === 'not-found' || (isInWindow && err?.code === 'permission-denied' && auth?.currentUser)) {
+            return msgId;
+          }
+          return null;
+        }
+      })).then((confirmedIds) => {
+        if (gen !== _openGeneration) return;
+        const latestState = groupStore.getState();
+        if (latestState.currentGroupId !== groupId) return;
+        const toRemove = new Set(confirmedIds.filter(Boolean));
+        if (toRemove.size === 0) return;
+
+        let latestMessages = latestState.messages || [];
+        const beforeLen = latestMessages.length;
+        for (const targetId of toRemove) {
+          latestMessages = triggerDomDeleteAndFilter(latestMessages, targetId);
+        }
+        if (latestMessages.length === beforeLen) return;
+
+        _sortMessages(latestMessages);
+        groupStore.setState({ messages: latestMessages });
+
+        const last40 = latestMessages.slice(-PAGE_SIZE);
+        cacheMessages(groupId, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+      }).catch(() => {});
     }
   }, (error) => {
     if (useIndexedOrder && !didFallback) {

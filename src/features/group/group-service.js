@@ -732,13 +732,34 @@ export async function setDisappearingMessages(groupId, enabled, durationMinutes 
 }
 
 /**
+ * Verifies the caller is authenticated and holds admin or owner/creator privileges before privileged updates.
+ * @param {string} groupId
+ * @param {string} [actionLabel='update group settings']
+ * @returns {Promise<{ currentUser: Object, groupData: Object, role: string }>}
+ */
+async function assertGroupAdminOrOwner(groupId, actionLabel = 'update group settings') {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('Not authenticated');
+  if (!groupId) throw new Error('Group ID is required');
+
+  const groupData = await resolveGroupForPermission(groupId);
+  if (!groupData) throw new Error('Group not found');
+
+  const role = getUserRole(groupData, currentUser.uid);
+  const isCreatorField = groupData.creator === currentUser.uid;
+  if (role !== 'admin' && role !== 'creator' && !isCreatorField) {
+    throw new Error(`Insufficient permissions to ${actionLabel}`);
+  }
+  return { currentUser, groupData, role: isCreatorField ? 'creator' : role };
+}
+
+/**
  * Update who can send messages
  * @param {string} groupId
  * @param {'all'|'admins'|'verified'} whoCanSend
  */
 export async function setGroupWhoCanSend(groupId, whoCanSend = 'all') {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Not authenticated');
+  await assertGroupAdminOrOwner(groupId, 'update who can send messages');
   const groupRef = doc(db, 'groups', groupId);
   await updateDoc(groupRef, {
     whoCanSend: whoCanSend,
@@ -752,8 +773,7 @@ export async function setGroupWhoCanSend(groupId, whoCanSend = 'all') {
  * @param {'all'|'admins'} whoCanAdd
  */
 export async function setGroupWhoCanAdd(groupId, whoCanAdd = 'all') {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Not authenticated');
+  await assertGroupAdminOrOwner(groupId, 'update who can add members');
   const groupRef = doc(db, 'groups', groupId);
   await updateDoc(groupRef, {
     whoCanAdd: whoCanAdd,
@@ -767,8 +787,7 @@ export async function setGroupWhoCanAdd(groupId, whoCanAdd = 'all') {
  * @param {'all'|'admins'} whoCanEdit
  */
 export async function setGroupWhoCanEdit(groupId, whoCanEdit = 'admins') {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Not authenticated');
+  await assertGroupAdminOrOwner(groupId, 'update who can edit group info');
   const groupRef = doc(db, 'groups', groupId);
   await updateDoc(groupRef, {
     whoCanEdit: whoCanEdit,
@@ -782,8 +801,7 @@ export async function setGroupWhoCanEdit(groupId, whoCanEdit = 'admins') {
  * @param {boolean} enabled
  */
 export async function setGroupAntiSpam(groupId, enabled = true) {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Not authenticated');
+  await assertGroupAdminOrOwner(groupId, 'update anti-spam settings');
   const groupRef = doc(db, 'groups', groupId);
   await updateDoc(groupRef, {
     antiSpam: !!enabled,
@@ -797,8 +815,7 @@ export async function setGroupAntiSpam(groupId, enabled = true) {
  * @param {boolean} enabled
  */
 export async function setGroupContactPrivacy(groupId, enabled = true) {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Not authenticated');
+  await assertGroupAdminOrOwner(groupId, 'update contact privacy settings');
   const groupRef = doc(db, 'groups', groupId);
   await updateDoc(groupRef, {
     hideMemberContacts: !!enabled,
@@ -812,8 +829,7 @@ export async function setGroupContactPrivacy(groupId, enabled = true) {
  * @param {Object} controls
  */
 export async function setGroupAdvancedControls(groupId, controls = {}) {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Not authenticated');
+  await assertGroupAdminOrOwner(groupId, 'update advanced group controls');
   const groupRef = doc(db, 'groups', groupId);
   const updatePayload = {};
 

@@ -133,6 +133,22 @@ export function cleanupAllExpiredMessageTimers() {
   }
 }
 
+/**
+ * Clear pending bubble interaction timers (such as long-press touchTimer) inside rootEl.
+ * @param {HTMLElement} rootEl
+ */
+export function cleanupBubbleTimersInElement(rootEl) {
+  if (!rootEl) return;
+  if (typeof rootEl._nexClearTouchTimer === 'function') {
+    rootEl._nexClearTouchTimer();
+  }
+  rootEl.querySelectorAll?.('.nex-msg-wrapper').forEach((wrapper) => {
+    if (typeof wrapper._nexClearTouchTimer === 'function') {
+      wrapper._nexClearTouchTimer();
+    }
+  });
+}
+
 function escapeHtml(str) {
   if (!str) return '';
   return String(str)
@@ -242,13 +258,17 @@ export function mountLiveGroupPoll(host, message, currentUid) {
   if (!pollId || !db) return;
 
   const entry = { host, unsub: null, wasConnected: !!host.isConnected };
-  const unsub = onSnapshot(
+  let unsub = null;
+  unsub = onSnapshot(
     doc(db, 'groupPolls', pollId),
     (snap) => {
       if (host.isConnected) {
         entry.wasConnected = true;
       } else if (entry.wasConnected) {
-        try { unsub(); } catch (_) {}
+        try {
+          if (typeof unsub === 'function') unsub();
+          else if (typeof entry.unsub === 'function') entry.unsub();
+        } catch (_) {}
         _activePollSubscriptions.delete(entry);
         return;
       }
@@ -577,14 +597,30 @@ export function renderMessageBubble(message, container, options = {}) {
     });
     let touchTimer = null;
     let touchMoved = false;
-    wrapper.addEventListener('touchstart', (e) => {
+    const clearTouchTimer = () => {
+      if (touchTimer !== null) {
+        clearTimeout(touchTimer);
+        touchTimer = null;
+      }
+    };
+    wrapper._nexClearTouchTimer = clearTouchTimer;
+    wrapper.addEventListener('touchstart', () => {
+      clearTouchTimer();
       touchMoved = false;
       touchTimer = setTimeout(() => {
-        if (!touchMoved) openDeleteForThis();
+        touchTimer = null;
+        if (!touchMoved && wrapper.isConnected) openDeleteForThis();
       }, 380);
     }, { passive: true });
-    wrapper.addEventListener('touchend', () => { if (touchTimer) clearTimeout(touchTimer); });
-    wrapper.addEventListener('touchmove', () => { touchMoved = true; if (touchTimer) clearTimeout(touchTimer); }, { passive: true });
+    wrapper.addEventListener('touchend', clearTouchTimer, { passive: true });
+    wrapper.addEventListener('touchcancel', () => {
+      touchMoved = true;
+      clearTouchTimer();
+    }, { passive: true });
+    wrapper.addEventListener('touchmove', () => {
+      touchMoved = true;
+      clearTouchTimer();
+    }, { passive: true });
 
     // Absolute overlay selection checkbox outside bubble
     const selectWrap = document.createElement('div');
@@ -1139,7 +1175,9 @@ export function renderMessageBubble(message, container, options = {}) {
 
     // ChronEX Universal Translator hook
     if (typeof window !== 'undefined' && window.ChronexBriefEngine && window.ChronexBriefEngine.isActive) {
-      setTimeout(() => window.ChronexBriefEngine.processMessageElement(wrapper), 15);
+      setTimeout(() => {
+        if (wrapper.isConnected) window.ChronexBriefEngine.processMessageElement(wrapper);
+      }, 15);
     }
 
   } catch (error) {

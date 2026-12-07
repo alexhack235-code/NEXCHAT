@@ -207,21 +207,35 @@ export function showReplyPreview(message, senderName, onCancel) {
     previewEl.style.borderLeft = `4px solid ${senderColor}`;
   }
 
-  const text = message.text || (message.type === 'image' ? 'Image' : 'Message');
+  const text = String(message?.text || (message?.type === 'image' ? 'Image' : 'Message'));
   const truncatedText = text.length > 50 ? text.substring(0, 50) + '...' : text;
-  const cleanName = (senderName || 'Member').trim().replace(/^~\s*/, '');
+  const cleanName = String(senderName || 'Member').trim().replace(/^~\s*/, '');
 
-  previewEl.innerHTML = `
-    <div style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
-      <span style="color: ${senderColor}; font-size: 12px; font-weight: bold;">Replying to ~ ${cleanName}</span>
-      <span style="color: rgba(255,255,255,0.7); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${truncatedText}</span>
-    </div>
-    <button id="cancelReplyBtn" style="background: none; border: none; color: rgba(255,255,255,0.6); font-size: 15px; cursor: pointer; padding: 4px 8px;" title="Cancel Reply"><i class="fa-solid fa-xmark"></i></button>
-  `;
-  
+  const infoWrap = document.createElement('div');
+  infoWrap.style.cssText = 'display: flex; flex-direction: column; overflow: hidden; flex: 1;';
+
+  const nameSpan = document.createElement('span');
+  nameSpan.style.cssText = `color: ${senderColor}; font-size: 12px; font-weight: bold;`;
+  nameSpan.textContent = `Replying to ~ ${cleanName}`;
+
+  const textSpan = document.createElement('span');
+  textSpan.style.cssText = 'color: rgba(255,255,255,0.7); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+  textSpan.textContent = truncatedText;
+
+  infoWrap.appendChild(nameSpan);
+  infoWrap.appendChild(textSpan);
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.id = 'cancelReplyBtn';
+  cancelBtn.type = 'button';
+  cancelBtn.style.cssText = 'background: none; border: none; color: rgba(255,255,255,0.6); font-size: 15px; cursor: pointer; padding: 4px 8px;';
+  cancelBtn.title = 'Cancel Reply';
+  cancelBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+
+  previewEl.replaceChildren(infoWrap, cancelBtn);
   previewEl.style.display = 'flex';
 
-  document.getElementById('cancelReplyBtn').onclick = () => {
+  cancelBtn.onclick = () => {
     hideReplyPreview();
     if (onCancel) onCancel();
   };

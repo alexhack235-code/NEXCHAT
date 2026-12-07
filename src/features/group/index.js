@@ -92,7 +92,8 @@ import {
   cleanupDisconnectedPollListeners,
   cleanupAllPollListeners,
   cleanupExpiredMessageTimersInElement,
-  cleanupAllExpiredMessageTimers
+  cleanupAllExpiredMessageTimers,
+  cleanupBubbleTimersInElement
 } from './components/message-bubble.js';
 import { insertDateSeparators, createDateSeparator } from './components/date-separator.js';
 import { insertUnreadDivider, createUnreadDivider } from './components/unread-divider.js';
@@ -121,10 +122,28 @@ let _boundInputElement = null;
 let _onInputTypingHandler = null;
 let _groupMetaUnsubscribe = null;
 let _groupOpenSeq = 0;
+let _isOpen = false;
 let _initialized = false;
 let _storeUnsubs = [];
 let _slowModePillInterval = null;
 const _dismissedAnnouncements = new Set();
+
+function _computeFeedSig(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return 'empty';
+  let sig = String(messages.length);
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (!m) continue;
+    const reactions = m.reactions ? JSON.stringify(m.reactions) : '';
+    const attachment = m.attachment ? JSON.stringify(m.attachment) : '';
+    const poll = m.poll ? JSON.stringify(m.poll) : '';
+    const readLen = Array.isArray(m.readBy)
+      ? m.readBy.length
+      : (m.readBy && typeof m.readBy === 'object' ? Object.keys(m.readBy).length : 0);
+    sig += `;${m.id || m.clientMsgId || i}|${m.senderId || m.from || ''}|${m.text || ''}|${m.message || ''}|${m.edited ? 1 : 0}|${m.isDeleted ? 1 : 0}|${m.deletedForEveryone ? 1 : 0}|${m.status || ''}|${m.pollId || ''}|${readLen}|${reactions}|${attachment}|${poll}`;
+  }
+  return sig;
+}
 
 /**
  * Initialize the group chat system
@@ -160,11 +179,13 @@ async function init() {
  */
 async function open(groupId, messagesContainer, options = {}) {
   const seq = ++_groupOpenSeq;
+  if (!groupId || !messagesContainer) return;
   if (!_initialized) await init();
   if (seq !== _groupOpenSeq) return;
 
   // Clean up previous session without invalidating this open() sequence
   _cleanupActiveSession();
+  _isOpen = true;
 
   _container = messagesContainer;
   _inputElement = options.inputElement;
@@ -179,8 +200,9 @@ async function open(groupId, messagesContainer, options = {}) {
   });
 
   // Pre-seed store with cached messages for 0ms instant mount
-  const initialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
-  if (initialCached && initialCached.length > 0) {
+  const rawInitialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
+  const initialCached = Array.isArray(rawInitialCached) && rawInitialCached.length > 0 ? rawInitialCached : null;
+  if (initialCached) {
     groupStore.setState({
       currentGroupId: groupId,
       messages: initialCached,
@@ -190,6 +212,7 @@ async function open(groupId, messagesContainer, options = {}) {
 
   let _lastFirstMsgId = initialCached?.[0]?.id || null;
   let _lastMsgCount = initialCached?.length || 0;
+  let _lastRenderedFeedSig = null;
   let _isFetchingOlder = false;
   let _prependHandledInSub = false;
 
@@ -203,6 +226,14 @@ async function open(groupId, messagesContainer, options = {}) {
     renderItem: (item, element, index) => {
       _renderItem(item, element, currentUid, options);
     },
+    onRemoveItem: (element) => {
+      cleanupPollListenersInElement(element);
+      cleanupExpiredMessageTimersInElement(element);
+      cleanupBubbleTimersInElement(element);
+      if (_readObserver && element) {
+        try { _readObserver.unobserve(element); } catch (_) {}
+      }
+    },
     onLoadMore: async () => {
       const state = groupStore.getState();
       if (state.hasOlderMessages && !state.isLoadingOlder) {
@@ -215,6 +246,7 @@ async function open(groupId, messagesContainer, options = {}) {
             const currentMsgs = groupStore.getState().messages;
             _lastFirstMsgId = currentMsgs?.[0]?.id || null;
             _lastMsgCount = currentMsgs?.length || 0;
+            _lastRenderedFeedSig = _computeFeedSig(currentMsgs);
             const processed = _processMessages(currentMsgs, currentUid);
             _scroller.prependItems(processed, { replace: true });
           }
@@ -232,8 +264,9 @@ async function open(groupId, messagesContainer, options = {}) {
     }
   });
 
-  if (initialCached && initialCached.length > 0) {
+  if (initialCached) {
     const processed = _processMessages(initialCached, currentUid);
+    _lastRenderedFeedSig = _computeFeedSig(initialCached);
     _scroller.setItems(processed);
   }
 
@@ -287,6 +320,12 @@ async function open(groupId, messagesContainer, options = {}) {
   const msgSub = groupStore.subscribe('messages', (messages) => {
     if (seq !== _groupOpenSeq) return;
     if (_scroller && messages) {
+      const nextFeedSig = _computeFeedSig(messages);
+      if (nextFeedSig === _lastRenderedFeedSig) {
+        return;
+      }
+      _lastRenderedFeedSig = nextFeedSig;
+
       const nextFirstId = messages[0]?.id || null;
       const isPrependedBatch = Boolean(
         _lastFirstMsgId &&
@@ -445,6 +484,13 @@ async function open(groupId, messagesContainer, options = {}) {
 
   if (seq !== _groupOpenSeq || groupStore.getState().currentGroupId !== groupId) return;
 
+  // Ensure empty-group encryption notice still mounts once if initial fetch failed before setting messages
+  if (_lastRenderedFeedSig === null && _scroller) {
+    const curMsgs = groupStore.getState().messages || [];
+    _lastRenderedFeedSig = _computeFeedSig(curMsgs);
+    _scroller.setItems(_processMessages(curMsgs, currentUid));
+  }
+
   // Live listener for group metadata (announcement, topic, slowmode, whoCanSend, pinnedMessages, member count)
   try {
     _groupMetaUnsubscribe = onSnapshot(doc(db, 'groups', groupId), (snap) => {
@@ -585,6 +631,7 @@ async function loadOlder() {
 }
 
 function _cleanupActiveSession() {
+  _isOpen = false;
   cleanupAllPollListeners();
   cleanupAllExpiredMessageTimers();
   closeGroupChat();
@@ -771,6 +818,7 @@ function _renderItem(item, element, currentUid, options = {}) {
 
   cleanupPollListenersInElement(element);
   cleanupExpiredMessageTimersInElement(element);
+  cleanupBubbleTimersInElement(element);
   element.innerHTML = '';
   element._nexBaseSig = baseSig;
   element._nexIsSystem = false;
@@ -1334,6 +1382,11 @@ async function _getCurrentUid() {
 export { groupStore };
 
 export const GroupChat = {
+  // State
+  get isOpen() {
+    return Boolean(_isOpen && (_container || _scroller || groupStore.getState().currentGroupId));
+  },
+
   // Lifecycle
   init,
   open,
