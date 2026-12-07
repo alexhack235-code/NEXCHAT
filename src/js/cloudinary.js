@@ -31,13 +31,32 @@ function isVaultTemporarilyDead(vaultId) {
   return true;
 }
 
+async function getAuthHeaders(baseHeaders = {}) {
+  const headers = { ...baseHeaders };
+  try {
+    const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+    if (authObj) {
+      if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+        await Promise.race([
+          authObj.authStateReady().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 600))
+        ]);
+      }
+      const token = await authObj.currentUser?.getIdToken?.();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+  } catch (_) {}
+  return headers;
+}
+
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
   try {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 3500);
     const res = await fetch('/api/vault', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ resourceType, folder, action: 'dispatch' }),
       signal: controller.signal
     });
@@ -59,9 +78,10 @@ async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media')
  */
 async function reportVaultFailure(vaultId, reason) {
   try {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     await fetch('/api/vault', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action: 'report_failure', vaultId, reason })
     });
   } catch (_) {}

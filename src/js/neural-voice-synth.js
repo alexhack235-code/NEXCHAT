@@ -63,7 +63,6 @@
     }
 
     init() {
-      this.bindAudioUnlock();
       this.initVoices();
 
       if (document.readyState === 'loading') {
@@ -97,49 +96,35 @@
     }
 
     bindAudioUnlock() {
-      const unlockEvents = ['touchstart', 'touchend', 'click', 'keydown'];
-      const unlock = () => {
-        if (this.isAudioUnlocked) return;
+      // No-op on passive focus/typing to avoid 391ms+ main-thread AudioContext cold-start stalls.
+      // AudioContext is initialized lazily inside primeAudioForPlayback() on actual playback.
+    }
 
-        // 1. Prime Web Audio Context
-        try {
-          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-          if (AudioContextClass) {
-            if (!this.audioCtx) {
-              try {
-                this.audioCtx = new AudioContextClass({ sampleRate: 48000, latencyHint: 'interactive' });
-              } catch (_) {
-                this.audioCtx = new AudioContextClass();
-              }
+    primeAudioForPlayback() {
+      if (this.isAudioUnlocked) return;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          if (!this.audioCtx) {
+            try {
+              this.audioCtx = new AudioContextClass({ sampleRate: 48000, latencyHint: 'interactive' });
+            } catch (_) {
+              this.audioCtx = new AudioContextClass();
             }
-            if (this.audioCtx.state === 'suspended') {
-              this.audioCtx.resume().catch(() => {});
-            }
-            // Emit 1-sample silent pulse to prime iOS CoreAudio hardware pipeline
-            const buffer = this.audioCtx.createBuffer(1, 1, 22050);
-            const source = this.audioCtx.createBufferSource();
-            source.buffer = buffer;
-            source.connect(this.audioCtx.destination);
-            source.start(0);
           }
-        } catch (_) {}
-
-        // 2. Prime Web Speech Synthesis for iOS WebKit
-        if (this.synth) {
-          try {
-            if (this.synth.paused) this.synth.resume();
-            const silentUtter = new SpeechSynthesisUtterance(' ');
-            silentUtter.volume = 0.01;
-            this.synth.speak(silentUtter);
-            this.synth.cancel();
-          } catch (_) {}
+          if (this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume().catch(() => {});
+          }
         }
+      } catch (_) {}
 
-        this.isAudioUnlocked = true;
-        unlockEvents.forEach(evt => window.removeEventListener(evt, unlock, true));
-      };
+      if (this.synth) {
+        try {
+          if (this.synth.paused) this.synth.resume();
+        } catch (_) {}
+      }
 
-      unlockEvents.forEach(evt => window.addEventListener(evt, unlock, { once: true, capture: true, passive: true }));
+      this.isAudioUnlocked = true;
     }
 
     bindDOM() {
@@ -302,6 +287,7 @@
     async speakText(text, profileOverride = null) {
       const boundedText = String(text || '').trim().substring(0, MAX_SCRIPT_LENGTH);
       if (!boundedText) return;
+      this.primeAudioForPlayback();
 
       const profile = profileOverride || PROFILES.find(p => p.id === this.selectedProfileId) || PROFILES[0];
 

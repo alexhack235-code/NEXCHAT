@@ -43,6 +43,17 @@
   const DEFAULT_TIMEOUT_MINS = 2;
   const TAP_WINDOW_MS = 1400; // Sliding window for multi-tap detection
 
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[ch]));
+  }
+
   class ChatVanishEngine {
     constructor() {
       this.vanishedChatIds = new Set();
@@ -53,6 +64,12 @@
       this._remainingSeconds = 0;
       this._hasBoundEvents = false;
       this._keyboardHandler = null;
+      this._lastAccel = { x: null, y: null, z: null };
+      this._lastShakeTime = 0;
+      this._shakeCount = 0;
+      this._twoFingerStartY = null;
+      this._twoFingerStartTime = 0;
+      this._holdTimer = null;
 
       this.init();
     }
@@ -171,6 +188,34 @@
       try {
         const num = Math.max(1, parseInt(mins, 10) || DEFAULT_TIMEOUT_MINS);
         localStorage.setItem(STORAGE_KEY_TIMEOUT, String(num));
+      } catch (_) {}
+    }
+
+    getTriggerMethod() {
+      try {
+        return localStorage.getItem(STORAGE_KEY_TRIGGER_METHOD) || DEFAULT_TRIGGER_METHOD;
+      } catch (_) {
+        return DEFAULT_TRIGGER_METHOD;
+      }
+    }
+
+    setTriggerMethod(method) {
+      try {
+        localStorage.setItem(STORAGE_KEY_TRIGGER_METHOD, method || DEFAULT_TRIGGER_METHOD);
+      } catch (_) {}
+    }
+
+    isFlipPanicEnabled() {
+      try {
+        return localStorage.getItem(STORAGE_KEY_FLIP_PANIC) === 'true';
+      } catch (_) {
+        return false;
+      }
+    }
+
+    setFlipPanicEnabled(enabled) {
+      try {
+        localStorage.setItem(STORAGE_KEY_FLIP_PANIC, enabled ? 'true' : 'false');
       } catch (_) {}
     }
 
@@ -726,7 +771,10 @@
 
             let displayName = chatId;
             // Lookup user display name if cached
-            const cachedContact = document.querySelector(`li[data-chat-id="${chatId}"] .chat-name`);
+            const safeChatId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+              ? CSS.escape(String(chatId))
+              : String(chatId).replace(/["\\]/g, '\\$&');
+            const cachedContact = document.querySelector(`li[data-chat-id="${safeChatId}"] .chat-name`);
             if (cachedContact && cachedContact.textContent) {
               displayName = cachedContact.textContent;
             }
@@ -735,7 +783,7 @@
               <div class="vanish-item-meta">
                 <i class="fa-solid fa-ghost" style="color: #c084fc; font-size: 15px;"></i>
                 <div>
-                  <div class="vanish-item-name">${displayName}</div>
+                  <div class="vanish-item-name">${escapeHtml(displayName)}</div>
                   <div class="vanish-item-status">Vaporized from list</div>
                 </div>
               </div>

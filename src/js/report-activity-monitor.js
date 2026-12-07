@@ -153,9 +153,9 @@
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       z-index: 99999;
-      align-items: flex-start;
+      align-items: center;
       justify-content: center;
-      padding: max(12px, env(safe-area-inset-top)) 12px 24px;
+      padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
       overflow-y: auto;
       overflow-x: hidden;
       box-sizing: border-box;
@@ -171,11 +171,16 @@
           border-radius: 18px;
           max-width: 620px;
           width: 100%;
-          margin: auto 0;
+          max-height: calc(100vh - 32px);
+          max-height: calc(100dvh - 32px);
+          overflow-y: auto;
+          overflow-x: hidden;
+          overscroll-behavior: contain;
+          -webkit-overflow-scrolling: touch;
+          margin: 0 auto;
           padding: 20px;
           color: #f8fafc;
           font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-          overflow-x: hidden;
         }
         #nexAdvancedReportModal .nex-report-cat-grid {
           display: grid;
@@ -496,7 +501,7 @@
         font-size: 11.5px;
         font-weight: ${isSelected ? '700' : '500'};
       `;
-      btn.innerHTML = `<i class="fa-solid ${cat.icon}" style="color: ${cat.color}; width: 14px;"></i> <span>${cat.label}</span>`;
+      btn.innerHTML = `<i class="fa-solid ${escapeHtml(cat.icon)}" style="color: ${escapeHtml(cat.color)}; width: 14px;"></i> <span>${escapeHtml(cat.label)}</span>`;
       btn.addEventListener('click', () => {
         selectedCategoryKey = cat.id;
         selectedSubReasonText = cat.subReasons[0];
@@ -635,6 +640,43 @@
     }
   }
 
+  function getActiveReportUid() {
+    return (
+      (typeof window.myUID === 'string' && window.myUID) ||
+      (typeof myUID !== 'undefined' && myUID) ||
+      window.auth?.currentUser?.uid ||
+      window.firebaseAuth?.currentUser?.uid ||
+      localStorage.getItem('myUID') ||
+      localStorage.getItem('auth_uid') ||
+      'anon'
+    );
+  }
+
+  function saveUidScopedDraftOrHistory(uid, entry, maxItems = 20) {
+    try {
+      const safeUid = String(uid || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const key = `nex_user_reports_${safeUid}`;
+      const lightweightEntry = {
+        ticketId: entry.ticketId,
+        reportedBy: safeUid,
+        reportedUser: entry.reportedUser || null,
+        targetUsername: entry.reportedUsername || entry.targetUsername || 'User',
+        chatType: entry.chatType || 'user',
+        category: entry.category,
+        subReason: entry.subReason,
+        severity: entry.severity,
+        description: String(entry.description || '').slice(0, 500),
+        hasEvidenceAttachment: Boolean(entry.hasEvidenceAttachment),
+        timestamp: entry.timestamp,
+        status: entry.status || 'pending'
+      };
+      const stored = JSON.parse(localStorage.getItem(key) || '[]');
+      const next = Array.isArray(stored) ? stored.filter((item) => item && item.ticketId !== lightweightEntry.ticketId) : [];
+      next.unshift(lightweightEntry);
+      localStorage.setItem(key, JSON.stringify(next.slice(0, maxItems)));
+    } catch (_) {}
+  }
+
   async function handleReportSubmit() {
     const modal = document.getElementById('nexAdvancedReportModal');
     if (!modal) return;
@@ -648,8 +690,14 @@
     const includeHistory = modal.querySelector('#nexReportIncludeHistoryToggle')?.checked !== false;
     const evidenceMsgs = includeHistory ? captureRecentMessagesEvidence(5) : [];
 
-    const reporterUid = (typeof myUID !== 'undefined' && myUID) ? myUID : (localStorage.getItem('myUID') || 'Guest_' + Date.now().toString(36));
-    const reporterName = (typeof myUsername !== 'undefined' && myUsername) ? myUsername : (localStorage.getItem('myUsername') || 'Reporter');
+    const resolvedUid = getActiveReportUid();
+    const reporterUid = resolvedUid !== 'anon' ? resolvedUid : ('Guest_' + Date.now().toString(36));
+    const reporterName =
+      (typeof window.myUsername === 'string' && window.myUsername) ||
+      (typeof myUsername !== 'undefined' && myUsername) ||
+      window.auth?.currentUser?.displayName ||
+      localStorage.getItem('myUsername') ||
+      'Reporter';
 
     const ticketId = 'REP-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100);
 
@@ -685,45 +733,50 @@
     }
 
     try {
-      // 1. Write to Firestore 'reports' collection via helper or window.db
+      // 1. Write to Firestore 'reports' collection using modular v9 Firestore SDK
+      let savedToFirestore = false;
+      let firestoreError = null;
+      const firestoreApi = window.nexFirestore || {};
+      const dbRef = firestoreApi.db || window.db || null;
+      const collectionFn = firestoreApi.collection || window.collection || null;
+      const addDocFn = firestoreApi.addDoc || window.addDoc || null;
+      const serverTsFn = firestoreApi.serverTimestamp || window.serverTimestamp || null;
+
       if (typeof window.saveReportToFirestore === 'function') {
         try {
-          await window.saveReportToFirestore(reportPayload);
+          const docId = await window.saveReportToFirestore(reportPayload);
+          savedToFirestore = Boolean(docId) || (docId !== null && docId !== false && Boolean(dbRef));
         } catch (dbErr) {
-          console.warn('[FIRESTORE REPORT WRITE NOTIFICATION]', dbErr.message);
+          firestoreError = dbErr;
+          console.warn('[FIRESTORE REPORT WRITE NOTIFICATION]', dbErr?.message || dbErr);
         }
-      } else if (window.db) {
+      } else if (dbRef && typeof collectionFn === 'function' && typeof addDocFn === 'function') {
         try {
-          if (typeof window.db.collection === 'function') {
-            await window.db.collection('reports').add(reportPayload);
-          }
+          const firestoreDoc = serverTsFn
+            ? { ...reportPayload, timestamp: serverTsFn() }
+            : { ...reportPayload };
+          const docRef = await addDocFn(collectionFn(dbRef, 'reports'), firestoreDoc);
+          savedToFirestore = Boolean(docRef && (docRef.id || docRef === true));
         } catch (dbErr) {
-          console.warn('[FIRESTORE REPORT WRITE NOTIFICATION]', dbErr.message);
+          firestoreError = dbErr;
+          console.warn('[FIRESTORE REPORT WRITE NOTIFICATION]', dbErr?.message || dbErr);
         }
+      } else {
+        firestoreError = new Error('Firestore report service unavailable');
       }
 
-      // 2. Save in shared admin reports inbox for instant Admin Dashboard synchronization
-      try {
-        const adminInbox = JSON.parse(localStorage.getItem('nex_admin_reports_inbox') || '[]');
-        adminInbox.unshift(reportPayload);
-        localStorage.setItem('nex_admin_reports_inbox', JSON.stringify(adminInbox.slice(0, 100)));
-      } catch (_) {}
+      if (!savedToFirestore) {
+        // Persist lightweight UID-scoped local draft (never store 5MB base64 attachments in localStorage)
+        saveUidScopedDraftOrHistory(reporterUid, { ...reportPayload, status: 'pending_retry' }, 20);
+        if (typeof window.showNotif === 'function') {
+          const reason = firestoreError?.message ? ` (${firestoreError.message})` : '';
+          window.showNotif(`Failed to submit incident report ${ticketId} to Admin Dashboard${reason}. Saved as local draft.`, 'error', 4500);
+        }
+        return;
+      }
 
-      // 3. Save in localStorage user reports history
-      try {
-        const stored = JSON.parse(localStorage.getItem('nex_user_reports') || '[]');
-        stored.unshift({
-          ticketId,
-          targetUsername: activeReportTarget.targetUsername,
-          category: selectedCategoryKey,
-          severity: selectedSeverityKey,
-          description: desc,
-          explanation: desc,
-          timestamp: reportPayload.timestamp,
-          status: 'pending'
-        });
-        localStorage.setItem('nex_user_reports', JSON.stringify(stored.slice(0, 50)));
-      } catch (_) {}
+      // 2. Save lightweight UID-scoped user report history (capped, no base64 attachment bloat)
+      saveUidScopedDraftOrHistory(reporterUid, reportPayload, 20);
 
       // Dispatch real-time report event
       document.dispatchEvent(new CustomEvent('nexReportSubmitted', { detail: { reportPayload } }));
@@ -737,7 +790,7 @@
         });
       }
 
-      // 4. Notify user (clean non-blocking notification)
+      // 4. Notify user (only after verified Firestore write)
       if (typeof window.showNotif === 'function') {
         window.showNotif(`Incident report ${ticketId} lodged for @${activeReportTarget.targetUsername}. Sent to Admin Dashboard.`, 'success', 3500);
       }
@@ -752,7 +805,7 @@
       if (thumbBox) thumbBox.style.display = 'none';
 
     } catch (err) {
-      if (typeof window.showNotif === 'function') window.showNotif('Failed to submit report: ' + err.message, 'error');
+      if (typeof window.showNotif === 'function') window.showNotif('Failed to submit report: ' + (err?.message || 'Unknown error'), 'error');
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -779,11 +832,21 @@
 
   class ActivityMonitorEngine {
     constructor() {
-      this.storageKey = 'nex_activity_ledger_v2';
-      this.togglesKey = 'nex_activity_toggles_v2';
+      this.storageKeyBase = 'nex_activity_ledger_v2';
+      this.togglesKeyBase = 'nex_activity_toggles_v2';
       this.maxEntries = 150;
       this.toggles = this.loadToggles();
       this.initScreenshotSentinel();
+    }
+
+    get storageKey() {
+      const uid = String(getActiveReportUid() || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
+      return `${this.storageKeyBase}_${uid}`;
+    }
+
+    get togglesKey() {
+      const uid = String(getActiveReportUid() || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
+      return `${this.togglesKeyBase}_${uid}`;
     }
 
     loadToggles() {
@@ -1006,10 +1069,10 @@
               <span style="color: ${color}; margin-top: 2px; font-size: 13px;"><i class="fa-solid ${icon}"></i></span>
               <div>
                 <div style="font-size: 12px; font-weight: 700; color: #fff;">${escapeHtml(act.title)}</div>
-                <div style="font-size: 10px; color: #64748b; font-family: monospace; margin-top: 2px;">Type: ${act.type}</div>
+                <div style="font-size: 10px; color: #64748b; font-family: monospace; margin-top: 2px;">Type: ${escapeHtml(act.type)}</div>
               </div>
             </div>
-            <span style="font-size: 10px; color: #94a3b8; font-family: monospace; white-space: nowrap;">${time}</span>
+            <span style="font-size: 10px; color: #94a3b8; font-family: monospace; white-space: nowrap;">${escapeHtml(time)}</span>
           </div>
         `;
       }).join('');

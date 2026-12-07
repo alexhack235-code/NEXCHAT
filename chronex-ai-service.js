@@ -537,9 +537,10 @@ class ChronexAI {
     if (!clean) return '';
 
     try {
+      const headers = await this.getApiHeaders();
       const res = await fetch('/api/translate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text: clean, targetLang })
       });
       if (res.ok) {
@@ -567,9 +568,10 @@ class ChronexAI {
     }
 
     try {
+      const headers = await this.getApiHeaders();
       const res = await fetch('/api/summarize', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text: clean })
       });
       if (res.ok) {
@@ -707,8 +709,17 @@ class ChronexAI {
   async getApiHeaders() {
     const headers = { 'Content-Type': 'application/json' };
     try {
-      const token = await window.auth?.currentUser?.getIdToken?.();
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
     } catch (_) {}
     return headers;
   }

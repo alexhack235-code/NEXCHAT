@@ -29,12 +29,31 @@ function isIkVaultDead(idx) {
   return true;
 }
 
+async function getAuthHeaders(baseHeaders = {}) {
+  const headers = { ...baseHeaders };
+  try {
+    const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+    if (authObj) {
+      if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+        await Promise.race([
+          authObj.authStateReady().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 600))
+        ]);
+      }
+      const token = await authObj.currentUser?.getIdToken?.();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+  } catch (_) {}
+  return headers;
+}
+
 export async function getImageKitAuthParameters(vaultIndex) {
   const url = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
+  const headers = await getAuthHeaders();
   const controller = new AbortController();
   const tid = setTimeout(() => controller.abort(), 4000);
   try {
-    const resp = await fetch(url, { signal: controller.signal });
+    const resp = await fetch(url, { headers, signal: controller.signal });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.error || `ImageKit Auth failed with status ${resp.status}`);

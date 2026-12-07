@@ -658,9 +658,10 @@ class NexCanvasStudio {
   }
 
   resize() {
-    if (!this.canvas) return;
-    const rect = this.canvas.parentElement.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
+    if (!this.canvas || !this.modal) return;
+    if (this.modal.style.display === 'none' || this.modal.getAttribute('aria-hidden') === 'true') return;
+    const rect = this.canvas.parentElement?.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0) {
       const temp = this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height);
       this.canvas.width = rect.width;
       this.canvas.height = rect.height;
@@ -2328,9 +2329,21 @@ class NexTranslator {
             }
           }
           if (typeof fetch === 'function') {
+            const headers = { 'Content-Type': 'application/json' };
+            try {
+              const authObj = window.auth || window.firebaseAuth;
+              if (authObj && !authObj.currentUser && typeof authObj.authStateReady === 'function') {
+                await Promise.race([
+                  authObj.authStateReady().catch(() => {}),
+                  new Promise((resolve) => setTimeout(resolve, 600))
+                ]);
+              }
+              const token = await authObj?.currentUser?.getIdToken?.();
+              if (token) headers['Authorization'] = `Bearer ${token}`;
+            } catch (_) {}
             const transResp = await fetch('/api/translate', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({ text: clean, targetLang: targetLang || langName })
             });
             if (transResp.ok) {
@@ -2893,20 +2906,46 @@ class NexAntiVpnShield {
   async inspectWebRtcLeak() {
     return new Promise((resolve) => {
       let leakedIps = [];
+      let settled = false;
+      let pc = null;
+      let timeout = null;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timeout) clearTimeout(timeout);
+        if (pc) {
+          try { pc.onicecandidate = null; } catch (_) {}
+          try { pc.onicegatheringstatechange = null; } catch (_) {}
+          try { pc.close(); } catch (_) {}
+        }
+        resolve(result);
+      };
+
       try {
         const RTCPeer = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
-        if (!RTCPeer) return resolve({ supported: false, leakedIps: [] });
+        if (!RTCPeer) return finish({ supported: false, leakedIps: [] });
 
-        const pc = new RTCPeer({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        pc = new RTCPeer({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
         pc.createDataChannel('nex-leak-probe');
 
-        const timeout = setTimeout(() => {
-          try { pc.close(); } catch (_) {}
-          resolve({ supported: true, leakedIps });
+        timeout = setTimeout(() => {
+          finish({ supported: true, leakedIps });
         }, 1200);
 
+        pc.onicegatheringstatechange = () => {
+          if (pc && pc.iceGatheringState === 'complete') {
+            finish({ supported: true, leakedIps });
+          }
+        };
+
         pc.onicecandidate = (event) => {
-          if (!event || !event.candidate || !event.candidate.candidate) return;
+          if (!event || !event.candidate || !event.candidate.candidate) {
+            if (event && event.candidate === null) {
+              finish({ supported: true, leakedIps });
+            }
+            return;
+          }
           const candidateStr = event.candidate.candidate;
           const parts = candidateStr.split(' ');
           const ip = parts[4];
@@ -2915,9 +2954,9 @@ class NexAntiVpnShield {
           }
         };
 
-        pc.createOffer().then(offer => pc.setLocalDescription(offer)).catch(() => {});
+        pc.createOffer().then(offer => pc.setLocalDescription(offer)).catch(() => finish({ supported: false, leakedIps: [] }));
       } catch (e) {
-        resolve({ supported: false, leakedIps: [] });
+        finish({ supported: false, leakedIps: [] });
       }
     });
   }
@@ -2957,8 +2996,12 @@ class NexAntiVpnShield {
     };
   }
 
-  async runFullAudit(userInitiated = false) {
-    const webrtc = await this.inspectWebRtcLeak();
+  async runFullAudit(userInitiated = false, options = {}) {
+    // Defer heavy WebRTC ICE gathering out of cold boot; run on user demand / privacy verification click
+    const shouldInspectWebRtc = Boolean(userInitiated || options?.runWebRtc);
+    const webrtc = shouldInspectWebRtc
+      ? await this.inspectWebRtcLeak()
+      : { supported: true, leakedIps: [], deferred: true };
     const currentGeo = window.CyberFeatures?.geo?.currentLocation || { countryCode: 'NG' };
     const tzCheck = this.checkTimezoneMismatch(currentGeo.countryCode);
 
@@ -3013,7 +3056,11 @@ class NexAntiVpnShield {
     }
 
     if (this.webrtcStatus) {
-      this.webrtcStatus.textContent = webrtc && webrtc.leakedIps && webrtc.leakedIps.length ? `Adapter: ${webrtc.leakedIps[0]}` : 'Protected (No Leak)';
+      if (webrtc && webrtc.deferred) {
+        this.webrtcStatus.textContent = 'Protected (On-Demand Scan)';
+      } else {
+        this.webrtcStatus.textContent = webrtc && webrtc.leakedIps && webrtc.leakedIps.length ? `Adapter: ${webrtc.leakedIps[0]}` : 'Protected (No Leak)';
+      }
     }
 
     if (this.timezoneStatus) {

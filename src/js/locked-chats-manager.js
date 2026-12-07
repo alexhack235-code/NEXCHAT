@@ -33,6 +33,25 @@
     return uid ? `${STORAGE_KEY_CACHE_PREFIX}${uid}` : '';
   }
 
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[ch]));
+  }
+
+  function sanitizeImageUrl(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return 'logo.jpg';
+    if (/^(https?:\/\/|\/|\.\/|data:image\/)/i.test(raw)) return raw;
+    if (/^[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif|svg|avif)(\?.*)?$/i.test(raw)) return raw;
+    return 'logo.jpg';
+  }
+
   class NexLockedChatsManager {
     constructor() {
       this.lockedChatIds = new Set();
@@ -475,6 +494,7 @@
       if (!chatId) return;
 
       this.lockedChatIds.add(chatId);
+      this.cachedChatsData.delete(chatId);
       this.saveLocalCache();
 
       // Animate removal from active feed
@@ -508,6 +528,7 @@
       if (!chatId) return;
 
       this.lockedChatIds.delete(chatId);
+      this.cachedChatsData.delete(chatId);
       this.saveLocalCache();
 
       // Remove from vault UI if open
@@ -596,42 +617,63 @@
 
       listEl.innerHTML = '<li style="text-align: center; padding: 24px; color: #00ff88;"><i class="fa-solid fa-spinner fa-spin"></i> Decrypting vault...</li>';
 
-      const itemsHtml = [];
       const chatIdsArray = Array.from(this.lockedChatIds);
+      const CACHE_TTL_MS = 60000;
+      const now = Date.now();
+      const metaById = new Map();
 
-      for (const chatId of chatIdsArray) {
+      const resolvedEntries = await Promise.all(chatIdsArray.map(async (chatId) => {
+        const cached = this.cachedChatsData.get(chatId);
+        if (cached && (now - cached.ts) < CACHE_TTL_MS) {
+          return { chatId, name: cached.name, pic: cached.pic, isGroup: cached.isGroup };
+        }
+
+        let name = 'User';
+        let pic = 'logo.jpg';
+        let isGroup = false;
+
         try {
-          let name = 'User';
-          let pic = 'logo.jpg';
-          let isGroup = false;
-
-          // Try fetching user or group data
           if (window.db && window.doc && window.getDoc) {
-            const userSnap = await window.getDoc(window.doc(window.db, 'users', chatId));
-            if (userSnap.exists()) {
-              const u = userSnap.data();
+            const [userSnap, grpSnap] = await Promise.all([
+              window.getDoc(window.doc(window.db, 'users', chatId)).catch(() => null),
+              window.getDoc(window.doc(window.db, 'groups', chatId)).catch(() => null)
+            ]);
+            if (userSnap && userSnap.exists()) {
+              const u = userSnap.data() || {};
               name = u.username || u.name || 'User';
-              pic = u.profilePic || 'logo.jpg';
-            } else {
-              const grpSnap = await window.getDoc(window.doc(window.db, 'groups', chatId));
-              if (grpSnap.exists()) {
-                const g = grpSnap.data();
-                name = g.name || 'Group';
-                pic = g.profilePic || 'logo.jpg';
-                isGroup = true;
-              }
+              pic = sanitizeImageUrl(u.profilePic || 'logo.jpg');
+            } else if (grpSnap && grpSnap.exists()) {
+              const g = grpSnap.data() || {};
+              name = g.name || 'Group';
+              pic = sanitizeImageUrl(g.profilePic || 'logo.jpg');
+              isGroup = true;
             }
           }
+        } catch (e) {
+          console.warn('[LOCKED CHATS] Error resolving locked contact:', chatId, e);
+        }
 
-          itemsHtml.push(`
-            <li class="chat-list-item chat-item vault-item" data-chat-id="${chatId}">
+        const entry = { chatId, name, pic, isGroup };
+        this.cachedChatsData.set(chatId, { name, pic, isGroup, ts: now });
+        return entry;
+      }));
+
+      const itemsHtml = resolvedEntries.map(({ chatId, name, pic, isGroup }) => {
+        metaById.set(chatId, { name, pic, isGroup });
+        const safeId = escapeHtml(chatId);
+        const safeName = escapeHtml(name);
+        const safePic = escapeHtml(pic);
+        const chatType = isGroup ? 'group' : (chatId === 'chronex-ai' ? 'ai' : 'direct');
+
+        return `
+            <li class="chat-list-item chat-item vault-item" data-chat-id="${safeId}" data-chat-type="${chatType}">
               <div class="chat-avatar-container" style="position: relative;">
-                <img src="${pic}" class="chat-avatar" onerror="this.src='logo.jpg'">
+                <img src="${safePic}" class="chat-avatar" onerror="this.onerror=null;this.src='logo.jpg'">
                 <span class="chat-online-beacon"></span>
               </div>
               <div class="chat-item-content">
                 <div class="chat-item-header">
-                  <span class="chat-name">${name}</span>
+                  <span class="chat-name">${safeName}</span>
                   <span class="locked-vault-badge"><i class="fa-solid fa-lock"></i> SECURED</span>
                 </div>
                 <p class="chat-preview" style="color: #00ff88; font-size: 12px;">
@@ -639,24 +681,23 @@
                 </p>
               </div>
               <div class="vault-item-actions" style="display: flex; align-items: center; gap: 8px;">
-                <button type="button" class="vault-unlock-btn" data-unlock-id="${chatId}" title="Unlock and return to main feed">
+                <button type="button" class="vault-unlock-btn" data-unlock-id="${safeId}" title="Unlock and return to main feed">
                   <i class="fa-solid fa-lock-open"></i> Unlock
                 </button>
               </div>
             </li>
-          `);
-        } catch (e) {
-          console.warn('[LOCKED CHATS] Error resolving locked contact:', chatId, e);
-        }
-      }
+          `;
+      });
 
       listEl.innerHTML = itemsHtml.join('');
 
       // Bind click on items to open conversation
       listEl.querySelectorAll('.vault-item').forEach(li => {
         const id = li.getAttribute('data-chat-id');
-        const name = li.querySelector('.chat-name')?.textContent || 'User';
-        const pic = li.querySelector('.chat-avatar')?.src || 'logo.jpg';
+        const meta = metaById.get(id);
+        const name = meta?.name || li.querySelector('.chat-name')?.textContent || 'User';
+        const pic = meta?.pic || li.querySelector('.chat-avatar')?.src || 'logo.jpg';
+        const chatType = li.getAttribute('data-chat-type') || (meta?.isGroup ? 'group' : 'direct');
 
         li.addEventListener('click', (e) => {
           if (e.target.closest('.vault-unlock-btn')) return;
@@ -666,7 +707,7 @@
           }
           this.closeVault();
           if (typeof window.openChat === 'function') {
-            window.openChat(id, name, pic, 'direct');
+            window.openChat(id, name, pic, chatType);
           }
         });
       });

@@ -19,6 +19,24 @@
       .replace(/"/g, '&quot;');
   }
 
+  async function getAuthHeaders(baseHeaders = {}) {
+    const headers = { ...baseHeaders };
+    try {
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (_) {}
+    return headers;
+  }
+
   class EliteVoiceIntelligence {
     constructor() {
       this.currentAudio = null;
@@ -127,9 +145,10 @@
         if (window.chronexAI && typeof window.chronexAI.summarizeText === 'function') {
           summaryResult = await window.chronexAI.summarizeText(rawTranscript);
         } else {
+          const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
           const res = await fetch('/api/summarize', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({ text: rawTranscript })
           });
           if (res.ok) {
@@ -147,7 +166,7 @@
             <i class="fa-solid fa-bolt"></i> AI Executive Summary
           </div>
           <div style="font-size: 11.5px; color: #f1f5f9; line-height: 1.4;">
-            ${summaryResult.replace(/\n/g, '<br>')}
+            ${escapeHtml(summaryResult).replace(/\n/g, '<br>')}
           </div>
         `;
         if (typeof playLuxuryChimeSound === 'function') playLuxuryChimeSound();
@@ -202,9 +221,10 @@
         } else if (window.CyberFeatures && window.CyberFeatures.translator) {
           translatedText = await window.CyberFeatures.translator.translateText(sourceText, targetLang);
         } else {
+          const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
           const res = await fetch('/api/translate', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({ text: sourceText, targetLang })
           });
           if (res.ok) {

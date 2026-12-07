@@ -90,14 +90,43 @@
     }
 
     hookActiveReel() {
-      // Monitor scrolling and inject overlays into active reel cards
-      const observer = new MutationObserver(() => {
-        document.querySelectorAll('.reel-card').forEach(card => this.enhanceReelCard(card));
+      // Monitor newly mounted reel cards incrementally (debounced direct childList observer, no subtree scan)
+      const pendingCards = new Set();
+      let flushTimer = 0;
+      const flushCards = () => {
+        flushTimer = 0;
+        if (pendingCards.size === 0) return;
+        const batch = Array.from(pendingCards);
+        pendingCards.clear();
+        batch.forEach((card) => this.enhanceReelCard(card));
+      };
+
+      const observer = new MutationObserver((mutations) => {
+        let added = false;
+        for (const m of mutations) {
+          if (m.type !== 'childList' || !m.addedNodes?.length) continue;
+          for (const node of m.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.classList?.contains('reel-card')) {
+              pendingCards.add(node);
+              added = true;
+            } else if (node.firstElementChild) {
+              node.querySelectorAll('.reel-card').forEach((c) => {
+                pendingCards.add(c);
+                added = true;
+              });
+            }
+          }
+        }
+        if (added && !flushTimer) {
+          flushTimer = setTimeout(() => requestAnimationFrame(flushCards), 40);
+        }
       });
+
       const feed = document.getElementById('reelsFeed');
       if (feed) {
-        observer.observe(feed, { childList: true, subtree: true });
-        document.querySelectorAll('.reel-card').forEach(card => this.enhanceReelCard(card));
+        feed.querySelectorAll('.reel-card').forEach((card) => this.enhanceReelCard(card));
+        observer.observe(feed, { childList: true });
       }
     }
 

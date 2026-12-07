@@ -16,6 +16,24 @@
   const STORAGE_KEY_EFFECT = 'nex_voice_ai_effect';
   const STORAGE_KEY_PERSONA = 'nex_chronexx_voice_persona';
 
+  async function getAuthHeaders(baseHeaders = {}) {
+    const headers = { ...baseHeaders };
+    try {
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (_) {}
+    return headers;
+  }
+
   const VOICE_EFFECTS = [
     { id: 'none', name: 'Natural', icon: 'fa-microphone', color: '#00f3ff', desc: 'Clean, unprocessed voice' },
     { id: 'deep', name: 'Deep Bass', icon: 'fa-wave-square', color: '#a855f7', desc: 'Lower pitch with bass boost' },
@@ -328,9 +346,10 @@
         const persona = ELEVEN_PERSONAS.find(p => p.id === this.activePersonaId) || ELEVEN_PERSONAS[0];
         if (window.location?.protocol?.startsWith('http')) {
           try {
+            const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
             const res = await fetch('/api/tts', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({
                 text: previewText,
                 voiceId: persona.voiceId,

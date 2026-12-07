@@ -55,6 +55,7 @@
       this.audioCtx = null;
       this.analyser = null;
       this.sourceNodes = new WeakSet();
+      this._pendingAudioListeners = new WeakSet();
       this.activeSource = null;
       this.frequencyData = null;
       this.timeDomainData = null;
@@ -175,6 +176,23 @@
 
     attachAudioElement(audioElement) {
       if (!audioElement || this.sourceNodes.has(audioElement)) return;
+
+      // Lazy AudioContext creation: never instantiate AudioContext until actual audio playback
+      if (audioElement.paused) {
+        if (!this._pendingAudioListeners.has(audioElement)) {
+          this._pendingAudioListeners.add(audioElement);
+          audioElement.addEventListener('play', () => {
+            this._connectAudioElementNow(audioElement, true);
+          }, { once: true });
+        }
+        return;
+      }
+
+      this._connectAudioElementNow(audioElement, true);
+    }
+
+    _connectAudioElementNow(audioElement, triggerStart = false) {
+      if (!audioElement || this.sourceNodes.has(audioElement)) return;
       const ctx = this.ensureAudioContext();
       if (!ctx || !this.analyser) return;
 
@@ -188,6 +206,9 @@
           this.ensureAudioContext();
           this.startVisualizer();
         });
+        if (triggerStart) {
+          this.startVisualizer();
+        }
       } catch (err) {
         console.warn('[TACTICAL SPECTRUM] HTMLAudioElement attach notice:', err?.message);
       }
@@ -207,7 +228,7 @@
       // Passive event delegation on 'play' replaces expensive document.body MutationObserver(subtree: true)
       document.addEventListener('play', (e) => {
         if (e.target && e.target.tagName === 'AUDIO') {
-          this.attachAudioElement(e.target);
+          this._connectAudioElementNow(e.target, true);
         }
       }, { capture: true, passive: true });
     }

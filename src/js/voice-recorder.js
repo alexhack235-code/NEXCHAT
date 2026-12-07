@@ -15,6 +15,24 @@
 (function () {
   'use strict';
 
+  async function getAuthHeaders(baseHeaders = {}) {
+    const headers = { ...baseHeaders };
+    try {
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (_) {}
+    return headers;
+  }
+
   class VoiceRecorderController {
     constructor() {
       this.mediaRecorder = null;
@@ -533,9 +551,10 @@
           });
 
           if (base64Audio) {
+            const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
             const resp = await fetch('/api/transcribe', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({
                 audio: base64Audio,
                 targetLang: targetLang || 'English'

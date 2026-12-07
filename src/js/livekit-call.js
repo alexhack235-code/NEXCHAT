@@ -229,7 +229,21 @@ function stopTelemetryMonitor() {
  */
 async function generateDevToken(roomName, identity) {
   try {
-    const res = await fetch(`/api/livekit-token?room=${encodeURIComponent(roomName)}&identity=${encodeURIComponent(identity || 'user')}`);
+    const headers = {};
+    try {
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (_) {}
+    const res = await fetch(`/api/livekit-token?room=${encodeURIComponent(roomName)}&identity=${encodeURIComponent(identity || 'user')}`, { headers });
     if (res.ok) {
       const data = await res.json();
       if (data.token) return data.token;

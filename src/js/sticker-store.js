@@ -358,6 +358,7 @@
   class NexStickerStore {
     constructor() {
       this.db = null;
+      this._dbReadyPromise = null;
       this.activePack = 'my_stickers';
       this.initDB();
       this.bindUI();
@@ -365,36 +366,96 @@
 
     // ─── 1. App Data Store (IndexedDB) ───
     initDB() {
-      if (!window.indexedDB) {
-        console.warn('[NexStickers] IndexedDB not available, using localStorage fallback');
-        return;
-      }
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = (e) => {
-        const db = e.target.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-          store.createIndex('pack', 'pack', { unique: false });
-          store.createIndex('createdAt', 'createdAt', { unique: false });
+      if (this._dbReadyPromise) return this._dbReadyPromise;
+
+      this._dbReadyPromise = new Promise((resolve) => {
+        if (typeof window === 'undefined' || !window.indexedDB) {
+          console.warn('[NexStickers] IndexedDB not available, using localStorage fallback');
+          resolve(null);
+          return;
         }
-      };
-      request.onsuccess = (e) => {
-        this.db = e.target.result;
-        console.log('[NexStickers] IndexedDB App Data Store initialized.');
-      };
-      request.onerror = (e) => {
-        console.error('[NexStickers] IndexedDB error:', e);
-      };
+
+        let settled = false;
+        const finish = (dbInstance) => {
+          if (settled) return;
+          settled = true;
+          this.db = dbInstance || null;
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            try {
+              window.dispatchEvent(new CustomEvent('nex:sticker-store-ready', { detail: { ready: Boolean(this.db) } }));
+              window.dispatchEvent(new CustomEvent('nex:stickers-updated'));
+            } catch (_) {}
+          }
+          resolve(this.db);
+        };
+
+        try {
+          const request = indexedDB.open(DB_NAME, DB_VERSION);
+          request.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+              store.createIndex('pack', 'pack', { unique: false });
+              store.createIndex('createdAt', 'createdAt', { unique: false });
+            }
+          };
+          request.onsuccess = (e) => {
+            const db = e.target.result;
+            console.log('[NexStickers] IndexedDB App Data Store initialized.');
+            // Migrate any legacy localStorage fallback stickers cleanly into IndexedDB
+            try {
+              const legacyRaw = localStorage.getItem('nex_custom_stickers');
+              if (legacyRaw) {
+                const legacyList = JSON.parse(legacyRaw);
+                if (Array.isArray(legacyList) && legacyList.length > 0) {
+                  const tx = db.transaction([STORE_NAME], 'readwrite');
+                  const store = tx.objectStore(STORE_NAME);
+                  legacyList.forEach((item) => {
+                    if (item && item.id) store.put(item);
+                  });
+                  tx.oncomplete = () => {
+                    try { localStorage.removeItem('nex_custom_stickers'); } catch (_) {}
+                    finish(db);
+                  };
+                  tx.onerror = () => finish(db);
+                  tx.onabort = () => finish(db);
+                  return;
+                }
+              }
+            } catch (_) {}
+            finish(db);
+          };
+          request.onerror = (e) => {
+            console.error('[NexStickers] IndexedDB error:', e);
+            finish(null);
+          };
+          request.onblocked = () => {
+            console.warn('[NexStickers] IndexedDB open blocked, falling back.');
+            finish(null);
+          };
+        } catch (err) {
+          console.error('[NexStickers] IndexedDB open exception:', err);
+          finish(null);
+        }
+      });
+
+      return this._dbReadyPromise;
     }
 
     async saveCustomSticker(sticker) {
-      if (this.db) {
+      const db = this.db || (await this.initDB());
+      if (db) {
         return new Promise((resolve, reject) => {
-          const tx = this.db.transaction([STORE_NAME], 'readwrite');
-          const store = tx.objectStore(STORE_NAME);
-          store.put(sticker);
-          tx.oncomplete = () => resolve(sticker);
-          tx.onerror = (err) => reject(err);
+          try {
+            const tx = db.transaction([STORE_NAME], 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            store.put(sticker);
+            tx.oncomplete = () => resolve(sticker);
+            tx.onerror = (err) => reject(tx.error || err);
+            tx.onabort = (err) => reject(tx.error || err);
+          } catch (err) {
+            reject(err);
+          }
         });
       } else {
         // LocalStorage fallback
@@ -407,18 +468,25 @@
           return sticker;
         } catch (e) {
           console.error(e);
+          throw e;
         }
       }
     }
 
     async getCustomStickers() {
-      if (this.db) {
+      const db = this.db || (await this.initDB());
+      if (db) {
         return new Promise((resolve) => {
-          const tx = this.db.transaction([STORE_NAME], 'readonly');
-          const store = tx.objectStore(STORE_NAME);
-          const req = store.getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => resolve([]);
+          try {
+            const tx = db.transaction([STORE_NAME], 'readonly');
+            const store = tx.objectStore(STORE_NAME);
+            const req = store.getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => resolve([]);
+            tx.onabort = () => resolve([]);
+          } catch (_) {
+            resolve([]);
+          }
         });
       } else {
         try {
@@ -430,16 +498,29 @@
     }
 
     async deleteCustomSticker(id) {
-      if (this.db) {
-        return new Promise((resolve) => {
-          const tx = this.db.transaction([STORE_NAME], 'readwrite');
-          const store = tx.objectStore(STORE_NAME);
-          store.delete(id);
-          tx.oncomplete = () => resolve(true);
+      const db = this.db || (await this.initDB());
+      if (db) {
+        return new Promise((resolve, reject) => {
+          try {
+            const tx = db.transaction([STORE_NAME], 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            store.delete(id);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = (err) => reject(tx.error || err || new Error('Failed to delete custom sticker'));
+            tx.onabort = (err) => reject(tx.error || err || new Error('Delete custom sticker aborted'));
+          } catch (err) {
+            reject(err);
+          }
         });
       } else {
-        const list = JSON.parse(localStorage.getItem('nex_custom_stickers') || '[]').filter(s => s.id !== id);
-        localStorage.setItem('nex_custom_stickers', JSON.stringify(list));
+        try {
+          const list = JSON.parse(localStorage.getItem('nex_custom_stickers') || '[]').filter(s => s.id !== id);
+          localStorage.setItem('nex_custom_stickers', JSON.stringify(list));
+          return true;
+        } catch (e) {
+          console.error(e);
+          return false;
+        }
       }
     }
 

@@ -233,9 +233,16 @@ export async function approvePairingSession(sessionId, primaryUser) {
   // 3. Dispatch Security Alert to user's Gmail
   if (primaryUser.email) {
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      try {
+        const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+        const userForToken = typeof primaryUser?.getIdToken === 'function' ? primaryUser : authObj?.currentUser;
+        const token = await userForToken?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      } catch (_) {}
       fetch('/api/send-email-alert', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           type: 'device_linked',
           toEmail: primaryUser.email,

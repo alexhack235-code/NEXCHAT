@@ -1068,29 +1068,61 @@
   function initQuantumSuite() {
     enforceReelsLockAccessibility();
 
-    // Hook new reel cards as they mount
-    const observer = new MutationObserver(() => {
-      document.querySelectorAll('.reel-card').forEach(card => {
-        if (card.dataset.quantumSuiteEnhanced === 'true') return;
-        card.dataset.quantumSuiteEnhanced = 'true';
+    const enhanceCard = (card) => {
+      if (!card || card.nodeType !== 1 || !card.classList?.contains('reel-card')) return;
+      if (card.dataset.quantumSuiteEnhanced === 'true') return;
+      card.dataset.quantumSuiteEnhanced = 'true';
 
-        // Retrieve reel meta
-        const reel = {
-          id: card.dataset.reelId || 'reel',
-          authorName: card.querySelector('.reel-creator-handle')?.textContent.trim().replace('@', '') || 'creator',
-          videoUrl: card.querySelector('.reel-video')?.src || ''
-        };
+      // Retrieve reel meta
+      const reel = {
+        id: card.dataset.reelId || 'reel',
+        authorName: card.querySelector('.reel-creator-handle')?.textContent.trim().replace('@', '') || 'creator',
+        videoUrl: card.querySelector('.reel-video')?.src || ''
+      };
 
-        // Inject branching, shoppable pins, karaoke
-        window.NexReelsQuantum.branching.injectBranchingOverlay(card, reel);
-        window.NexReelsQuantum.shoppable.injectProductPins(card, reel);
-        window.NexReelsQuantum.karaoke.injectKaraokeCaptions(card, reel);
-      });
+      // Inject branching, shoppable pins, karaoke
+      window.NexReelsQuantum.branching.injectBranchingOverlay(card, reel);
+      window.NexReelsQuantum.shoppable.injectProductPins(card, reel);
+      window.NexReelsQuantum.karaoke.injectKaraokeCaptions(card, reel);
+    };
+
+    const pendingCards = new Set();
+    let flushTimer = 0;
+    const flushCards = () => {
+      flushTimer = 0;
+      if (pendingCards.size === 0) return;
+      const batch = Array.from(pendingCards);
+      pendingCards.clear();
+      batch.forEach(enhanceCard);
+    };
+
+    // Hook new reel cards incrementally (debounced direct childList observer, no subtree scan)
+    const observer = new MutationObserver((mutations) => {
+      let added = false;
+      for (const m of mutations) {
+        if (m.type !== 'childList' || !m.addedNodes?.length) continue;
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.classList?.contains('reel-card')) {
+            pendingCards.add(node);
+            added = true;
+          } else if (node.firstElementChild) {
+            node.querySelectorAll('.reel-card').forEach((c) => {
+              pendingCards.add(c);
+              added = true;
+            });
+          }
+        }
+      }
+      if (added && !flushTimer) {
+        flushTimer = setTimeout(() => requestAnimationFrame(flushCards), 40);
+      }
     });
 
     const feed = document.getElementById('reelsFeed');
     if (feed) {
-      observer.observe(feed, { childList: true, subtree: true });
+      feed.querySelectorAll('.reel-card').forEach(enhanceCard);
+      observer.observe(feed, { childList: true });
     }
 
     // Initialize Prefetch Observer

@@ -9,6 +9,9 @@
   const ALLOWED_IMAGE_EXTS = new Set(['webp', 'png', 'jpg', 'jpeg', 'gif', 'avif']);
   const ALLOWED_VIDEO_EXTS = new Set(['webm', 'mp4']);
   const MAX_SINGLE_STICKER_BYTES = 3 * 1024 * 1024;
+  const MAX_ARCHIVE_ENTRIES = 250;
+  const MAX_TOTAL_ARCHIVE_BYTES = 64 * 1024 * 1024;
+  const MAX_TITLE_TXT_BYTES = 16 * 1024;
   const TELEGRAM_CONCURRENCY = 4;
 
   const MIME_BY_EXT = {
@@ -25,14 +28,34 @@
   function getUidKey() {
     try {
       const uid =
+        window.myUID ||
         window.firebaseAuth?.currentUser?.uid ||
         window.auth?.currentUser?.uid ||
-        localStorage.getItem('nex_last_uid') ||
+        localStorage.getItem('myUID') ||
+        localStorage.getItem('auth_uid') ||
         'anon';
       return `nex_tg_bot_token_${uid}`;
     } catch {
       return 'nex_tg_bot_token_anon';
     }
+  }
+
+  async function getAuthHeaders(baseHeaders = {}) {
+    const headers = { ...baseHeaders };
+    try {
+      const authObj = window.auth || window.firebaseAuth;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 1200))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch {}
+    return headers;
   }
 
   function escapeHtml(str) {
@@ -133,12 +156,13 @@
     const entries = [];
     let ptr = cdOffset;
 
-    for (let n = 0; n < totalEntries && ptr + 46 <= bytes.length; n++) {
+    for (let n = 0; n < totalEntries && entries.length < MAX_ARCHIVE_ENTRIES && ptr + 46 <= bytes.length; n++) {
       const sig = view.getUint32(ptr, true);
       if (sig !== 0x02014b50) break;
 
       const method = view.getUint16(ptr + 10, true);
       const compSize = view.getUint32(ptr + 20, true);
+      const uncompSize = view.getUint32(ptr + 24, true);
       const nameLen = view.getUint16(ptr + 28, true);
       const extraLen = view.getUint16(ptr + 30, true);
       const commentLen = view.getUint16(ptr + 32, true);
@@ -151,7 +175,27 @@
       if (!fileName || fileName.endsWith('/') || fileName.startsWith('__MACOSX/')) {
         continue;
       }
+
+      const isTitleTxt = /(^|\/)title\.txt$/i.test(fileName);
+      const isTray = /(^|\/)tray\.(png|webp|jpg)$/i.test(fileName);
+      const ext = getExt(fileName);
+      const isAllowedSticker = !isTray && (ALLOWED_IMAGE_EXTS.has(ext) || ALLOWED_VIDEO_EXTS.has(ext));
+      if (!isTitleTxt && !isAllowedSticker) {
+        continue;
+      }
+
       if (localHeaderOffset + 30 > bytes.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+        continue;
+      }
+
+      const lfhUncompSize = view.getUint32(localHeaderOffset + 22, true);
+      const declaredSize = Math.max(uncompSize, lfhUncompSize);
+      const maxAllowedSize = isTitleTxt ? MAX_TITLE_TXT_BYTES : MAX_SINGLE_STICKER_BYTES;
+
+      if (declaredSize > maxAllowedSize || compSize > maxAllowedSize * 2) {
+        if (isAllowedSticker) {
+          entries.push({ fileName, method, compressed: null, maxAllowedSize, oversized: true });
+        }
         continue;
       }
 
@@ -162,26 +206,71 @@
       if (dataEnd > bytes.length) continue;
 
       const compressed = bytes.subarray(dataStart, dataEnd);
-      entries.push({ fileName, method, compressed });
+      entries.push({ fileName, method, compressed, maxAllowedSize, oversized: false });
+    }
+
+    async function inflateBounded(compressed, maxBytes) {
+      if (typeof DecompressionStream !== 'function') {
+        throw new Error('This browser does not support DecompressionStream("deflate-raw") for compressed .wastickers');
+      }
+      const ds = new DecompressionStream('deflate-raw');
+      const stream = new Blob([compressed]).stream().pipeThrough(ds);
+      const reader = stream.getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            total += value.byteLength;
+            if (total > maxBytes) {
+              await reader.cancel().catch(() => {});
+              return null;
+            }
+            chunks.push(value);
+          }
+        }
+      } finally {
+        try { reader.releaseLock(); } catch {}
+      }
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out;
     }
 
     const output = [];
+    let totalExtractedBytes = 0;
     for (const entry of entries) {
+      if (entry.oversized) {
+        output.push({ name: entry.fileName, bytes: null, oversized: true });
+        continue;
+      }
       let raw;
       if (entry.method === 0) {
+        if (entry.compressed.byteLength > entry.maxAllowedSize) {
+          output.push({ name: entry.fileName, bytes: null, oversized: true });
+          continue;
+        }
         raw = entry.compressed;
       } else if (entry.method === 8) {
-        if (typeof DecompressionStream !== 'function') {
-          throw new Error('This browser does not support DecompressionStream("deflate-raw") for compressed .wastickers');
+        raw = await inflateBounded(entry.compressed, entry.maxAllowedSize);
+        if (!raw) {
+          output.push({ name: entry.fileName, bytes: null, oversized: true });
+          continue;
         }
-        const ds = new DecompressionStream('deflate-raw');
-        const stream = new Blob([entry.compressed]).stream().pipeThrough(ds);
-        const ab = await new Response(stream).arrayBuffer();
-        raw = new Uint8Array(ab);
       } else {
         continue;
       }
-      output.push({ name: entry.fileName, bytes: raw });
+      totalExtractedBytes += raw.byteLength;
+      if (totalExtractedBytes > MAX_TOTAL_ARCHIVE_BYTES) {
+        break;
+      }
+      output.push({ name: entry.fileName, bytes: raw, oversized: false });
     }
     return output;
   }
@@ -191,6 +280,8 @@
       this._busy = false;
       this._abortController = null;
       this._initialized = false;
+      this._refreshRetryTimer = null;
+      this._refreshRetryCount = 0;
     }
 
     init() {
@@ -199,7 +290,11 @@
       this._bindUI();
       this.refreshUI();
       try {
-        window.addEventListener('nex:stickers-updated', () => this.refreshUI());
+        const onStoreEvent = () => {
+          if (!this._busy) this.refreshUI();
+        };
+        window.addEventListener('nex:stickers-updated', onStoreEvent);
+        window.addEventListener('nex:sticker-store-ready', onStoreEvent);
       } catch {}
     }
 
@@ -382,7 +477,7 @@
             const buf = await file.arrayBuffer();
             const entries = await extractZipEntries(buf);
             let titleFromArchive = '';
-            const titleEntry = entries.find((e) => /(^|\/)title\.txt$/i.test(e.name));
+            const titleEntry = entries.find((e) => !e.oversized && e.bytes && /(^|\/)title\.txt$/i.test(e.name));
             if (titleEntry) {
               try {
                 titleFromArchive = new TextDecoder('utf-8').decode(titleEntry.bytes).trim();
@@ -390,6 +485,10 @@
             }
             const archivePackName = titleFromArchive || baseName(file.name);
             for (const entry of entries) {
+              if (entry.oversized || !entry.bytes) {
+                skipped++;
+                continue;
+              }
               const eExt = getExt(entry.name);
               const isTray = /(^|\/)tray\.(png|webp|jpg)$/i.test(entry.name);
               if (isTray) continue;
@@ -486,7 +585,7 @@
         }
 
         await this.refreshUI();
-        if (window.nexStickerStore?.activePack === 'my_stickers' || window.nexStickerStore?.currentPack === 'my_stickers') {
+        if (window.nexStickerStore?.activePack === 'my_stickers') {
           window.nexStickerStore.renderPack('my_stickers');
         }
         return { imported, skipped };
@@ -517,7 +616,7 @@
         } catch {}
       }
 
-      const headers = {};
+      const headers = await getAuthHeaders();
       const effectiveToken = botTokenOverride || (() => {
         try {
           return localStorage.getItem(getUidKey()) || '';
@@ -619,7 +718,7 @@
         }
 
         await this.refreshUI();
-        if (window.nexStickerStore?.activePack === 'my_stickers' || window.nexStickerStore?.currentPack === 'my_stickers') {
+        if (window.nexStickerStore?.activePack === 'my_stickers') {
           window.nexStickerStore.renderPack('my_stickers');
         }
         return { imported, skipped, packTitle };
@@ -647,7 +746,7 @@
       }
       this._setStatus(`Removed ${imported.length} imported sticker(s).`, 100, 'info', false);
       await this.refreshUI();
-      if (store.currentPack === 'my_stickers') {
+      if (store.activePack === 'my_stickers') {
         store.renderPack('my_stickers');
       }
     }
@@ -657,7 +756,21 @@
       const grid = this._el('extStickerLibraryGrid');
       const countEl = this._el('extStickerCountBadge');
       const clearBtn = this._el('extStickerClearBtn');
-      if (!store?.getCustomStickers) return;
+      if (!store?.getCustomStickers) {
+        if (!this._refreshRetryTimer && this._refreshRetryCount < 20) {
+          this._refreshRetryCount++;
+          this._refreshRetryTimer = setTimeout(() => {
+            this._refreshRetryTimer = null;
+            this.refreshUI();
+          }, 250);
+        }
+        return;
+      }
+      if (this._refreshRetryTimer) {
+        clearTimeout(this._refreshRetryTimer);
+        this._refreshRetryTimer = null;
+      }
+      this._refreshRetryCount = 0;
 
       let custom = [];
       try {
@@ -715,7 +828,7 @@
           if (id && window.nexStickerStore?.deleteCustomSticker) {
             await window.nexStickerStore.deleteCustomSticker(id);
             await this.refreshUI();
-            if (window.nexStickerStore.currentPack === 'my_stickers') {
+            if (window.nexStickerStore.activePack === 'my_stickers') {
               window.nexStickerStore.renderPack('my_stickers');
             }
           }

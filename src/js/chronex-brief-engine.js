@@ -627,7 +627,14 @@ ${preparedLines.map(p => p.line).join('\n')}`;
       if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
         const headers = { 'Content-Type': 'application/json' };
         try {
-          const token = await window.auth?.currentUser?.getIdToken?.();
+          const authObj = window.auth || window.firebaseAuth;
+          if (authObj && !authObj.currentUser && typeof authObj.authStateReady === 'function') {
+            await Promise.race([
+              authObj.authStateReady().catch(() => {}),
+              new Promise((resolve) => setTimeout(resolve, 600))
+            ]);
+          }
+          const token = await authObj?.currentUser?.getIdToken?.();
           if (token) headers['Authorization'] = `Bearer ${token}`;
         } catch (_) {}
         const timeoutMs = preparedLines.length > 200 ? 12000 : 6000;

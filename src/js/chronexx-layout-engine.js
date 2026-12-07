@@ -33,6 +33,24 @@
       .replace(/'/g, '&#039;');
   }
 
+  async function getAuthHeaders(baseHeaders = {}) {
+    const headers = { ...baseHeaders };
+    try {
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (_) {}
+    return headers;
+  }
+
   // ===================================================================
   // 1. CHRONEXX MARKDOWN & LAYOUT PARSER
   // ===================================================================
@@ -436,9 +454,10 @@
           const voiceId = (persona && persona.elevenVoiceId) ? persona.elevenVoiceId : undefined;
           const personaId = persona?.id;
 
+          const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
           const res = await fetch('/api/tts', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               text: speechText,
               voice,

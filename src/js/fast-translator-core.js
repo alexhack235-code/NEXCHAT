@@ -373,12 +373,24 @@ export async function fastTranslateAsync(rawText, targetLang = 'es') {
         let cleanAi = '';
         const detectedSrc = detectSourceLangCode(clean);
         if (typeof fetch === 'function' && window.location?.protocol?.startsWith('http')) {
+          const headers = { 'Content-Type': 'application/json' };
+          try {
+            const authObj = window.auth || window.firebaseAuth;
+            if (authObj && !authObj.currentUser && typeof authObj.authStateReady === 'function') {
+              await Promise.race([
+                authObj.authStateReady().catch(() => {}),
+                new Promise((resolve) => setTimeout(resolve, 600))
+              ]);
+            }
+            const token = await authObj?.currentUser?.getIdToken?.();
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+          } catch (_) {}
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
           try {
             const transResp = await fetch('/api/translate', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({ text: clean, targetLang: langName, sourceLang: detectedSrc || 'auto' }),
               signal: controller?.signal
             });

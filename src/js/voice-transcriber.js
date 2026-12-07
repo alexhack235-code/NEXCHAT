@@ -7,6 +7,35 @@
 (function() {
   'use strict';
 
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str).replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[ch]));
+  }
+
+  async function getAuthHeaders(baseHeaders = {}) {
+    const headers = { ...baseHeaders };
+    try {
+      const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
+      if (authObj) {
+        if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+          await Promise.race([
+            authObj.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 600))
+          ]);
+        }
+        const token = await authObj.currentUser?.getIdToken?.();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch (_) {}
+    return headers;
+  }
+
   class VoiceTranscriberEngine {
     constructor() {
       this.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -273,9 +302,10 @@
         });
 
         if (base64Audio) {
+          const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
           const resp = await fetch('/api/transcribe', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({ audio: base64Audio, targetLang: targetLang || 'en' })
           });
           if (resp.ok) {
@@ -423,9 +453,10 @@
               try {
                 const ctl = new AbortController();
                 const timeoutId = setTimeout(() => ctl.abort(), 15000);
+                const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
                 const resp = await fetch('/api/ai', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers,
                   body: JSON.stringify({ mode: 'transcribe', audio: audioPayload, targetLang: 'en' }),
                   signal: ctl.signal
                 });
@@ -455,7 +486,7 @@
               <span class="transcript-tag"><i class="fa-solid fa-wand-magic-sparkles"></i> ChronEX TRANSCRIPT</span>
               <button type="button" class="copy-transcript-btn" title="Copy text"><i class="fa-regular fa-copy"></i></button>
             </div>
-            <p class="transcript-text">"${finalOutput}"</p>
+            <p class="transcript-text">"${escapeHtml(finalOutput)}"</p>
           `;
           resultBox.style.display = 'block';
 

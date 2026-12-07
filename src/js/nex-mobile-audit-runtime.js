@@ -559,38 +559,36 @@ class NexMobileAuditRuntimeController {
   }
 
   didMutationOpenModal(el, mutation) {
+    const inlineDisp = (el.style.display || '').toLowerCase();
+    const hasOpenClass = el.classList.contains('open') || el.classList.contains('active') || el.classList.contains('show');
+    const wasMarkedClosed = el.dataset?.nexModalClosed === 'true' || !this.openModalOrder.includes(el);
+
     if (mutation.attributeName === 'style') {
-      const oldStyle = (mutation.oldValue || '').toLowerCase();
-      const newDisp = (el.style.display || '').toLowerCase();
-      const wasNone = /display\s*:\s*none/.test(oldStyle) || el.getAttribute('data-nex-modal-closed') === 'true';
-      if (wasNone && newDisp && newDisp !== 'none') return true;
+      if (wasMarkedClosed && inlineDisp && inlineDisp !== 'none') return true;
     }
     if (mutation.attributeName === 'class') {
-      const oldClasses = new Set((mutation.oldValue || '').split(/\s+/));
-      for (const cls of ['open', 'active', 'show']) {
-        if (el.classList.contains(cls) && !oldClasses.has(cls)) return true;
-      }
+      if (hasOpenClass && wasMarkedClosed) return true;
     }
-    if (mutation.attributeName === 'hidden' && !el.hidden && el.style.display !== 'none') {
-      return true;
+    if (mutation.attributeName === 'hidden' && !el.hidden && el.getAttribute('hidden') === null && inlineDisp !== 'none') {
+      return hasOpenClass || Boolean(inlineDisp);
     }
-    if (mutation.attributeName === 'aria-hidden' && el.getAttribute('aria-hidden') === 'false' && el.style.display !== 'none') {
-      return true;
+    if (mutation.attributeName === 'aria-hidden' && el.getAttribute('aria-hidden') === 'false' && inlineDisp !== 'none') {
+      return hasOpenClass || Boolean(inlineDisp);
     }
     return false;
   }
 
   didMutationCloseModal(el, mutation) {
+    const inlineDisp = (el.style.display || '').toLowerCase();
+    const hasOpenClass = el.classList.contains('open') || el.classList.contains('active') || el.classList.contains('show');
+    const hasOpenStyle = Boolean(inlineDisp && inlineDisp !== 'none');
+
     if (mutation.attributeName === 'style') {
-      const disp = (el.style.display || '').toLowerCase();
-      if (disp === 'none') return true;
+      if (inlineDisp === 'none') return true;
       if (el.style.opacity === '0' && el.style.pointerEvents === 'none') return true;
     }
     if (mutation.attributeName === 'class') {
-      const oldClasses = new Set((mutation.oldValue || '').split(/\s+/));
-      for (const cls of ['open', 'active', 'show']) {
-        if (oldClasses.has(cls) && !el.classList.contains(cls)) return true;
-      }
+      if (!hasOpenClass && !hasOpenStyle && this.openModalOrder.includes(el)) return true;
     }
     if (mutation.attributeName === 'hidden' && (el.hidden || el.getAttribute('hidden') !== null)) {
       return true;
@@ -604,12 +602,14 @@ class NexMobileAuditRuntimeController {
   installModalCoordinator() {
     this.sweepAllModals();
     const isLowEnd = document.documentElement?.classList.contains('nex-low-end');
-    if (isLowEnd) {
-      window.addEventListener('load', () => setTimeout(() => this.sweepAllModals(), 400), { once: true });
-    } else {
-      requestAnimationFrame(() => this.sweepAllModals());
-      setTimeout(() => this.sweepAllModals(), 350);
-      setTimeout(() => this.sweepAllModals(), 1100);
+    if (isLowEnd && document.readyState !== 'complete') {
+      window.addEventListener('load', () => {
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(() => this.sweepAllModals(), { timeout: 1200 });
+        } else {
+          setTimeout(() => this.sweepAllModals(), 400);
+        }
+      }, { once: true });
     }
 
     const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll';
@@ -635,6 +635,7 @@ class NexMobileAuditRuntimeController {
     const pendingSubtreeNodes = new Set();
     const pendingAttrTargets = new Map();
     let flushRafId = 0;
+    let subtreeDebounceTimer = 0;
 
     const handleModalCandidate = (modalEl) => {
       if (!modalEl || !modalEl.isConnected || this.isModalAlreadyClosed(modalEl) || !this.isModalRoot(modalEl)) return;
@@ -647,6 +648,10 @@ class NexMobileAuditRuntimeController {
 
     const flushPendingModalMutations = () => {
       flushRafId = 0;
+      if (subtreeDebounceTimer) {
+        clearTimeout(subtreeDebounceTimer);
+        subtreeDebounceTimer = 0;
+      }
       if (this.isCoordinatingModals) {
         pendingSubtreeNodes.clear();
         pendingAttrTargets.clear();
@@ -696,14 +701,25 @@ class NexMobileAuditRuntimeController {
       }
     };
 
-    const scheduleFlush = () => {
-      if (flushRafId) return;
-      flushRafId = requestAnimationFrame(flushPendingModalMutations);
+    const scheduleFlush = (attrChanged = false) => {
+      if (attrChanged) {
+        if (flushRafId) return;
+        flushRafId = requestAnimationFrame(flushPendingModalMutations);
+        return;
+      }
+      if (flushRafId || subtreeDebounceTimer) return;
+      subtreeDebounceTimer = setTimeout(() => {
+        subtreeDebounceTimer = 0;
+        if (!flushRafId) {
+          flushRafId = requestAnimationFrame(flushPendingModalMutations);
+        }
+      }, 60);
     };
 
     const observer = new MutationObserver((mutations) => {
       if (this.isCoordinatingModals) return;
-      let needsFlush = false;
+      let needsSubtreeFlush = false;
+      let needsAttrFlush = false;
 
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
@@ -725,7 +741,7 @@ class NexMobileAuditRuntimeController {
                 handleModalCandidate(node);
               } else if (document.readyState !== 'loading' && node.firstElementChild) {
                 pendingSubtreeNodes.add(node);
-                needsFlush = true;
+                needsSubtreeFlush = true;
               }
             }
           }
@@ -764,12 +780,14 @@ class NexMobileAuditRuntimeController {
             });
           }
           pendingAttrTargets.set(el, m);
-          needsFlush = true;
+          needsAttrFlush = true;
         }
       }
 
-      if (needsFlush) {
-        scheduleFlush();
+      if (needsAttrFlush) {
+        scheduleFlush(true);
+      } else if (needsSubtreeFlush) {
+        scheduleFlush(false);
       }
     });
 
@@ -778,7 +796,6 @@ class NexMobileAuditRuntimeController {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeOldValue: true,
       attributeFilter: ['style', 'class', 'hidden', 'aria-hidden']
     };
     observer.observe(document.body, this._modalObserverConfig);
@@ -1117,48 +1134,62 @@ class NexMobileAuditRuntimeController {
       checkDispatchesState();
     };
 
+    let checkDispatchesTimer = 0;
     let checkDispatchesRaf = 0;
+    let observingContainerOnly = false;
+
+    const bindDispatchesObservers = () => {
+      if (!obs) return;
+      const containerEl = document.getElementById('announcementsContainer');
+      if (containerEl && !observingContainerOnly) {
+        observingContainerOnly = true;
+        try { obs.disconnect(); } catch (_) {}
+        obs.observe(containerEl, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class', 'hidden']
+        });
+        if (document.body) {
+          obs.observe(document.body, {
+            attributes: true,
+            attributeFilter: ['data-active-section', 'class', 'style']
+          });
+        }
+        const appShell = document.querySelector('.app');
+        if (appShell && appShell !== document.body && appShell !== containerEl) {
+          obs.observe(appShell, {
+            attributes: true,
+            attributeFilter: ['data-active-section', 'class', 'style']
+          });
+        }
+      } else if (!containerEl && document.body && !observingContainerOnly) {
+        obs.observe(document.body, {
+          childList: true
+        });
+      }
+    };
+
     const scheduleDispatchesCheck = () => {
-      if (checkDispatchesRaf) return;
-      checkDispatchesRaf = requestAnimationFrame(() => {
-        checkDispatchesRaf = 0;
-        checkDispatchesState();
-      });
+      if (!observingContainerOnly && document.getElementById('announcementsContainer')) {
+        bindDispatchesObservers();
+      }
+      if (checkDispatchesTimer || checkDispatchesRaf) return;
+      checkDispatchesTimer = setTimeout(() => {
+        checkDispatchesTimer = 0;
+        if (checkDispatchesRaf) return;
+        checkDispatchesRaf = requestAnimationFrame(() => {
+          checkDispatchesRaf = 0;
+          checkDispatchesState();
+        });
+      }, 60);
     };
 
     this._checkDispatchesState = checkDispatchesState;
     checkDispatchesState();
 
-    const containerEl = document.getElementById('announcementsContainer');
     obs = new MutationObserver(scheduleDispatchesCheck);
-    if (containerEl) {
-      obs.observe(containerEl, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style', 'class', 'hidden']
-      });
-      if (document.body) {
-        obs.observe(document.body, {
-          attributes: true,
-          attributeFilter: ['data-active-section', 'class', 'style']
-        });
-      }
-      const appShell = document.querySelector('.app');
-      if (appShell && appShell !== document.body && appShell !== containerEl) {
-        obs.observe(appShell, {
-          attributes: true,
-          attributeFilter: ['data-active-section', 'class', 'style']
-        });
-      }
-    } else if (document.body) {
-      obs.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style', 'class', 'hidden', 'data-active-section']
-      });
-    }
+    bindDispatchesObservers();
 
     if (!this._dispatchesClickDelegated) {
       this._dispatchesClickDelegated = true;

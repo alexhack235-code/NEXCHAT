@@ -59,21 +59,21 @@ body {
 }
 
 .ambient-glow-1 {
-  width: 360px;
-  height: 360px;
-  top: 15%;
-  left: 20%;
+  width: min(360px, 72vw);
+  height: min(360px, 72vw);
+  top: clamp(0px, 6vh, 48px);
+  left: clamp(0px, 6vw, 76px);
   background: radial-gradient(circle, rgba(0, 240, 118, 0.14) 0%, transparent 70%);
-  transform: translate(-50%, -50%);
+  transform: none;
 }
 
 .ambient-glow-2 {
-  width: 400px;
-  height: 400px;
-  bottom: 15%;
-  right: 18%;
+  width: min(400px, 76vw);
+  height: min(400px, 76vw);
+  bottom: clamp(0px, 6vh, 48px);
+  right: clamp(0px, 6vw, 76px);
   background: radial-gradient(circle, rgba(0, 212, 255, 0.12) 0%, transparent 70%);
-  transform: translate(50%, 50%);
+  transform: none;
 }
 
 .login-wrapper {
@@ -1273,6 +1273,15 @@ input[type="password"]:focus {
 .app-footer p {
   margin: 0;
   letter-spacing: 0.6px;
+}
+
+.login-legal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  line-height: 1.5;
 }
 
 .dev-name {

@@ -12,6 +12,8 @@
     constructor() {
       this.beacons = new Map();
       this.currentCoords = { lat: 37.7749, lng: -122.4194 }; // San Francisco tactical default
+      this._radarRafId = null;
+      this._isAnimating = false;
       this.init();
     }
 
@@ -151,8 +153,6 @@
       modal.querySelector('#deployBeaconDropBtn').addEventListener('click', () => {
         this.deployBeaconFromModal();
       });
-
-      this.startRadarAnimation();
     }
 
     injectHubAction() {
@@ -181,23 +181,35 @@
       if (!modal) return;
       modal.style.display = 'flex';
       this.drawRadarSweep();
+      this.startRadarAnimation();
     }
 
     closeModal() {
+      this._isAnimating = false;
+      if (this._radarRafId) {
+        cancelAnimationFrame(this._radarRafId);
+        this._radarRafId = null;
+      }
       const modal = document.getElementById('geofenceDropModal');
       if (modal) modal.style.display = 'none';
     }
 
     startRadarAnimation() {
-      this.radarAngle = 0;
+      if (this._radarRafId) return;
+      this._isAnimating = true;
+      this.radarAngle = this.radarAngle || 0;
       const animate = () => {
+        const modal = document.getElementById('geofenceDropModal');
         const canvas = document.getElementById('geofenceRadarCanvas');
-        if (canvas && canvas.offsetParent !== null) {
-          this.drawRadarSweep(canvas);
+        if (!this._isAnimating || !modal || modal.style.display === 'none' || !canvas || !canvas.isConnected || canvas.offsetParent === null) {
+          this._isAnimating = false;
+          this._radarRafId = null;
+          return;
         }
-        requestAnimationFrame(animate);
+        this.drawRadarSweep(canvas);
+        this._radarRafId = requestAnimationFrame(animate);
       };
-      requestAnimationFrame(animate);
+      this._radarRafId = requestAnimationFrame(animate);
     }
 
     drawRadarSweep(canvasElement) {
