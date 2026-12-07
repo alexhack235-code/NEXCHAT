@@ -98,7 +98,7 @@ body {
   -webkit-backdrop-filter: blur(28px);
   border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
-  padding: 26px 28px;
+  padding: 20px 26px;
   width: 100%;
   box-shadow: 
     0 25px 60px -15px rgba(0, 0, 0, 0.75),
@@ -136,7 +136,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.8px;
   text-transform: uppercase;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
   box-shadow: 0 0 12px rgba(0, 240, 118, 0.15);
 }
 
@@ -156,20 +156,20 @@ body {
 
 /* LOGO & HEADER */
 .login-header {
-  margin-bottom: 24px;
+  margin-bottom: 14px;
 }
 
 .logo-wrapper {
   position: relative;
   display: inline-block;
-  margin-bottom: 14px;
+  margin-bottom: 8px;
 }
 
 .logo,
 .brand-logo {
-  width: 68px;
-  height: 68px;
-  border-radius: 20px;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
   border: 2px solid rgba(0, 240, 118, 0.55);
   object-fit: cover;
   display: block;
@@ -214,8 +214,8 @@ h2 {
 #resetForm {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 16px;
+  gap: 10px;
+  margin-top: 10px;
   text-align: left;
 }
 
@@ -284,7 +284,7 @@ input[type="text"],
 input[type="email"],
 input[type="password"] {
   width: 100%;
-  padding: 13px 16px;
+  padding: 11px 16px;
   background: var(--input-bg);
   border: 1px solid var(--input-border);
   border-radius: var(--radius-md);
@@ -413,7 +413,7 @@ input[type="password"]:focus {
 /* PRIMARY AUTH BUTTON */
 .auth-btn {
   width: 100%;
-  padding: 13.5px 20px;
+  padding: 11.5px 20px;
   background: linear-gradient(135deg, #00f076 0%, #00d4ff 100%);
   border: none;
   border-radius: var(--radius-md);
@@ -428,7 +428,7 @@ input[type="password"]:focus {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  margin-top: 6px;
+  margin-top: 2px;
   position: relative;
   overflow: hidden;
 }
@@ -483,7 +483,7 @@ input[type="password"]:focus {
 .divider {
   display: flex;
   align-items: center;
-  margin: 16px 0 14px;
+  margin: 12px 0 10px;
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 700;
@@ -513,10 +513,10 @@ input[type="password"]:focus {
 
 .google-signin-container {
   display: flex;
+  flex-direction: column;
   align-items: stretch;
   justify-content: center;
-  gap: 10px;
-  flex-wrap: nowrap;
+  gap: 8px;
   width: 100%;
 }
 
@@ -524,19 +524,18 @@ input[type="password"]:focus {
 .google-auth-btn,
 .google-btn {
   display: flex;
-  flex: 1 1 0%;
-  min-width: 0;
+  flex: none;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  width: auto;
-  height: 44px;
-  padding: 0 10px;
+  gap: 10px;
+  width: 100%;
+  height: 42px;
+  padding: 0 18px;
   background: #ffffff;
   color: #1e293b;
   font-family: inherit;
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: 13.5px;
   white-space: nowrap;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: var(--radius-md);
@@ -578,7 +577,7 @@ input[type="password"]:focus {
 
 /* REGISTER CALLOUT ROW */
 .register-prompt {
-  margin-top: 14px;
+  margin-top: 10px;
   font-size: 13px;
   color: var(--text-secondary);
   display: flex;
@@ -609,8 +608,8 @@ input[type="password"]:focus {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   width: 100%;
 }
@@ -1349,17 +1348,6 @@ input[type="password"]:focus {
   .app-footer {
     padding: 8px 12px;
     font-size: 10px;
-  }
-}
-
-@media (max-width: 400px) {
-  .google-signin-container {
-    flex-wrap: wrap;
-  }
-
-  .google-auth-btn,
-  .google-btn {
-    flex: 1 1 100%;
   }
 }
 
