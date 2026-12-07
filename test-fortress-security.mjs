@@ -992,18 +992,18 @@ for (let idx = 0; idx < unauthChecks.length; idx++) {
 
 // Authorized checks via X-Nexchat-Secret
 const prevSecret = process.env.NEXCHAT_SECRET;
-const prevIkPub = process.env.IMAGEKIT_PUBLIC_KEY_1;
-const prevIkPriv = process.env.IMAGEKIT_PRIVATE_KEY_1;
-const prevIkUrl = process.env.IMAGEKIT_URL_ENDPOINT_1;
+const ikKeys = ["IMAGEKIT_PUBLIC_KEY", "IMAGEKIT_PRIVATE_KEY", "IMAGEKIT_URL_ENDPOINT"];
+for (let i = 1; i <= 30; i++) {
+  ikKeys.push(`IMAGEKIT_PUBLIC_KEY_${i}`, `IMAGEKIT_PRIVATE_KEY_${i}`, `IMAGEKIT_URL_ENDPOINT_${i}`);
+}
+const savedIkEnv = Object.fromEntries(ikKeys.map((k) => [k, process.env[k]]));
 const prevLkKey = process.env.LIVEKIT_API_KEY;
 const prevLkSec = process.env.LIVEKIT_API_SECRET;
 try {
   process.env.NEXCHAT_SECRET = "ci-nexchat-secret-test-999";
 
   // ImageKit fallback when env unset vs env priority when set
-  delete process.env.IMAGEKIT_PUBLIC_KEY_1;
-  delete process.env.IMAGEKIT_PRIVATE_KEY_1;
-  delete process.env.IMAGEKIT_URL_ENDPOINT_1;
+  for (const k of ikKeys) delete process.env[k];
   const { req: ikFbReq, res: ikFbRes } = createMockReqRes({
     method: "GET",
     url: "/api/imagekit-auth",
@@ -1070,9 +1070,9 @@ try {
   console.log(" [PASS] /api/transcribe blocked SSRF probes cleanly");
 } finally {
   if (prevSecret === undefined) delete process.env.NEXCHAT_SECRET; else process.env.NEXCHAT_SECRET = prevSecret;
-  if (prevIkPub === undefined) delete process.env.IMAGEKIT_PUBLIC_KEY_1; else process.env.IMAGEKIT_PUBLIC_KEY_1 = prevIkPub;
-  if (prevIkPriv === undefined) delete process.env.IMAGEKIT_PRIVATE_KEY_1; else process.env.IMAGEKIT_PRIVATE_KEY_1 = prevIkPriv;
-  if (prevIkUrl === undefined) delete process.env.IMAGEKIT_URL_ENDPOINT_1; else process.env.IMAGEKIT_URL_ENDPOINT_1 = prevIkUrl;
+  for (const k of ikKeys) {
+    if (savedIkEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedIkEnv[k];
+  }
   if (prevLkKey === undefined) delete process.env.LIVEKIT_API_KEY; else process.env.LIVEKIT_API_KEY = prevLkKey;
   if (prevLkSec === undefined) delete process.env.LIVEKIT_API_SECRET; else process.env.LIVEKIT_API_SECRET = prevLkSec;
 }
