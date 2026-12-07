@@ -127,7 +127,9 @@
       this.bindDanmakuStream();
       this.injectDanmakuHeaderToggle();
       this.bindSoundRemixDrawer();
-      console.log('[REELS SUITE] CamShot Viral & Addictive Engagement Suite operational.');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[REELS SUITE] CamShot Viral & Addictive Engagement Suite operational.');
+      }
     }
 
     // =========================================================================

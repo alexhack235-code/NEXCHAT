@@ -33,7 +33,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
+  min-width: 0;
+}
+
+.nextgen-hero-content {
+  min-width: 0;
+  flex: 1 1 220px;
 }
 
 .nextgen-hero-content h3 {
@@ -44,6 +51,7 @@
   color: #fff;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -117,12 +125,20 @@
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+  min-width: 0;
 }
 
 .nextgen-card-title-group {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.nextgen-card-title-group > div:not(.nextgen-card-icon) {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .nextgen-card-icon {
@@ -145,6 +161,7 @@
   font-weight: 700;
   color: #fff;
   letter-spacing: 0.4px;
+  overflow-wrap: anywhere;
 }
 
 .nextgen-card-badge {
@@ -204,6 +221,7 @@
   display: inline-block;
   width: 44px;
   height: 24px;
+  flex-shrink: 0;
 }
 
 .nextgen-switch input {
@@ -288,6 +306,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
 }
 
 .nextgen-modal-title {
@@ -298,7 +318,10 @@
   color: #fff;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .nextgen-modal-close {
@@ -311,6 +334,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.2s;
 }

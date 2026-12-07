@@ -120,7 +120,9 @@ class ChronexAI {
       userPreferences: {},
       conversationCount: 0
     };
-    console.log(" Chronex AI Service Initialized (Enhanced)");
+    if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
+      console.log(" Chronex AI Service Initialized (Enhanced)");
+    }
   }
 
   setUserId(uid) {

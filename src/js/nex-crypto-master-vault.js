@@ -38,7 +38,9 @@
             .join('')
             .toUpperCase();
           this.initialized = true;
-          console.log(`[MasterCryptoVault] Initialized. Key Fingerprint: ${this.activeKeyFingerprint}`);
+          if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+            console.log(`[MasterCryptoVault] Initialized. Key Fingerprint: ${this.activeKeyFingerprint}`);
+          }
         }
       } catch (err) {
         console.warn('[MasterCryptoVault] Initialization warning:', err);

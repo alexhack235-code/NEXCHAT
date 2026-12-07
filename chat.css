@@ -9813,7 +9813,10 @@ html[data-chat-size="extra-large"] .nex-msg-text {
 
 .radar-filter-group {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .radar-filter-pill {
@@ -15332,6 +15335,12 @@ body:not(.group-active) #tacticalMeshBanner {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
+}
+
+.group-control-header > div {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .group-control-title {
@@ -15340,6 +15349,7 @@ body:not(.group-active) #tacticalMeshBanner {
   color: #f8fafc;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
 }
 
@@ -19451,8 +19461,10 @@ body.in-conversation #bottomNav {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
+  gap: 12px !important;
   padding: 12px 16px !important;
   min-height: 54px !important;
+  min-width: 0 !important;
   background: #0b141a !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
   flex-shrink: 0 !important;
@@ -19477,6 +19489,25 @@ body.in-conversation #bottomNav {
   gap: 8px !important;
   letter-spacing: 0.2px !important;
   margin: 0 !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+
+.cyber-hub-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyber-hub-header .close-modal,
+.cyber-hub-header .close-btn,
+.cipher-vault-card .close-btn {
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  flex-shrink: 0 !important;
 }
 
 /* Top Bar Back & Close Buttons */

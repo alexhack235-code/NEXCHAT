@@ -1200,4 +1200,6 @@ window.deleteAd = deleteAd;
 window.updateCartItemQuantity = updateCartItemQuantity;
 window.removeFromCart = removeFromCart;
 
-console.log(' NEXCHAT Marketplace Initialized');
+if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1')) {
+  console.log(' NEXCHAT Marketplace Initialized');
+}

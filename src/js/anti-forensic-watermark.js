@@ -53,7 +53,9 @@
         return;
       }
       this.activateOverlay();
-      console.log('[NEX-WATERMARK-TRAP] Anti-Forensic Lattice Initialized. Session Hash:', this.sessionHash.substring(0, 10));
+      if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1')) {
+        console.log('[NEX-WATERMARK-TRAP] Anti-Forensic Lattice Initialized. Session Hash:', this.sessionHash.substring(0, 10));
+      }
     }
 
     activateOverlay() {

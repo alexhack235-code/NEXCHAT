@@ -16,14 +16,16 @@ function getAudioContext() {
   if (typeof window.getAudioContext === 'function') {
     return window.getAudioContext();
   }
+  const hasGesture = typeof navigator === 'undefined' || !navigator.userActivation || navigator.userActivation.isActive || navigator.userActivation.hasBeenActive;
   if (!window._nexAudioCtx) {
+    if (!hasGesture) return null;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (AudioCtx) window._nexAudioCtx = new AudioCtx();
   }
-  if (window._nexAudioCtx && window._nexAudioCtx.state === 'suspended') {
+  if (window._nexAudioCtx && window._nexAudioCtx.state === 'suspended' && hasGesture) {
     window._nexAudioCtx.resume().catch(() => {});
   }
-  return window._nexAudioCtx;
+  return window._nexAudioCtx || null;
 }
 
 function showNotif(msg, type = 'info', duration = 3000) {
@@ -1076,7 +1078,9 @@ export function initChat2() {
   setupGlobalDropNavigation();
   scheduleDeferredSubsystemsBoot();
 
-  console.log('[NEXCHAT] chat2.js secondary modular controller initialized successfully.');
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log('[NEXCHAT] chat2.js secondary modular controller initialized successfully.');
+  }
 }
 
 const _bootedSubsystems = new Set();
@@ -2464,7 +2468,8 @@ function initNeuralRadar() {
   const playSonarChime = () => {
     if (!soundEnabled) return;
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = getAudioContext();
+      if (!ctx) return;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';

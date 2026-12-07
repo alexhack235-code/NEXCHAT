@@ -75,7 +75,9 @@
         );
 
         this.initialized = true;
-        console.log('[E2EE] Quantum Zero-Knowledge Crypto Vault initialized (ECDH P-256 / AES-256-GCM).');
+        if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+          console.log('[E2EE] Quantum Zero-Knowledge Crypto Vault initialized (ECDH P-256 / AES-256-GCM).');
+        }
       } catch (err) {
         console.error('[E2EE] Error initializing vault:', err);
       }

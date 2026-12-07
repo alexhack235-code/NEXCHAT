@@ -1971,30 +1971,37 @@ let groupMembers = [];
 let selectedRingtone = 'skype'; // Default ringtone - now Skype-like!
 window.lastUpdateTime = Date.now(); // Track last UI update time for adaptive debouncing
 let globalAudioContext = null;
+function canActivateWebAudio() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.userActivation) {
+      return Boolean(navigator.userActivation.isActive || navigator.userActivation.hasBeenActive);
+    }
+  } catch (_) {}
+  return false;
+}
 function getAudioContext() {
   if (!globalAudioContext) {
-    globalAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+    if (!canActivateWebAudio()) return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) globalAudioContext = new AudioCtx();
   }
-if (globalAudioContext.state === 'suspended') {
-    globalAudioContext.resume().catch(err => {
-      console.warn('Could not resume audio context:', err);
-    });
+  if (globalAudioContext && globalAudioContext.state === 'suspended' && canActivateWebAudio()) {
+    globalAudioContext.resume().catch(() => {});
   }
-return globalAudioContext;
+  return globalAudioContext;
 }
 function initializeAudio() {
   try {
     const audioContext = getAudioContext();
+    if (!audioContext || audioContext.state !== 'running') return;
     const dummyOscillator = audioContext.createOscillator();
     const dummyGain = audioContext.createGain();
-dummyGain.gain.setValueAtTime(0.001, audioContext.currentTime);
-dummyOscillator.connect(dummyGain);
-dummyGain.connect(audioContext.destination);
-dummyOscillator.start();
-dummyOscillator.stop(audioContext.currentTime + 0.01);
-  } catch (err) {
-    console.warn('Could not initialize audio context:', err);
-  }
+    dummyGain.gain.setValueAtTime(0.001, audioContext.currentTime);
+    dummyOscillator.connect(dummyGain);
+    dummyGain.connect(audioContext.destination);
+    dummyOscillator.start();
+    dummyOscillator.stop(audioContext.currentTime + 0.01);
+  } catch (_) {}
 }
 let notificationPermissionGranted = false;
 async function requestNotificationPermission() {
@@ -3157,15 +3164,17 @@ audio.play().catch(() => playBeep(type));
 let _sharedAudioCtx = null;
 function getSharedAudioContext() {
   try {
+    const hasGesture = canActivateWebAudio();
     if (!_sharedAudioCtx || _sharedAudioCtx.state === 'closed') {
+      if (!hasGesture) return null;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-if (AudioCtx) _sharedAudioCtx = new AudioCtx();
+      if (AudioCtx) _sharedAudioCtx = new AudioCtx();
     }
-if (_sharedAudioCtx && _sharedAudioCtx.state === 'suspended') {
+    if (_sharedAudioCtx && _sharedAudioCtx.state === 'suspended' && hasGesture) {
       _sharedAudioCtx.resume().catch(() => {});
     }
   } catch (_) {}
-return _sharedAudioCtx;
+  return _sharedAudioCtx;
 }
 function playBeep(type) {
   try {
@@ -4735,7 +4744,9 @@ if (afterAt.match(/^\w*$/)) {
     }
   });
 input.dataset.mentionListenerAttached = 'true';
-console.log("? Mention input listener attached");
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+  console.log("? Mention input listener attached");
+}
 }
 function showMentionPopup(input) {
   let popup = document.getElementById('mentionPopup');
@@ -4815,11 +4826,12 @@ document.body.appendChild(container);
 console.warn('?? `notificationContainer` was missing. Created fallback container.');
   }
 // testNotif decommissioned
-const initAudioOnInteraction = () => {
+const initAudioOnInteraction = (e) => {
+    if (e && e.isTrusted === false) return;
     initializeAudio();
-document.removeEventListener('click', initAudioOnInteraction);
-document.removeEventListener('touchstart', initAudioOnInteraction);
-document.removeEventListener('keydown', initAudioOnInteraction);
+    document.removeEventListener('click', initAudioOnInteraction);
+    document.removeEventListener('touchstart', initAudioOnInteraction);
+    document.removeEventListener('keydown', initAudioOnInteraction);
   };
 document.addEventListener('click', initAudioOnInteraction);
 document.addEventListener('touchstart', initAudioOnInteraction, { passive: true });
@@ -5353,7 +5365,9 @@ moreSheet.setAttribute("aria-hidden", "false");
 break;
 case "chats":
 case "messages":
-console.log("[NEXCHAT] Showing chats list");
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log("[NEXCHAT] Showing chats list");
+      }
 if (chatMain) {
         chatMain.style.removeProperty("display");
 chatMain.style.setProperty("display", "flex", "important");
@@ -15768,6 +15782,7 @@ ${isCurrentDevice ? '' : `<button class="btn-danger unlink-device-btn" data-sess
     listEl.innerHTML = '<p style="color:var(--text-muted);font-size:12px;text-align:center;">Loading remembered devices...</p>';
   }
 try {
+    if (!auth?.currentUser) return;
     const devices = await getLinkedDevices(myUID);
     renderDevices(devices);
   } catch (err) {
@@ -17561,7 +17576,7 @@ async function loadPendingRequests() {
   const listEl = document.getElementById('pendingRequestsList');
 if (!listEl) return;
 listEl.innerHTML = '<p style="color: #888; text-align: center; padding: 20px;">Loading pending requests...</p>';
-if (!myUID) {
+if (!myUID || !auth?.currentUser) {
     listEl.innerHTML = '<p style="color: #888; text-align: center; padding: 20px;">No chat requests at the moment</p>';
 return;
   }
@@ -18116,7 +18131,7 @@ function applyBubbleTheme(theme) {
 async function loadBlockedUsersList() {
   const container = document.getElementById("blockedUsersContainer");
 if (!container) return;
-if (!myUID) {
+if (!myUID || !auth?.currentUser) {
     container.innerHTML = '<p style="color: var(--text-muted); text-align: center; font-size: 12px; padding: 12px 0;">Please log in to view blocked contacts.</p>';
 return;
   }
@@ -18409,7 +18424,9 @@ targetType: currentChatType === 'group' ? 'group' : 'user'
         });
       }
     });
-console.log("Settings loaded successfully", prefs);
+    if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+      console.log("Settings loaded successfully", prefs);
+    }
   } catch (err) {
     console.error("Error loading settings:", err);
 showNotif("Could not load settings", "error");
@@ -18600,7 +18617,7 @@ showNotif("Failed to save settings", "error");
 }
 function applySettings(prefs) {
   try {
-    if (!prefs.notifications) {
+    if (!prefs.notifications && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
       console.log("Notifications disabled");
     }
 const targetTheme = prefs.theme === "light" ? "light" : "dark";
@@ -18612,18 +18629,16 @@ event.preventDefault();
 event.returnValue = confirmationMessage;
 return confirmationMessage;
       };
-console.log("Anti-reload protection enabled");
     } else {
       window.onbeforeunload = null;
-console.log("Anti-reload protection disabled");
     }
 if (prefs.bubbleTheme) {
       applyBubbleTheme(prefs.bubbleTheme);
     }
 if (prefs.selfAI) {
-      console.log("Self AI auto-responder enabled");
-    } else {
-      console.log("Self AI auto-responder disabled");
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log("Self AI auto-responder enabled");
+      }
     }
 selfAISelectedUserIds = Array.isArray(prefs.selfAIUserIds) ? prefs.selfAIUserIds : [];
 const chatSize = prefs.chatSize || "medium";
@@ -19159,7 +19174,7 @@ if (savedBg) {
 updateBackgroundPreview(savedBg);
 return;
     }
-if (!myUID) return;
+if (!myUID || !auth?.currentUser) return;
 const bgDoc = await getDoc(doc(db, "userBackgrounds", myUID));
 if (bgDoc.exists() && bgDoc.data().backgroundUrl) {
         const bgUrl = bgDoc.data().backgroundUrl;
@@ -19628,16 +19643,14 @@ showNotif("Error loading user data: " + err.message, "error");
       // Firebase sometimes briefly fires null during token refresh or page visibility changes.
 // Check auth.currentUser synchronously first — if it's already set, ignore this event.
 if (auth.currentUser) {
-        console.log(" onAuthStateChanged null event ignored — auth.currentUser is still valid");
-return;
+        return;
       }
-console.warn("User not authenticated. Will verify before redirecting...");
 if (isTestAuthSession) {
-        console.log(" Auth redirect disabled by ?test_auth=true / ?preview=true flag — keeping UI active for testing");
         const fallbackTok = parseInt(String(localStorage.getItem('user_tokens') || localStorage.getItem('nexchat_user_tokens') || '2000').replace(/,/g, ''), 10);
         updateTokenBalanceUI(isNaN(fallbackTok) ? 2000 : fallbackTok);
 return;
       }
+console.warn("User not authenticated. Will verify before redirecting...");
 // Only redirect if not already in progress
 if (!authRedirectInProgress && !sessionStorage.getItem('auth_redirect_block')) {
         authRedirectInProgress = true;
@@ -19759,7 +19772,9 @@ window.open('terminal.html', '_blank', 'width=1000,height=700,scrollbars=yes,res
 const transferTokensBtnEl = document.getElementById("transferTokensBtn");
 if (transferTokensBtnEl) {
   transferTokensBtnEl.addEventListener("click", transferTokens, false);
-console.log("? Transfer Tokens button listener attached successfully");
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log("? Transfer Tokens button listener attached successfully");
+  }
 } else {
   console.error("? Transfer Tokens button not found in DOM!");
 }
@@ -19773,7 +19788,9 @@ if (typeof window.promptInstallNexchat === 'function') {
       alert('Install support is not available right now. Please refresh or use the browser menu to install NEXCHAT.');
     }
   }, false);
-console.log("? Install App button listener attached successfully");
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log("? Install App button listener attached successfully");
+  }
 }
 function showInstallInstructions(platform) {
   const instructions = {
@@ -20677,7 +20694,9 @@ document.getElementById("statusViewerModal")?.addEventListener("click", (e) => {
 try {
   initOfflineDB();
 monitorConnectivity();
-console.log(" Offline queue system initialized");
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log(" Offline queue system initialized");
+  }
 } catch (error) {
   console.warn(" Failed to initialize offline queue:", error);
 }
@@ -20851,7 +20870,7 @@ console.log('? Cleared all selections');
 async function loadGroupMembersList() {
   const membersList = document.getElementById('groupMembersList');
 if (!membersList) return;
-if (!myUID) {
+if (!myUID || !auth?.currentUser) {
     membersList.innerHTML = '<p style="color: #888; text-align: center; padding: 14px;">Please log in to load contacts.</p>';
 return;
   }
@@ -22110,7 +22129,9 @@ reject(request.error);
       };
 request.onsuccess = () => {
         offlineDB = request.result;
-console.log('Offline DB initialized successfully');
+        if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+          console.log('Offline DB initialized successfully');
+        }
 resolve(offlineDB);
       };
 request.onupgradeneeded = (event) => {
@@ -22124,7 +22145,9 @@ if (!db.objectStoreNames.contains('statuses')) {
 if (!db.objectStoreNames.contains('chatHistory')) {
           db.createObjectStore('chatHistory', { keyPath: 'chatKey' });
         }
-console.log('Offline DB schema created/upgraded with chatHistory store');
+        if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+          console.log('Offline DB schema created/upgraded with chatHistory store');
+        }
       };
     } catch (err) {
       console.error('Exception opening offline DB:', err);
@@ -22212,7 +22235,9 @@ sent: false,
 senderUID: myUID
     };
 store.add(offlineMsg);
-console.log('?? Message stored offline:', offlineMsg);
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+      console.log('?? Message stored offline:', offlineMsg);
+    }
 return true;
   } catch (error) {
     console.error('? Failed to store offline message:', error);
@@ -22260,7 +22285,9 @@ function monitorConnectivity() {
   const meshBanner = document.getElementById('nexOffGridMeshBanner');
 function updateOnlineStatus() {
     const isOnline = navigator.onLine;
-console.log(`[NET] Connection status: ${isOnline ? 'ONLINE' : 'OFFLINE'}`);
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+      console.log(`[NET] Connection status: ${isOnline ? 'ONLINE' : 'OFFLINE'}`);
+    }
 if (offlineIndicator) {
       if (!isOnline) {
         offlineIndicator.style.display = 'flex';
@@ -22297,13 +22324,19 @@ updateOnlineStatus();
 }
 async function syncOfflineMessages() {
   if (!navigator.onLine) return;
-console.log('?? Attempting to sync offline messages...');
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log('?? Attempting to sync offline messages...');
+  }
   const offlineMessages = await getOfflineMessages();
 if (offlineMessages.length === 0) {
-    console.log('? No messages to sync');
+    if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+      console.log('? No messages to sync');
+    }
 return;
   }
-console.log(`?? Syncing ${offlineMessages.length} messages...`);
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log(`?? Syncing ${offlineMessages.length} messages...`);
+  }
 for (const msg of offlineMessages) {
     try {
       if (msg.chatType === 'direct') {
@@ -25119,9 +25152,7 @@ if (window.NexTranslator && window.NexTranslator.currentLang && window.NexTransl
 }
 window.loadAnnouncements = loadAnnouncements;
 function loadTokenBalance() {
-  console.log('Loading token balance');
-if (!myUID) {
-    console.log('No UID available for token balance load');
+if (!myUID || !auth?.currentUser) {
 return;
   }
 const userRef = doc(db, 'users', myUID);
@@ -25152,7 +25183,9 @@ if (typeof updateDriveStatusUI === 'function') updateDriveStatusUI();
 }
 function initializeBasicUI() {
   if (basicUIInitialized) {
-    console.log("?? Basic UI already initialized, skipping...");
+    if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+      console.log("?? Basic UI already initialized, skipping...");
+    }
 return;
   }
 basicUIInitialized = true;
@@ -25217,9 +25250,13 @@ console.log("?? Message form submitted via enter key");
 await sendMessage(e);
 clearTypingStatus().catch(() => {});
     });
-console.log("? Message form listener attached");
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+  console.log("? Message form listener attached");
+}
   } else {
-    console.warn("?? Message form element not found");
+    if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+      console.warn("?? Message form element not found");
+    }
   }
 // Header horizontal wheel scrolling support (passive + rAF-batched to remain scroll-safe)
 const headerScroll = document.querySelector('.header-right-scroll');
@@ -25367,7 +25404,9 @@ if (settingsModal) settingsModal.style.display = 'none';
   });
 // logoutSettingsBtn is cleanly handled with confirm() guard above; avoid duplicate unconfirmed logout listener
 // logout-btn is cleanly handled by primary logoutUser listener to avoid duplicate triggers
-console.log("? All header button listeners attached");
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+  console.log("? All header button listeners attached");
+}
 const sendBtn = document.getElementById('sendBtn') || document.querySelector(".send-btn");
   const audioSendBtn = document.getElementById('audio-send-btn');
 if (sendBtn && !sendBtn.dataset.bound) {
@@ -26740,7 +26779,9 @@ if (!window.NexTokenRain) {
     }
   };
 }
-console.log("? Functions exposed to global window");
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+  console.log("? Functions exposed to global window");
+}
 let _loadGroupsGen = 0;
 const _contactUserProfileCache = new Map();
 const CONTACT_USER_CACHE_TTL_MS = 45000;

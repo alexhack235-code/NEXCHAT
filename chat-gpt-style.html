@@ -256,7 +256,7 @@
             </div>
 
             <div class="modal-footer">
-                <button class="nav-btn" onclick="checkBackendHealth()">
+                <button class="nav-btn" onclick="checkBackendHealth(true)">
                     <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
                     Test Connectivity
                 </button>
@@ -1468,7 +1468,7 @@
                     const p2 = particles[j];
                     const dist = Math.hypot(p.x - p2.x, p.y - p2.y);
                     if (dist < 130) {
-                        ctx.strokeStyle = `rgba(0, 240, 255, ${0.18 * (1 - dist / 130)})`;
+                        ctx.strokeStyle = \`rgba(0, 240, 255, \${0.18 * (1 - dist / 130)})\`;
                         ctx.lineWidth = 0.8;
                         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
                     }
@@ -1491,7 +1491,7 @@
             const tps = Math.floor(270 + Math.random() * 45);
             document.getElementById('metricLatency').innerHTML = tps + '<span class="metric-unit">t/s</span>';
         }
-    </script>
+    <\/script>
 </body>
 </html>
 \`\`\`
@@ -1796,7 +1796,7 @@ Your query has been preserved in your session history.`;
 
             localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
             closeSettingsModal();
-            checkBackendHealth();
+            checkBackendHealth(true);
         }
 
         function loadSettings() {
@@ -1973,16 +1973,32 @@ Your query has been preserved in your session history.`;
             return `Task error: ${lastError ? lastError.message : "Backend unreachable"}`;
         }
 
-        async function checkBackendHealth() {
+        async function checkBackendHealth(interactive = false) {
             const settings = getSettings();
             const pulse = document.getElementById("statusPulseDot");
             const label = document.getElementById("backendStatusLabel");
+
+            let hasCustomApiBase = false;
+            try {
+                const rawInput = document.getElementById("settingApiBase")?.value.trim();
+                const storedRaw = localStorage.getItem(STORAGE_KEY_SETTINGS);
+                const storedBase = storedRaw ? JSON.parse(storedRaw)?.apiBase : "";
+                hasCustomApiBase = Boolean((rawInput && rawInput !== getDefaultApiBase()) || (storedBase && storedBase !== getDefaultApiBase()));
+            } catch (_) {}
+
+            const isLocalStatic = window.location.protocol === "file:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+            if (!interactive && !hasCustomApiBase && isLocalStatic) {
+                state.backendStatus = "standby";
+                updateStatusPill();
+                return;
+            }
 
             if (pulse) pulse.className = "status-pulse";
             if (label) label.textContent = "PINGING...";
 
             try {
-                const res = await fetch(`${settings.apiBase}/health`, { signal: AbortSignal.timeout(2000) });
+                const endpoint = settings.apiBase === window.location.origin ? `${settings.apiBase}/api/health` : `${settings.apiBase}/health`;
+                const res = await fetch(endpoint, { signal: AbortSignal.timeout(2000) });
                 if (res.ok) {
                     state.backendStatus = "online";
                 } else {

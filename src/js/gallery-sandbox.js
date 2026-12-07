@@ -45,7 +45,9 @@
         this.db = await this.openDatabase();
         this.isInitialized = true;
         this.bindDOM();
-        console.log('[NEX-SANDBOX] Air-Gap Gallery Sandbox initialized. Zero-cloud storage active.');
+        if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+          console.log('[NEX-SANDBOX] Air-Gap Gallery Sandbox initialized. Zero-cloud storage active.');
+        }
       } catch (err) {
         console.error('[NEX-SANDBOX] Failed to initialize IndexedDB vault:', err);
       }

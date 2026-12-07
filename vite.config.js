@@ -178,6 +178,9 @@ export default defineConfig({
     minify: 'esbuild',
     rollupOptions: {
       input,
+      treeshake: {
+        moduleSideEffects: (id) => (id.replace(/\\/g, '/').includes('/node_modules/lenis/') ? true : null)
+      },
       output: {
         manualChunks: resolveManualChunk,
         entryFileNames: '[name].js',

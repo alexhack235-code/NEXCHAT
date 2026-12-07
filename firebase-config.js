@@ -58,10 +58,14 @@ export const secondaryAuth = resolvedSecondaryAuth;
 
 enableNetwork(db)
   .then(() => {
-    console.log('[OK] Firestore network enabled');
+    if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
+      console.log('[OK] Firestore network enabled');
+    }
   })
   .catch((err) => {
-    console.error('[ERROR] Failed to enable Firestore network:', err);
+    if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
+      console.warn('[WARN] Failed to enable Firestore network:', err);
+    }
   });
 
 window.firebaseApp = app;

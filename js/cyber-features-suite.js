@@ -3752,7 +3752,9 @@ function initCyberSuite() {
   window.CyberFeatures.geo = new NexGeoLocation();
   window.CyberFeatures.geoDiscovery = new NexLocationDiscovery();
 
-  console.log("[BOOST] [NEXCHAT] Cyber-Features Suite V3.0 initialized successfully.");
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log("[BOOST] [NEXCHAT] Cyber-Features Suite V3.0 initialized successfully.");
+  }
 }
 
 if (document.readyState === 'loading') {

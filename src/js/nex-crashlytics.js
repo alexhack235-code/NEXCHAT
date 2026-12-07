@@ -49,7 +49,9 @@
         });
       });
 
-      console.log('⚡ [CRASHLYTICS] Real-time error interceptor armed.');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('⚡ [CRASHLYTICS] Real-time error interceptor armed.');
+      }
     }
 
     logError(errPayload) {

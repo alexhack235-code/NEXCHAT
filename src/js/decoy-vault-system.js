@@ -84,7 +84,9 @@
       this.ensureStoredHashes();
       this.bindDOM();
       this.resetAutoLockTimer();
-      console.log('[NEX-DECOY-VAULT] Dual-PIN Security Gatekeeper Initialized.');
+      if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
+        console.log('[NEX-DECOY-VAULT] Dual-PIN Security Gatekeeper Initialized.');
+      }
     }
 
     ensureStoredHashes() {

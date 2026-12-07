@@ -1694,7 +1694,9 @@ export function applyUiTranslations(targetLang) {
     window.dispatchEvent(new CustomEvent('nexchat:languageChanged', { detail: { lang } }));
   } catch (_) { }
 
-  console.log(`[i18n] UI successfully localized to: ${lang}`);
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log(`[i18n] UI successfully localized to: ${lang}`);
+  }
 }
 
 // Auto-initialize on window load

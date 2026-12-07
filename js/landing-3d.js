@@ -192,7 +192,9 @@ export function initLanding3D(lenisInstance = null) {
   // 9. Start 60FPS Render Loop
   animate();
 
-  console.log(`[NEX 3D] Engine online. Active template: ${currentPreset.name}`);
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log(`[NEX 3D] Engine online. Active template: ${currentPreset.name}`);
+  }
 }
 
 /**

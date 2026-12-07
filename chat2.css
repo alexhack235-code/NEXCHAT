@@ -10533,3 +10533,27 @@ body.nex-low-end .cyber-clip-preview img,
 body.nex-low-end .sticker-preview-img {
   filter: none !important;
 }
+
+/* Flex header containment across dynamic Cyber/Group/Poll/Bounty cards */
+.token-rain-card-header,
+.holo-card-header,
+.poll-card-header,
+.bounty-card-header,
+.sec-card-header {
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.holo-identity-info,
+.poll-type-tag,
+.bounty-type-badge {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.poll-pot-badge,
+.bounty-escrow-amount,
+.sec-score-badge {
+  flex-shrink: 0;
+}

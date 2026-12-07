@@ -212,7 +212,9 @@
       this.injectGroupDockButtons();
       this.bindChatSlashCommands();
       this.bindMessageXpRewarder();
-      console.log('[GROUP SUITE] NEXCHAT Group Chat Addictive Engagement Suite operational.');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[GROUP SUITE] NEXCHAT Group Chat Addictive Engagement Suite operational.');
+      }
     }
 
     // =========================================================================

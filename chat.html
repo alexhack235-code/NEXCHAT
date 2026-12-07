@@ -575,8 +575,8 @@
           <button id="sandboxBtnHeader" class="header-icon-btn cyber-sub-tool" title="NEX-SANDBOX Code Runner" onclick="window.CyberFeatures.sandbox?.show()"><i class="fa-solid fa-microchip"></i></button>
           <button id="translateBtnHeader" class="header-icon-btn cyber-sub-tool" title="ChronEX Babel Neural Translator" onclick="window.CyberFeatures.translator?.show()"><i class="fa-solid fa-language"></i></button>
           <button id="ghostVaultBtnHeader" class="header-icon-btn cyber-sub-tool" title="Ghost Vault &amp; Hidden Chats (Alt+H)" onclick="window.CyberFeatures.ghostVault?.show()"><i class="fa-solid fa-ghost"></i></button>
-          <button id="themeStudioBtnHeader" class="header-icon-btn cyber-sub-tool" title="Cyber-HUD Theme Studio" onclick="window.CyberFeatures.themeStudio?.show()"><i class="fa-solid fa-palette"></i></button>
-                    <button type="button" id="headerCyberHubBtn" class="cyber-suite-hub-btn" title="NEX Cyber Ecosystem Suite (22 Applications)" onclick="window.toggleCyberHubModal();">
+          <button id="themeStudioBtnHeader" class="header-icon-btn cyber-sub-tool" title="Cyber-HUD Theme Studio" onclick="window.CyberFeatures?.themeStudio?.show()"><i class="fa-solid fa-palette"></i></button>
+                    <button type="button" id="headerCyberHubBtn" class="cyber-suite-hub-btn" title="NEX Cyber Ecosystem Suite (22 Applications)" onclick="window.toggleCyberHubModal?.();">
             <i class="fa-solid fa-shapes"></i>
             <span>CYBER SUITE</span>
             <span class="cyber-hub-badge-pill">22 APPS</span>
@@ -4127,8 +4127,8 @@
 
                 <!-- BASE THEME & DARK / LIGHT MODE CONTROLS -->
                 <div class="settings-card" id="settingsThemeControlCard">
-                  <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-                    <div>
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; min-width: 0; margin-bottom: 12px;">
+                    <div style="min-width: 0; flex: 1 1 200px;">
                       <label style="margin: 0; font-size: 14px; font-weight: 700;">
                         <i class="fa-solid fa-circle-half-stroke" style="color: #00ff66; margin-right: 6px;"></i>
                         Display Mode &amp; Atmosphere
@@ -4136,7 +4136,7 @@
                       <p style="font-size: 12px; color: var(--nex-theme-text-muted, #94a3b8); margin: 2px 0 0;">Switch between deep stealth dark themes and crisp daylight themes.</p>
                     </div>
                     <!-- Master Sliding Toggle Switch -->
-                    <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
                       <span id="themeToggleTextLabel" style="font-size: 12px; font-weight: 700; color: #00ff66;">Dark</span>
                       <label class="toggle-switch-small" onclick="window.switchDarkMode &amp;&amp; window.switchDarkMode()" style="position: relative; display: inline-block; width: 44px; height: 24px; margin: 0; cursor: pointer;">
                         <input type="checkbox" id="settingsThemeToggleSwitch" checked style="opacity: 0; width: 0; height: 0;">
@@ -11824,19 +11824,19 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 <!-- TIER-9 MASTER ENCRYPTION VAULT & CIPHER HUD MODAL                         -->
 <!-- ========================================================================= -->
 <div id="encryptionVaultModal" class="cipher-vault-modal-backdrop" style="display: none; position: fixed; inset: 0; z-index: 999999; background: rgba(5, 8, 15, 0.88); backdrop-filter: blur(16px); align-items: center; justify-content: center; padding: 16px;" role="dialog" aria-modal="true">
-  <div class="cipher-vault-card" style="background: #0b1118; border: 1px solid rgba(0, 255, 102, 0.35); border-radius: 16px; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; color: #e9edef; box-shadow: 0 0 50px rgba(0, 255, 102, 0.15); display: flex; flex-direction: column;">
+  <div class="cipher-vault-card" style="position: relative; background: #0b1118; border: 1px solid rgba(0, 255, 102, 0.35); border-radius: 16px; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; color: #e9edef; box-shadow: 0 0 50px rgba(0, 255, 102, 0.15); display: flex; flex-direction: column;">
     <!-- Header -->
-    <div style="display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);">
-      <div style="display: flex; align-items: center; gap: 12px;">
-        <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(0, 255, 102, 0.12); border: 1px solid rgba(0, 255, 102, 0.4); display: flex; align-items: center; justify-content: center; color: #00ff66;">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); min-width: 0;">
+      <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto;">
+        <div style="width: 36px; height: 36px; flex-shrink: 0; border-radius: 8px; background: rgba(0, 255, 102, 0.12); border: 1px solid rgba(0, 255, 102, 0.4); display: flex; align-items: center; justify-content: center; color: #00ff66;">
           <i class="fa-solid fa-shield-halved"></i>
         </div>
-        <div>
+        <div style="min-width: 0; flex: 1 1 auto;">
           <h2 style="font-size: 16px; font-weight: 700; color: #fff; margin: 0; letter-spacing: 0.5px;">ENCRYPTION VAULT &amp; CIPHER HUD</h2>
           <span style="font-size: 11px; color: #00ff66; font-family: monospace;">TIER-9 MASTER SOVEREIGN CIPHER // ACTIVE</span>
         </div>
       </div>
-      <button type="button" id="closeEncryptionVaultBtn" class="close-btn" style="background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer; padding: 4px;" title="Close Vault"><i class="fa-solid fa-xmark"></i></button>
+      <button type="button" id="closeEncryptionVaultBtn" class="close-btn" style="position: static; flex-shrink: 0; background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer; padding: 4px;" title="Close Vault"><i class="fa-solid fa-xmark"></i></button>
     </div>
 
     <!-- Body -->

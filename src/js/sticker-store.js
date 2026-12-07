@@ -402,7 +402,9 @@
           };
           request.onsuccess = (e) => {
             const db = e.target.result;
-            console.log('[NexStickers] IndexedDB App Data Store initialized.');
+            if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+              console.log('[NexStickers] IndexedDB App Data Store initialized.');
+            }
             // Migrate any legacy localStorage fallback stickers cleanly into IndexedDB
             try {
               const legacyRaw = localStorage.getItem('nex_custom_stickers');
@@ -953,6 +955,9 @@
     }
 
     openStoreModal(packId = null, opts = null) {
+      if (typeof this.setupDOM === 'function' && !document.getElementById('stickerStoreModal')) {
+        try { this.setupDOM(); } catch (_) {}
+      }
       this._onSelectCallback = (opts && typeof opts.onSelect === 'function') ? opts.onSelect : null;
       if (typeof packId === 'string' && packId.trim()) {
         this.activePack = packId.trim();

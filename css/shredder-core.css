@@ -17,13 +17,23 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 14px;
+  min-width: 0;
 }
 
 .shredder-title-group {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.shredder-title-group > div:not(.shredder-icon-box) {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .shredder-icon-box {
@@ -37,6 +47,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   box-shadow: 0 0 15px rgba(239, 68, 68, 0.3);
 }
 
@@ -68,6 +79,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Telemetry Strip */

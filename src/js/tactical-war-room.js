@@ -25,7 +25,9 @@
     }
 
     init() {
-      console.log('[NEX-WAR-ROOM] Initializing Tactical Enclave Engine...');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[NEX-WAR-ROOM] Initializing Tactical Enclave Engine...');
+      }
       this.bindDOMEvents();
       this.setupDuressListener();
     }

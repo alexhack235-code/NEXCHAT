@@ -38,7 +38,9 @@
       this.bindChatListLongPressDelegation();
       this.bindDuressWipeListener();
       this.applyStealthVisualState();
-      console.log('[NEX-STEALTH-PRIVACY] Quantum Air-Gap Subsystem Initialized. Stealth Active:', this.isStealthActive);
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[NEX-STEALTH-PRIVACY] Quantum Air-Gap Subsystem Initialized. Stealth Active:', this.isStealthActive);
+      }
     }
 
     bindDuressWipeListener() {

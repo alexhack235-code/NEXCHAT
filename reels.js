@@ -1207,7 +1207,9 @@ function renderReels(reelsList) {
     const neuralIntel = computeNeuralReelIntelligence(reel);
 
     // Debug logging to console ONLY
-    console.log(`[CamShot] Mounted Reel ID: ${reel.id} | Neural Match: ${neuralIntel.score}%`);
+    if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1')) {
+      console.log(`[CamShot] Mounted Reel ID: ${reel.id} | Neural Match: ${neuralIntel.score}%`);
+    }
 
     const card = document.createElement('div');
     card.className = 'reel-card';
@@ -5680,7 +5682,9 @@ async function requestScreenWakeLock() {
   if ('wakeLock' in navigator) {
     try {
       screenWakeLock = await navigator.wakeLock.request('screen');
-      console.log('[CamShot] Mobile Screen WakeLock active');
+      if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1')) {
+        console.log('[CamShot] Mobile Screen WakeLock active');
+      }
     } catch (err) {
       console.warn('[CamShot] WakeLock error:', err?.message);
     }

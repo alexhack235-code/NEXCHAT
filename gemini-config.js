@@ -47,7 +47,9 @@ export class GeminiKeyPool {
     this.keys = this.loadKeys(keys);
     this.currentIndex = 0;
     this.cooldowns = new Map(); // key -> cooldown expiry timestamp (ms)
-    console.log(` GeminiKeyPool initialized with ${this.keys.length} API keys.`);
+    if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
+      console.log(` GeminiKeyPool initialized with ${this.keys.length} API keys.`);
+    }
   }
 
   loadKeys(defaultKeys) {

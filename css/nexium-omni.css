@@ -1413,3 +1413,22 @@ body {
         box-shadow: -10px 0 30px rgba(0, 0, 0, 0.5);
     }
 }
+
+@media (max-width: 640px) {
+    .top-navbar {
+        height: auto;
+        min-height: var(--header-height);
+        padding: 8px 12px;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .nav-left, .nav-right {
+        min-width: 0;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+    .prompt-dock-card {
+        min-width: 0;
+        width: 100%;
+    }
+}

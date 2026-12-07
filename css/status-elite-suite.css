@@ -3595,12 +3595,13 @@ body.nex-low-end .status-audio-pulse-ring {
   flex-shrink: 0;
   position: relative;
   margin: 12px 18px 8px 18px;
-  display: flex;
-  align-items: center;
+  display: block;
 }
 
 .music-search-icon {
   position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   left: 14px;
   color: #8696a0;
   font-size: 13px;
@@ -3626,6 +3627,8 @@ body.nex-low-end .status-audio-pulse-ring {
 
 .music-search-clear {
   position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   right: 12px;
   background: none;
   border: none;

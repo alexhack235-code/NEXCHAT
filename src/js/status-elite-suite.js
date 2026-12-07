@@ -51,7 +51,9 @@
       this.bindVoiceStoryCreator();
       this.bindCodeSnippetCreator();
       this.bindMoodRippleIntegration();
-      console.log('[STATUS ELITE SUITE] Initialized. Stealth mode active:', this.isStealth);
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[STATUS ELITE SUITE] Initialized. Stealth mode active:', this.isStealth);
+      }
     }
 
     // -------------------------------------------------------------------------

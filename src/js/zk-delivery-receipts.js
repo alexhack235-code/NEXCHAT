@@ -26,7 +26,9 @@
       this.startJitterQueueProcessor();
       this.bindInspectorModal();
       this.bindDuressWipe();
-      console.log('[NEX-ZK-TICKS] Cryptographic Engine Initialized. ECDSA P-256 Key Ready.');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[NEX-ZK-TICKS] Cryptographic Engine Initialized. ECDSA P-256 Key Ready.');
+      }
     }
 
     // -------------------------------------------------------------------------

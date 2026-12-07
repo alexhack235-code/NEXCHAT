@@ -184,7 +184,9 @@
 
       this.isSeeded = true;
       const elapsed = (performance.now() - start).toFixed(2);
-      console.log(`[TRIE ENGINE] Ingested ${this.totalWords} words across ${this.nodeCount} nodes in ${elapsed}ms`);
+      if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1')) {
+        console.log(`[TRIE ENGINE] Ingested ${this.totalWords} words across ${this.nodeCount} nodes in ${elapsed}ms`);
+      }
     }
   }
 

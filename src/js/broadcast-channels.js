@@ -89,7 +89,9 @@
 
       this.bindFabListeners();
 
-      console.log('[ChannelsEngine] Initialized with', this.channels.length, 'channels');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[ChannelsEngine] Initialized with', this.channels.length, 'channels');
+      }
 
     }
 

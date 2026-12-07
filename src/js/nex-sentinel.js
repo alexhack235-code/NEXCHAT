@@ -23,8 +23,7 @@
   const __isNexDebug = () =>
     typeof window !== 'undefined' &&
     (window.__NEX_DEBUG === true ||
-      window.location?.hostname === 'localhost' ||
-      window.location?.hostname === '127.0.0.1');
+      localStorage.getItem('nex_debug_logs') === '1');
 
   const STORAGE_KEY = 'nex_sentinel_crash_log_v1';
   const MAX_LOG_ENTRIES = 50;

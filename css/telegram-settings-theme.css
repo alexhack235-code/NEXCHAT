@@ -451,19 +451,35 @@ body.light-theme #settingsModal .settings-input {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 #settingsModal .settings-profile-name-row {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 #settingsModal .settings-profile-name {
   font-size: 21px;
   font-weight: 700;
   color: #ffffff;
-  letter-spacing: -0.3px;
+  letter-spacing: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#settingsModal .tg-verified-badge,
+#settingsModal .settings-profile-edit-name-btn {
+  flex-shrink: 0;
 }
 
 #settingsModal .settings-profile-edit-name-btn {

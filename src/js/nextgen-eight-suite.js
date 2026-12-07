@@ -1968,5 +1968,7 @@
     toast: showToast
   };
 
-  console.log('[NEXCHAT] Next-Gen Cyber Suite (8 Pro Modules) fully initialized.');
+  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+    console.log('[NEXCHAT] Next-Gen Cyber Suite (8 Pro Modules) fully initialized.');
+  }
 })();

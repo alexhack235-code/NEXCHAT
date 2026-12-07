@@ -51,7 +51,9 @@
       // 3. Apply Initial State
       this.applyState(this.isActive, false);
 
-      console.log('[NEX-AEGIS] Anti-Shoulder Surfing Privacy Shield initialized. State:', this.isActive ? 'ACTIVE' : 'STANDBY');
+      if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+        console.log('[NEX-AEGIS] Anti-Shoulder Surfing Privacy Shield initialized. State:', this.isActive ? 'ACTIVE' : 'STANDBY');
+      }
     }
 
     injectBadgeStyles() {

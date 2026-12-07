@@ -14773,7 +14773,9 @@ Status: ${rep.status}`;
         }
 
         isInitialized = true;
-        console.log('[Telemetry Engine] Successfully instantiated all 13 Live Real-Data Charts.');
+        if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+          console.log('[Telemetry Engine] Successfully instantiated all 13 Live Real-Data Charts.');
+        }
         sampleRealTelemetry();
       }
 

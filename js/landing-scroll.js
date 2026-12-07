@@ -13,20 +13,25 @@ import { initLanding3D, switch3DTemplate, destroyLanding3D } from './landing-3d.
 gsap.registerPlugin(ScrollTrigger);
 
 // ─── 1. LENIS SMOOTH SCROLL ───
-const lenis = new Lenis({
-  duration: 1.2,
-  easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-  orientation: 'vertical',
-  gestureOrientation: 'vertical',
-  smoothWheel: true,
-  wheelMultiplier: 1,
-  touchMultiplier: 2,
-});
+const LenisCtor = typeof Lenis === 'function' ? Lenis : (typeof window !== 'undefined' && typeof window.Lenis === 'function' ? window.Lenis : null);
+const lenis = LenisCtor
+  ? new LenisCtor({
+      duration: 1.2,
+      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      orientation: 'vertical',
+      gestureOrientation: 'vertical',
+      smoothWheel: true,
+      wheelMultiplier: 1,
+      touchMultiplier: 2,
+    })
+  : { on() {}, raf() {}, destroy() {} };
 
 lenis.on('scroll', ScrollTrigger.update);
-gsap.ticker.add((time) => {
-  lenis.raf(time * 1000);
-});
+if (LenisCtor) {
+  gsap.ticker.add((time) => {
+    lenis.raf(time * 1000);
+  });
+}
 gsap.ticker.lagSmoothing(0);
 
 // ─── 1.1 INITIALIZE 3D WEBGL ENGINE ───
@@ -1364,4 +1369,6 @@ window.addEventListener('beforeunload', () => {
   destroyLanding3D();
 });
 
-console.log(' NEXCHAT Full Cinematic Story & Interactive Engine initialized.');
+if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
+  console.log(' NEXCHAT Full Cinematic Story & Interactive Engine initialized.');
+}

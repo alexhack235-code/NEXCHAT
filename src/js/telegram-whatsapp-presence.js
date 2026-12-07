@@ -27,6 +27,7 @@
 (function () {
   'use strict';
 
+  const isPresenceDebug = () => typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1');
   const HEARTBEAT_INTERVAL = 20000; // 20s heartbeat
   const HEARTBEAT_TTL = 45000;      // 45s TTL for online validity
   const IDLE_TIMEOUT = 50000;       // 50s user idle timeout
@@ -108,12 +109,12 @@
       // 1. Visibility Change: Instant WhatsApp/Telegram background disconnect
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
-          console.log('[PRESENCE] App minimized/hidden. Marking offline & stopping heartbeat.');
+          if (isPresenceDebug()) console.log('[PRESENCE] App minimized/hidden. Marking offline & stopping heartbeat.');
           this.setPresence(false);
           this.stopHeartbeat();
           this.stopContactPresenceTicker();
         } else if (document.visibilityState === 'visible') {
-          console.log('[PRESENCE] App foregrounded. Marking online & resuming heartbeat.');
+          if (isPresenceDebug()) console.log('[PRESENCE] App foregrounded. Marking online & resuming heartbeat.');
           this.lastInteractionTime = Date.now();
           this.setPresence(true);
           this.startHeartbeat();
@@ -140,7 +141,7 @@
       const onUserActivity = () => {
         this.lastInteractionTime = Date.now();
         if (!this.isOnlineState && document.visibilityState === 'visible') {
-          console.log('[PRESENCE] User resumed activity. Re-activating online presence.');
+          if (isPresenceDebug()) console.log('[PRESENCE] User resumed activity. Re-activating online presence.');
           this.setPresence(true);
           this.startHeartbeat();
         }
@@ -153,7 +154,7 @@
 
       // 4. Online & Offline network events
       window.addEventListener('online', () => {
-        console.log('[PRESENCE] Network connection re-established.');
+        if (isPresenceDebug()) console.log('[PRESENCE] Network connection re-established.');
         if (document.visibilityState === 'visible') {
           this.setPresence(true);
           this.startHeartbeat();
@@ -161,7 +162,7 @@
       });
 
       window.addEventListener('offline', () => {
-        console.log('[PRESENCE] Network connection lost.');
+        if (isPresenceDebug()) console.log('[PRESENCE] Network connection lost.');
         this.setPresence(false);
         this.stopHeartbeat();
       });
@@ -179,7 +180,7 @@
     resetIdleTimer() {
       if (this.idleTimer) clearTimeout(this.idleTimer);
       this.idleTimer = setTimeout(() => {
-        console.log('[PRESENCE] Inactivity timeout reached (50s). Transitioning to idle/offline.');
+        if (isPresenceDebug()) console.log('[PRESENCE] Inactivity timeout reached (50s). Transitioning to idle/offline.');
         this.setPresence(false);
         this.stopHeartbeat();
       }, IDLE_TIMEOUT);
@@ -267,7 +268,7 @@
           if (idleTime < IDLE_TIMEOUT) {
             this.setPresence(true);
           } else {
-            console.log('[PRESENCE] Heartbeat paused due to idle state.');
+            if (isPresenceDebug()) console.log('[PRESENCE] Heartbeat paused due to idle state.');
             this.setPresence(false);
             this.stopHeartbeat();
           }

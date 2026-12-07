@@ -215,7 +215,9 @@ class GlobalDropEngine {
   init() {
     if (this._isInitialized) return;
     this._isInitialized = true;
-    console.log('[GLOBAL DROP] Initializing Global Drop Microblogging Engine with Geo-Locator...');
+    if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1')) {
+      console.log('[GLOBAL DROP] Initializing Global Drop Microblogging Engine with Geo-Locator...');
+    }
     this.searchQuery = '';
     this._directoryUsersCache = null;
     this._directoryUsersFetchedAt = 0;
@@ -1100,8 +1102,8 @@ class GlobalDropEngine {
       console.warn('[GLOBAL DROP GEO] Cache read error:', e);
     }
 
-    // Proactively detect user location in background if not known
-    if (!this.userLocation) {
+    // Detect timezone-based local label quietly on passive boot; reserve network IP geo for explicit user actions
+    if (!this.userLocation && window.location && !window.location.search.includes('test_auth=true')) {
       this.detectUserLocation(false);
     }
 
@@ -1183,13 +1185,15 @@ class GlobalDropEngine {
       console.warn('[GLOBAL DROP GEO] Geolocation error:', e);
     }
 
-    // 2. Fallback to IP Geolocation
-    const ipLoc = await this.fallbackIpLocation();
-    if (ipLoc) {
-      this.userLocation = ipLoc;
-      localStorage.setItem('nexchat_user_geo', JSON.stringify(this.userLocation));
-      this.updateLocalTabLabel();
-      return this.userLocation;
+    // 2. Fallback to IP Geolocation only on interactive request (prevents background 429 rate-limit console noise)
+    if (interactive) {
+      const ipLoc = await this.fallbackIpLocation();
+      if (ipLoc) {
+        this.userLocation = ipLoc;
+        localStorage.setItem('nexchat_user_geo', JSON.stringify(this.userLocation));
+        this.updateLocalTabLabel();
+        return this.userLocation;
+      }
     }
 
     // 3. Fallback to Timezone inference
