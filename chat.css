@@ -3,7 +3,7 @@
    Ultra-modern Cyber-Glassmorphism UI/UX Design System
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&display=swap');
+/* Fonts loaded non-blockingly via <link> in chat.html */
 
 /* --------------------------------------------------------------------------
    1. DESIGN TOKENS & CSS VARIABLES
@@ -10599,6 +10599,7 @@ html[data-chat-size="extra-large"] .nex-msg-text {
 }
 
 .nex-welcome-stage {
+  flex-shrink: 0;
   max-width: 480px;
   width: 100%;
   max-height: calc(100% - 16px) !important;

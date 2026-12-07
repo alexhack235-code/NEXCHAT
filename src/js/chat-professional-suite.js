@@ -4281,11 +4281,13 @@ ${text}`;
       if (!messagesArea) return;
 
       const msgCount = messagesArea.querySelectorAll('.message-wrapper').length;
-      if (this._lastMsgCount === msgCount) return;
-      this._lastMsgCount = msgCount;
+      const hasChronexWelcome = Boolean(messagesArea.querySelector('.chronex-welcome-stage'));
+      const stageKey = hasChronexWelcome ? -1 : msgCount;
+      if (this._lastMsgCount === stageKey) return;
+      this._lastMsgCount = stageKey;
       let stage = document.getElementById('nexWelcomeStage');
 
-      if (msgCount === 0) {
+      if (msgCount === 0 && !hasChronexWelcome) {
         if (!stage) {
           stage = document.createElement('div');
           stage.id = 'nexWelcomeStage';

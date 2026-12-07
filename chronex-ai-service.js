@@ -1083,6 +1083,12 @@ Format all outputs with executive-grade structure:
   // ===== OLLAMA LOCAL MODEL INTEGRATION =====
   async callOllama(message, conversationHistory = []) {
     try {
+      const endpoint = this.config.backends.ollama?.endpoint || '';
+      const targetsLoopback = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(endpoint);
+      const isLocalOrigin = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+      if (!endpoint || (targetsLoopback && !isLocalOrigin)) {
+        return null;
+      }
       // Build conversation context
       let prompt = "You are CHRONEX AI, an advanced AI assistant created by NEXCHAT. You are brilliant at writing code, solving math problems, and explaining technical concepts. Keep responses helpful and professional.\n\n";
       

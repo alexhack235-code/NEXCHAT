@@ -2494,12 +2494,11 @@
 
 .sticker-pack-tabs {
   display: flex;
-  gap: 8px;
-  padding: 12px 18px;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px;
   background: rgba(0, 0, 0, 0.25);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .sticker-pack-tabs::-webkit-scrollbar {
@@ -2513,9 +2512,9 @@
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: #94a3b8;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 6px 14px;
+  padding: 5px 11px;
   border-radius: 9999px;
   cursor: pointer;
   white-space: nowrap;

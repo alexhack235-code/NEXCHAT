@@ -359,6 +359,7 @@
     constructor() {
       this.db = null;
       this._dbReadyPromise = null;
+      this._renderPackSeq = 0;
       this.activePack = 'my_stickers';
       this.initDB();
       this.bindUI();
@@ -872,9 +873,10 @@
     }
 
     attachEvents() {
-      // Open sticker button on input bar
+      // Open sticker button on input bar (avoid duplicate firing when inline onclick/openStickerPicker is attached)
       const openBtn = document.getElementById('sticker-btn');
-      if (openBtn) {
+      if (openBtn && !openBtn.dataset.nexStickerBound && !openBtn.hasAttribute('onclick') && !openBtn.onclick) {
+        openBtn.dataset.nexStickerBound = '1';
         openBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1163,10 +1165,13 @@
     async renderPack(packId) {
       const grid = document.getElementById('stickerGridContainer');
       if (!grid) return;
+      const renderSeq = ++this._renderPackSeq;
       grid.innerHTML = '';
 
       if (packId === 'my_stickers') {
         const customStickers = await this.getCustomStickers();
+        if (renderSeq !== this._renderPackSeq) return;
+        grid.innerHTML = '';
 
         // Create Sticker Tile Card
         const addCard = document.createElement('div');
