@@ -18,203 +18,81 @@ const input = htmlFiles.reduce((entries, file) => {
  * so that POST requests to /api/upload return 200 with live Vercel Blob URLs instead of static 405 Method Not Allowed.
  */
 function vercelApiDevPlugin() {
+  const DEV_API_ROUTES = [
+    { prefix: '/api/vault', module: './api/_vault.js', parseBody: true },
+    { prefix: '/api/telegram-stickers', module: './api/_telegram-stickers.js', parseBody: false },
+    { prefix: '/api/upload', module: './api/upload.js', parseBody: false },
+    { prefix: '/api/serve-blob', module: './api/serve-blob.js', parseBody: false },
+    { prefix: '/api/reels', module: './api/reels.js', parseBody: true },
+    { prefix: '/api/send-email-alert', module: './api/send-email-alert.js', parseBody: true },
+    { prefix: '/api/test-email', module: './api/send-email-alert.js', parseBody: true },
+    { prefix: '/api/imagekit-auth', module: './api/imagekit-auth.js', parseBody: false },
+    { prefix: '/api/transcribe', module: './api/transcribe.js', parseBody: true },
+    { prefix: '/api/chat', module: './api/chat.js', parseBody: true },
+    { prefix: '/api/ai', module: './api/chat.js', parseBody: true },
+    { prefix: '/api/gemini', module: './api/chat.js', parseBody: true, defaultQuery: { mode: 'gemini' } },
+    { prefix: '/api/translate', module: './api/chat.js', parseBody: true, defaultQuery: { mode: 'translate' } },
+    { prefix: '/api/summarize', module: './api/chat.js', parseBody: true, defaultQuery: { mode: 'summarize' } },
+    { prefix: '/api/tts', module: './api/chat.js', parseBody: true, defaultQuery: { mode: 'tts' } },
+    { prefix: '/api/heal', module: './api/heal.js', parseBody: true },
+    { prefix: '/api/auto-heal', module: './api/heal.js', parseBody: true },
+    { prefix: '/api/cloud-defense', module: './api/heal.js', parseBody: true, defaultQuery: { mode: 'cloud-defense' } },
+    { prefix: '/api/notify', module: './api/heal.js', parseBody: true, defaultQuery: { mode: 'notify' } },
+    { prefix: '/api/livekit-token', module: './api/heal.js', parseBody: true, defaultQuery: { mode: 'livekit-token' } },
+    { prefix: '/api/health', module: './api/health.js', parseBody: false },
+    { prefix: '/api/geo-lookup', module: './api/health.js', parseBody: false, defaultQuery: { mode: 'geo' } },
+    { prefix: '/api/cdn-ping', module: './api/health.js', parseBody: false, defaultQuery: { mode: 'cdn-ping' } },
+    { prefix: '/api/email-status', module: './api/health.js', parseBody: false, defaultQuery: { mode: 'email-status' } },
+    { prefix: '/api/register-guard', module: './api/health.js', parseBody: true, defaultQuery: { mode: 'register-guard' } },
+  ];
+
   const handleApi = async (req, res, next) => {
     const rawUrl = req.url || '';
-    if (rawUrl.startsWith('/api/vault')) {
-      try {
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-        if (!res.status) {
-          res.status = function(code) {
-            this.statusCode = code;
-            return this;
-          };
-        }
-        if (!res.json) {
-          res.json = function(data) {
-            this.setHeader('Content-Type', 'application/json');
-            this.end(JSON.stringify(data));
-            return this;
-          };
-        }
-        if (!req.body && (req.method === 'POST' || req.method === 'PUT')) {
-          const buffers = [];
-          for await (const chunk of req) {
-            buffers.push(chunk);
-          }
-          const rawBody = Buffer.concat(buffers).toString();
-          try { req.body = JSON.parse(rawBody); } catch (_) { req.body = {}; }
-        }
-        const vaultMod = './api/_vault.js';
-        const { default: vaultHandler } = await import(/* @vite-ignore */ vaultMod);
-        await vaultHandler(req, res);
-      } catch (err) {
-        console.error('[Vite Dev API] /api/vault error:', err);
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: err.message }));
-      }
-      return;
+    const pathname = rawUrl.split('?')[0];
+    const route = DEV_API_ROUTES.find((r) => pathname === r.prefix || pathname.startsWith(`${r.prefix}/`));
+    if (!route) {
+      return next();
     }
 
-    if (rawUrl.startsWith('/api/telegram-stickers')) {
-      try {
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-        if (!res.status) {
-          res.status = function(code) {
-            this.statusCode = code;
-            return this;
-          };
-        }
-        if (!res.json) {
-          res.json = function(data) {
-            this.setHeader('Content-Type', 'application/json');
-            this.end(JSON.stringify(data));
-            return this;
-          };
-        }
-        const tgMod = './api/_telegram-stickers.js';
-        const { default: tgHandler } = await import(/* @vite-ignore */ tgMod);
-        await tgHandler(req, res);
-      } catch (err) {
-        console.error('[Vite Dev API] /api/telegram-stickers error:', err);
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: err.message }));
+    try {
+      const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
+      req.query = { ...(route.defaultQuery || {}), ...Object.fromEntries(parsedUrl.searchParams.entries()) };
+      if (!res.status) {
+        res.status = function(code) {
+          this.statusCode = code;
+          return this;
+        };
       }
-      return;
-    }
-
-    if (rawUrl.startsWith('/api/upload')) {
-      try {
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-        if (!res.status) {
-          res.status = function(code) {
-            this.statusCode = code;
-            return this;
-          };
-        }
-        if (!res.json) {
-          res.json = function(data) {
-            this.setHeader('Content-Type', 'application/json');
-            this.end(JSON.stringify(data));
-            return this;
-          };
-        }
-        const uploadMod = './api/upload.js'; const { default: uploadHandler } = await import(/* @vite-ignore */ uploadMod);
-        await uploadHandler(req, res);
-      } catch (err) {
-        console.error('[Vite Dev API] /api/upload error:', err);
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: err.message }));
+      if (!res.json) {
+        res.json = function(data) {
+          this.setHeader('Content-Type', 'application/json');
+          this.end(JSON.stringify(data));
+          return this;
+        };
       }
-      return;
-    }
-
-    if (rawUrl.startsWith('/api/serve-blob')) {
-      try {
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-        if (!res.status) {
-          res.status = function(code) {
-            this.statusCode = code;
-            return this;
-          };
-        }
-        if (!res.json) {
-          res.json = function(data) {
-            this.setHeader('Content-Type', 'application/json');
-            this.end(JSON.stringify(data));
-            return this;
-          };
-        }
-        const serveBlobMod = './api/serve-blob.js'; const { default: serveBlobHandler } = await import(/* @vite-ignore */ serveBlobMod);
-        await serveBlobHandler(req, res);
-      } catch (err) {
-        console.error('[Vite Dev API] /api/serve-blob error:', err);
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: err.message }));
+      if (!res.send) {
+        res.send = function(data) {
+          this.end(data);
+          return this;
+        };
       }
-      return;
-    }
-
-    if (rawUrl.startsWith('/api/reels')) {
-      try {
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-        if (!res.status) {
-          res.status = function(code) {
-            this.statusCode = code;
-            return this;
-          };
+      if (route.parseBody && !req.body && (req.method === 'POST' || req.method === 'PUT')) {
+        const buffers = [];
+        for await (const chunk of req) {
+          buffers.push(chunk);
         }
-        if (!res.json) {
-          res.json = function(data) {
-            this.setHeader('Content-Type', 'application/json');
-            this.end(JSON.stringify(data));
-            return this;
-          };
-        }
-        if (!req.body && (req.method === 'POST' || req.method === 'PUT')) {
-          const buffers = [];
-          for await (const chunk of req) {
-            buffers.push(chunk);
-          }
-          const rawBody = Buffer.concat(buffers).toString();
-          try { req.body = JSON.parse(rawBody); } catch (_) { req.body = {}; }
-        }
-        const reelsMod = './api/reels.js'; const { default: reelsHandler } = await import(/* @vite-ignore */ reelsMod);
-        await reelsHandler(req, res);
-      } catch (err) {
-        console.error('[Vite Dev API] /api/reels error:', err);
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: err.message }));
+        const rawBody = Buffer.concat(buffers).toString();
+        req.rawBody = rawBody;
+        try { req.body = rawBody ? JSON.parse(rawBody) : {}; } catch (_) { req.body = {}; }
       }
-      return;
+      const { default: routeHandler } = await import(/* @vite-ignore */ route.module);
+      await routeHandler(req, res);
+    } catch (err) {
+      console.error(`[Vite Dev API] ${route.prefix} error:`, err);
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: err.message }));
     }
-
-    if (rawUrl.startsWith('/api/send-email-alert')) {
-      try {
-        const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
-        req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-        if (!res.status) {
-          res.status = function(code) {
-            this.statusCode = code;
-            return this;
-          };
-        }
-        if (!res.json) {
-          res.json = function(data) {
-            this.setHeader('Content-Type', 'application/json');
-            this.end(JSON.stringify(data));
-            return this;
-          };
-        }
-        if (!req.body && (req.method === 'POST' || req.method === 'PUT')) {
-          const buffers = [];
-          for await (const chunk of req) {
-            buffers.push(chunk);
-          }
-          const rawBody = Buffer.concat(buffers).toString();
-          try { req.body = JSON.parse(rawBody); } catch (_) { req.body = {}; }
-        }
-        const emailAlertMod = './api/send-email-alert.js'; const { default: emailAlertHandler } = await import(/* @vite-ignore */ emailAlertMod);
-        await emailAlertHandler(req, res);
-      } catch (err) {
-        console.error('[Vite Dev API] /api/send-email-alert error:', err);
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: err.message }));
-      }
-      return;
-    }
-
-    next();
   };
 
   return {
@@ -293,6 +171,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: false,
+    // Prevent Vite from base64-inlining CSS (e.g. css/shredder-core.css) as data: URIs blocked by style-src CSP
+    assetsInlineLimit: 0,
     sourcemap: false,
     reportCompressedSize: false,
     minify: 'esbuild',

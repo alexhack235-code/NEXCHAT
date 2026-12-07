@@ -42,7 +42,7 @@ export const ipJailMap = new Map();
  * Strike 1: 5 mins | Strike 2: 30 mins | Strike 3+: 24 hours
  */
 export function banIpWithStrikes(ip, reason, explicitDurationMs = null) {
-  if (!ip || ip === "127.0.0.1" || ip === "::1" || ip === "localhost") return;
+  if (!ip || ip === "unknown") return;
   const now = Date.now();
   const existing = ipJailMap.get(ip);
   const strikes = (existing ? (existing.strikes || 1) : 0) + 1;
@@ -103,9 +103,28 @@ if (cleanupTimer?.unref) cleanupTimer.unref();
 // 2. CLIENT IP EXTRACTION
 // ==============================================================================
 export function getClientIp(req) {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return req.headers["x-real-ip"] || req.socket?.remoteAddress || "127.0.0.1";
+  const headers = req?.headers || {};
+  const getHdr = (name) => (typeof headers.get === "function" ? headers.get(name) : headers[name]);
+  const pickRightmost = (raw) => {
+    if (!raw) return "";
+    const parts = String(raw).split(",").map((s) => s.trim()).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  };
+
+  // Prefer edge-verified headers; take right-most entry to prevent leftmost XFF spoofing
+  const vercelFwd = pickRightmost(getHdr("x-vercel-forwarded-for"));
+  if (vercelFwd) return vercelFwd;
+
+  const realIp = String(getHdr("x-real-ip") || "").trim();
+  if (realIp) return realIp;
+
+  const cfIp = String(getHdr("cf-connecting-ip") || "").trim();
+  if (cfIp) return cfIp;
+
+  const xff = pickRightmost(getHdr("x-forwarded-for"));
+  if (xff) return xff;
+
+  return req?.socket?.remoteAddress || req?.connection?.remoteAddress || "unknown";
 }
 
 // ==============================================================================
@@ -1059,7 +1078,21 @@ export function enforceWaf(req, res) {
       }
     }
   } catch (_) {
-    // Fail closed safely
+    // Fail closed safely on unexpected inspection exceptions
+    try {
+      if (res && !res.headersSent) {
+        if (typeof res.setHeader === "function") {
+          res.setHeader("Content-Type", "application/json");
+        }
+        if (typeof res.status === "function") {
+          res.status(403).json({
+            error: "Request blocked by security filter",
+            code: "WAF_EVALUATION_FAILED",
+          });
+        }
+      }
+    } catch (__) {}
+    return false;
   }
 
   return true;
@@ -1175,20 +1208,30 @@ export async function verifyFirebaseIdToken(req) {
     return cachedUser;
   }
 
-  // Parse JWT exp claim safely to ensure we never cache expired tokens
+  // Verify JWT claims and expiry safely before hitting Identity Toolkit
   let jwtExpSec = null;
   try {
     const parts = rawToken.split(".");
-    if (parts.length === 3) {
-      const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
-      const parsed = JSON.parse(payloadJson);
-      jwtExpSec = parsed.exp;
-      if (jwtExpSec && jwtExpSec * 1000 < now) {
-        return null; // Already expired, drop without network call
-      }
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+      return null;
+    }
+    const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+    const parsed = JSON.parse(payloadJson);
+    jwtExpSec = parsed.exp;
+    if (jwtExpSec && jwtExpSec * 1000 < now) {
+      return null; // Already expired, drop without network call
+    }
+    if (parsed.aud && parsed.aud !== firebaseConfig.projectId) {
+      return null;
+    }
+    if (parsed.iss && parsed.iss !== `https://securetoken.google.com/${firebaseConfig.projectId}`) {
+      return null;
+    }
+    if (parsed.sub !== undefined && !String(parsed.sub).trim()) {
+      return null;
     }
   } catch (_) {
-    // Graceful fallback to Google API if parsing fails
+    return null;
   }
 
   try {
@@ -1196,6 +1239,7 @@ export async function verifyFirebaseIdToken(req) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ idToken: rawToken }),
+      signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
     });
     if (!response.ok) return null;
 
@@ -1229,28 +1273,87 @@ export function applySecurityHeaders(res) {
   res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
 }
 
+export function hasValidNexchatSecret(req) {
+  const appSecret = req?.headers?.["x-nexchat-secret"] || "";
+  const expectedSecret = process.env.NEXCHAT_SECRET || "";
+  return Boolean(expectedSecret && appSecret && constantTimeSafeEqual(String(appSecret), String(expectedSecret)));
+}
+
+export async function authenticateRequest(req) {
+  const hasSecret = hasValidNexchatSecret(req);
+  let user = null;
+  if (req?.headers?.authorization) {
+    user = await verifyFirebaseIdToken(req);
+  }
+  return { user, hasValidSecret: hasSecret, authenticated: Boolean(user || hasSecret) };
+}
+
 // ==============================================================================
-// 11. PATHNAME & EXTENSION SANITIZER
+// 11. PATHNAME, OWNERSHIP & EXTENSION SANITIZER
 // ==============================================================================
-export const DANGEROUS_EXTENSIONS = /\.(html?|php\d?|phtml|exe|bat|cmd|sh|cgi|pl|py|js|ts|jsx|tsx|jar|msi|vbs|svg|asp|aspx|jsp|phar)$/i;
+export const DANGEROUS_EXTENSIONS = /\.(html?|xhtml|hta|php\d?|phtml|phar|exe|bat|cmd|sh|cgi|pl|py|js|mjs|cjs|ts|jsx|tsx|jar|msi|vbs|svg|asp|aspx|jsp|wasm|xml|xsl|xslt|swf|scr|ps1|pif|com)$/i;
+
+const SINGLE_OWNER_BLOB_ROOTS = new Set([
+  "users",
+  "status",
+  "reels",
+  "avatars",
+  "attachments",
+  "voice-notes",
+  "media",
+  "private",
+  "vault",
+  "chat-backgrounds",
+  "backgrounds",
+  "group-icons",
+  "beat-chains",
+  "global_drops",
+  "global_drops_profiles",
+  "sticker-audio",
+  "video-stickers",
+  "vibe-clash",
+  "nexchat-wallpapers",
+  "chat-attachments",
+  "files",
+]);
+
+export function isOwnedBlobPath(rawPath, uid, { allowGroupAttachments = false, superAdminUid = "ZhvqSK7NNtQUP1sqszYfo1kzXSb2" } = {}) {
+  if (!rawPath || !uid || typeof rawPath !== "string") return false;
+  if (superAdminUid && uid === superAdminUid) return true;
+  const cleanPath = rawPath.replace(/^\/+/, "");
+  const segments = cleanPath.split("/").filter(Boolean);
+  if (segments.length < 2) return false;
+  if (segments[0] === uid) return true;
+  const root = segments[0].toLowerCase();
+  if (SINGLE_OWNER_BLOB_ROOTS.has(root) && segments[1] === uid && segments.length >= 3) {
+    return true;
+  }
+  if (allowGroupAttachments && root === "group-attachments" && segments.length === 4 && segments[2] === uid) {
+    return true;
+  }
+  return false;
+}
 
 export function validatePathname(pathname) {
   if (!pathname || typeof pathname !== "string") {
     return { valid: false, error: "Pathname is required and must be a string." };
   }
 
+  const decoded = recursiveUrlDecode(pathname, 4);
   if (
     pathname.includes("..") ||
     pathname.includes("\\") ||
     pathname.includes("\0") ||
-    pathname.includes("%00") ||
-    pathname.includes("%2e%2e") ||
-    pathname.includes("%2E%2E")
+    pathname.toLowerCase().includes("%00") ||
+    pathname.toLowerCase().includes("%2e%2e") ||
+    decoded.includes("..") ||
+    decoded.includes("\\") ||
+    decoded.includes("\0")
   ) {
     return { valid: false, error: "Path traversal detected." };
   }
 
-  if (DANGEROUS_EXTENSIONS.test(pathname)) {
+  if (DANGEROUS_EXTENSIONS.test(pathname) || DANGEROUS_EXTENSIONS.test(decoded)) {
     return { valid: false, error: "Prohibited file extension." };
   }
 
@@ -1260,34 +1363,87 @@ export function validatePathname(pathname) {
 // ==============================================================================
 // 12. UNIVERSAL CORS & PREFLIGHT
 // ==============================================================================
-export function handleCors(req, res) {
-  const allowedOrigins = [
-    "https://nexchat-drab.vercel.app",
-    "capacitor://localhost",
-    "ionic://localhost",
-    "http://localhost",
-    "https://localhost",
-  ];
-  const origin = req.headers.origin;
+const EXACT_ALLOWED_ORIGINS = new Set([
+  "https://nexchat-drab.vercel.app",
+  "https://nexchat-47326.web.app",
+  "https://nexchat-47326.firebaseapp.com",
+  "capacitor://localhost",
+  "ionic://localhost",
+  "http://localhost",
+  "https://localhost",
+  "http://127.0.0.1",
+  "https://127.0.0.1",
+]);
 
-  const isAllowed = origin && (
-    allowedOrigins.includes(origin) ||
-    origin.endsWith(".vercel.app") ||
-    origin.includes("nexchat") ||
-    origin.startsWith("http://localhost:") ||
-    origin.startsWith("https://localhost:") ||
-    origin.startsWith("http://127.0.0.1:") ||
-    origin.startsWith("https://127.0.0.1:")
-  );
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1):(\d{1,5})$/;
+
+export function isOriginAllowed(origin) {
+  if (!origin || typeof origin !== "string") return false;
+  if (EXACT_ALLOWED_ORIGINS.has(origin)) return true;
+
+  const localMatch = origin.match(LOCALHOST_ORIGIN_RE);
+  if (localMatch) {
+    const port = Number(localMatch[1]);
+    return port >= 1 && port <= 65535;
+  }
+
+  if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
+  if (process.env.VERCEL_BRANCH_URL && origin === `https://${process.env.VERCEL_BRANCH_URL}`) return true;
+  if (process.env.CORS_ALLOWED_ORIGINS) {
+    const extras = process.env.CORS_ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
+    if (extras.includes(origin)) return true;
+  }
+  return false;
+}
+
+export function isAllowedAppUrl(urlStr) {
+  if (!urlStr || typeof urlStr !== "string") return false;
+  let parsed;
+  try {
+    parsed = new URL(urlStr.trim());
+  } catch (_) {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === "nexchat-drab.vercel.app" ||
+    host === "nexchat-47326.web.app" ||
+    host === "nexchat-47326.firebaseapp.com" ||
+    host === "localhost" ||
+    host === "127.0.0.1"
+  ) {
+    return true;
+  }
+  if (/^nexchat-47326\.[a-z0-9.-]+$/i.test(host) && (host.endsWith(".web.app") || host.endsWith(".firebaseapp.com"))) {
+    return true;
+  }
+  return false;
+}
+
+export function handleCors(req, res) {
+  const origin = req?.headers?.origin;
+  const isAllowed = isOriginAllowed(origin);
+
+  if (typeof res?.setHeader === "function") {
+    res.setHeader("Vary", "Origin");
+  }
 
   if (isAllowed) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Filename, X-Upload-Type, X-Vault-Index, X-Access-Mode, Range");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Filename, X-Upload-Type, X-Vault-Index, X-Access-Mode, X-Nexchat-Secret, X-Telegram-Bot-Token, X-Admin-Key, Range"
+    );
   }
 
-  if (req.method === "OPTIONS") {
+  if (req?.method === "OPTIONS") {
+    if (origin && !isAllowed) {
+      res.status(403).json({ error: "Origin not allowed by CORS policy", code: "CORS_FORBIDDEN" });
+      return true;
+    }
     res.status(204).end();
     return true;
   }
@@ -1391,7 +1547,7 @@ export class CloudDefenseSentinel {
   }
 
   analyzeRequestTraffic(req) {
-    const ip = req.ip || req.connection?.remoteAddress || req.headers?.["x-forwarded-for"]?.split(",")[0]?.trim() || "127.0.0.1";
+    const ip = req.ip || getClientIp(req);
     const path = req.path || req.url || "/";
     const method = req.method || "GET";
     const headers = req.headers || {};

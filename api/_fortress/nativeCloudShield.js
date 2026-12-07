@@ -2,8 +2,11 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import net from "net";
+import { isMainThread } from "worker_threads";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+
+const ZERO_WIDTH_STRIPS = /[\u200B-\u200F\uFEFF\u2060\u00AD\u180E\u034F]/g;
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -54,7 +57,8 @@ class NativeCloudShield {
     };
 
     try {
-      if (fs.existsSync(NATIVE_ADDON_PATH)) {
+      // Load native N-API DLL only on main thread; worker initialization resets process-global C state
+      if (isMainThread && fs.existsSync(NATIVE_ADDON_PATH)) {
         const mod = require(NATIVE_ADDON_PATH);
         if (mod && typeof mod.getStatus === "function" && mod.getStatus().nativeLoaded) {
           this.addon = mod;
@@ -195,40 +199,59 @@ class NativeCloudShield {
     if (typeof a !== "string" && !Buffer.isBuffer(a)) return false;
     if (typeof b !== "string" && !Buffer.isBuffer(b)) return false;
     if (a.length === 0 || b.length === 0) return false;
-    if (this.nativeLoaded && a.length <= 1024 && b.length <= 1024) {
+    const bufA = Buffer.isBuffer(a) ? a : Buffer.from(a, "utf8");
+    const bufB = Buffer.isBuffer(b) ? b : Buffer.from(b, "utf8");
+    // Strictly < 1024 bytes (leave room for C NUL terminator) and NUL-free strings only
+    if (
+      this.nativeLoaded &&
+      typeof a === "string" &&
+      typeof b === "string" &&
+      bufA.length < 1024 &&
+      bufB.length < 1024 &&
+      !a.includes("\0") &&
+      !b.includes("\0")
+    ) {
       return Boolean(this.addon.ctHashEqual(a, b));
     }
-    const ha = crypto.createHash("sha256").update(a).digest();
-    const hb = crypto.createHash("sha256").update(b).digest();
+    const ha = crypto.createHash("sha256").update(bufA).digest();
+    const hb = crypto.createHash("sha256").update(bufB).digest();
     return crypto.timingSafeEqual(ha, hb);
   }
 
   hmacSha256Hex(key, msg) {
-    if (this.nativeLoaded && Buffer.byteLength(String(key)) <= 512 && Buffer.byteLength(String(msg)) <= 1024) {
-      return this.addon.hmacSha256Hex(String(key), String(msg));
+    const keyIsStr = typeof key === "string";
+    const msgIsStr = typeof msg === "string";
+    const keyBuf = Buffer.isBuffer(key) ? key : Buffer.from(String(key ?? ""), "utf8");
+    const msgBuf = Buffer.isBuffer(msg) ? msg : Buffer.from(String(msg ?? ""), "utf8");
+    if (
+      this.nativeLoaded &&
+      keyIsStr &&
+      msgIsStr &&
+      keyBuf.length < 512 &&
+      msgBuf.length < 1024 &&
+      !key.includes("\0") &&
+      !msg.includes("\0")
+    ) {
+      return this.addon.hmacSha256Hex(key, msg);
     }
-    return crypto.createHmac("sha256", key).update(msg).digest("hex");
+    return crypto.createHmac("sha256", keyBuf).update(msgBuf).digest("hex");
   }
 
   gcraAllow(key, intervalMs = 1000, burst = 60) {
-    if (this.nativeLoaded) {
-      const res = this.addon.gcraAllow(String(key), intervalMs, burst);
-      if (res.allowed) this.metrics.gcraAllowed++;
-      else this.metrics.gcraDenied++;
-      return { ...res, native: true };
-    }
+    // Pure-JS GCRA prevents worker-init DLL state wipes and multi-thread static races
     const k = String(key);
     const now = Date.now();
     const emissionInterval = Math.max(1, Number(intervalMs) || 1000);
-    const delayTolerance = Math.max(0, (Math.max(1, Number(burst) || 1) - 1) * emissionInterval);
+    const safeBurst = Math.max(1, Number(burst) || 1);
+    const delayTolerance = Math.max(0, (safeBurst - 1) * emissionInterval);
     if (jsGcraState.size > 4096) {
       jsGcraState.delete(jsGcraState.keys().next().value);
     }
-    const tat = jsGcraState.get(k) || now;
+    const tat = jsGcraState.has(k) ? jsGcraState.get(k) : now;
     const allowAt = tat - delayTolerance;
     if (now < allowAt) {
       this.metrics.gcraDenied++;
-      return { allowed: false, retryAfterMs: Math.ceil(allowAt - now), native: false };
+      return { allowed: false, retryAfterMs: Math.max(1, Math.ceil(allowAt - now)), native: false };
     }
     jsGcraState.set(k, Math.max(now, tat) + emissionInterval);
     this.metrics.gcraAllowed++;
@@ -236,11 +259,23 @@ class NativeCloudShield {
   }
 
   vaultStoreAndDerive(slot, secret, domain) {
-    if (this.nativeLoaded && slot >= 0 && slot < 16) {
-      const out = this.addon.vaultStoreAndDerive(slot, String(secret), String(domain));
-      if (out) return out;
+    const secStr = String(secret ?? "");
+    const domStr = String(domain ?? "");
+    if (
+      isMainThread &&
+      this.nativeLoaded &&
+      Number.isInteger(slot) &&
+      slot >= 0 &&
+      slot < 16 &&
+      Buffer.byteLength(secStr, "utf8") < 256 &&
+      Buffer.byteLength(domStr, "utf8") < 256 &&
+      !secStr.includes("\0") &&
+      !domStr.includes("\0")
+    ) {
+      const out = this.addon.vaultStoreAndDerive(slot, secStr, domStr);
+      if (typeof out === "string" && /^[0-9a-f]{64}$/i.test(out)) return out;
     }
-    return crypto.createHmac("sha256", `slot-${slot}:${domain}`).update(String(secret)).digest("hex");
+    return crypto.createHmac("sha256", `slot-${slot}:${domStr}`).update(secStr).digest("hex");
   }
 
   filterPacketXdp(pktBuf) {
@@ -286,29 +321,61 @@ class NativeCloudShield {
   }
 
   cleanUnicode(input) {
+    if (typeof input !== "string") return null;
     if (
-      !this.nativeLoaded ||
-      typeof this.addon.unicodeDeobfuscate !== "function" ||
-      typeof input !== "string" ||
-      Buffer.byteLength(input, "utf8") >= 32760
+      this.nativeLoaded &&
+      typeof this.addon.unicodeDeobfuscate === "function" &&
+      Buffer.byteLength(input, "utf8") < 32760 &&
+      !input.includes("\0")
     ) {
-      return null;
+      const nativeRes = this.addon.unicodeDeobfuscate(input);
+      if (nativeRes && typeof nativeRes.text === "string") {
+        return nativeRes;
+      }
     }
-    return this.addon.unicodeDeobfuscate(input);
+    const stripped = input.replace(ZERO_WIDTH_STRIPS, "");
+    const strippedInvisible = stripped !== input;
+    let normalized = stripped;
+    try {
+      normalized = normalized.normalize("NFKC");
+    } catch (_) {}
+    const canonicalizedText = normalized.replace(/[\uff01-\uff5e]/g, (ch) =>
+      String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+    );
+    const canonicalized = canonicalizedText !== stripped;
+    const flags = (strippedInvisible ? 1 : 0) | (canonicalized ? 2 : 0);
+    return {
+      text: canonicalizedText,
+      flags,
+      strippedInvisible,
+      canonicalized,
+      native: false,
+    };
   }
 
   computeEntropy(input) {
     if (!input || (typeof input !== "string" && !Buffer.isBuffer(input))) return 0;
-    const len = Buffer.isBuffer(input) ? input.length : Buffer.byteLength(input, "utf8");
+    const buf = Buffer.isBuffer(input) ? input : Buffer.from(input, "utf8");
+    const len = buf.length;
     if (len === 0) return 0;
     if (
       this.nativeLoaded &&
       typeof this.addon.shannonEntropy === "function" &&
-      len < 32760
+      len < 32760 &&
+      (Buffer.isBuffer(input) || !input.includes("\0"))
     ) {
       return this.addon.shannonEntropy(input) / 1000;
     }
-    return null;
+    const freq = new Uint32Array(256);
+    for (let i = 0; i < len; i++) freq[buf[i]]++;
+    let entropy = 0;
+    for (let i = 0; i < 256; i++) {
+      if (freq[i] > 0) {
+        const p = freq[i] / len;
+        entropy -= p * Math.log2(p);
+      }
+    }
+    return Number(entropy.toFixed(3));
   }
 
   evaluateNeuralRisk({ burstPer2s = 0, pathEntropy = 0, uniquePaths = 0, headerScore = 0, isBotUa = false } = {}) {
@@ -326,15 +393,23 @@ class NativeCloudShield {
   }
 
   layer36SignTag(secret, message) {
+    const secIsStr = typeof secret === "string";
+    const msgIsStr = typeof message === "string";
+    const secBuf = Buffer.isBuffer(secret) ? secret : Buffer.from(String(secret ?? ""), "utf8");
+    const msgBuf = Buffer.isBuffer(message) ? message : Buffer.from(String(message ?? ""), "utf8");
     if (
       this.nativeLoaded &&
       typeof this.addon.layer36SignTag === "function" &&
-      Buffer.byteLength(String(secret)) <= 256 &&
-      Buffer.byteLength(String(message)) <= 1024
+      secIsStr &&
+      msgIsStr &&
+      secBuf.length < 256 &&
+      msgBuf.length < 1024 &&
+      !secret.includes("\0") &&
+      !message.includes("\0")
     ) {
-      return this.addon.layer36SignTag(String(secret), String(message));
+      return this.addon.layer36SignTag(secret, message);
     }
-    return crypto.createHmac("sha256", String(secret)).update(String(message)).digest("hex").slice(0, 16);
+    return crypto.createHmac("sha256", secBuf).update(msgBuf).digest("hex").slice(0, 16);
   }
 
   layer37MintTicket(seed, digest, ttlSeconds = 60) {

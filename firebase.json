@@ -10,14 +10,168 @@
     "rules": "storage.rules"
   },
   "hosting": {
-    "public": ".",
+    "public": "dist",
+    "cleanUrls": true,
     "ignore": [
       "firebase.json",
-      "api/**",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "api/**",
+      "backend/**",
+      "native/**",
+      "android/**",
+      "Builds/**",
+      "dist-apk/**",
+      "dist-desktop/**",
+      "java/**",
+      "tests/**",
+      "scripts/**",
+      "code-healer/**",
+      "chrome_test_profile*/**",
+      "**/*.exe",
+      "**/*.dll",
+      "**/*.pdb",
+      "**/*.node",
+      "**/*.lib",
+      "src/js/email-dispatcher.cjs",
+      "src/js/fortress-native-engine.cjs"
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://esm.sh https://cdnjs.cloudflare.com https://apis.google.com https://www.gstatic.com https://*.firebaseapp.com https://itunes.apple.com; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; frame-ancestors 'self'; manifest-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; connect-src 'self' blob: data: https://*.supabase.co wss://*.supabase.co https://*.supabase.in wss://*.livekit.cloud https://*.livekit.cloud https://*.public.blob.vercel-storage.com https://*.blob.vercel-storage.com https://nex-storage-api.vercel.app https://cold-vault-api.vercel.app https://ai-security-scanner-delta.vercel.app https://*.firebaseio.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://*.googleapis.com https://translate.googleapis.com https://api.mymemory.translated.net https://*.google.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firebaseio.com https://api.ipify.org https://ipapi.co https://ipwho.is https://cdnjs.cloudflare.com https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com https://cdn.jsdelivr.net https://esm.sh https://apis.google.com https://itunes.apple.com https://*.apple.com https://*.itunes.apple.com https://api.imagekit.io https://upload.imagekit.io https://*.imagekit.io https://api.cloudinary.com https://*.cloudinary.com https://api.github.com https://api.bigdatacloud.net; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:;"
+          },
+          {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=63072000; includeSubDomains; preload"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "SAMEORIGIN"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          },
+          {
+            "key": "Permissions-Policy",
+            "value": "camera=(self), microphone=(self), geolocation=(self), accelerometer=(self), gyroscope=(self), fullscreen=(self)"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=0, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/sw.js",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/javascript; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate, max-age=0"
+          }
+        ]
+      },
+      {
+        "source": "/version.json",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate, max-age=0"
+          }
+        ]
+      },
+      {
+        "source": "**/*.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate, max-age=0"
+          }
+        ]
+      },
+      {
+        "source": "**/*.css",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate, max-age=0"
+          }
+        ]
+      },
+      {
+        "source": "**/*.js",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/javascript; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate, max-age=0"
+          }
+        ]
+      },
+      {
+        "source": "**/*.wasm",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/wasm"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
+        ]
+      },
+      {
+        "source": "**/*.glb",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "model/gltf-binary"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
+        ]
+      },
+      {
+        "source": "**/*.gltf",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "model/gltf+json"
+          }
+        ]
+      }
     ],
     "rewrites": [
+      {
+        "source": "/c",
+        "destination": "/chat.html"
+      },
+      {
+        "source": "/c/**",
+        "destination": "/chat.html"
+      },
       {
         "source": "/chat",
         "destination": "/chat.html"
@@ -33,6 +187,14 @@
       {
         "source": "/landing",
         "destination": "/landing.html"
+      },
+      {
+        "source": "/privacy",
+        "destination": "/privacy.html"
+      },
+      {
+        "source": "/terms",
+        "destination": "/terms.html"
       },
       {
         "source": "**",

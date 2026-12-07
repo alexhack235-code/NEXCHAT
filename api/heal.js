@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { getNextKey, markKeyDead, markKeyHealthy, callGroqAI, callGeminiAI } from '../lib/translator.js';
-import { enforceRateLimit, applySecurityHeaders, handleCors } from './_security.js';
+import { enforceRateLimit, applySecurityHeaders, handleCors, authenticateRequest } from './_security.js';
 import vm from 'vm';
 
 /**
@@ -92,10 +93,19 @@ function validateSyntaxSafety(code) {
 }
 
 export default async function handler(req, res) {
-  // Consolidated Cloud Defense Sentinel Subsystem
-  if (req.query?.mode === 'cloud-defense' || (req.url && req.url.includes('cloud-defense'))) {
+  const urlPath = (req.url || '').split('?')[0];
+  // Consolidated Subsystems (preserves Vercel Serverless Function count <= 12)
+  if (req.query?.mode === 'cloud-defense' || urlPath === '/api/cloud-defense') {
     const defenseModule = await import('./_cloud-defense.js');
     return defenseModule.default(req, res);
+  }
+  if (req.query?.mode === 'notify' || urlPath === '/api/notify') {
+    const notifyModule = await import('./_notify.js');
+    return notifyModule.default(req, res);
+  }
+  if (req.query?.mode === 'livekit-token' || urlPath === '/api/livekit-token') {
+    const livekitModule = await import('./_livekit-token.js');
+    return livekitModule.default(req, res);
   }
 
   applySecurityHeaders(res);
@@ -103,6 +113,14 @@ export default async function handler(req, res) {
 
   if (!enforceRateLimit(req, res, 30)) {
     return;
+  }
+
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      error: 'Unauthorized. Valid Firebase session token or app signature required to access Auto-Heal Engine.',
+      code: 'AUTH_REQUIRED'
+    });
   }
 
   // GET: Health check & Pipeline Stage Status
@@ -296,7 +314,7 @@ ${fileContent || 'No file content provided - diagnose based on error trace'}`;
   // STAGE 5: Live Health Verification & Self-Rollback Guard
   // =========================================================================
   const stage5Start = Date.now();
-  const rollbackToken = `rb_${Math.random().toString(36).substring(2, 10)}`;
+  const rollbackToken = `rb_${crypto.randomBytes(6).toString('hex')}`;
   const stage5Duration = Date.now() - stage5Start;
 
   const stage5Report = {

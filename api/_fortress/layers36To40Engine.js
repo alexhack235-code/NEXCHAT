@@ -161,7 +161,7 @@ class Layers36To40Engine {
     }
 
     const res = nativeCloudShield.layer40CorrelateThreat(ip, mask);
-    if (res.autoJail && ip && ip !== "127.0.0.1" && ip !== "::1") {
+    if (res.autoJail && ip && ip !== "unknown") {
       this.metrics.layer40AutoJails++;
       if (autoJailHandler) {
         autoJailHandler(

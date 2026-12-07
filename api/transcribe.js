@@ -1,4 +1,4 @@
-import { enforceRateLimit, applySecurityHeaders, handleCors } from './_security.js';
+import { enforceRateLimit, applySecurityHeaders, handleCors, validateSafeUrl, authenticateRequest } from './_security.js';
 
 /**
  * NEXCHAT /api/transcribe - Silent Cloud Function for Audio Speech-to-Text Transcription
@@ -45,6 +45,14 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      error: 'Unauthorized. Valid Firebase session token or app signature required for transcription.',
+      code: 'AUTH_REQUIRED'
+    });
+  }
+
   const {
     audio = null,
     audioUrl = null,
@@ -68,16 +76,43 @@ export default async function handler(req, res) {
 
   if (typeof rawAudio === 'string') {
     if (rawAudio.startsWith('http://') || rawAudio.startsWith('https://')) {
+      const urlCheck = validateSafeUrl(rawAudio);
+      if (!urlCheck.safe) {
+        return res.status(403).json({
+          error: urlCheck.reason || 'Blocked unsafe audio URL',
+          code: 'SSRF_PROHIBITED'
+        });
+      }
+      const audioController = new AbortController();
+      const audioTimer = setTimeout(() => audioController.abort(), 5000);
       try {
-        const fetchRes = await fetch(rawAudio);
+        const fetchRes = await fetch(rawAudio, {
+          redirect: 'manual',
+          signal: audioController.signal
+        });
+        if (fetchRes.status >= 300 && fetchRes.status < 400) {
+          return res.status(403).json({
+            error: 'Audio URL redirects are blocked for security',
+            code: 'SSRF_REDIRECT_BLOCKED'
+          });
+        }
         if (fetchRes.ok) {
+          const contentLen = Number(fetchRes.headers.get('content-length') || 0);
+          if (contentLen > 15 * 1024 * 1024) {
+            return res.status(413).json({ error: 'Audio payload exceeds 15MB safety limit' });
+          }
           const cType = fetchRes.headers.get('content-type');
           if (cType) aMime = cType.split(';')[0].trim().toLowerCase();
           const buffer = await fetchRes.arrayBuffer();
+          if (buffer.byteLength > 15 * 1024 * 1024) {
+            return res.status(413).json({ error: 'Audio payload exceeds 15MB safety limit' });
+          }
           base64Audio = Buffer.from(buffer).toString('base64');
         }
       } catch (fetchErr) {
         console.warn('[Transcribe API] Failed to fetch audio URL:', fetchErr.message);
+      } finally {
+        clearTimeout(audioTimer);
       }
     } else if (rawAudio.startsWith('data:')) {
       const matches = rawAudio.match(/^data:([^;]+)(?:;[^,]*)?;base64,(.+)$/);
@@ -157,7 +192,6 @@ Audio is not clear enough to be translated.
           body: JSON.stringify(payload),
           signal: controller.signal
         });
-        clearTimeout(timer);
 
         if (geminiResp.ok) {
           const data = await geminiResp.json();
@@ -182,6 +216,8 @@ Audio is not clear enough to be translated.
         }
       } catch (_) {
         break;
+      } finally {
+        clearTimeout(timer);
       }
     }
   }

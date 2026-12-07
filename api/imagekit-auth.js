@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { applySecurityHeaders, handleCors, enforceRateLimit } from './_security.js';
+import { applySecurityHeaders, handleCors, enforceRateLimit, authenticateRequest } from './_security.js';
 import handleVaultRequest from './_vault.js';
 import handleTelegramStickers from './_telegram-stickers.js';
 
@@ -66,18 +66,12 @@ function getActiveImageKitVaults() {
     });
   }
 
-  // Merge with verified regional vaults pool
-  if (!vaults.length) {
-    return [...VERIFIED_REGIONAL_VAULTS];
+  // Prioritize environment-configured vaults; use fallback pool ONLY when no IMAGEKIT_* env vars exist
+  if (vaults.length > 0) {
+    return vaults.sort((a, b) => a.index - b.index);
   }
 
-  for (const defaultVault of VERIFIED_REGIONAL_VAULTS) {
-    if (!vaults.some(v => v.index === defaultVault.index)) {
-      vaults.push(defaultVault);
-    }
-  }
-
-  return vaults.sort((a, b) => a.index - b.index);
+  return [...VERIFIED_REGIONAL_VAULTS];
 }
 
 export default async function handler(req, res) {
@@ -96,7 +90,15 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
-  if (!enforceRateLimit(req, res)) return;
+  if (!enforceRateLimit(req, res, 30)) return;
+
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      error: 'Unauthorized. Valid Firebase session token required for ImageKit authentication.',
+      code: 'AUTH_REQUIRED'
+    });
+  }
 
   const vaults = getActiveImageKitVaults();
 
@@ -119,8 +121,13 @@ export default async function handler(req, res) {
   }
 
   try {
-    const token = req.query.token || crypto.randomUUID();
-    const expire = req.query.expire || Math.floor(Date.now() / 1000) + 1800; // 30 minutes
+    const rawToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const token = /^[a-zA-Z0-9_-]{8,128}$/.test(rawToken) ? rawToken : crypto.randomUUID();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const reqExpire = parseInt(req.query.expire, 10);
+    const expire = Number.isFinite(reqExpire)
+      ? Math.max(nowSec + 60, Math.min(nowSec + 3600, reqExpire))
+      : nowSec + 1800; // 30 minutes default, clamped to [60s, 3600s]
 
     const signature = crypto
       .createHmac('sha1', selectedVault.privateKey)

@@ -1,5 +1,5 @@
 import { checkHealth } from '../lib/translator.js';
-import { applySecurityHeaders, handleCors } from './_security.js';
+import { applySecurityHeaders, handleCors, getClientIp } from './_security.js';
 import handleRegisterGuardRequest from './_register-guard.js';
 
 /**
@@ -29,9 +29,7 @@ export default async function handler(req, res) {
 
   // 1. Geolocation & Anti-VPN Edge Telemetry
   if (isGeo) {
-    const rawIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
-                  req.headers['x-real-ip'] ||
-                  req.socket?.remoteAddress || '127.0.0.1';
+    const rawIp = getClientIp(req);
 
     const isLocal = rawIp === '::1' || rawIp === '127.0.0.1' || rawIp === '::ffff:127.0.0.1' || rawIp.startsWith('192.168.') || rawIp.startsWith('10.');
 

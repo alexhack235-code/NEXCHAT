@@ -238,6 +238,18 @@
       "destination": "/api/chat"
     },
     {
+      "source": "/api/gemini",
+      "destination": "/api/chat?mode=gemini"
+    },
+    {
+      "source": "/api/notify",
+      "destination": "/api/heal?mode=notify"
+    },
+    {
+      "source": "/api/livekit-token",
+      "destination": "/api/heal?mode=livekit-token"
+    },
+    {
       "source": "/api/geo-lookup",
       "destination": "/api/health?mode=geo"
     },

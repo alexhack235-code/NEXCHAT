@@ -1,4 +1,4 @@
-import { enforceRateLimit, applySecurityHeaders, handleCors } from './_security.js';
+import { enforceRateLimit, applySecurityHeaders, handleCors, authenticateRequest } from './_security.js';
 
 /**
  * NEXCHAT /api/vault - Secure Media Storage Target Gateway
@@ -11,6 +11,20 @@ const NEXCHAT_SECRET = process.env.NEXCHAT_SECRET || '';
 export default async function handleVaultRequest(req, res) {
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
+
+  if (!enforceRateLimit(req, res, 40)) return;
+
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      error: 'Unauthorized. Valid Firebase session token or app signature required for vault gateway.',
+      code: 'AUTH_REQUIRED'
+    });
+  }
 
   if (req.method === 'GET') {
     try {
@@ -25,25 +39,19 @@ export default async function handleVaultRequest(req, res) {
     }
   }
 
-  if (req.method === 'POST') {
-    if (!enforceRateLimit(req, res)) return;
-
-    try {
-      const resp = await fetch(COLD_VAULT_API_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-nexchat-secret': NEXCHAT_SECRET
-        },
-        body: JSON.stringify(req.body || {}),
-        signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
-      });
-      const data = await resp.json();
-      return res.status(resp.status).json(data);
-    } catch (err) {
-      return res.status(500).json({ error: 'Vault dispatch error', details: err.message });
-    }
+  try {
+    const resp = await fetch(COLD_VAULT_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-nexchat-secret': NEXCHAT_SECRET
+      },
+      body: JSON.stringify(req.body || {}),
+      signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
+    });
+    const data = await resp.json();
+    return res.status(resp.status).json(data);
+  } catch (err) {
+    return res.status(500).json({ error: 'Vault dispatch error', details: err.message });
   }
-
-  return res.status(405).json({ error: 'Method Not Allowed' });
 }

@@ -84,11 +84,39 @@ function escapeHtml(str) {
 }
 
 /**
- * Validates and sanitizes links to prevent javascript: or malformed URLs
+ * Validates and sanitizes links to prevent javascript:, untrusted phishing hosts, or malformed URLs
  */
-function sanitizeUrl(url) {
+function isAllowedAppUrl(url) {
+  if (typeof url !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(url.trim());
+  } catch (_) {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'nexchat-drab.vercel.app' ||
+    host === 'nexchat-47326.web.app' ||
+    host === 'nexchat-47326.firebaseapp.com' ||
+    host === 'localhost' ||
+    host === '127.0.0.1'
+  ) {
+    return true;
+  }
+  if (/^nexchat-47326\.[a-z0-9.-]+$/i.test(host) && (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com'))) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeUrl(url, enforceAppAllowlist = false) {
   if (typeof url !== 'string') return '#';
   const clean = url.trim();
+  if (enforceAppAllowlist) {
+    return isAllowedAppUrl(clean) ? escapeHtml(clean) : '#';
+  }
   if (clean.startsWith('https://') || clean.startsWith('http://') || clean.startsWith('mailto:')) {
     return escapeHtml(clean);
   }
@@ -115,10 +143,10 @@ function sendViaGmailSMTP(to, subject, htmlContent) {
       return reject(new Error('GMAIL_USER or GMAIL_APP_PASSWORD is not configured.'));
     }
 
-    // Strip CRLF to prevent SMTP header injection / command smuggling
+    // Strip CRLF/NUL to prevent SMTP header injection / command smuggling
     const cleanTo = String(to || '').replace(/[\r\n\x00]/g, '').trim();
     const cleanSubject = String(subject || '').replace(/[\r\n\x00]/g, '').trim();
-    if (!cleanTo || !cleanTo.includes('@')) {
+    if (!cleanTo || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(cleanTo)) {
       return reject(new Error('Invalid recipient email address'));
     }
 
@@ -163,7 +191,7 @@ function sendViaGmailSMTP(to, subject, htmlContent) {
       }
       // Step 5: MAIL FROM Accepted (250) -> RCPT TO
       else if (step === 5 && code === 250) {
-        socket.write(`RCPT TO:<${to}>\r\n`);
+        socket.write(`RCPT TO:<${cleanTo}>\r\n`);
         step = 6;
       }
       // Step 6: RCPT TO Accepted (250) -> DATA
@@ -179,8 +207,8 @@ function sendViaGmailSMTP(to, subject, htmlContent) {
         if (LOGO_BASE64) {
           emailData = [
             `From: "${CONFIG.FROM_NAME}" <${CONFIG.GMAIL_USER}>`,
-            `To: <${to}>`,
-            `Subject: ${subject}`,
+            `To: <${cleanTo}>`,
+            `Subject: ${cleanSubject}`,
             'MIME-Version: 1.0',
             `Content-Type: multipart/related; boundary="${boundary}"`,
             '',
@@ -204,8 +232,8 @@ function sendViaGmailSMTP(to, subject, htmlContent) {
         } else {
           emailData = [
             `From: "${CONFIG.FROM_NAME}" <${CONFIG.GMAIL_USER}>`,
-            `To: <${to}>`,
-            `Subject: ${subject}`,
+            `To: <${cleanTo}>`,
+            `Subject: ${cleanSubject}`,
             'MIME-Version: 1.0',
             `Content-Type: text/html; charset=UTF-8`,
             '',
@@ -243,13 +271,18 @@ function sendViaGmailSMTP(to, subject, htmlContent) {
  * High-level email dispatcher with automatic fallback to local sandbox log
  */
 async function sendNotificationEmail({ to, subject, htmlContent }) {
-  console.log(`[EMAIL DISPATCHER] Dispatching alert to: ${to} | Subject: "${subject}"`);
+  const cleanTo = String(to || '').replace(/[\r\n\x00]/g, '').trim();
+  const cleanSubject = String(subject || '').replace(/[\r\n\x00]/g, '').trim();
+  if (!cleanTo || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(cleanTo)) {
+    throw new Error('Invalid recipient email address');
+  }
+  console.log(`[EMAIL DISPATCHER] Dispatching alert to: ${cleanTo} | Subject: "${cleanSubject}"`);
 
   // 1. Try Gmail SMTP if configured
   if (CONFIG.GMAIL_USER && CONFIG.GMAIL_APP_PASS) {
     try {
-      const res = await sendViaGmailSMTP(to, subject, htmlContent);
-      console.log(`[EMAIL DISPATCHER] Successfully sent via Gmail SMTP to: ${to}`);
+      const res = await sendViaGmailSMTP(cleanTo, cleanSubject, htmlContent);
+      console.log(`[EMAIL DISPATCHER] Successfully sent via Gmail SMTP to: ${cleanTo}`);
       return { success: true, provider: 'gmail_smtp', details: res };
     } catch (err) {
       console.error(`[EMAIL DISPATCHER] Gmail SMTP attempt failed:`, err.message);
@@ -267,14 +300,14 @@ async function sendNotificationEmail({ to, subject, htmlContent }) {
         },
         body: JSON.stringify({
           from: `${CONFIG.FROM_NAME} <onboarding@resend.dev>`,
-          to: [to],
-          subject: subject,
+          to: [cleanTo],
+          subject: cleanSubject,
           html: htmlContent,
         }),
       });
       const data = await resp.json();
       if (resp.ok) {
-        console.log(`[EMAIL DISPATCHER] Successfully sent via Resend API to: ${to}`);
+        console.log(`[EMAIL DISPATCHER] Successfully sent via Resend API to: ${cleanTo}`);
         return { success: true, provider: 'resend', details: data };
       }
     } catch (err) {
@@ -284,8 +317,8 @@ async function sendNotificationEmail({ to, subject, htmlContent }) {
 
   // 3. Fallback: Local Sandbox Dev Logger (guarantees zero app crash and instant visibility)
   console.log(`========================================================================`);
-  console.log(`[SANDBOX EMAIL SIMULATOR] Email queued for: ${to}`);
-  console.log(`SUBJECT: ${subject}`);
+  console.log(`[SANDBOX EMAIL SIMULATOR] Email queued for: ${cleanTo}`);
+  console.log(`SUBJECT: ${cleanSubject}`);
   console.log(`------------------------------------------------------------------------`);
   console.log(`HTML BODY PREVIEW:\n${htmlContent.substring(0, 300)}...`);
   console.log(`NOTE: To send REAL emails to Gmail inboxes, add your Gmail App Password to email-config.json`);
@@ -302,13 +335,21 @@ async function sendNotificationEmail({ to, subject, htmlContent }) {
  * Enterprise-Grade Password Reset & Cryptographic Key Recovery Email
  */
 function createPasswordResetEmail({ username, resetUrl, token, ipAddress, expiresMinutes = 15 }) {
-  const safeUsername = escapeHtml(username || 'User');
-  const safeIp = escapeHtml(ipAddress || '127.0.0.1');
-  const pin = escapeHtml(String(token || Math.floor(100000 + Math.random() * 900000)));
-  const urlWithToken = resetUrl
-    ? (resetUrl.includes('token=') ? resetUrl : (resetUrl.includes('?') ? `${resetUrl}&token=${pin}` : `${resetUrl}?token=${pin}`))
-    : `reset.html?token=${pin}`;
-  const directLink = sanitizeUrl(resolvePublicUrl(urlWithToken, `reset.html?token=${pin}`));
+  const safeUsername = escapeHtml(String(username || 'User'));
+  const safeIp = escapeHtml(String(ipAddress || 'Verified Primary IP'));
+  const safeMinutes = Number.isFinite(Number(expiresMinutes)) ? Math.max(1, Math.min(120, Math.floor(Number(expiresMinutes)))) : 15;
+  const rawPin = String(token || require('crypto').randomInt(100000, 1000000));
+  const pin = escapeHtml(rawPin);
+  let directLink = '#';
+  if (resetUrl) {
+    if (isAllowedAppUrl(resetUrl)) {
+      const sep = resetUrl.includes('?') ? '&' : '?';
+      const candidate = resetUrl.includes('token=') ? resetUrl : `${resetUrl}${sep}token=${encodeURIComponent(rawPin)}`;
+      directLink = sanitizeUrl(resolvePublicUrl(candidate, `reset.html?token=${encodeURIComponent(rawPin)}`), true);
+    }
+  } else {
+    directLink = sanitizeUrl(resolvePublicUrl(`reset.html?token=${encodeURIComponent(rawPin)}`, `reset.html?token=${encodeURIComponent(rawPin)}`), true);
+  }
 
   return `
     <!DOCTYPE html>
@@ -366,7 +407,7 @@ function createPasswordResetEmail({ username, resetUrl, token, ipAddress, expire
                     ${pin}
                   </div>
                   <span style="font-size: 12px; color: #64748b;">
-                    Expires in <strong style="color: #e2e8f0;">${expiresMinutes} minutes</strong> &bull; Single-use only
+                    Expires in <strong style="color: #e2e8f0;">${safeMinutes} minutes</strong> &bull; Single-use only
                   </span>
                 </td>
               </tr>
@@ -395,7 +436,7 @@ function createPasswordResetEmail({ username, resetUrl, token, ipAddress, expire
                 </tr>
                 <tr>
                   <td style="padding: 4px 0; color: #64748b;">Client IP Address:</td>
-                  <td style="padding: 4px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${ipAddress || 'Verified Primary IP'}</td>
+                  <td style="padding: 4px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${safeIp}</td>
                 </tr>
                 <tr>
                   <td style="padding: 4px 0; color: #64748b;">Timestamp (UTC):</td>
@@ -446,12 +487,12 @@ function createPasswordResetEmail({ username, resetUrl, token, ipAddress, expire
  * Enterprise-Grade Device Link Security Alert Email
  */
 function createDeviceLinkEmail({ username, deviceType, browser, os, ipAddress, revokeUrl }) {
-  const safeUsername = escapeHtml(username || 'User');
-  const safeDeviceType = escapeHtml(deviceType || 'Device');
-  const safeBrowser = escapeHtml(browser || 'Web Browser');
-  const safeOs = escapeHtml(os || 'Operating System');
-  const safeIp = escapeHtml(ipAddress || '127.0.0.1');
-  const killUrl = sanitizeUrl(resolvePublicUrl(revokeUrl, 'chat.html?action=manage_devices'));
+  const safeUsername = escapeHtml(String(username || 'User'));
+  const safeDeviceType = escapeHtml(String(deviceType || 'Desktop Client'));
+  const safeBrowser = escapeHtml(String(browser || 'Web Browser'));
+  const safeOs = escapeHtml(String(os || 'Operating System'));
+  const safeIp = escapeHtml(String(ipAddress || 'Verified IP'));
+  const killUrl = sanitizeUrl(resolvePublicUrl(revokeUrl, 'chat.html?action=manage_devices'), Boolean(revokeUrl));
 
   return `
     <!DOCTYPE html>
@@ -517,7 +558,7 @@ function createDeviceLinkEmail({ username, deviceType, browser, os, ipAddress, r
               <table width="100%" border="0" cellpadding="0" cellspacing="0" style="font-size: 13px; color: #cbd5e1;">
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Device Category:</td>
-                  <td style="padding: 6px 0; color: #00d4ff; font-weight: 700; text-align: right;">${deviceType || 'Desktop Client'}</td>
+                  <td style="padding: 6px 0; color: #00d4ff; font-weight: 700; text-align: right;">${safeDeviceType}</td>
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Browser &amp; OS:</td>
@@ -525,7 +566,7 @@ function createDeviceLinkEmail({ username, deviceType, browser, os, ipAddress, r
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Network IP Address:</td>
-                  <td style="padding: 6px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${ipAddress || 'Verified IP'}</td>
+                  <td style="padding: 6px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${safeIp}</td>
                 </tr>
                 <tr>
                   <td style="padding: 6px 0; color: #64748b;">Pairing Timestamp:</td>
@@ -568,10 +609,10 @@ function createDeviceLinkEmail({ username, deviceType, browser, os, ipAddress, r
  * Enterprise-Grade Offline Message Digest Email
  */
 function createOfflineMessageEmail({ recipientName, senderName, messageSnippet, chatUrl }) {
-  const safeRecipientName = escapeHtml(recipientName || 'User');
-  const safeSenderName = escapeHtml(senderName || 'Contact');
-  const safeMessageSnippet = escapeHtml(messageSnippet || '');
-  const directChat = sanitizeUrl(resolvePublicUrl(chatUrl, 'chat.html'));
+  const safeRecipientName = escapeHtml(String(recipientName || 'there'));
+  const safeSenderName = escapeHtml(String(senderName || 'A contact'));
+  const safeMessageSnippet = escapeHtml(String(messageSnippet || '[Encrypted Secure Attachment]'));
+  const directChat = sanitizeUrl(resolvePublicUrl(chatUrl, 'chat.html'), Boolean(chatUrl));
 
   return `
     <!DOCTYPE html>
@@ -609,15 +650,15 @@ function createOfflineMessageEmail({ recipientName, senderName, messageSnippet, 
         <tr>
           <td style="padding: 32px 32px 24px;">
             <p style="margin: 0 0 16px; font-size: 16px; color: #f8fafc; font-weight: 600;">
-              Hello <span style="color: #00f076;">${recipientName || 'there'}</span>,
+              Hello <span style="color: #00f076;">${safeRecipientName}</span>,
             </p>
             <p style="margin: 0 0 20px; font-size: 14px; color: #cbd5e1; line-height: 1.65;">
-              <strong>${senderName || 'A contact'}</strong> sent you an encrypted message while your client was offline:
+              <strong>${safeSenderName}</strong> sent you an encrypted message while your client was offline:
             </p>
 
             <div style="background: rgba(12, 19, 38, 0.9); border-left: 4px solid #00f076; border-radius: 6px; padding: 16px 20px; margin: 20px 0;">
               <p style="margin: 0; font-size: 14.5px; color: #f1f5f9; font-style: italic; line-height: 1.6;">
-                "${messageSnippet || '[Encrypted Secure Attachment]'}"
+                "${safeMessageSnippet}"
               </p>
             </div>
 
@@ -651,12 +692,12 @@ function createOfflineMessageEmail({ recipientName, senderName, messageSnippet, 
  * Enterprise-Grade Extension Preview & Permission Consent Security Email
  */
 function createExtensionConsentEmail({ username, extensionName, extensionId, status, scopes, ipAddress, clientTime, revokeUrl }) {
-  const safeUsername = escapeHtml(username || 'User');
+  const safeUsername = escapeHtml(String(username || 'User'));
   const isApproved = (status === 'approved' || status === 'granted' || status === 'yes');
-  const directUrl = sanitizeUrl(resolvePublicUrl(revokeUrl, 'chat.html?action=manage_extensions'));
-  const name = escapeHtml(extensionName || 'NEX-REELS (CamShot)');
-  const safeIp = escapeHtml(ipAddress || '127.0.0.1');
-  const safeTime = escapeHtml(clientTime || new Date().toUTCString());
+  const directUrl = sanitizeUrl(resolvePublicUrl(revokeUrl, 'chat.html?action=manage_extensions'), Boolean(revokeUrl));
+  const name = escapeHtml(String(extensionName || 'NEX-REELS (CamShot)'));
+  const safeIp = escapeHtml(String(ipAddress || 'Verified Primary IP'));
+  const safeTime = escapeHtml(String(clientTime || new Date().toUTCString()));
   const defaultScopes = scopes && scopes.length ? scopes : [
     'read:profile',
     'write:media_vault',
@@ -686,14 +727,16 @@ function createExtensionConsentEmail({ username, extensionName, extensionId, sta
     const checkIcon = isApproved ? '[OK]' : '[NO]';
     const checkColor = isApproved ? '#00f076' : '#fe2c55';
 
+    const safeScope = escapeHtml(String(scope));
+    const safeScopeDesc = escapeHtml(scopeDesc);
     return `
       <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05);">
         <td style="padding: 8px 0; vertical-align: top; width: 36px; color: ${checkColor}; font-family: monospace; font-weight: bold; font-size: 11px;">
           ${checkIcon}
         </td>
         <td style="padding: 8px 0; vertical-align: top;">
-          <code style="background: rgba(255, 255, 255, 0.06); padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 11.5px; color: ${secondaryColor}; font-weight: 600;">${scope}</code>
-          <div style="font-size: 12px; color: #94a3b8; margin-top: 3px;">${scopeDesc}</div>
+          <code style="background: rgba(255, 255, 255, 0.06); padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 11.5px; color: ${secondaryColor}; font-weight: 600;">${safeScope}</code>
+          <div style="font-size: 12px; color: #94a3b8; margin-top: 3px;">${safeScopeDesc}</div>
         </td>
       </tr>
     `;
@@ -777,7 +820,7 @@ function createExtensionConsentEmail({ username, extensionName, extensionId, sta
                 </tr>
                 <tr>
                   <td style="padding: 5px 0; color: #64748b;">Client IP Address:</td>
-                  <td style="padding: 5px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${ipAddress || 'Verified Primary IP'}</td>
+                  <td style="padding: 5px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${safeIp}</td>
                 </tr>
                 <tr>
                   <td style="padding: 5px 0; color: #64748b;">Authorization Timestamp:</td>
@@ -837,6 +880,10 @@ function createExtensionConsentEmail({ username, extensionName, extensionId, sta
 function createEarlyAccessEmail({ email, queueNumber, gameTitle, registeredAt }) {
   const publicBase = (CONFIG.APP_BASE_URL || 'https://nexchat-drab.vercel.app').replace(/\/+$/, '');
   const hubUrl = `${publicBase}/gaminghub.html`;
+  const safeEmail = escapeHtml(String(email || 'operative@nexchat.app'));
+  const safeHandle = escapeHtml(String(email || 'operative').split('@')[0]);
+  const safeQueueNumber = escapeHtml(String(queueNumber || '14,893'));
+  const safeGameTitle = escapeHtml(String(gameTitle || 'AstroShift: Beyond Earth'));
 
   return `
     <!DOCTYPE html>
@@ -867,10 +914,10 @@ function createEarlyAccessEmail({ email, queueNumber, gameTitle, registeredAt })
         <tr>
           <td style="padding: 32px;">
             <p style="margin: 0 0 16px; font-size: 14.5px; color: #f1f5f9; line-height: 1.6;">
-              Greetings Operative <strong>${email.split('@')[0]}</strong>,
+              Greetings Operative <strong>${safeHandle}</strong>,
             </p>
             <p style="margin: 0 0 20px; font-size: 14px; color: #94a3b8; line-height: 1.6;">
-              Your email <strong>${email}</strong> has been confirmed on the <strong>AstroShift: Beyond Earth</strong> closed development whitelist. You will receive an encrypted dispatch with server access keys the moment public access unlocks.
+              Your email <strong>${safeEmail}</strong> has been confirmed on the <strong>${safeGameTitle}</strong> closed development whitelist. You will receive an encrypted dispatch with server access keys the moment public access unlocks.
             </p>
 
             <!-- Priority Ticket -->
@@ -879,7 +926,7 @@ function createEarlyAccessEmail({ email, queueNumber, gameTitle, registeredAt })
                 <td style="padding: 20px; text-align: center;">
                   <div style="font-family: monospace; font-size: 11px; color: #00f2ff; letter-spacing: 1.5px; margin-bottom: 6px;">PRIORITY QUEUE POSITION</div>
                   <div style="font-family: monospace; font-size: 28px; font-weight: 800; color: #ffffff; letter-spacing: 2px;">
-                    #${queueNumber || '14,893'}
+                    #${safeQueueNumber}
                   </div>
                   <div style="margin-top: 10px; font-size: 11.5px; color: #00ff88; font-family: monospace;">
                     [STATUS: WHITELIST VERIFIED &bull; CLOSED DEVELOPMENT]
@@ -919,5 +966,7 @@ module.exports = {
   createExtensionConsentEmail,
   createEarlyAccessEmail,
   resolvePublicUrl,
+  isAllowedAppUrl,
+  escapeHtml,
   CONFIG,
 };

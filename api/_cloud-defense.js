@@ -59,17 +59,27 @@ export default async function handler(req, res) {
   // 2. WAF Quarantine Inspection
   if (!enforceWaf(req, res)) return;
 
-  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   const action = url.searchParams.get("action") || req.body?.action || "status";
 
   try {
     switch (action) {
+      case "telemetry": {
+        return res.status(200).json({ ok: true, status: "OPERATIONAL" });
+      }
+
       case "inspect-traffic": {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
         const result = cloudDefenseSentinel.analyzeRequestTraffic(req);
         return res.status(200).json({ success: true, telemetry: result });
       }
 
       case "evaluate-login": {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
         const { username, asn, fingerprint } = req.body || {};
         const evalResult = cloudDefenseSentinel.evaluateLoginAttempt({
           username,
@@ -82,6 +92,9 @@ export default async function handler(req, res) {
       }
 
       case "evaluate-biometrics": {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
         const {
           keystrokeDelays = [],
           mouseEventsCount = 0,
@@ -103,6 +116,9 @@ export default async function handler(req, res) {
       }
 
       case "evaluate-session": {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
         const {
           userId,
           sessionToken,
@@ -134,6 +150,9 @@ export default async function handler(req, res) {
       }
 
       case "scan-secrets": {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
         const { content, filename = "bundle.js" } = req.body || {};
         if (typeof content !== "string" || content.length > 65536) {
           return res.status(400).json({ error: "PAYLOAD_TOO_LARGE", message: "Content must be string <= 64KB" });
@@ -143,14 +162,20 @@ export default async function handler(req, res) {
       }
 
       case "check-lookalike": {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
         const { domain } = req.body || {};
         const lookalike = cloudDefenseSentinel.checkLookalikeDomain(domain);
         return res.status(200).json(lookalike);
       }
 
       case "appeal-jail": {
-        const { reason = "" } = req.body || {};
-        const appeal = submitJailAppeal(ip, reason);
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
+        const { reason = "", targetIp } = req.body || {};
+        const appeal = submitJailAppeal(targetIp || ip, reason);
         return res.status(appeal.appealed ? 200 : 400).json(appeal);
       }
 
@@ -169,8 +194,7 @@ export default async function handler(req, res) {
         });
       }
 
-      case "status":
-      default: {
+      case "status": {
         // Gate detailed telemetry/version/layer posture behind admin authentication (anti-reconnaissance)
         if (!isAuthorizedAdminRequest(req)) {
           return res.status(200).json({
@@ -194,6 +218,13 @@ export default async function handler(req, res) {
           layers36To40: layers36To40Engine.getStatus(),
           layers59To66: layers59To66Engine.getStatus()
         });
+      }
+
+      default: {
+        if (!isAuthorizedAdminRequest(req)) {
+          return res.status(403).json({ error: "ADMIN_AUTHORIZATION_REQUIRED" });
+        }
+        return res.status(400).json({ error: "UNKNOWN_ACTION" });
       }
     }
   } catch (err) {

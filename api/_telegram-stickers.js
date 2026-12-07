@@ -1,4 +1,4 @@
-import { applySecurityHeaders, handleCors, enforceRateLimit } from './_security.js';
+import { applySecurityHeaders, handleCors, enforceRateLimit, authenticateRequest } from './_security.js';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const SET_NAME_REGEX = /^[A-Za-z0-9_]{1,64}$/;
@@ -68,6 +68,15 @@ export default async function handleTelegramStickers(req, res) {
   }
 
   if (!enforceRateLimit(req, res)) return;
+
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      ok: false,
+      error: 'Unauthorized. Valid Firebase session token required to access Telegram sticker gateway.',
+      code: 'AUTH_REQUIRED'
+    });
+  }
 
   const botToken = resolveBotToken(req);
   if (!botToken) {

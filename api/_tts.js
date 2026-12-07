@@ -1,4 +1,4 @@
-import { enforceRateLimit, applySecurityHeaders, handleCors } from './_security.js';
+import { enforceRateLimit, applySecurityHeaders, handleCors, authenticateRequest } from './_security.js';
 import crypto from 'crypto';
 import https from 'https';
 import { spawn } from 'child_process';
@@ -304,6 +304,19 @@ function encodeWsCloseFrame() {
   return Buffer.from([0x88, 0x80, maskKey[0], maskKey[1], maskKey[2], maskKey[3]]);
 }
 
+function encodeWsPongFrame(payloadBuf = Buffer.alloc(0)) {
+  const data = Buffer.isBuffer(payloadBuf) ? payloadBuf.subarray(0, 125) : Buffer.alloc(0);
+  const maskKey = crypto.randomBytes(4);
+  const frame = Buffer.allocUnsafe(6 + data.length);
+  frame[0] = 0x8a;
+  frame[1] = 0x80 | data.length;
+  maskKey.copy(frame, 2);
+  for (let i = 0; i < data.length; i++) {
+    frame[6 + i] = data[i] ^ maskKey[i & 3];
+  }
+  return frame;
+}
+
 function synthesizeViaHttpsWs({ text, voice, rate }, allowRetry = true) {
   return new Promise((resolve, reject) => {
     const token = generateSecMsGecV2();
@@ -440,8 +453,7 @@ function synthesizeViaHttpsWs({ text, voice, rate }, allowRetry = true) {
             return;
           }
           if (opcode === 9) {
-            const pong = Buffer.allocUnsafe(2 + frameData.length);
-            pong[0] = 0x8a; pong[1] = 0x80 | frameData.length;
+            try { socket.write(encodeWsPongFrame(frameData)); } catch (_) {}
             continue;
           }
           if (opcode === 10) continue;
@@ -479,6 +491,9 @@ function synthesizeViaHttpsWs({ text, voice, rate }, allowRetry = true) {
 
 function synthesizeViaEdgeEngine({ text, voice, rate }) {
   return new Promise((resolve, reject) => {
+    if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+      return reject(new Error('Python edge_tts unavailable in serverless runtime'));
+    }
     const voiceName = voice || 'en-US-JennyNeural';
     const rateStr = formatRate(rate);
     const script = [
@@ -492,16 +507,32 @@ function synthesizeViaEdgeEngine({ text, voice, rate }) {
       '    sys.stdout.buffer.flush()',
       'asyncio.run(synthesize())'
     ].join('\n');
-    const proc = spawn('python', ['-c', script]);
+    let settled = false;
+    const proc = spawn('python', ['-c', script], { windowsHide: true });
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { proc.kill(); } catch (_) {}
+      reject(new Error('Python edge_tts timed out'));
+    }, 5000);
     const chunks = [];
     let errOutput = '';
     proc.stdout.on('data', (d) => chunks.push(d));
     proc.stderr.on('data', (d) => { errOutput += d.toString(); });
-    proc.on('error', (err) => reject(err));
-    proc.on('close', (code) => {
-      if (code === 0 && chunks.length > 0) resolve(Buffer.concat(chunks));
-      else reject(new Error(`Edge TTS fallback exited ${code}: ${errOutput}`));
+    proc.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
     });
+    proc.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0 && chunks.length > 0) resolve(Buffer.concat(chunks));
+      else reject(new Error(`Edge TTS fallback exited ${code}: ${errOutput.slice(0, 160)}`));
+    });
+    proc.stdin.on('error', () => {});
     proc.stdin.write(JSON.stringify({ text, voice: voiceName, rate: rateStr }));
     proc.stdin.end();
   });
@@ -517,6 +548,14 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      error: 'Unauthorized. Valid Firebase session token or app signature required for TTS.',
+      code: 'AUTH_REQUIRED'
+    });
   }
 
   try {
@@ -559,13 +598,26 @@ export default async function handler(req, res) {
         mp3Buffer = await synthesizeViaHttpsWs({ text: clean, voice, rate });
         provider = 'edge-ws';
       } catch (wsErr) {
-        mp3Buffer = await synthesizeViaEdgeEngine({ text: clean, voice, rate });
-        provider = 'edge-python';
+        try {
+          mp3Buffer = await synthesizeViaEdgeEngine({ text: clean, voice, rate });
+          provider = 'edge-python';
+        } catch (pyErr) {
+          console.warn('[API /api/tts] Upstream TTS unavailable:', wsErr?.message || pyErr?.message);
+          return res.status(503).json({
+            error: 'TTS_UPSTREAM_UNAVAILABLE',
+            fallback: 'web_speech_api',
+            message: 'Neural TTS providers unavailable; use client Web Speech fallback.'
+          });
+        }
       }
     }
 
     if (!mp3Buffer || mp3Buffer.length === 0) {
-      return res.status(502).json({ error: 'TTS synthesis returned empty audio' });
+      return res.status(503).json({
+        error: 'TTS_UPSTREAM_UNAVAILABLE',
+        fallback: 'web_speech_api',
+        message: 'TTS synthesis returned empty audio'
+      });
     }
 
     res.setHeader('Content-Type', 'audio/mpeg');
@@ -575,9 +627,9 @@ export default async function handler(req, res) {
     return res.status(200).send(mp3Buffer);
   } catch (err) {
     console.error('[API /api/tts] Synthesis error:', err);
-    return res.status(502).json({
-      error: 'Upstream TTS service failure',
-      details: err?.message || String(err)
+    return res.status(503).json({
+      error: 'TTS_UPSTREAM_UNAVAILABLE',
+      fallback: 'web_speech_api'
     });
   }
 }

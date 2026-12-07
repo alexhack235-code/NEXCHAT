@@ -1,5 +1,13 @@
 import { put } from '@vercel/blob';
-import { enforceRateLimit, applySecurityHeaders, validatePathname, verifyFirebaseIdToken, handleCors } from './_security.js';
+import {
+  DANGEROUS_EXTENSIONS,
+  enforceRateLimit,
+  applySecurityHeaders,
+  validatePathname,
+  verifyFirebaseIdToken,
+  isOwnedBlobPath,
+  handleCors
+} from './_security.js';
 
 // Primary Storage Tokens
 const readBlobToken = (name, fallback = '') => process.env[name] || fallback;
@@ -49,12 +57,27 @@ const STATUS_VAULTS = {
 
 // Security constants
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50MB per file limit
-const DANGEROUS_EXTENSIONS = /\.(html?|php\d?|phtml|exe|bat|cmd|sh|cgi|pl|py|js|ts|jsx|tsx|jar|msi|vbs|svg|asp|aspx|jsp)$/i;
+const BLOCKED_CONTENT_TYPES = new Set([
+  'text/html',
+  'image/svg+xml',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'application/x-javascript',
+  'application/ecmascript',
+  'text/ecmascript',
+  'application/wasm',
+  'text/xml',
+  'application/xml'
+]);
 const ALLOWED_MIME_PREFIXES = [
   'image/',
   'video/',
   'audio/',
-  'text/',
+  'text/plain',
+  'text/csv',
+  'text/markdown',
+  'text/vtt',
   'application/pdf',
   'application/octet-stream',
   'application/vnd.',
@@ -86,8 +109,12 @@ export default async function handler(req, res) {
   const uploadType = req.headers['x-upload-type'] || req.query.type || 'media';
   const vaultParam = req.headers['x-vault-index'] !== undefined ? req.headers['x-vault-index'] : req.query.vault;
 
-  // Immediate Defense: Reject dangerous file extensions immediately
-  if (DANGEROUS_EXTENSIONS.test(rawFilename)) {
+  // Immediate Defense: Reject dangerous file extensions (raw and decoded) immediately
+  let decodedFilename = String(rawFilename);
+  try {
+    decodedFilename = decodeURIComponent(decodedFilename);
+  } catch (_) {}
+  if (DANGEROUS_EXTENSIONS.test(rawFilename) || DANGEROUS_EXTENSIONS.test(decodedFilename)) {
     return res.status(403).json({
       error: 'Prohibited file extension. Executable and script uploads are strictly forbidden.',
       code: 'PROHIBITED_EXTENSION'
@@ -102,8 +129,8 @@ export default async function handler(req, res) {
     });
   }
 
-  // 2. Prevent path / user spoofing: authenticated users must upload to their own UID path
-  if (!rawFilename.split('/').includes(authenticatedUser.uid)) {
+  // 2. Prevent path / user spoofing: authenticated users must upload to their own UID path segment
+  if (!isOwnedBlobPath(rawFilename, authenticatedUser.uid, { allowGroupAttachments: true })) {
     return res.status(403).json({ error: 'Uploads must be stored under the signed-in user ID.' });
   }
 
@@ -117,29 +144,21 @@ export default async function handler(req, res) {
       });
     }
 
-    // 2. Security Check: Path Traversal
+    // 2. Security Check: Path Traversal & Extension Sanitizer
+    const pathCheck = validatePathname(rawFilename);
+    if (!pathCheck.valid) {
+      return res.status(400).json({ error: `Invalid pathname: ${pathCheck.error}`, code: 'PATH_TRAVERSAL_DETECTED' });
+    }
+
+    // 3. Security Check: Content-Type MIME type inspection (block text/html, SVG, JS, WASM)
+    const reqContentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (
-      rawFilename.includes('..') ||
-      rawFilename.includes('\\') ||
-      rawFilename.includes('\0') ||
-      rawFilename.includes('%00') ||
-      rawFilename.toLowerCase().includes('%2e%2e')
+      reqContentType &&
+      (BLOCKED_CONTENT_TYPES.has(reqContentType) ||
+        !ALLOWED_MIME_PREFIXES.some(prefix => reqContentType === prefix || (prefix.endsWith('/') && reqContentType.startsWith(prefix)) || (prefix.endsWith('.') && reqContentType.startsWith(prefix))))
     ) {
-      return res.status(400).json({ error: 'Invalid pathname: Path traversal detected.', code: 'PATH_TRAVERSAL_DETECTED' });
-    }
-
-    if (DANGEROUS_EXTENSIONS.test(rawFilename)) {
-      return res.status(400).json({
-        error: 'Forbidden file extension. Executable or script files are strictly prohibited.',
-        code: 'DANGEROUS_FILE_EXTENSION'
-      });
-    }
-
-    // 3. Security Check: Content-Type MIME type inspection
-    const reqContentType = req.headers['content-type'] || '';
-    if (reqContentType && !ALLOWED_MIME_PREFIXES.some(prefix => reqContentType.toLowerCase().startsWith(prefix))) {
       return res.status(415).json({
-        error: `Unsupported Media Type: "${reqContentType}". Only images, videos, audio, and documents are permitted.`,
+        error: `Unsupported Media Type: "${reqContentType}". Only safe images, videos, audio, and documents are permitted.`,
         code: 'UNSUPPORTED_MEDIA_TYPE'
       });
     }
@@ -171,6 +190,18 @@ export default async function handler(req, res) {
         access: 'private',
         category: 'status',
       };
+    } else if (uploadType === 'private') {
+      // Check explicit 'private' BEFORE generic vaultParam fallback so type=private&vault=0 cannot downgrade to public vault 0
+      const pIdx = parseInt(vaultParam || '1', 10);
+      const pConfig = PRIVATE_VAULTS[pIdx] || PRIVATE_VAULTS[1];
+      token = pConfig.token;
+      accessMode = 'private';
+      vaultInfo = {
+        name: pConfig.name,
+        index: PRIVATE_VAULTS[pIdx] ? pIdx : 1,
+        access: 'private',
+        category: 'private',
+      };
     } else if (uploadType === 'reels' || uploadType === 'reel' || (vaultParam !== undefined && uploadType !== 'profile' && uploadType !== 'background')) {
       const vIdx = parseInt(vaultParam || '0', 10);
       const vaultConfig = REELS_VAULTS[vIdx];
@@ -190,17 +221,6 @@ export default async function handler(req, res) {
         index: vIdx,
         access: vaultConfig.access,
         category: 'reels',
-      };
-    } else if (uploadType === 'private') {
-      const pIdx = parseInt(vaultParam || '1', 10);
-      const pConfig = PRIVATE_VAULTS[pIdx] || PRIVATE_VAULTS[1];
-      token = pConfig.token;
-      accessMode = 'private';
-      vaultInfo = {
-        name: pConfig.name,
-        index: pIdx,
-        access: 'private',
-        category: 'private',
       };
     } else if (uploadType === 'background' || uploadType === 'chat-background' || uploadType === 'wallpaper') {
       token = process.env.BLOB_READ_WRITE_TOKEN_BACKGROUNDS || TOKENS.background;
@@ -306,7 +326,8 @@ export default async function handler(req, res) {
     // If private blob, route via secure streaming proxy
     let playableUrl = blob.url;
     if (accessMode === 'private') {
-      playableUrl = `/api/serve-blob?type=${vaultInfo ? (vaultInfo.category || uploadType) : uploadType}&vault=${vaultInfo ? vaultInfo.index : 1}&pathname=${encodeURIComponent(blob.pathname)}`;
+      const proxyType = vaultInfo ? (vaultInfo.category || uploadType) : (uploadType === 'media' ? 'private' : uploadType);
+      playableUrl = `/api/serve-blob?type=${proxyType}&vault=${vaultInfo ? vaultInfo.index : 1}&pathname=${encodeURIComponent(blob.pathname)}`;
     }
 
     return res.status(200).json({

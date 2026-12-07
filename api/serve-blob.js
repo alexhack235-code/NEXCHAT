@@ -1,5 +1,14 @@
 import { get } from '@vercel/blob';
-import { enforceRateLimit, applySecurityHeaders, validatePathname, verifyFirebaseIdToken, handleCors } from './_security.js';
+import {
+  DANGEROUS_EXTENSIONS,
+  enforceRateLimit,
+  applySecurityHeaders,
+  validatePathname,
+  validateSafeUrl,
+  verifyFirebaseIdToken,
+  isOwnedBlobPath,
+  handleCors
+} from './_security.js';
 
 // Primary Storage Tokens
 const readBlobToken = (name, fallback = '') => process.env[name] || fallback;
@@ -54,8 +63,26 @@ const STATUS_VAULT_TOKENS = {
   5: readBlobToken('BLOB_READ_WRITE_TOKEN_STATUS_VAULT_5', ''),
 };
 
-// Security constants
-const DANGEROUS_EXTENSIONS = /\.(html?|php\d?|phtml|exe|bat|cmd|sh|cgi|pl|py|js|ts|jsx|tsx|jar|msi|vbs|svg|asp|aspx|jsp)$/i;
+const DANGEROUS_SERVE_TYPES = new Set([
+  'text/html',
+  'image/svg+xml',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'application/wasm',
+  'text/xml',
+  'application/xml'
+]);
+
+function decodePathnameMultiPass(raw, maxPasses = 4) {
+  let cur = String(raw);
+  for (let i = 0; i < maxPasses; i++) {
+    const next = decodeURIComponent(cur);
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
@@ -67,34 +94,48 @@ export default async function handler(req, res) {
   }
 
   const rawPathname = req.query.pathname;
-  if (!rawPathname) {
+  if (!rawPathname || typeof rawPathname !== 'string') {
     return res.status(400).json({ error: 'Missing pathname query parameter' });
   }
 
-  // Security Check 1: Prevent Directory Traversal & Null Byte Injection
+  // Security Check 1: Case-insensitive normalization and multi-pass decode before traversal checks
+  const normalizedRaw = rawPathname.toLowerCase();
   if (
-    rawPathname.includes('..') ||
-    rawPathname.includes('\\') ||
-    rawPathname.includes('\0') ||
-    rawPathname.includes('%00') ||
-    rawPathname.includes('%2e%2e')
+    normalizedRaw.includes('..') ||
+    normalizedRaw.includes('\\') ||
+    normalizedRaw.includes('\0') ||
+    normalizedRaw.includes('%00') ||
+    normalizedRaw.includes('%2e%2e')
   ) {
     return res.status(400).json({ error: 'Invalid pathname: Path traversal attempt detected.' });
   }
 
+  let pathname;
+  try {
+    pathname = decodePathnameMultiPass(rawPathname, 4);
+  } catch (_) {
+    return res.status(400).json({ error: 'Invalid pathname: Malformed URL encoding.' });
+  }
+
+  const pathValidation = validatePathname(pathname);
+  if (!pathValidation.valid) {
+    const status = DANGEROUS_EXTENSIONS.test(pathname) || DANGEROUS_EXTENSIONS.test(normalizedRaw) ? 403 : 400;
+    return res.status(status).json({ error: pathValidation.error });
+  }
+
   // Security Check 2: Block Dangerous File Extensions
-  if (DANGEROUS_EXTENSIONS.test(rawPathname)) {
+  if (DANGEROUS_EXTENSIONS.test(normalizedRaw) || DANGEROUS_EXTENSIONS.test(pathname)) {
     return res.status(403).json({ error: 'Access to prohibited file types is forbidden.' });
   }
 
-  // Safe decoded pathname
-  const pathname = decodeURIComponent(rawPathname);
-
   const vaultParam = req.query.vault;
+  const vaultStr = vaultParam !== undefined ? String(vaultParam).trim() : '';
   const type = req.query.type || 'media';
+  const isPrivateReels = type === 'reels' && vaultStr !== '0';
+  const isPrivateBlob = type === 'private' || type === 'status' || isPrivateReels || req.query.access === 'private';
 
-  // SECURITY PROTOCOL: Authenticate before serving sensitive private vault blobs
-  if (type === 'private') {
+  // SECURITY PROTOCOL: Authenticate and enforce strict path-segment ownership on all private/status/private-reels blobs
+  if (isPrivateBlob) {
     let authenticatedUser = null;
     try {
       authenticatedUser = await verifyFirebaseIdToken(req);
@@ -109,14 +150,9 @@ export default async function handler(req, res) {
       });
     }
 
-    // STRICT BOLA/IDOR PREVENTION: Ensure user owns this private storage resource or is SuperAdmin
-    const SUPERADMIN_UID = 'ZhvqSK7NNtQUP1sqszYfo1kzXSb2';
+    // STRICT BOLA/IDOR PREVENTION: Exact path-segment UID ownership check (no substring match)
     const cleanPath = pathname.replace(/^\/+/, '');
-    const isOwner = cleanPath.startsWith(`users/${authenticatedUser.uid}/`) ||
-                    cleanPath.startsWith(`${authenticatedUser.uid}/`) ||
-                    (cleanPath.startsWith('status/') && cleanPath.includes(`/${authenticatedUser.uid}/`)) ||
-                    authenticatedUser.uid === SUPERADMIN_UID;
-    if (!isOwner) {
+    if (!isOwnedBlobPath(cleanPath, authenticatedUser.uid, { allowGroupAttachments: false })) {
       return res.status(403).json({
         error: 'Forbidden: You do not own this private storage resource.',
         code: 'PRIVATE_BLOB_FORBIDDEN'
@@ -132,9 +168,15 @@ export default async function handler(req, res) {
     token = STATUS_VAULT_TOKENS[vIdx] || '';
     candidateTokens = [token, ...Object.values(STATUS_VAULT_TOKENS)].filter(Boolean);
   } else if (type === 'reels') {
-    const vIdx = parseInt(vaultParam || '0', 10);
-    token = REELS_VAULT_TOKENS[vIdx] || '';
-    candidateTokens = [token, ...Object.values(REELS_VAULT_TOKENS)].filter(Boolean);
+    if (vaultStr === '0') {
+      // Strictly isolate public Reels vault 0 from private vaults 1..5
+      token = REELS_VAULT_TOKENS[0] || '';
+      candidateTokens = [token].filter(Boolean);
+    } else {
+      const vIdx = parseInt(vaultParam || '1', 10);
+      token = REELS_VAULT_TOKENS[vIdx] || '';
+      candidateTokens = [token, ...Object.values(REELS_VAULT_TOKENS)].filter(Boolean);
+    }
   } else if (type === 'private') {
     const pIdx = parseInt(vaultParam || '1', 10);
     token = PRIVATE_TOKENS[pIdx] || PRIVATE_TOKENS[1];
@@ -164,7 +206,7 @@ export default async function handler(req, res) {
 
     if (coldResp.status === 302 || coldResp.status === 301) {
       const loc = coldResp.headers.get('location');
-      if (loc) {
+      if (loc && validateSafeUrl(loc).safe) {
         return res.redirect(302, loc);
       }
     }
@@ -176,7 +218,7 @@ export default async function handler(req, res) {
   for (const t of candidateTokens) {
     try {
       result = await get(pathname, {
-        access: type === 'private' ? 'private' : undefined,
+        access: isPrivateBlob ? 'private' : undefined,
         token: t,
       });
       if (result) break;
@@ -190,14 +232,19 @@ export default async function handler(req, res) {
   }
 
   try {
-    const contentType = result.blob?.contentType || (type === 'status' ? 'image/jpeg' : 'application/octet-stream');
+    const rawContentType = String(result.blob?.contentType || (type === 'status' ? 'image/jpeg' : 'application/octet-stream')).split(';')[0].trim().toLowerCase();
+    const isDangerousType = DANGEROUS_SERVE_TYPES.has(rawContentType);
+    const contentType = isDangerousType ? 'application/octet-stream' : rawContentType;
 
     // Strict Security & Anti-Hacking Headers
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self' data: blob:; img-src 'self' data: blob:; sandbox");
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    
-    if (type === 'private') {
+    if (isDangerousType) {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
+
+    if (isPrivateBlob) {
       res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=86400');

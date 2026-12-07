@@ -91,6 +91,23 @@ function cleanupStaleLimits(now) {
   }
 }
 
+function getVerifiedClientIp(request) {
+  const pickRightmost = (raw) => {
+    if (!raw) return '';
+    const parts = String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  };
+  const vercelFwd = pickRightmost(request.headers.get('x-vercel-forwarded-for'));
+  if (vercelFwd) return vercelFwd;
+  const realIp = (request.headers.get('x-real-ip') || '').trim();
+  if (realIp) return realIp;
+  const cfIp = (request.headers.get('cf-connecting-ip') || '').trim();
+  if (cfIp) return cfIp;
+  const xff = pickRightmost(request.headers.get('x-forwarded-for'));
+  if (xff) return xff;
+  return 'unknown';
+}
+
 export const config = {
   matcher: [
     '/((?!favicon\\.ico|_vercel|.*\\.(?:jpg|jpeg|png|gif|webp|svg|ico|css|woff|woff2|ttf|mp3|wav|ogg|glb|gltf|bin)).*)',
@@ -106,8 +123,7 @@ export default function middleware(request) {
     return blockResponse();
   }
 
-  // Skip static scripts, styles, and web assets from Edge rate limiting
-  if (
+  const isStaticAssetPath =
     pathname.endsWith('.js') ||
     pathname.endsWith('.mjs') ||
     pathname.endsWith('.cjs') ||
@@ -118,10 +134,13 @@ export default function middleware(request) {
     pathname.startsWith('/js/') ||
     pathname.startsWith('/css/') ||
     pathname.startsWith('/assets/') ||
-    pathname.startsWith('/favicons/')
-  ) {
-    return;
-  }
+    pathname.startsWith('/favicons/');
+
+  // Only clean GET/HEAD requests to non-API static frontend paths can bypass Edge rate limiting AFTER Edge WAF passes
+  const isStaticFrontendAssetGet =
+    (request.method === 'GET' || request.method === 'HEAD') &&
+    !pathname.startsWith('/api/') &&
+    isStaticAssetPath;
 
   const search = url.search;
   const rawUrl = request.url;
@@ -184,13 +203,15 @@ export default function middleware(request) {
     }
   }
 
+  // Skip rate limiting ONLY for verified clean static frontend GET/HEAD requests (never /api/* or POST)
+  if (isStaticFrontendAssetGet) {
+    return;
+  }
+
   // =========================================================================
   // 2. DEFENSE PROTOCOL 2: EDGE RATE LIMITING (Anti-Password Spray)
   // =========================================================================
-  const clientIp =
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') ||
-    '127.0.0.1';
+  const clientIp = getVerifiedClientIp(request);
 
   const isAuthRoute =
     pathname.includes('/auth') ||

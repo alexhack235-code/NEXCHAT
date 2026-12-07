@@ -1,7 +1,8 @@
 import { getNextKey, markKeyDead, markKeyHealthy, recordKeyLatency, callGroqAI, callGeminiAI, callOrcaAI, getGroqKeyPool, getGeminiKeyPool, getOrcaKeyPool, getOrcaRouteTelemetry } from '../lib/translator.js';
-import { enforceRateLimit, applySecurityHeaders, handleCors, verifyFirebaseIdToken, constantTimeSafeEqual } from './_security.js';
+import { enforceWaf, enforceRateLimit, applySecurityHeaders, handleCors, authenticateRequest } from './_security.js';
 import handleTtsRequest from './_tts.js';
 import handleTranslateRequest from './_translate.js';
+import handleTranscribeRequest from './transcribe.js';
 
 /**
  * NEXCHAT /api/chat & /api/ai Gateway
@@ -84,6 +85,17 @@ function sanitizeToTwoBullets(raw) {
 export default async function handler(req, res) {
   applySecurityHeaders(res);
   if (handleCors(req, res)) return;
+  if (!enforceWaf(req, res)) return;
+
+  // 1. Authenticate caller BEFORE dispatching translate / tts / transcribe / summarize / gemini / chat
+  const { user, hasValidSecret } = await authenticateRequest(req);
+  if (!user && !hasValidSecret) {
+    return res.status(401).json({
+      error: 'Unauthorized. Authentication or valid app signature required to access ChronEX AI Gateway.',
+      code: 'AUTH_REQUIRED',
+      success: false
+    });
+  }
 
   const pathname = (req.url || '').split('?')[0];
   const isTranslateRequest = req.query?.mode === 'translate' || pathname === '/api/translate';
@@ -96,24 +108,9 @@ export default async function handler(req, res) {
     return handleTtsRequest(req, res);
   }
 
-  // 1. Fast-Path App Signature Gate (< 0.01ms instant check; never accept public hardcoded fallback)
-  const appSecret = req.headers['x-nexchat-secret'] || '';
-  const expectedSecret = process.env.NEXCHAT_SECRET || '';
-  const hasValidSecret = Boolean(expectedSecret && appSecret && constantTimeSafeEqual(String(appSecret), String(expectedSecret)));
-
-  // If client supplies Authorization header, verify token (cached in memory: 0.02ms)
-  let user = null;
-  if (req.headers.authorization) {
-    user = await verifyFirebaseIdToken(req);
-  }
-
-  // If neither a logged-in user nor a valid NEXCHAT client secret is provided, block external bot scraper loops
-  if (!user && !hasValidSecret) {
-    return res.status(401).json({
-      error: 'Unauthorized. Authentication or valid app signature required to access ChronEX AI Gateway.',
-      code: 'AUTH_REQUIRED',
-      success: false
-    });
+  const isTranscribeRequest = req.query?.mode === 'transcribe' || req.body?.mode === 'transcribe';
+  if (isTranscribeRequest) {
+    return handleTranscribeRequest(req, res);
   }
 
   // 2. Dynamic rate-limiting: 60/min for authenticated users, 20/min for app-secret clients

@@ -1,4 +1,7 @@
 import assert from "assert";
+import fs from "fs";
+import crypto from "crypto";
+import { Worker } from "worker_threads";
 import {
   enforceWaf,
   enforceRateLimit,
@@ -17,6 +20,10 @@ import {
   layers36To40Engine,
   layers59To66Engine,
   SIGNAL_BITS,
+  getClientIp,
+  handleCors,
+  ipJailMap,
+  isOwnedBlobPath,
 } from "./api/_security.js";
 
 console.log("==================================================================");
@@ -784,6 +791,461 @@ assert.strictEqual(nativeL43.native, true, "Native L43 verifyAntiDebug must run 
 assert.strictEqual(nativeL43.tripwireMask, 0, "Clean host must report zero false-positive anti-debug tripwires");
 console.log(` [PASS] Edge Middleware blocked all 4 encoding bypasses & Native L43 verified (mask=${nativeL43.tripwireMask})`);
 
+// ================================================================
+// [TEST 33] FAIL-CLOSED MASTER WAF ON INTERNAL EXCEPTION
+// ================================================================
+console.log("\n[TEST 33] Testing Fail-Closed WAF on Inspection Exception...");
+const { req: brokenReq, res: brokenRes } = createMockReqRes({
+  url: "/api/chat",
+  method: "POST",
+  headers: { "x-forwarded-for": "198.51.100.242" },
+});
+Object.defineProperty(brokenReq, "body", {
+  get() {
+    throw new Error("Simulated malformed body getter failure");
+  },
+});
+const brokenAllowed = enforceWaf(brokenReq, brokenRes);
+assert.strictEqual(brokenAllowed, false, "enforceWaf MUST fail-closed on exception");
+assert.strictEqual(brokenRes.statusCode, 403, "Fail-closed WAF must emit HTTP 403");
+assert.strictEqual(brokenRes.body?.code, "WAF_EVALUATION_FAILED");
+console.log(" [PASS] enforceWaf failed closed cleanly with HTTP 403 on exception");
+
+// ================================================================
+// [TEST 34] STRICT CORS ALLOWLIST & SECURITY HEADERS
+// ================================================================
+console.log("\n[TEST 34] Testing Strict CORS Allowlist & Required Allow-Headers...");
+const allowedOrigins = [
+  "https://nexchat-drab.vercel.app",
+  "https://nexchat-47326.web.app",
+  "https://nexchat-47326.firebaseapp.com",
+  "http://localhost:5173",
+  "http://127.0.0.1:8080",
+];
+for (const origin of allowedOrigins) {
+  const { req: corsReq, res: corsRes } = createMockReqRes({ method: "GET", headers: { origin } });
+  const ended = handleCors(corsReq, corsRes);
+  assert.strictEqual(ended, false);
+  assert.strictEqual(corsRes.headers["Access-Control-Allow-Origin"], origin);
+  assert.strictEqual(corsRes.headers["Access-Control-Allow-Credentials"], "true");
+  const allowHdrs = corsRes.headers["Access-Control-Allow-Headers"] || "";
+  for (const h of ["Authorization", "X-Nexchat-Secret", "X-Telegram-Bot-Token", "X-Admin-Key"]) {
+    assert(allowHdrs.includes(h), `Allow-Headers must include ${h}`);
+  }
+}
+const disallowedOrigins = [
+  "https://evil-attacker.vercel.app",
+  "https://nexchat.attacker.com",
+  "https://evil-nexchat.com",
+  "http://localhost:8080.evil.com",
+];
+for (const badOrigin of disallowedOrigins) {
+  const { req: badCorsReq, res: badCorsRes } = createMockReqRes({ method: "OPTIONS", headers: { origin: badOrigin } });
+  const ended = handleCors(badCorsReq, badCorsRes);
+  assert.strictEqual(ended, true);
+  assert.strictEqual(badCorsRes.headers["Access-Control-Allow-Origin"], undefined, `Must NOT reflect ${badOrigin}`);
+  assert.strictEqual(badCorsRes.statusCode, 403);
+}
+console.log(" [PASS] Strict CORS allowlist & Allow-Headers verified (wildcard .vercel.app/*nexchat* rejected)");
+
+// ================================================================
+// [TEST 35] RIGHT-MOST CLIENT IP & LOOPBACK JAIL NO-EXEMPTION
+// ================================================================
+console.log("\n[TEST 35] Testing Right-Most Client IP & Loopback Jail Enforcement...");
+assert.strictEqual(
+  getClientIp({ headers: { "x-forwarded-for": "127.0.0.1, 203.0.113.77" } }),
+  "203.0.113.77",
+  "Must extract rightmost XFF IP instead of spoofed leftmost 127.0.0.1"
+);
+assert.strictEqual(
+  getClientIp({ headers: { "x-vercel-forwarded-for": "198.51.100.50", "x-forwarded-for": "127.0.0.1" } }),
+  "198.51.100.50",
+  "Must prioritize verified x-vercel-forwarded-for header"
+);
+banIpWithStrikes("127.0.0.1", "SPOOFED_LOOPBACK_TEST");
+assert.strictEqual(isIpBanned("127.0.0.1"), true, "127.0.0.1 must no longer be immune to IP jail");
+ipJailMap.delete("127.0.0.1");
+let l40Loopback = layers36To40Engine.correlateThreat("127.0.0.1", SIGNAL_BITS.SQLI | SIGNAL_BITS.XSS | SIGNAL_BITS.SSRF);
+if (!l40Loopback.autoJail) {
+  l40Loopback = layers36To40Engine.correlateThreat("127.0.0.1", SIGNAL_BITS.SHELLCODE | SIGNAL_BITS.CANARY);
+}
+assert.strictEqual(l40Loopback.autoJail, true);
+assert.strictEqual(isIpBanned("127.0.0.1"), true, "Layer 40 auto-jail must also apply to 127.0.0.1");
+ipJailMap.delete("127.0.0.1");
+console.log(" [PASS] Right-most/verified IP derivation & loopback jail enforcement verified");
+
+// ================================================================
+// [TEST 36] NATIVE SHIELD NON-TRUNCATION, WORKER GCRA ISOLATION & CLOUD-DEFENSE AUTH
+// ================================================================
+console.log("\n[TEST 36] Testing NativeCloudShield Boundaries, Worker GCRA & _cloud-defense Auth...");
+assert.strictEqual(nativeCloudShield.constantTimeHashEqual("A".repeat(1023) + "X", "A".repeat(1023) + "Y"), false);
+assert.strictEqual(nativeCloudShield.constantTimeHashEqual("A".repeat(1024) + "X", "A".repeat(1024) + "Y"), false);
+assert.notStrictEqual(
+  nativeCloudShield.hmacSha256Hex("K".repeat(511) + "A", "msg"),
+  nativeCloudShield.hmacSha256Hex("K".repeat(511) + "B", "msg")
+);
+assert.notStrictEqual(
+  nativeCloudShield.hmacSha256Hex("K".repeat(512) + "A", "msg"),
+  nativeCloudShield.hmacSha256Hex("K".repeat(512) + "B", "msg")
+);
+assert.notStrictEqual(
+  nativeCloudShield.hmacSha256Hex("k", "M".repeat(1024) + "A"),
+  nativeCloudShield.hmacSha256Hex("k", "M".repeat(1024) + "B")
+);
+assert.notStrictEqual(
+  nativeCloudShield.layer36SignTag("S".repeat(255) + "A", "msg"),
+  nativeCloudShield.layer36SignTag("S".repeat(255) + "B", "msg")
+);
+assert.notStrictEqual(
+  nativeCloudShield.layer36SignTag("S".repeat(256) + "A", "msg"),
+  nativeCloudShield.layer36SignTag("S".repeat(256) + "B", "msg")
+);
+assert.notStrictEqual(
+  nativeCloudShield.layer36SignTag("sec", "M".repeat(1024) + "A"),
+  nativeCloudShield.layer36SignTag("sec", "M".repeat(1024) + "B")
+);
+const longUnicode = "h\u200Bｅｌｌｏ".repeat(5500); // > 32760 UTF-8 bytes
+const cleanUni = nativeCloudShield.cleanUnicode(longUnicode);
+assert(cleanUni && cleanUni.text.startsWith("hello") && cleanUni.strippedInvisible && cleanUni.canonicalized, "cleanUnicode must handle >=32760B without returning null");
+const longEntropy = nativeCloudShield.computeEntropy("abcd".repeat(9000));
+assert(typeof longEntropy === "number" && longEntropy > 1.5, "computeEntropy must handle >=32760B");
+
+// Worker-thread init must NOT reset main-thread GCRA rate limiter
+for (let i = 0; i < 3; i++) {
+  assert.strictEqual(nativeCloudShield.gcraAllow("worker-immune-ip", 60000, 3).allowed, true);
+}
+assert.strictEqual(nativeCloudShield.gcraAllow("worker-immune-ip", 60000, 3).allowed, false);
+const workerVaultHex = await new Promise((resolve, reject) => {
+  const workerCode = `
+    import { parentPort } from "worker_threads";
+    import { nativeCloudShield } from "./api/_fortress/nativeCloudShield.js";
+    nativeCloudShield.gcraAllow("worker-other-ip", 60000, 1);
+    const derived = nativeCloudShield.vaultStoreAndDerive(2, "test-secret", "test-domain");
+    parentPort.postMessage({ derived, nativeLoaded: nativeCloudShield.nativeLoaded });
+  `;
+  const w = new Worker(workerCode, { eval: true });
+  w.on("message", resolve);
+  w.on("error", reject);
+});
+assert.strictEqual(workerVaultHex.nativeLoaded, false, "Worker thread must not load native DLL (avoids C global wipe)");
+assert(/^[0-9a-f]{64}$/i.test(workerVaultHex.derived), "Worker vaultStoreAndDerive must return 64-char hex");
+assert.strictEqual(nativeCloudShield.gcraAllow("worker-immune-ip", 60000, 3).allowed, false, "Main-thread GCRA must survive worker init");
+
+// _cloud-defense internal endpoints require admin auth
+for (const internalAct of ["inspect-traffic", "evaluate-login", "evaluate-biometrics", "evaluate-session", "scan-secrets", "check-lookalike", "appeal-jail"]) {
+  const { req: r1, res: s1 } = createMockReqRes({
+    url: `/api/cloud-defense?action=${internalAct}`,
+    query: { action: internalAct },
+    headers: { "x-forwarded-for": "198.51.100.243" },
+  });
+  await cloudDefenseHandler(r1, s1);
+  assert.strictEqual(s1.statusCode, 403, `_cloud-defense?action=${internalAct} must require admin key`);
+}
+const { req: telReq, res: telRes } = createMockReqRes({
+  url: "/api/cloud-defense?action=telemetry",
+  query: { action: "telemetry" },
+  method: "POST",
+  headers: { "x-forwarded-for": "198.51.100.244" },
+  body: { event: { type: "TEST" } },
+});
+await cloudDefenseHandler(telReq, telRes);
+assert.strictEqual(telRes.statusCode, 200);
+console.log(" [PASS] NativeShield boundaries, worker GCRA immunity, and _cloud-defense auth verified");
+
+// ================================================================
+// [TEST 37] MANDATORY AUTH GATES ACROSS SERVERLESS ENDPOINTS
+// ================================================================
+console.log("\n[TEST 37] Testing Mandatory Auth Gates & ImageKit Env Priority...");
+const chatHandler = (await import("./api/chat.js")).default;
+const translateHandler = (await import("./api/_translate.js")).default;
+const ttsHandler = (await import("./api/_tts.js")).default;
+const healHandler = (await import("./api/heal.js")).default;
+const vaultHandler = (await import("./api/_vault.js")).default;
+const tgStickersHandler = (await import("./api/_telegram-stickers.js")).default;
+const imagekitAuthHandler = (await import("./api/imagekit-auth.js")).default;
+const transcribeHandler = (await import("./api/transcribe.js")).default;
+
+const unauthChecks = [
+  { name: "GET /api/imagekit-auth", fn: imagekitAuthHandler, opts: { method: "GET", url: "/api/imagekit-auth" } },
+  { name: "POST /api/chat?mode=translate", fn: chatHandler, opts: { method: "POST", url: "/api/chat?mode=translate", query: { mode: "translate" }, body: { text: "hello", targetLang: "es" } } },
+  { name: "POST /api/translate (no secret)", fn: translateHandler, opts: { method: "POST", url: "/api/translate", body: { text: "hello", targetLang: "es" } } },
+  { name: "POST /api/chat?mode=tts", fn: chatHandler, opts: { method: "POST", url: "/api/chat?mode=tts", query: { mode: "tts" }, body: { text: "hello" } } },
+  { name: "POST /api/tts", fn: ttsHandler, opts: { method: "POST", url: "/api/tts", body: { text: "hello" } } },
+  { name: "POST /api/chat (mode=transcribe)", fn: chatHandler, opts: { method: "POST", url: "/api/chat", body: { mode: "transcribe", audio: "data:audio/webm;base64,AAAA" } } },
+  { name: "POST /api/heal", fn: healHandler, opts: { method: "POST", url: "/api/heal", body: { errorLog: "TypeError" } } },
+  { name: "GET /api/vault", fn: vaultHandler, opts: { method: "GET", url: "/api/vault" } },
+  { name: "POST /api/vault", fn: vaultHandler, opts: { method: "POST", url: "/api/vault", body: { action: "dispatch" } } },
+  { name: "GET /api/telegram-stickers", fn: tgStickersHandler, opts: { method: "GET", url: "/api/telegram-stickers?set=Animals", query: { set: "Animals" } } },
+  { name: "POST /api/notify (via heal)", fn: healHandler, opts: { method: "POST", url: "/api/notify", query: { mode: "notify" }, body: { recipientTokens: ["tok"] } } },
+  { name: "GET /api/livekit-token (via heal)", fn: healHandler, opts: { method: "GET", url: "/api/livekit-token?room=r1", query: { mode: "livekit-token", room: "r1" } } },
+  { name: "POST /api/transcribe", fn: transcribeHandler, opts: { method: "POST", url: "/api/transcribe", body: { audio: "data:audio/webm;base64,AAAA" } } },
+];
+for (let idx = 0; idx < unauthChecks.length; idx++) {
+  const chk = unauthChecks[idx];
+  const { req, res } = createMockReqRes({
+    ...chk.opts,
+    headers: { "x-forwarded-for": `203.0.113.${150 + idx}` },
+  });
+  await chk.fn(req, res);
+  assert.strictEqual(res.statusCode, 401, `${chk.name} must reject unauthenticated callers with 401`);
+}
+
+// Authorized checks via X-Nexchat-Secret
+const prevSecret = process.env.NEXCHAT_SECRET;
+const prevIkPub = process.env.IMAGEKIT_PUBLIC_KEY_1;
+const prevIkPriv = process.env.IMAGEKIT_PRIVATE_KEY_1;
+const prevIkUrl = process.env.IMAGEKIT_URL_ENDPOINT_1;
+const prevLkKey = process.env.LIVEKIT_API_KEY;
+const prevLkSec = process.env.LIVEKIT_API_SECRET;
+try {
+  process.env.NEXCHAT_SECRET = "ci-nexchat-secret-test-999";
+
+  // ImageKit fallback when env unset vs env priority when set
+  delete process.env.IMAGEKIT_PUBLIC_KEY_1;
+  delete process.env.IMAGEKIT_PRIVATE_KEY_1;
+  delete process.env.IMAGEKIT_URL_ENDPOINT_1;
+  const { req: ikFbReq, res: ikFbRes } = createMockReqRes({
+    method: "GET",
+    url: "/api/imagekit-auth",
+    headers: { "x-forwarded-for": "203.0.113.170", "x-nexchat-secret": "ci-nexchat-secret-test-999" },
+  });
+  await imagekitAuthHandler(ikFbReq, ikFbRes);
+  assert.strictEqual(ikFbRes.statusCode, 200);
+  assert.strictEqual(ikFbRes.body?.totalActiveVaults, 12, "Fallback regional vaults preserved when env vars unset");
+
+  process.env.IMAGEKIT_PUBLIC_KEY_1 = "public_env_only_test";
+  process.env.IMAGEKIT_PRIVATE_KEY_1 = "private_env_only_test";
+  process.env.IMAGEKIT_URL_ENDPOINT_1 = "https://ik.imagekit.io/envonly";
+  const { req: ikEnvReq, res: ikEnvRes } = createMockReqRes({
+    method: "GET",
+    url: "/api/imagekit-auth",
+    headers: { "x-forwarded-for": "203.0.113.171", "x-nexchat-secret": "ci-nexchat-secret-test-999" },
+  });
+  await imagekitAuthHandler(ikEnvReq, ikEnvRes);
+  assert.strictEqual(ikEnvRes.statusCode, 200);
+  assert.strictEqual(ikEnvRes.body?.totalActiveVaults, 1, "Env-configured vaults must not merge hardcoded fallback vaults");
+  assert.strictEqual(ikEnvRes.body?.publicKey, "public_env_only_test");
+
+  // /api/notify & /api/livekit-token routed via heal.js
+  const { req: notifyReq, res: notifyRes } = createMockReqRes({
+    method: "POST",
+    url: "/api/notify",
+    query: { mode: "notify" },
+    headers: { "x-forwarded-for": "203.0.113.172", "x-nexchat-secret": "ci-nexchat-secret-test-999" },
+    body: { recipientTokens: ["fcm_tok_123"], senderName: "Alice", messagePreview: "Hi", chatId: "c1" },
+  });
+  await healHandler(notifyReq, notifyRes);
+  assert.strictEqual(notifyRes.statusCode, 200);
+  assert.strictEqual(notifyRes.body?.success, true);
+
+  process.env.LIVEKIT_API_KEY = "lk_key_test";
+  process.env.LIVEKIT_API_SECRET = "lk_secret_test_123456";
+  const { req: lkReq, res: lkRes } = createMockReqRes({
+    method: "GET",
+    url: "/api/livekit-token?room=room_alpha&identity=alice",
+    query: { mode: "livekit-token", room: "room_alpha", identity: "alice" },
+    headers: { "x-forwarded-for": "203.0.113.173", "x-nexchat-secret": "ci-nexchat-secret-test-999" },
+  });
+  await healHandler(lkReq, lkRes);
+  assert.strictEqual(lkRes.statusCode, 200);
+  assert.strictEqual(lkRes.body?.ok, true);
+  assert.strictEqual(lkRes.body?.token?.split(".").length, 3, "Must mint valid 3-segment LiveKit HS256 JWT");
+  console.log(" [PASS] Auth gates & ImageKit env priority verified across all endpoints");
+
+  // ================================================================
+  // [TEST 38] SSRF PROTECTION IN /api/transcribe
+  // ================================================================
+  console.log("\n[TEST 38] Testing /api/transcribe SSRF Protection...");
+  for (const ssrfTarget of ["http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:8080/internal.wav"]) {
+    const { req: ssrfReq, res: ssrfRes } = createMockReqRes({
+      method: "POST",
+      url: "/api/transcribe",
+      headers: { "x-forwarded-for": "203.0.113.174", "x-nexchat-secret": "ci-nexchat-secret-test-999" },
+      body: { audioUrl: ssrfTarget },
+    });
+    await transcribeHandler(ssrfReq, ssrfRes);
+    assert.strictEqual(ssrfRes.statusCode, 403, `transcribe.js must block SSRF URL ${ssrfTarget}`);
+    assert.strictEqual(ssrfRes.body?.code, "SSRF_PROHIBITED");
+  }
+  console.log(" [PASS] /api/transcribe blocked SSRF probes cleanly");
+} finally {
+  if (prevSecret === undefined) delete process.env.NEXCHAT_SECRET; else process.env.NEXCHAT_SECRET = prevSecret;
+  if (prevIkPub === undefined) delete process.env.IMAGEKIT_PUBLIC_KEY_1; else process.env.IMAGEKIT_PUBLIC_KEY_1 = prevIkPub;
+  if (prevIkPriv === undefined) delete process.env.IMAGEKIT_PRIVATE_KEY_1; else process.env.IMAGEKIT_PRIVATE_KEY_1 = prevIkPriv;
+  if (prevIkUrl === undefined) delete process.env.IMAGEKIT_URL_ENDPOINT_1; else process.env.IMAGEKIT_URL_ENDPOINT_1 = prevIkUrl;
+  if (prevLkKey === undefined) delete process.env.LIVEKIT_API_KEY; else process.env.LIVEKIT_API_KEY = prevLkKey;
+  if (prevLkSec === undefined) delete process.env.LIVEKIT_API_SECRET; else process.env.LIVEKIT_API_SECRET = prevLkSec;
+}
+
+// ================================================================
+// [TEST 39] UPLOAD & SERVE-BLOB EXTENSION, TRAVERSAL & OWNERSHIP CHECKS
+// ================================================================
+console.log("\n[TEST 39] Testing Upload & Serve-Blob Hardening...");
+const serveBlobHandler = (await import("./api/serve-blob.js")).default;
+for (const badExt of ["evil.mjs", "evil.cjs", "evil.xhtml", "evil.hta", "evil.wasm", "evil.html"]) {
+  assert.strictEqual(validatePathname(`status/u1/${badExt}`).valid, false, `Must reject ${badExt}`);
+  const { req: upExtReq, res: upExtRes } = createMockReqRes({
+    method: "POST",
+    url: `/api/upload?filename=status/u1/${badExt}`,
+    headers: { "x-forwarded-for": "203.0.113.180", "x-filename": `status/u1/${badExt}` },
+  });
+  await uploadHandler(upExtReq, upExtRes);
+  assert.strictEqual(upExtRes.statusCode, 403, `upload.js must reject ${badExt}`);
+}
+assert.strictEqual(isOwnedBlobPath("users/alice/bob/payload.jpg", "bob"), false, "Must reject nested cross-UID path");
+assert.strictEqual(isOwnedBlobPath("status/alice/bob/img.jpg", "bob"), false, "Must reject cross-UID status path");
+assert.strictEqual(isOwnedBlobPath("status/bob/img.jpg", "bob"), true);
+assert.strictEqual(isOwnedBlobPath("group-attachments/grp1/bob/img.jpg", "bob", { allowGroupAttachments: true }), true);
+
+// Uppercase %2E%2E traversal and unauthenticated status/reels serve-blob
+const { req: travBlobReq, res: travBlobRes } = createMockReqRes({
+  method: "GET",
+  url: "/api/serve-blob",
+  query: { pathname: "uploads/%2E%2E/secret.txt", type: "media" },
+  headers: { "x-forwarded-for": "203.0.113.181" },
+});
+await serveBlobHandler(travBlobReq, travBlobRes);
+assert.strictEqual(travBlobRes.statusCode, 400, "serve-blob must block uppercase %2E%2E traversal");
+
+for (const privQuery of [
+  { type: "status", vault: "1", pathname: "status/alice/photo.jpg" },
+  { type: "reels", vault: "1", pathname: "reels/alice/clip.mp4" },
+  { type: "reels", pathname: "reels/alice/clip.mp4" },
+]) {
+  const { req: sbReq, res: sbRes } = createMockReqRes({
+    method: "GET",
+    url: "/api/serve-blob",
+    query: privQuery,
+    headers: { "x-forwarded-for": "203.0.113.182" },
+  });
+  await serveBlobHandler(sbReq, sbRes);
+  assert.strictEqual(sbRes.statusCode, 401, `serve-blob must require auth for ${JSON.stringify(privQuery)}`);
+}
+// Verify upload.js prioritizes uploadType === 'private' before vaultParam
+const uploadSrc = fs.readFileSync("./api/upload.js", "utf8");
+assert(
+  uploadSrc.indexOf("uploadType === 'private'") < uploadSrc.indexOf("vaultParam !== undefined"),
+  "upload.js must check uploadType === 'private' BEFORE vaultParam fallback"
+);
+assert(!uploadSrc.includes("'text/'"), "upload.js must not allow blanket text/ MIME prefix (e.g. text/html)");
+console.log(" [PASS] Upload & Serve-Blob extensions, ownership, traversal & private access verified");
+
+// ================================================================
+// [TEST 40] EMAIL CRLF, RESET URL ALLOWLIST & FULL HTML ESCAPING
+// ================================================================
+console.log("\n[TEST 40] Testing Email CRLF, resetUrl Allowlist & Template Escaping...");
+const { createOfflineMessageEmail, createExtensionConsentEmail, createEarlyAccessEmail } = await import("./src/js/email-dispatcher.cjs");
+const offHtml = createOfflineMessageEmail({
+  recipientName: "<img src=x onerror=alert(1)>",
+  senderName: "<script>evil()</script>",
+  messageSnippet: "<svg onload=alert(2)>",
+  chatUrl: "https://evil.example.com/phish",
+});
+assert(!offHtml.includes("<script>") && !offHtml.includes("<svg onload") && !offHtml.includes("<img src=x"));
+assert(!offHtml.includes("https://evil.example.com"), "Disallowed chatUrl must be neutralized");
+
+const extHtml = createExtensionConsentEmail({
+  username: "<b>u</b>",
+  ipAddress: "<script>ip</script>",
+  scopes: ["<script>scope</script>"],
+});
+assert(!extHtml.includes("<script>ip</script>") && !extHtml.includes("<script>scope</script>"));
+
+const eaHtml = createEarlyAccessEmail({
+  email: "<script>e</script>@example.com",
+  queueNumber: "<img src=x>",
+  gameTitle: "<svg>",
+});
+assert(!eaHtml.includes("<script>e</script>") && !eaHtml.includes("<img src=x>"));
+
+const { req: phishResetReq, res: phishResetRes } = createMockReqRes({
+  method: "POST",
+  url: "/api/send-email-alert",
+  headers: { "x-forwarded-for": "203.0.113.185" },
+  body: {
+    type: "password_reset",
+    toEmail: "victim@example.com",
+    data: { resetUrl: "https://evil-phish.com/reset", token: "123456" },
+  },
+});
+await emailAlertHandler(phishResetReq, phishResetRes);
+assert.strictEqual(phishResetRes.statusCode, 400);
+assert.strictEqual(phishResetRes.body?.code, "INVALID_RESET_URL");
+
+const { req: crlfEmailReq, res: crlfEmailRes } = createMockReqRes({
+  method: "POST",
+  url: "/api/send-email-alert",
+  headers: { "x-forwarded-for": "203.0.113.186" },
+  body: {
+    type: "password_reset",
+    toEmail: "victim@example.com\r\nBcc: attacker@evil.com",
+    data: { resetUrl: "https://nexchat-drab.vercel.app/reset.html", token: "123456" },
+  },
+});
+await emailAlertHandler(crlfEmailReq, crlfEmailRes);
+assert.strictEqual(crlfEmailRes.statusCode, 400, "CRLF in recipient email must be rejected");
+
+const { req: unauthEmailReq, res: unauthEmailRes } = createMockReqRes({
+  method: "POST",
+  url: "/api/send-email-alert",
+  headers: { "x-forwarded-for": "203.0.113.187" },
+  body: { type: "offline_message", toEmail: "victim@example.com", data: { senderName: "Bob" } },
+});
+await emailAlertHandler(unauthEmailReq, unauthEmailRes);
+assert.strictEqual(unauthEmailRes.statusCode, 401, "Non-reset email types must require auth");
+console.log(" [PASS] Email CRLF rejection, resetUrl allowlist & HTML escaping verified");
+
+// ================================================================
+// [TEST 41] MIDDLEWARE .JS BYPASS CLOSURE & HOSTING/BUILD INVARIANTS
+// ================================================================
+console.log("\n[TEST 41] Testing Edge Middleware .js Bypass Closure & Build Configs...");
+for (const jsAttackUrl of [
+  "https://nexchat-drab.vercel.app/api/chat.js?q=%3Cscript%3Ealert(1)%3C/script%3E",
+  "https://nexchat-drab.vercel.app/foo.js?id=' OR 1=1--",
+  "https://nexchat-drab.vercel.app/src/js/../../etc/passwd.js",
+]) {
+  const r = edgeMiddleware(new Request(jsAttackUrl, { headers: { "x-forwarded-for": "203.0.113.190" } }));
+  assert(r && r.status === 403, `Middleware must NOT bypass WAF on .js path: ${jsAttackUrl}`);
+}
+let apiJsRateLimited = false;
+for (let i = 0; i < 65; i++) {
+  const r = edgeMiddleware(new Request("https://nexchat-drab.vercel.app/api/chat.js", {
+    method: "POST",
+    headers: { "x-forwarded-for": "203.0.113.191" },
+  }));
+  if (r && r.status === 429) {
+    apiJsRateLimited = true;
+    break;
+  }
+}
+assert.strictEqual(apiJsRateLimited, true, "POST /api/chat.js must NOT bypass edge rate limiting");
+
+for (let i = 0; i < 70; i++) {
+  const r = edgeMiddleware(new Request("https://nexchat-drab.vercel.app/src/js/sticker-store.js?v=12", {
+    method: "GET",
+    headers: { "x-forwarded-for": "203.0.113.192" },
+  }));
+  assert.strictEqual(r, undefined, "Clean frontend JS GET must pass without rate-limiting");
+}
+
+// Verify vercel.json, firebase.json, vite.config.js & serverless function count <= 12
+const vercelCfg = JSON.parse(fs.readFileSync("./vercel.json", "utf8"));
+const rewriteSources = new Set((vercelCfg.rewrites || []).map((r) => r.source));
+for (const reqRoute of ["/api/gemini", "/api/notify", "/api/livekit-token"]) {
+  assert(rewriteSources.has(reqRoute), `vercel.json must rewrite ${reqRoute}`);
+}
+const apiEntrypoints = fs.readdirSync("./api").filter((f) => f.endsWith(".js") && !f.startsWith("_"));
+assert(apiEntrypoints.length <= 12, `Serverless function count (${apiEntrypoints.length}) must stay <= 12`);
+
+const firebaseCfg = JSON.parse(fs.readFileSync("./firebase.json", "utf8"));
+assert.strictEqual(firebaseCfg.hosting?.public, "dist");
+assert.strictEqual(firebaseCfg.hosting?.cleanUrls, true);
+assert((firebaseCfg.hosting?.headers || []).some((h) => h.headers?.some((kv) => kv.key === "Content-Security-Policy")));
+
+const viteSrc = fs.readFileSync("./vite.config.js", "utf8");
+assert(viteSrc.includes("assetsInlineLimit: 0"), "vite.config.js must disable CSS data: URI inlining");
+console.log(` [PASS] Middleware .js bypass closed & hosting/build configs verified (${apiEntrypoints.length} API functions <= 12)`);
+
 console.log("\n==================================================================");
-console.log("ALL 32 NEXCHAT FORTRESS (v13.0.0 / LAYERS 1-66) SECURITY TESTS PASSED 100%!");
+console.log("ALL 41 NEXCHAT FORTRESS (v13.0.0 / LAYERS 1-66) SECURITY TESTS PASSED 100%!");
 console.log("==================================================================");

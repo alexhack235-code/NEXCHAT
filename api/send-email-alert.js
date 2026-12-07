@@ -1,7 +1,46 @@
-import { enforceRateLimit, applySecurityHeaders, handleCors, verifyFirebaseIdToken, constantTimeSafeEqual } from './_security.js';
+import crypto from 'crypto';
+import {
+  enforceRateLimit,
+  applySecurityHeaders,
+  handleCors,
+  authenticateRequest,
+  getClientIp,
+  isAllowedAppUrl
+} from './_security.js';
 
 // In-memory per-recipient rate limiter to prevent email-bombing (Max 3 emails per recipient per 15 minutes)
 const recipientRateLimitMap = new Map();
+const resetIpRecipientsMap = new Map();
+const STRICT_EMAIL_REGEX = /^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/;
+const SUPPORTED_EMAIL_TYPES = new Set([
+  'extension_consent',
+  'verification_pass',
+  'extension_consent_approved',
+  'extension_consent_denied',
+  'password_reset',
+  'account_sanction',
+  'test_email',
+  'device_linked',
+  'offline_message',
+  'early_access_registration'
+]);
+
+function stripHeaderControls(val, maxLen = 200) {
+  return String(val || '').replace(/[\r\n\x00]/g, ' ').trim().slice(0, maxLen);
+}
+
+function checkResetIpAbuse(ip, toEmail) {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  let rec = resetIpRecipientsMap.get(ip);
+  if (!rec || now > rec.resetAt) {
+    rec = { count: 0, recipients: new Set(), resetAt: now + windowMs };
+    resetIpRecipientsMap.set(ip, rec);
+  }
+  rec.count++;
+  rec.recipients.add(toEmail);
+  return rec.count <= 5 && rec.recipients.size <= 5;
+}
 function checkRecipientRateLimit(email) {
   if (!email) return false;
   const normalized = String(email).toLowerCase().trim();
@@ -41,9 +80,12 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function sanitizeUrl(url) {
+function sanitizeUrl(url, enforceAppAllowlist = false) {
   if (typeof url !== 'string') return '#';
   const clean = url.trim();
+  if (enforceAppAllowlist) {
+    return isAllowedAppUrl(clean) ? escapeHtml(clean) : '#';
+  }
   if (clean.startsWith('https://') || clean.startsWith('http://') || clean.startsWith('mailto:')) {
     return escapeHtml(clean);
   }
@@ -75,12 +117,51 @@ export default async function handler(req, res) {
 
   try {
     const body = req.body || {};
-    const type = body.type;
-    const toEmail = (body.toEmail || body.to || body.recipient || '').toLowerCase().trim();
+    const reqPath = (req.url || '').split('?')[0];
+    const type = body.type || (reqPath === '/api/test-email' ? 'test_email' : '');
+    const rawTo = String(body.toEmail || body.to || body.recipient || '');
+    const toEmail = stripHeaderControls(rawTo, 254).toLowerCase();
     const data = body.data || body.details || {};
 
-    if (!toEmail || !toEmail.includes('@') || toEmail.length > 254) {
+    if (!type || !SUPPORTED_EMAIL_TYPES.has(type)) {
+      return res.status(400).json({ success: false, error: 'Unsupported or missing email alert type.' });
+    }
+
+    if (!toEmail || /[\r\n\x00<>]/.test(rawTo) || !STRICT_EMAIL_REGEX.test(toEmail) || toEmail.length > 254) {
       return res.status(400).json({ success: false, error: 'Valid recipient email is required.' });
+    }
+
+    // Security Gate: Non-reset alerts (extensions, device links, telemetry) require auth or app secret
+    const { user: authUser, hasValidSecret } = await authenticateRequest(req);
+    const isAuthorizedCaller = Boolean(authUser || hasValidSecret);
+    if (type !== 'password_reset' && !isAuthorizedCaller) {
+      return res.status(401).json({
+        success: false,
+        error: 'Unauthorized. Authentication or app signature required to dispatch this email alert type.',
+        code: 'AUTH_REQUIRED'
+      });
+    }
+
+    const clientIp = getClientIp(req);
+
+    // Extra anti-abuse / phishing gate for unauthenticated password_reset requests
+    if (type === 'password_reset') {
+      if (data.resetUrl !== undefined && data.resetUrl !== null && String(data.resetUrl).trim() !== '' && String(data.resetUrl).trim() !== '#') {
+        if (!isAllowedAppUrl(String(data.resetUrl))) {
+          return res.status(400).json({
+            success: false,
+            error: 'Disallowed resetUrl host. Only official NEXCHAT hosts are permitted.',
+            code: 'INVALID_RESET_URL'
+          });
+        }
+      }
+      if (!isAuthorizedCaller && !checkResetIpAbuse(clientIp, toEmail)) {
+        return res.status(429).json({
+          success: false,
+          error: 'Too many password reset dispatches from this network. Please retry later.',
+          code: 'RESET_RATE_LIMITED'
+        });
+      }
     }
 
     // Per-recipient anti-bombing guard
@@ -92,27 +173,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // Security Gate: Non-reset alerts (extensions, device links, telemetry) require auth or app secret
-    if (type !== 'password_reset') {
-      const authUser = await verifyFirebaseIdToken(req);
-      const appSecret = req.headers['x-nexchat-secret'] || '';
-      const expectedSecret = process.env.NEXCHAT_SECRET || '';
-      const hasValidSecret = Boolean(expectedSecret && appSecret && constantTimeSafeEqual(String(appSecret), String(expectedSecret)));
-
-      if (!authUser && !hasValidSecret) {
-        return res.status(401).json({
-          success: false,
-          error: 'Unauthorized. Authentication or app signature required to dispatch this email alert type.',
-          code: 'AUTH_REQUIRED'
-        });
-      }
-    }
-
     const timestamp = new Date().toUTCString();
-    const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || 
-                     req.headers['x-real-ip'] || 
-                     req.socket?.remoteAddress || 
-                     '127.0.0.1';
 
     let subject = 'NEXCHAT Security Telemetry Alert';
     let emailHtml = '';
@@ -121,27 +182,31 @@ export default async function handler(req, res) {
       const status = (type === 'extension_consent_denied') ? 'denied' : (data.status || 'approved');
       const extName = data.extensionName || 'CamShot (Vercel Extension Ecosystem)';
       const isApproved = status === 'approved';
-      const passId = data.passId || `PASS-NEX-${Math.floor(1000 + Math.random() * 9000)}-VERIFIED`;
-      const verificationPin = data.token || data.verificationCode || Math.floor(100000 + Math.random() * 900000).toString();
+      const passId = data.passId || `PASS-NEX-${crypto.randomInt(1000, 10000)}-VERIFIED`;
+      const verificationPin = data.token || data.verificationCode || String(crypto.randomInt(100000, 1000000));
 
-      const safeUsername = escapeHtml(data.username || toEmail.split('@')[0]);
-      const safeExtName = escapeHtml(extName);
-      const safePassId = escapeHtml(passId);
-      const safePin = escapeHtml(verificationPin);
-      const safeIp = escapeHtml(data.ipAddress || clientIp);
-      const safeClientTime = escapeHtml(data.clientTime || timestamp);
-      const safeStatus = escapeHtml(status.toUpperCase());
+      const safeUsername = escapeHtml(stripHeaderControls(data.username || toEmail.split('@')[0], 64));
+      const safeExtName = escapeHtml(stripHeaderControls(extName, 80));
+      const safePassId = escapeHtml(String(passId));
+      const safePin = escapeHtml(String(verificationPin));
+      const safeIp = escapeHtml(String(data.ipAddress || clientIp));
+      const safeClientTime = escapeHtml(String(data.clientTime || timestamp));
+      const safeStatus = escapeHtml(String(status).toUpperCase());
 
-      subject = isApproved
-        ? `[NEXCHAT VERIFICATION PASS] ${safeExtName} Authorized - PIN: ${safePin}`
-        : `[NEXCHAT SECURITY ALERT] ${safeExtName} Access Blocked`;
+      subject = stripHeaderControls(
+        isApproved
+          ? `[NEXCHAT VERIFICATION PASS] ${extName} Authorized - PIN: ${verificationPin}`
+          : `[NEXCHAT SECURITY ALERT] ${extName} Access Blocked`,
+        160
+      );
+      const safeTitleSubject = escapeHtml(subject);
 
       emailHtml = `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${subject}</title>
+  <title>${safeTitleSubject}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #060912; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #f1f5f9;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #060912; padding: 30px 15px;">
@@ -235,20 +300,22 @@ export default async function handler(req, res) {
 </html>
       `;
     } else if (type === 'password_reset') {
-      const resetUrl = data.resetUrl || '#';
-      const token = data.token || '000000';
-      const safeUsername = escapeHtml(data.username || toEmail.split('@')[0]);
-      const safeToken = escapeHtml(token);
-      const safeResetUrl = sanitizeUrl(resetUrl);
+      const resetUrl = data.resetUrl || `${CONFIG.APP_BASE_URL}/reset.html`;
+      const rawToken = stripHeaderControls(data.token || '000000', 32).replace(/[<>]/g, '');
+      const cleanRawUsername = stripHeaderControls(data.username || toEmail.split('@')[0], 64).replace(/https?:\/\/\S+/gi, '[link]');
+      const safeUsername = escapeHtml(cleanRawUsername);
+      const safeToken = escapeHtml(rawToken);
+      const safeResetUrl = sanitizeUrl(resetUrl, true);
 
-      subject = `[NEXCHAT SECURITY] Password Reset PIN: ${safeToken}`;
+      subject = stripHeaderControls(`[NEXCHAT SECURITY] Password Reset PIN: ${rawToken}`, 160);
+      const safeTitleSubject = escapeHtml(subject);
 
       emailHtml = `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${subject}</title>
+  <title>${safeTitleSubject}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #060912; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #f1f5f9;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #060912; padding: 30px 15px;">
@@ -305,14 +372,15 @@ export default async function handler(req, res) {
       const safeDuration = escapeHtml(duration);
       const safeSuspendedUntil = escapeHtml(suspendedUntil);
 
-      subject = `[NEXCHAT SECURITY] Account Sanction Notice: ${safeStatus}`;
+      subject = stripHeaderControls(`[NEXCHAT SECURITY] Account Sanction Notice: ${status}`, 160);
+      const safeTitleSubject = escapeHtml(subject);
 
       emailHtml = `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${subject}</title>
+  <title>${safeTitleSubject}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #060912; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #f1f5f9;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #060912; padding: 30px 15px;">
@@ -386,8 +454,8 @@ export default async function handler(req, res) {
             Your automated email dispatch pipeline is fully verified. Native TLS SMTP handshake to smtp.gmail.com:465 completed successfully.
           </p>
           <div style="background:rgba(255,255,255,0.05); padding:12px 16px; border-radius:8px; font-family:monospace; font-size:11px; color:#94a3b8; margin-top:16px;">
-            <div>Target: ${toEmail}</div>
-            <div>Timestamp: ${timestamp}</div>
+            <div>Target: ${escapeHtml(toEmail)}</div>
+            <div>Timestamp: ${escapeHtml(timestamp)}</div>
             <div>Status: 250 OK Delivered</div>
           </div>
         </div>
@@ -396,23 +464,26 @@ export default async function handler(req, res) {
 
     if (type === 'device_linked') {
       subject = '[NEXCHAT SECURITY ALERT] New Device Session Paired';
+      const safeRevokeUrl = isAllowedAppUrl(data.revokeUrl) ? data.revokeUrl : `${CONFIG.APP_BASE_URL}/chat.html?action=manage_devices`;
       emailHtml = createDeviceLinkEmail({
         username: data.username || toEmail.split('@')[0],
         deviceType: data.deviceType || 'CyberDeck Pro Workstation',
         browser: data.browser || 'Chrome 130',
         os: data.os || 'Windows 11',
         ipAddress: data.ipAddress || clientIp,
-        revokeUrl: data.revokeUrl || `${CONFIG.APP_BASE_URL}/chat.html?action=manage_devices`
+        revokeUrl: safeRevokeUrl
       });
     }
 
     if (type === 'offline_message') {
-      subject = `[NEXCHAT] New encrypted dispatch from ${data.senderName || 'Contact'}`;
+      const cleanSenderName = stripHeaderControls(data.senderName || 'Contact', 64);
+      const safeChatUrl = isAllowedAppUrl(data.chatUrl) ? data.chatUrl : `${CONFIG.APP_BASE_URL}/chat.html`;
+      subject = `[NEXCHAT] New encrypted dispatch from ${cleanSenderName}`;
       emailHtml = createOfflineMessageEmail({
         recipientName: data.recipientName || toEmail.split('@')[0],
         senderName: data.senderName || 'NEXCHAT User',
         messageSnippet: data.messageSnippet || 'Encrypted transmission waiting in your vault.',
-        chatUrl: data.chatUrl || `${CONFIG.APP_BASE_URL}/chat.html`
+        chatUrl: safeChatUrl
       });
     }
 
@@ -425,6 +496,8 @@ export default async function handler(req, res) {
         registeredAt: timestamp
       });
     }
+
+    subject = stripHeaderControls(subject, 200);
 
     // Live dispatch via Native Gmail TLS SMTP (or Resend fallback)
     let liveDispatched = false;
@@ -451,10 +524,10 @@ export default async function handler(req, res) {
       providerReceipt: providerReceipt,
       recipient: toEmail,
       subject: subject,
-      passId: data.passId || `PASS-NEX-${Math.floor(1000 + Math.random() * 9000)}-VERIFIED`,
+      passId: data.passId || `PASS-NEX-${crypto.randomInt(1000, 10000)}-VERIFIED`,
       verificationCode: 'REDACTED',
       timestamp: timestamp,
-      messageId: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`
+      messageId: `msg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`
     });
 
   } catch (err) {

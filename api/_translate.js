@@ -1,14 +1,12 @@
 import { translate } from '../lib/translator.js';
-import { enforceRateLimit, applySecurityHeaders, handleCors, constantTimeSafeEqual } from './_security.js';
+import { enforceRateLimit, applySecurityHeaders, handleCors, authenticateRequest } from './_security.js';
 
 /**
  * NEXCHAT /api/translate (routed via /api/chat?mode=translate)
  * POST /api/translate accepts { text, targetLang, sourceLang }
- * Auth header x-nexchat-secret must equal NEXCHAT_SECRET else 401 (if provided)
+ * Requires valid Firebase ID token or X-Nexchat-Secret header.
  * Returns ONLY { translatedText, detectedLang, targetLang }
  */
-
-const EXPECTED_SECRET = process.env.NEXCHAT_SECRET || '';
 
 export default async function handleTranslateRequest(req, res) {
   applySecurityHeaders(res);
@@ -22,9 +20,12 @@ export default async function handleTranslateRequest(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const clientSecret = req.headers['x-nexchat-secret'];
-  if (clientSecret && !constantTimeSafeEqual(clientSecret, EXPECTED_SECRET)) {
-    return res.status(401).json({ error: 'Unauthorized: invalid secret' });
+  const { authenticated } = await authenticateRequest(req);
+  if (!authenticated) {
+    return res.status(401).json({
+      error: 'Unauthorized: authentication or valid secret required',
+      code: 'AUTH_REQUIRED'
+    });
   }
 
   try {
