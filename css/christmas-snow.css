@@ -69,16 +69,93 @@
   display: block;
 }
 
-/* Flanking Vector SVG Snowmen */
+/* Allow clicks on empty space inside auth wrapper to reach flanking snowmen */
+.login-wrapper {
+  pointer-events: none;
+}
+
+.login-wrapper > * {
+  pointer-events: auto;
+}
+
+/* Flanking Vector SVG Snowmen (Left = Increase Snow, Right = Decrease Snow) */
 .nex-snowman {
   position: absolute;
   bottom: clamp(32px, 5vh, 66px);
   width: clamp(96px, 11vw, 152px);
   height: auto;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   z-index: 4;
   transform-origin: bottom center;
   will-change: transform;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: filter 0.18s ease, opacity 0.18s ease;
+}
+
+.nex-snowman:hover {
+  filter: drop-shadow(0 0 12px rgba(186, 230, 253, 0.45));
+}
+
+.nex-snowman:focus-visible {
+  outline: 2px solid #00f2fe;
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+
+.nex-snowman.is-clicked .nex-snowman-svg {
+  animation: nexSnowmanTapBounce 0.34s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+@keyframes nexSnowmanTapBounce {
+  0% { transform: scale(1) translateY(0); }
+  40% { transform: scale(1.08, 0.94) translateY(2px); }
+  75% { transform: scale(0.98, 1.03) translateY(-4px); }
+  100% { transform: scale(1) translateY(0); }
+}
+
+.nex-snowman-badge {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: rgba(10, 18, 32, 0.88);
+  border: 1px solid rgba(186, 230, 253, 0.42);
+  color: #e0f2fe;
+  font-family: 'Inter', -apple-system, sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.nex-snowman-left .nex-snowman-badge {
+  border-color: rgba(0, 255, 136, 0.55);
+  color: #86efac;
+}
+
+.nex-snowman-right .nex-snowman-badge {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
+.nex-snowman.show-badge .nex-snowman-badge {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 .nex-snowman-svg {
@@ -153,6 +230,7 @@
 .nex-christmas-scene.is-low-end .nex-snowman-arm-wave-left {
   animation: none !important;
   will-change: auto;
+  filter: none !important;
 }
 
 /* Tablet / compact laptop flanking */
@@ -229,6 +307,7 @@
   }
 
   .nex-snowman,
+  .nex-snowman-svg,
   .nex-snowman-arm-wave-right,
   .nex-snowman-arm-wave-left {
     animation: none !important;

@@ -19,9 +19,26 @@
 
   var SCENE_ID = 'nexChristmasScene';
   var CANVAS_ID = 'nexSnowCanvas';
+  var SESSION_LEVEL_KEY = 'nex_christmas_snow_level';
   var MAX_DPR = 1.5;
   var MIN_FLAKES = 14;
+  var DEFAULT_LEVEL = 3;
+  var MIN_LEVEL = 0;
+  var MAX_LEVEL = 8;
   var FPS_THRESHOLD_MS = 25; // ~40 FPS
+
+  // Multipliers per level (0 = calm/off, 3 = default 1.0x, 8 = blizzard)
+  var LEVEL_PROFILES = [
+    { countMult: 0,    speedMult: 0.5,  label: 'Calm (0%)' },
+    { countMult: 0.35, speedMult: 0.75, label: 'Light (35%)' },
+    { countMult: 0.65, speedMult: 0.88, label: 'Gentle (65%)' },
+    { countMult: 1.0,  speedMult: 1.0,  label: 'Normal (100%)' },
+    { countMult: 1.4,  speedMult: 1.18, label: 'Brisk (140%)' },
+    { countMult: 1.85, speedMult: 1.36, label: 'Heavy (185%)' },
+    { countMult: 2.35, speedMult: 1.55, label: 'Storm (235%)' },
+    { countMult: 2.9,  speedMult: 1.76, label: 'Gale (290%)' },
+    { countMult: 3.5,  speedMult: 2.0,  label: 'Blizzard (350%)' }
+  ];
 
   function buildSnowPileMarkup() {
     return (
@@ -71,8 +88,9 @@
 
   function buildLeftSnowmanMarkup() {
     return (
-      '<div class="nex-snowman nex-snowman-left" aria-hidden="true">' +
-        '<svg class="nex-snowman-svg" viewBox="0 0 180 230" xmlns="http://www.w3.org/2000/svg">' +
+      '<button type="button" id="nexSnowmanIncrease" class="nex-snowman nex-snowman-left" aria-label="Increase snowfall" title="Click to increase snowfall">' +
+        '<span class="nex-snowman-badge" aria-live="polite"></span>' +
+        '<svg class="nex-snowman-svg" aria-hidden="true" viewBox="0 0 180 230" xmlns="http://www.w3.org/2000/svg">' +
           '<defs>' +
             '<radialGradient id="nexSnowBallL" cx="38%" cy="30%" r="70%">' +
               '<stop offset="0%" stop-color="#ffffff"/>' +
@@ -148,14 +166,15 @@
             '<circle cx="108" cy="42" r="2.1" fill="#dc2626"/>' +
           '</g>' +
         '</svg>' +
-      '</div>'
+      '</button>'
     );
   }
 
   function buildRightSnowmanMarkup() {
     return (
-      '<div class="nex-snowman nex-snowman-right" aria-hidden="true">' +
-        '<svg class="nex-snowman-svg" viewBox="0 0 180 230" xmlns="http://www.w3.org/2000/svg">' +
+      '<button type="button" id="nexSnowmanDecrease" class="nex-snowman nex-snowman-right" aria-label="Decrease snowfall" title="Click to decrease snowfall">' +
+        '<span class="nex-snowman-badge" aria-live="polite"></span>' +
+        '<svg class="nex-snowman-svg" aria-hidden="true" viewBox="0 0 180 230" xmlns="http://www.w3.org/2000/svg">' +
           '<defs>' +
             '<radialGradient id="nexSnowBallR" cx="62%" cy="30%" r="70%">' +
               '<stop offset="0%" stop-color="#ffffff"/>' +
@@ -231,7 +250,7 @@
             '<circle cx="90" cy="23" r="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>' +
           '</g>' +
         '</svg>' +
-      '</div>'
+      '</button>'
     );
   }
 
@@ -343,7 +362,6 @@
       scene = document.createElement('div');
       scene.id = SCENE_ID;
       scene.className = 'nex-christmas-scene';
-      scene.setAttribute('aria-hidden', 'true');
       scene.innerHTML =
         buildSnowPileMarkup() +
         buildLeftSnowmanMarkup() +
@@ -376,8 +394,36 @@
     var currentDpr = profile.dpr;
     var sprites = createSpriteAtlas(currentDpr);
 
+    function loadSavedLevel() {
+      try {
+        var raw = sessionStorage.getItem(SESSION_LEVEL_KEY);
+        if (raw !== null && raw !== '') {
+          var parsed = parseInt(raw, 10);
+          if (!isNaN(parsed)) {
+            return Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, parsed));
+          }
+        }
+      } catch (_) {}
+      return DEFAULT_LEVEL;
+    }
+
+    function computeLevelSpec(level, prof) {
+      var clamped = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, level));
+      var cfg = LEVEL_PROFILES[clamped] || LEVEL_PROFILES[DEFAULT_LEVEL];
+      if (clamped === 0) {
+        return { level: 0, count: 0, speedMult: cfg.speedMult, label: cfg.label };
+      }
+      // Low-end cap preserves smooth FPS even if user cranks snow up to Blizzard
+      var maxCap = prof.isLowEnd ? 90 : (prof.isMidTier ? 160 : 260);
+      var count = Math.min(maxCap, Math.max(4, Math.round(prof.targetFlakes * cfg.countMult)));
+      return { level: clamped, count: count, speedMult: cfg.speedMult, label: cfg.label };
+    }
+
     var flakes = [];
-    var activeCount = profile.targetFlakes;
+    var snowLevel = loadSavedLevel();
+    var levelSpec = computeLevelSpec(snowLevel, profile);
+    var activeCount = levelSpec.count;
+    var speedMultiplier = levelSpec.speedMult;
     var allowCrystalRotation = !profile.isLowEnd && !reducedMotion;
     var halfRate = false;
     var frameSkipToggle = false;
@@ -388,8 +434,10 @@
     var slowFrameStreak = 0;
     var lastStepDownTs = 0;
     var resizeTimer = null;
+    var badgeHideTimerL = null;
+    var badgeHideTimerR = null;
 
-    function createFlake(randomY) {
+    function createFlake(spawnTopBias) {
       var roll = Math.random();
       var type = roll < 0.44 ? 0 : (roll < 0.85 ? 1 : 2); // 0=dot, 1=orb, 2=crystal
       var size;
@@ -410,10 +458,19 @@
         alpha = 0.56 + Math.random() * 0.34;
       }
 
+      var yPos;
+      if (spawnTopBias === 'top') {
+        yPos = -18 - Math.random() * (vh * 0.22);
+      } else if (spawnTopBias) {
+        yPos = Math.random() * vh;
+      } else {
+        yPos = -16 - Math.random() * 30;
+      }
+
       return {
         type: type,
         x: Math.random() * vw,
-        y: randomY ? Math.random() * vh : -16 - Math.random() * 30,
+        y: yPos,
         size: size,
         speedY: speedY,
         driftX: (Math.random() - 0.5) * 10,
@@ -426,9 +483,9 @@
       };
     }
 
-    function populateFlakes(count) {
+    function populateFlakes(count, spawnMode) {
       while (flakes.length < count) {
-        flakes.push(createFlake(true));
+        flakes.push(createFlake(spawnMode === 'top' ? 'top' : true));
       }
       if (flakes.length > count) {
         flakes.length = count;
@@ -475,10 +532,11 @@
       elapsedMs += dtMs;
       var wind = Math.sin(elapsedMs * 0.00038) * 14 + Math.cos(elapsedMs * 0.00017) * 6;
       var count = Math.min(activeCount, flakes.length);
+      var spd = speedMultiplier;
 
       for (var i = 0; i < count; i++) {
         var f = flakes[i];
-        f.y += f.speedY * dtSec;
+        f.y += f.speedY * spd * dtSec;
         var sway = Math.sin(elapsedMs * f.swayFreq + f.phase) * f.swayAmp;
         f.x += (wind + f.driftX + sway) * dtSec;
         if (f.type === 2 && allowCrystalRotation) {
@@ -514,7 +572,7 @@
 
     function tick(now) {
       rafId = null;
-      if (document.hidden || reducedMotion || isIntroBlocking()) {
+      if (document.hidden || reducedMotion || isIntroBlocking() || activeCount <= 0) {
         return;
       }
 
@@ -558,10 +616,8 @@
     }
 
     function startLoop() {
-      if (reducedMotion || document.hidden || isIntroBlocking()) {
-        if (reducedMotion) {
-          drawFrame();
-        }
+      if (reducedMotion || document.hidden || isIntroBlocking() || activeCount <= 0) {
+        drawFrame();
         return;
       }
       if (rafId === null) {
@@ -570,9 +626,100 @@
       }
     }
 
+    function triggerSnowmanFeedback(btnEl, isIncrease, labelText) {
+      if (!btnEl) return;
+      var badge = btnEl.querySelector('.nex-snowman-badge');
+      if (badge) {
+        var iconClass = isIncrease ? 'fa-solid fa-plus' : 'fa-solid fa-minus';
+        badge.innerHTML = '<i class="' + iconClass + '" aria-hidden="true"></i> <span>' + labelText + '</span>';
+      }
+      btnEl.classList.remove('is-clicked');
+      void btnEl.offsetWidth;
+      btnEl.classList.add('is-clicked', 'show-badge');
+
+      var prevTimer = isIncrease ? badgeHideTimerL : badgeHideTimerR;
+      if (prevTimer) clearTimeout(prevTimer);
+      var timerId = setTimeout(function () {
+        btnEl.classList.remove('show-badge', 'is-clicked');
+      }, 1500);
+      if (isIncrease) badgeHideTimerL = timerId;
+      else badgeHideTimerR = timerId;
+    }
+
+    function applySnowLevel(nextLevel, direction) {
+      var prevLevel = snowLevel;
+      snowLevel = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, nextLevel));
+      try {
+        sessionStorage.setItem(SESSION_LEVEL_KEY, String(snowLevel));
+      } catch (_) {}
+
+      var spec = computeLevelSpec(snowLevel, profile);
+      var prevCount = activeCount;
+      activeCount = spec.count;
+      speedMultiplier = spec.speedMult;
+
+      if (activeCount > prevCount) {
+        populateFlakes(activeCount, 'top');
+      } else {
+        populateFlakes(activeCount, false);
+      }
+
+      // If coming back up on an already-downscaled device, recover smoothly without exceeding spec
+      if (activeCount <= 0) {
+        stopLoop();
+        drawFrame();
+      } else if (reducedMotion || isIntroBlocking()) {
+        drawFrame();
+      } else {
+        startLoop();
+      }
+
+      var incBtn = document.getElementById('nexSnowmanIncrease');
+      var decBtn = document.getElementById('nexSnowmanDecrease');
+      if (incBtn) {
+        incBtn.setAttribute('aria-disabled', snowLevel >= MAX_LEVEL ? 'true' : 'false');
+        incBtn.title = snowLevel >= MAX_LEVEL ? 'Max snowfall reached (' + spec.label + ')' : 'Click to increase snowfall (' + spec.label + ')';
+      }
+      if (decBtn) {
+        decBtn.setAttribute('aria-disabled', snowLevel <= MIN_LEVEL ? 'true' : 'false');
+        decBtn.title = snowLevel <= MIN_LEVEL ? 'Snowfall paused (' + spec.label + ')' : 'Click to decrease snowfall (' + spec.label + ')';
+      }
+
+      if (direction === 'up') {
+        var upText = prevLevel >= MAX_LEVEL ? 'Max ' + spec.label : spec.label;
+        triggerSnowmanFeedback(incBtn, true, upText);
+      } else if (direction === 'down') {
+        var downText = prevLevel <= MIN_LEVEL ? 'Min ' + spec.label : spec.label;
+        triggerSnowmanFeedback(decBtn, false, downText);
+      }
+      return snowLevel;
+    }
+
     sizeCanvas();
-    populateFlakes(profile.targetFlakes);
+    populateFlakes(activeCount, true);
     drawFrame();
+
+    var incSnowBtn = document.getElementById('nexSnowmanIncrease');
+    var decSnowBtn = document.getElementById('nexSnowmanDecrease');
+    if (incSnowBtn) {
+      incSnowBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        applySnowLevel(snowLevel + 1, 'up');
+      });
+    }
+    if (decSnowBtn) {
+      decSnowBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        applySnowLevel(snowLevel - 1, 'down');
+      });
+    }
+
+    window.NexChristmasSnow = {
+      increase: function () { return applySnowLevel(snowLevel + 1, 'up'); },
+      decrease: function () { return applySnowLevel(snowLevel - 1, 'down'); },
+      setLevel: function (lvl) { return applySnowLevel(Number(lvl) || 0, null); },
+      getLevel: function () { return snowLevel; }
+    };
 
     // Reveal scene cleanly on next frame
     requestAnimationFrame(function () {
@@ -592,15 +739,17 @@
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(function () {
         sizeCanvas();
-        var updated = detectDeviceProfile(reducedMotion);
-        if (updated.targetFlakes < activeCount) {
-          activeCount = updated.targetFlakes;
+        profile = detectDeviceProfile(reducedMotion);
+        var spec = computeLevelSpec(snowLevel, profile);
+        if (spec.count < activeCount) {
+          activeCount = spec.count;
+          populateFlakes(activeCount, false);
         }
         for (var i = 0; i < flakes.length; i++) {
           if (flakes[i].x > vw) flakes[i].x = Math.random() * vw;
           if (flakes[i].y > vh) flakes[i].y = Math.random() * vh;
         }
-        if (reducedMotion || isIntroBlocking()) {
+        if (reducedMotion || isIntroBlocking() || activeCount <= 0) {
           drawFrame();
         }
       }, 180);
@@ -608,15 +757,17 @@
 
     function onMotionPrefChange(e) {
       reducedMotion = !!(e && e.matches);
-      var updated = detectDeviceProfile(reducedMotion);
-      activeCount = updated.targetFlakes;
-      populateFlakes(activeCount);
-      if (reducedMotion) {
+      profile = detectDeviceProfile(reducedMotion);
+      var spec = computeLevelSpec(snowLevel, profile);
+      activeCount = spec.count;
+      speedMultiplier = spec.speedMult;
+      populateFlakes(activeCount, true);
+      if (reducedMotion || activeCount <= 0) {
         stopLoop();
         allowCrystalRotation = false;
         drawFrame();
       } else {
-        allowCrystalRotation = !updated.isLowEnd;
+        allowCrystalRotation = !profile.isLowEnd;
         startLoop();
       }
     }
