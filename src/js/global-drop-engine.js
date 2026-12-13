@@ -4659,6 +4659,12 @@ class GlobalDropEngine {
     if (handle) handle.textContent = `@${String(initialHandle).replace(/^@/, '')}`;
     if (avatar) avatar.src = initialAvatar;
 
+    const devHostInit = document.getElementById('globalDropProfileDevSection');
+    if (devHostInit) {
+      devHostInit.innerHTML = '';
+      devHostInit.style.display = 'none';
+    }
+
     modal.style.display = 'flex';
 
     // 1. Fetch user doc from Firestore
@@ -4730,6 +4736,12 @@ class GlobalDropEngine {
     // Node Fingerprint
     if (nodeIdItem) {
       nodeIdItem.innerHTML = `<i class="fa-solid fa-fingerprint"></i> <span>NEX-${targetUid.slice(0, 8).toUpperCase()}</span>`;
+    }
+
+    // Developer GitHub Portfolio (if user signed in with GitHub Developer option)
+    const devHost = document.getElementById('globalDropProfileDevSection');
+    if (devHost && typeof window.NexGitHubPortfolio?.renderInto === 'function') {
+      window.NexGitHubPortfolio.renderInto(devHost, userData, { compact: true, liveHydrate: true });
     }
 
     // Following & Followers (real Firestore arrays)

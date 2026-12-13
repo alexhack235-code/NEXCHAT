@@ -4087,6 +4087,13 @@ showUserInfoPanel(userId);
       }
     }
 const infoSidebarEl = document.getElementById('infoSidebar');
+const infoDevEl = document.getElementById('infoDeveloperSection');
+if (infoDevEl && window.NexGitHubPortfolio) {
+  window.NexGitHubPortfolio.renderInto(infoDevEl, userData, { compact: true, liveHydrate: true });
+} else if (infoDevEl) {
+  infoDevEl.innerHTML = '';
+  infoDevEl.style.display = 'none';
+}
 if (infoSidebarEl) { infoSidebarEl.classList.remove('is-group-info'); infoSidebarEl.style.display = 'block'; }
 } catch (error) {
     console.error('Error showing user info panel:', error);
@@ -4361,6 +4368,8 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
 
         <div id="nexP2pStreakSection" class="nex-p2p-streak-card"></div>
 
+        <div id="nexP2pDevPortfolioHost" class="nex-p2p-dev-portfolio-host" style="display: none;"></div>
+
         <div class="nex-p2p-context-card">
           <div class="nex-p2p-e2ee-row">
             <span class="nex-p2p-e2ee-label"><i class="fa-solid fa-shield-halved"></i> Shared E2EE Node</span>
@@ -4426,6 +4435,7 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
   const bioEl = modal.querySelector('#nexQuickProfileBio');
   const compareStrip = modal.querySelector('#nexP2pCompareStrip');
   const streakSection = modal.querySelector('#nexP2pStreakSection');
+  const devPortfolioHost = modal.querySelector('#nexP2pDevPortfolioHost');
   const fpEl = modal.querySelector('#nexP2pNodeFingerprint');
   const mutualCountEl = modal.querySelector('#nexP2pMutualCount');
   const mutualListEl = modal.querySelector('#nexP2pMutualList');
@@ -4631,6 +4641,14 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
       const shortNode = uid ? uid.slice(0, 8).toUpperCase() : 'LOCAL';
       fpEl.textContent = `NODE-${shortNode} · AES-256-GCM`;
     }
+    if (devPortfolioHost) {
+      if (window.NexGitHubPortfolio) {
+        window.NexGitHubPortfolio.renderInto(devPortfolioHost, userObj, { compact: false, liveHydrate: true });
+      } else {
+        devPortfolioHost.innerHTML = '';
+        devPortfolioHost.style.display = 'none';
+      }
+    }
   };
 
   renderModalContent(currentResolved);
@@ -4708,8 +4726,10 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
       bio: d.bio || d.about || d.statusText || initialBio,
       isVerified: Boolean(d.isVerified || d.verified || d.isNexVerified || (d.verificationBadge && d.verificationBadge !== 'NONE')),
       verificationBadge: d.verificationBadge || d.verificationTier || d.verifiedTier || null,
-      isDeveloper: !!d.isDeveloper,
+      isDeveloper: Boolean(d.isDeveloper || d.authProvider === 'github' || d.githubUsername),
+      authProvider: d.authProvider || '',
       githubUsername: d.githubUsername || '',
+      githubProfileUrl: d.githubProfileUrl || '',
       githubStats: d.githubStats || null,
       cyberStreak: Number(d.cyberStreak ?? d.streak ?? d.dailyStreak ?? d.streakDays ?? d.currentStreak ?? 0) || 0,
       longestStreak: Number(d.longestStreak ?? d.bestStreak ?? d.maxStreak ?? 0) || 0,
@@ -10059,22 +10079,27 @@ doTranslate(pill.dataset.lang);
   });
 }
 function renderDeveloperBadgeHtml(userData, compact = false) {
-  if (!userData || !userData.isDeveloper) return '';
+  if (!userData || (!userData.isDeveloper && userData.authProvider !== 'github' && !userData.githubUsername)) return '';
   const stats = userData.githubStats || {};
   const stars = Number(stats.totalStars || 0);
   const repos = Number(stats.publicRepos || 0);
+  const forks = typeof stats.totalForks === 'number'
+    ? stats.totalForks
+    : (Array.isArray(stats.repositories) ? stats.repositories.reduce((sum, r) => sum + Number(r?.forks || 0), 0) : 0);
   const tier = escapeHtml(stats.tier || 'Developer');
   const ghUser = escapeHtml(userData.githubUsername || stats.username || '');
   const payload = encodeURIComponent(JSON.stringify({
-    name: userData.name || userData.username || ghUser || 'Developer',
+    name: userData.name || userData.displayName || userData.username || ghUser || 'Developer',
+    isDeveloper: true,
+    authProvider: userData.authProvider || 'github',
     githubUsername: userData.githubUsername || stats.username || '',
     githubProfileUrl: userData.githubProfileUrl || stats.profileUrl || '',
     githubStats: stats
   }));
   if (compact) {
-    return `<span class="nex-dev-badge nex-dev-badge-mini" data-dev-payload="${payload}" title="Verified GitHub ${tier} (@${ghUser}) · ${repos} repos · ★ ${stars}" style="display:inline-flex;align-items:center;gap:4px;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> DEV ★${stars}</span>`;
+    return `<span class="nex-dev-badge nex-dev-badge-mini" data-dev-payload="${payload}" title="Verified GitHub ${tier} (@${ghUser}) · ${repos} repos · ${stars} stars · ${forks} forks" style="display:inline-flex;align-items:center;gap:4px;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> DEV <i class="fa-solid fa-star" style="color:#fbbf24;font-size:9px;"></i> ${stars}</span>`;
   }
-  return `<span class="nex-dev-badge" data-dev-payload="${payload}" title="Click to view GitHub repositories & stars" style="display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> ${tier} · ★ ${stars} · ${repos} repos</span>`;
+  return `<span class="nex-dev-badge" data-dev-payload="${payload}" title="Click to view all GitHub repositories, commits & forks" style="display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> ${tier} · <i class="fa-solid fa-star" style="color:#fbbf24;font-size:10px;"></i> ${stars} · ${repos} repos · ${forks} forks</span>`;
 }
 window.renderDeveloperBadgeHtml = renderDeveloperBadgeHtml;
 
@@ -10083,31 +10108,16 @@ function openDeveloperStatsModal(userData) {
   const stats = userData.githubStats || {};
   const ghUser = userData.githubUsername || stats.username || 'developer';
   const profileUrl = userData.githubProfileUrl || stats.profileUrl || `https://github.com/${ghUser}`;
-  const reposList = Array.isArray(stats.repositories) ? stats.repositories : [];
 
   const existing = document.getElementById('nexDevStatsModal');
   if (existing) existing.remove();
 
-  const repoRowsHtml = reposList.length > 0
-    ? reposList.map(r => `
-      <a href="${escapeHtml(r.url || profileUrl)}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);text-decoration:none;color:#f1f5f9;">
-        <div style="min-width:0;">
-          <div style="font-size:12.5px;font-weight:600;color:#38bdf8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.name || 'repo')}</div>
-          ${r.language ? `<div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">${escapeHtml(r.language)}</div>` : ''}
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;font-size:12px;font-weight:700;color:#fbbf24;">
-          <span>★ ${Number(r.stars || 0)}</span>
-        </div>
-      </a>
-    `).join('')
-    : '<div style="font-size:12px;color:#94a3b8;padding:12px;text-align:center;">No public repositories cached yet.</div>';
-
   const modal = document.createElement('div');
   modal.id = 'nexDevStatsModal';
-  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,0.82);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;';
   modal.innerHTML = `
-    <div style="width:100%;max-width:430px;max-height:85vh;display:flex;flex-direction:column;background:#0f172a;border:1px solid rgba(16,185,129,0.35);border-radius:14px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.6);color:#f8fafc;">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(16,185,129,0.08);">
+    <div style="width:100%;max-width:520px;max-height:88vh;display:flex;flex-direction:column;background:#0f172a;border:1px solid rgba(16,185,129,0.35);border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.65);color:#f8fafc;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(16,185,129,0.08);">
         <div style="display:flex;align-items:center;gap:8px;">
           <i class="fa-brands fa-github" style="font-size:18px;color:#34d399;"></i>
           <div>
@@ -10115,29 +10125,20 @@ function openDeveloperStatsModal(userData) {
             <a href="${escapeHtml(profileUrl)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#34d399;text-decoration:none;">@${escapeHtml(ghUser)} · ${escapeHtml(stats.tier || 'Developer')}</a>
           </div>
         </div>
-        <button type="button" id="closeNexDevStatsModal" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;padding:4px 8px;">✕</button>
+        <button type="button" id="closeNexDevStatsModal" aria-label="Close" style="background:rgba(255,255,255,0.08);border:none;border-radius:50%;width:30px;height:30px;color:#cbd5e1;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.06);">
-        <div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;text-align:center;">
-          <div style="font-size:16px;font-weight:800;color:#38bdf8;">${Number(stats.publicRepos || 0)}</div>
-          <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Repositories</div>
-        </div>
-        <div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;text-align:center;">
-          <div style="font-size:16px;font-weight:800;color:#fbbf24;">★ ${Number(stats.totalStars || 0)}</div>
-          <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Total Stars</div>
-        </div>
-        <div style="background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;text-align:center;">
-          <div style="font-size:16px;font-weight:800;color:#34d399;">${Number(stats.totalContributions || 0)}</div>
-          <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Contributions</div>
-        </div>
-      </div>
-      <div style="padding:10px 16px 4px;font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;">Repositories &amp; Stars</div>
-      <div style="padding:6px 16px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
-        ${repoRowsHtml}
-      </div>
+      <div id="nexDevStatsPortfolioMount" style="padding:12px;overflow-y:auto;"></div>
     </div>
   `;
   document.body.appendChild(modal);
+  const mountEl = modal.querySelector('#nexDevStatsPortfolioMount');
+  if (mountEl && window.NexGitHubPortfolio) {
+    window.NexGitHubPortfolio.renderInto(mountEl, {
+      ...userData,
+      isDeveloper: true,
+      githubUsername: ghUser
+    }, { compact: false, liveHydrate: true });
+  }
   modal.querySelector('#closeNexDevStatsModal')?.addEventListener('click', () => modal.remove());
   modal.addEventListener('click', (ev) => {
     if (ev.target === modal) modal.remove();
@@ -18084,6 +18085,21 @@ const currentName = window.myUsername || (window.auth && window.auth.currentUser
 if (tabPic && currentPic) tabPic.src = currentPic;
 if (tabName) tabName.textContent = currentName;
 if (tabHandle) tabHandle.textContent = currentHandle;
+const settingsDevCard = document.getElementById('settingsDeveloperProfileCard');
+if (settingsDevCard && window.NexGitHubPortfolio) {
+  const selfData = window.currentUserData || {};
+  if (window.NexGitHubPortfolio.isDeveloperAccount(selfData)) {
+    window.NexGitHubPortfolio.renderInto(settingsDevCard, selfData, { compact: false, liveHydrate: true });
+  } else if (myUID && db) {
+    getDoc(doc(db, 'users', myUID)).then((snap) => {
+      if (snap && snap.exists()) {
+        const d = snap.data() || {};
+        window.currentUserData = Object.assign({}, window.currentUserData || {}, d);
+        window.NexGitHubPortfolio.renderInto(settingsDevCard, d, { compact: false, liveHydrate: true });
+      }
+    }).catch(() => {});
+  }
+}
 try {
       if (!history.state || history.state.nexchatModal !== 'settings') {
         history.pushState({ nexchatModal: 'settings' }, '');

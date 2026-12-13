@@ -2977,6 +2977,7 @@
           </div>
 
           <!-- Encryption Section -->
+          <div class="info-section" id="infoDeveloperSection" style="display: none;"></div>
           <div class="info-section">
             <div class="section-item">
               <span class="section-icon"><i class="fa-solid fa-lock"></i></span>
@@ -3576,6 +3577,8 @@
                     </div>
                   </div>
                 </div>
+
+                <div class="settings-card" id="settingsDeveloperProfileCard" style="display: none;"></div>
 
                 <div class="settings-card">
                   <label><strong>Account UID</strong></label>
@@ -9635,6 +9638,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <script defer src="./src/js/external-sticker-importer.js"></script>
   <script defer src="./src/js/voice-recorder.js"></script>
   <script defer src="./src/js/webrtc-call.js"></script>
+  <script defer src="./src/js/github-developer-portfolio.js"></script>
   <script type="module" src="./src/js/fast-translator-core.js"></script>
   <script type="module" src="js/cyber-features-suite.js"></script>
   <script defer src="./src/js/biometric-lock.js"></script>
@@ -11775,6 +11779,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
             <span>Drop Views</span>
           </div>
         </div>
+        <div id="globalDropProfileDevSection" style="display: none; margin-top: 12px;"></div>
       </div>
 
       <!-- 2C. Profile Navigation Tabs -->

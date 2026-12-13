@@ -1334,7 +1334,7 @@ async function fetchGitHubDeveloperStats(username, accessToken = '') {
   if (!resolvedUsername) return null;
 
   let allRepos = [];
-  for (let page = 1; page <= 2; page++) {
+  for (let page = 1; page <= 10; page++) {
     const reposRes = await fetch(
       `https://api.github.com/users/${encodeURIComponent(resolvedUsername)}/repos?per_page=100&page=${page}&sort=updated`,
       { headers }
@@ -1347,22 +1347,46 @@ async function fetchGitHubDeveloperStats(username, accessToken = '') {
   }
 
   let totalStars = 0;
+  let totalForks = 0;
+  let totalOpenIssues = 0;
+  const langCounts = new Map();
   const repositories = allRepos
     .map(repo => {
       const stars = Number(repo.stargazers_count || 0);
+      const forks = Number(repo.forks_count || 0);
+      const openIssues = Number(repo.open_issues_count || 0);
       totalStars += stars;
+      totalForks += forks;
+      totalOpenIssues += openIssues;
+      if (repo.language) {
+        langCounts.set(repo.language, (langCounts.get(repo.language) || 0) + 1);
+      }
       return {
         name: repo.name || '',
+        fullName: repo.full_name || `${resolvedUsername}/${repo.name || ''}`,
+        description: String(repo.description || '').slice(0, 180),
         stars,
-        forks: Number(repo.forks_count || 0),
+        forks,
+        watchers: Number(repo.watchers_count || stars || 0),
+        openIssues,
+        isFork: Boolean(repo.fork),
         language: repo.language || '',
-        url: repo.html_url || ''
+        defaultBranch: repo.default_branch || 'main',
+        updatedAt: repo.updated_at || repo.pushed_at || '',
+        createdAt: repo.created_at || '',
+        url: repo.html_url || '',
+        homepage: repo.homepage || ''
       };
     })
-    .sort((a, b) => b.stars - a.stars)
-    .slice(0, 30);
+    .slice(0, 100);
+
+  const topLanguages = Array.from(langCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, count]) => ({ name, count }));
 
   let totalContributions = null;
+  let totalCommits = 0;
   if (accessToken) {
     try {
       const gqlRes = await fetch('https://api.github.com/graphql', {
@@ -1375,6 +1399,7 @@ async function fetchGitHubDeveloperStats(username, accessToken = '') {
           query: `query($login: String!) {
             user(login: $login) {
               contributionsCollection {
+                totalCommitContributions
                 contributionCalendar {
                   totalContributions
                 }
@@ -1386,28 +1411,84 @@ async function fetchGitHubDeveloperStats(username, accessToken = '') {
       });
       if (gqlRes.ok) {
         const gqlData = await gqlRes.json();
-        const count = gqlData?.data?.user?.contributionsCollection?.contributionCalendar?.totalContributions;
+        const cc = gqlData?.data?.user?.contributionsCollection;
+        const count = cc?.contributionCalendar?.totalContributions;
         if (typeof count === 'number') {
           totalContributions = count;
+        }
+        if (typeof cc?.totalCommitContributions === 'number') {
+          totalCommits = cc.totalCommitContributions;
         }
       }
     } catch (_) { }
   }
 
-  if (totalContributions === null) {
-    try {
-      const evRes = await fetch(`https://api.github.com/users/${encodeURIComponent(resolvedUsername)}/events/public?per_page=100`, { headers });
-      if (evRes.ok) {
-        const events = await evRes.json();
-        if (Array.isArray(events)) {
-          totalContributions = events.length;
-        }
+  let recentCommits = [];
+  try {
+    const evRes = await fetch(`https://api.github.com/users/${encodeURIComponent(resolvedUsername)}/events/public?per_page=100`, { headers });
+    if (evRes.ok) {
+      const events = await evRes.json();
+      if (Array.isArray(events)) {
+        if (totalContributions === null) totalContributions = events.length;
+        events.forEach(ev => {
+          if (ev && ev.type === 'PushEvent' && ev.payload && Array.isArray(ev.payload.commits)) {
+            const repoName = ev.repo?.name || '';
+            const branch = String(ev.payload.ref || '').replace(/^refs\/heads\//, '');
+            ev.payload.commits.forEach(c => {
+              if (recentCommits.length < 30) {
+                const sha = c.sha || '';
+                recentCommits.push({
+                  sha,
+                  shortSha: sha.slice(0, 7),
+                  message: String(c.message || '').split('\n')[0].slice(0, 140),
+                  repo: repoName,
+                  branch,
+                  author: c.author?.name || resolvedUsername,
+                  timestamp: ev.created_at || '',
+                  url: repoName && sha ? `https://github.com/${repoName}/commit/${sha}` : `https://github.com/${resolvedUsername}`
+                });
+              }
+            });
+          }
+        });
       }
+    }
+  } catch (_) { }
+
+  if (recentCommits.length < 4 && repositories.length > 0) {
+    try {
+      const topTwo = repositories.slice(0, 2);
+      const batches = await Promise.all(topTwo.map(async (r) => {
+        if (!r.fullName) return [];
+        const cRes = await fetch(`https://api.github.com/repos/${r.fullName}/commits?per_page=5`, { headers });
+        if (!cRes.ok) return [];
+        const rows = await cRes.json();
+        if (!Array.isArray(rows)) return [];
+        return rows.map(c => ({
+          sha: c.sha || '',
+          shortSha: (c.sha || '').slice(0, 7),
+          message: String(c.commit?.message || '').split('\n')[0].slice(0, 140),
+          repo: r.fullName,
+          branch: r.defaultBranch || 'main',
+          author: c.commit?.author?.name || resolvedUsername,
+          timestamp: c.commit?.author?.date || '',
+          url: c.html_url || r.url || `https://github.com/${resolvedUsername}`
+        }));
+      }));
+      const seen = new Set(recentCommits.map(c => c.sha).filter(Boolean));
+      batches.flat().forEach(c => {
+        if (c && (!c.sha || !seen.has(c.sha)) && recentCommits.length < 30) {
+          if (c.sha) seen.add(c.sha);
+          recentCommits.push(c);
+        }
+      });
     } catch (_) { }
   }
 
   const publicRepos = Number(profile?.public_repos ?? allRepos.length ?? 0);
   const followers = Number(profile?.followers || 0);
+  const following = Number(profile?.following || 0);
+  const publicGists = Number(profile?.public_gists || 0);
   let tier = 'Developer';
   if (totalStars >= 500) tier = 'Legend';
   else if (totalStars >= 50 || publicRepos >= 20) tier = 'Senior';
@@ -1416,12 +1497,24 @@ async function fetchGitHubDeveloperStats(username, accessToken = '') {
   return {
     username: resolvedUsername,
     profileUrl: profile?.html_url || `https://github.com/${resolvedUsername}`,
+    bio: profile?.bio || '',
+    company: profile?.company || '',
+    location: profile?.location || '',
+    blog: profile?.blog || '',
+    joinedAt: profile?.created_at || '',
     publicRepos,
+    publicGists,
     totalStars,
-    totalContributions: totalContributions ?? 0,
+    totalForks,
+    totalOpenIssues,
+    totalCommits: Math.max(totalCommits, recentCommits.length),
+    totalContributions: totalContributions ?? recentCommits.length,
     followers,
+    following,
     tier,
+    topLanguages,
     repositories,
+    recentCommits,
     syncedAt: new Date().toISOString()
   };
 }
@@ -1440,7 +1533,7 @@ async function processGitHubUser(user, credentialResult) {
   try {
     githubStats = await Promise.race([
       fetchGitHubDeveloperStats(ghScreenName, accessToken),
-      new Promise(resolve => setTimeout(() => resolve(null), 5000))
+      new Promise(resolve => setTimeout(() => resolve(null), 7500))
     ]);
   } catch (ghErr) {
     console.warn('[AUTH] GitHub stats fetch notice:', ghErr);
