@@ -459,7 +459,7 @@ import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
 query, where, onSnapshot, serverTimestamp, orderBy, limit, limitToLast, Timestamp, increment, runTransaction, arrayUnion, arrayRemove, deleteField, writeBatch
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
-import { signOut, updatePassword, updateProfile, reauthenticateWithCredential, EmailAuthProvider, onAuthStateChanged, sendEmailVerification } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+import { signOut, updatePassword, updateProfile, reauthenticateWithCredential, EmailAuthProvider, onAuthStateChanged, sendEmailVerification, GithubAuthProvider, linkWithPopup } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
 import { uploadProfilePicture, saveUserProfile } from "./src/js/profile.js";
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadDocumentToCloudinary } from "./src/js/cloudinary.js";
@@ -18082,20 +18082,218 @@ const currentName = window.myUsername || (window.auth && window.auth.currentUser
     const tabPic = document.getElementById('tabProfilePic');
     const tabName = document.getElementById('tabProfileName');
     const tabHandle = document.getElementById('tabProfileHandle');
+async function persistDeveloperConnection(githubStatsObj) {
+  if (!myUID || !db) throw new Error('User session or database unavailable');
+  const uname = String(githubStatsObj.username || '').trim();
+  const profileUrl = githubStatsObj.profileUrl || `https://github.com/${uname}`;
+  const payload = {
+    isDeveloper: true,
+    githubUsername: uname,
+    githubProfileUrl: profileUrl,
+    githubStats: githubStatsObj
+  };
+  await setDoc(doc(db, 'users', myUID), payload, { merge: true });
+  window.currentUserData = Object.assign({}, window.currentUserData || {}, payload);
+  return window.currentUserData;
+}
+
+async function disconnectDeveloperAccount(containerEl) {
+  if (!myUID || !db) return;
+  if (typeof window.confirm === 'function' && !window.confirm('Disconnect your GitHub Developer portfolio from NEXCHAT?')) return;
+  await setDoc(doc(db, 'users', myUID), {
+    isDeveloper: false,
+    githubUsername: deleteField(),
+    githubProfileUrl: deleteField(),
+    githubStats: deleteField()
+  }, { merge: true });
+  if (window.currentUserData) {
+    window.currentUserData.isDeveloper = false;
+    delete window.currentUserData.githubUsername;
+    delete window.currentUserData.githubProfileUrl;
+    delete window.currentUserData.githubStats;
+  }
+  renderSettingsDeveloperSection(containerEl, window.currentUserData || {});
+}
+
+function renderSettingsDeveloperSection(containerEl, userData) {
+  if (!containerEl || !window.NexGitHubPortfolio) return;
+  const data = userData || window.currentUserData || {};
+  if (window.NexGitHubPortfolio.isDeveloperAccount(data)) {
+    window.NexGitHubPortfolio.renderInto(containerEl, data, {
+      compact: false,
+      liveHydrate: true,
+      onDisconnect: () => disconnectDeveloperAccount(containerEl)
+    });
+    return;
+  }
+
+  containerEl.style.display = '';
+  containerEl.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:12px;padding:14px;border-radius:14px;background:rgba(15,23,42,0.72);border:1px solid rgba(56,189,248,0.22);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:38px;height:38px;border-radius:10px;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.3);display:flex;align-items:center;justify-content:center;color:#38bdf8;font-size:18px;">
+            <i class="fab fa-github"></i>
+          </div>
+          <div>
+            <div style="font-size:14px;font-weight:700;color:#f8fafc;">Add a Developer Account by GitHub</div>
+            <div style="font-size:12px;color:#94a3b8;">Link your GitHub to show repos, branches, forks, and commits on your profile.</div>
+          </div>
+        </div>
+        <span style="font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:rgba(148,163,184,0.14);color:#cbd5e1;border:1px solid rgba(148,163,184,0.25);">Not Connected</span>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <button type="button" id="btnSettingsLinkGithubOAuth" style="display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;border:1px solid rgba(56,189,248,0.35);background:linear-gradient(135deg,#0f172a,#1e293b);color:#f8fafc;font-size:13px;font-weight:600;cursor:pointer;">
+          <i class="fab fa-github"></i>
+          <span>Connect with GitHub OAuth</span>
+        </button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">
+        <span style="flex:1;height:1px;background:rgba(148,163,184,0.18);"></span>
+        <span>or link by GitHub username</span>
+        <span style="flex:1;height:1px;background:rgba(148,163,184,0.18);"></span>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input type="text" id="settingsGithubUsernameInput" placeholder="e.g. torvalds or https://github.com/user" autocomplete="off" style="flex:1;min-width:180px;padding:9px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.28);background:rgba(2,6,23,0.65);color:#f8fafc;font-size:13px;outline:none;" />
+        <button type="button" id="btnSettingsLinkGithubUsername" style="display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:10px;border:1px solid rgba(34,211,238,0.4);background:rgba(34,211,238,0.14);color:#22d3ee;font-size:13px;font-weight:600;cursor:pointer;">
+          <i class="fas fa-link"></i>
+          <span>Verify &amp; Connect</span>
+        </button>
+      </div>
+
+      <div id="settingsGithubLinkStatus" style="display:none;font-size:12px;padding:8px 10px;border-radius:8px;"></div>
+    </div>
+  `;
+
+  const statusEl = containerEl.querySelector('#settingsGithubLinkStatus');
+  const oauthBtn = containerEl.querySelector('#btnSettingsLinkGithubOAuth');
+  const inputEl = containerEl.querySelector('#settingsGithubUsernameInput');
+  const handleBtn = containerEl.querySelector('#btnSettingsLinkGithubUsername');
+
+  const setStatus = (msg, isError) => {
+    if (!statusEl) return;
+    statusEl.style.display = msg ? 'block' : 'none';
+    statusEl.textContent = msg || '';
+    statusEl.style.background = isError ? 'rgba(239,68,68,0.14)' : 'rgba(34,211,238,0.12)';
+    statusEl.style.color = isError ? '#fca5a5' : '#67e8f9';
+    statusEl.style.border = isError ? '1px solid rgba(239,68,68,0.32)' : '1px solid rgba(34,211,238,0.28)';
+  };
+
+  const setBusy = (busy) => {
+    if (oauthBtn) oauthBtn.disabled = busy;
+    if (handleBtn) handleBtn.disabled = busy;
+    if (inputEl) inputEl.disabled = busy;
+  };
+
+  const normalizeHandle = (raw) => {
+    let val = String(raw || '').trim();
+    val = val.replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/^@+/, '');
+    val = val.split(/[/?#]/)[0].trim();
+    return /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i.test(val) ? val : '';
+  };
+
+  const linkByUsername = async (rawHandle) => {
+    const clean = normalizeHandle(rawHandle);
+    if (!clean) {
+      setStatus('Enter a valid GitHub username or profile URL.', true);
+      return;
+    }
+    setBusy(true);
+    setStatus(`Verifying GitHub account @${clean}...`, false);
+    try {
+      const hydrated = await window.NexGitHubPortfolio.hydrateDeveloperStats(clean, null, { forceRefresh: true });
+      if (!hydrated || !hydrated.syncedAt || !hydrated.username) {
+        setStatus(`Could not verify GitHub user "@${clean}". Check spelling or API rate limit.`, true);
+        setBusy(false);
+        return;
+      }
+      const updatedUser = await persistDeveloperConnection(hydrated);
+      renderSettingsDeveloperSection(containerEl, updatedUser);
+    } catch (err) {
+      setStatus(`Failed to connect GitHub account: ${err?.message || 'Unknown error'}`, true);
+      setBusy(false);
+    }
+  };
+
+  if (oauthBtn) {
+    oauthBtn.addEventListener('click', async () => {
+      if (!auth || !auth.currentUser) {
+        setStatus('Please sign in first to link GitHub.', true);
+        return;
+      }
+      setBusy(true);
+      setStatus('Opening GitHub authorization popup...', false);
+      try {
+        const provider = new GithubAuthProvider();
+        provider.addScope('read:user');
+        const result = await linkWithPopup(auth.currentUser, provider);
+        const cred = GithubAuthProvider.credentialFromResult(result);
+        let ghHandle = (result && result._tokenResponse && result._tokenResponse.screenName) || '';
+        if (!ghHandle && cred && cred.accessToken) {
+          const meRes = await fetch('https://api.github.com/user', {
+            headers: {
+              Accept: 'application/vnd.github+json',
+              Authorization: `Bearer ${cred.accessToken}`
+            }
+          });
+          if (meRes.ok) {
+            const meJson = await meRes.json();
+            ghHandle = meJson && meJson.login ? meJson.login : '';
+          }
+        }
+        if (!ghHandle) {
+          setStatus('GitHub linked to Firebase Auth. Enter your GitHub username below to sync repos.', false);
+          setBusy(false);
+          return;
+        }
+        await linkByUsername(ghHandle);
+      } catch (err) {
+        const code = err && err.code ? err.code : '';
+        if (code === 'auth/provider-already-linked') {
+          setStatus('GitHub provider is already linked to this login. Enter your GitHub username below to verify and sync your portfolio.', false);
+        } else if (code === 'auth/credential-already-in-use') {
+          setStatus('That GitHub login is linked to another Firebase user. You can still verify and connect your GitHub handle below.', true);
+        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setStatus('GitHub sign-in popup was closed before completing.', true);
+        } else {
+          setStatus(`GitHub OAuth error: ${err?.message || code || 'Failed'}`, true);
+        }
+        setBusy(false);
+      }
+    });
+  }
+
+  if (handleBtn && inputEl) {
+    handleBtn.addEventListener('click', () => linkByUsername(inputEl.value));
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        linkByUsername(inputEl.value);
+      }
+    });
+  }
+}
+
 if (tabPic && currentPic) tabPic.src = currentPic;
 if (tabName) tabName.textContent = currentName;
 if (tabHandle) tabHandle.textContent = currentHandle;
 const settingsDevCard = document.getElementById('settingsDeveloperProfileCard');
 if (settingsDevCard && window.NexGitHubPortfolio) {
   const selfData = window.currentUserData || {};
-  if (window.NexGitHubPortfolio.isDeveloperAccount(selfData)) {
-    window.NexGitHubPortfolio.renderInto(settingsDevCard, selfData, { compact: false, liveHydrate: true });
-  } else if (myUID && db) {
+  renderSettingsDeveloperSection(settingsDevCard, selfData);
+  if (myUID && db) {
     getDoc(doc(db, 'users', myUID)).then((snap) => {
       if (snap && snap.exists()) {
         const d = snap.data() || {};
         window.currentUserData = Object.assign({}, window.currentUserData || {}, d);
-        window.NexGitHubPortfolio.renderInto(settingsDevCard, d, { compact: false, liveHydrate: true });
+        const activeInput = settingsDevCard.querySelector('#settingsGithubUsernameInput');
+        const userTyping = activeInput && (document.activeElement === activeInput || activeInput.value.trim().length > 0);
+        if (window.NexGitHubPortfolio.isDeveloperAccount(window.currentUserData) || !userTyping) {
+          renderSettingsDeveloperSection(settingsDevCard, window.currentUserData);
+        }
       }
     }).catch(() => {});
   }

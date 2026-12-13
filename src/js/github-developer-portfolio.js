@@ -14,6 +14,7 @@
   const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
   const _profileCache = new Map(); // username -> { ts, data }
   const _repoCommitsCache = new Map(); // fullName -> { ts, commits }
+  const _repoDeepCache = new Map(); // fullName -> { ts, detail }
   const _inFlightProfile = new Map();
 
   function escapeHtml(val) {
@@ -56,6 +57,17 @@
     const diffMo = Math.floor(diffDay / 30);
     if (diffMo < 12) return diffMo + 'mo ago';
     return Math.floor(diffMo / 12) + 'y ago';
+  }
+
+  function formatSizeKb(kb) {
+    const n = Number(kb || 0);
+    if (!isFinite(n) || n <= 0) return '';
+    if (n >= 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' MB';
+    return Math.round(n) + ' KB';
+  }
+
+  function formatLanguageOrTopicPill(text) {
+    return `<span class="nex-devp-topic-pill">#${escapeHtml(text)}</span>`;
   }
 
   function getLanguageColor(lang) {
@@ -387,6 +399,66 @@
         color: #c084fc;
         border: 1px solid rgba(168, 85, 247, 0.35);
       }
+      .nex-devp-badge-archived {
+        font-size: 9.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(245, 158, 11, 0.14);
+        color: #fbbf24;
+        border: 1px solid rgba(245, 158, 11, 0.35);
+      }
+      .nex-devp-topics {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin: 0 0 7px;
+      }
+      .nex-devp-topic-pill {
+        font-size: 10px;
+        font-weight: 600;
+        color: #7dd3fc;
+        background: rgba(56, 189, 248, 0.1);
+        border: 1px solid rgba(56, 189, 248, 0.24);
+        padding: 1px 6px;
+        border-radius: 999px;
+      }
+      .nex-devp-subblock {
+        margin-bottom: 8px;
+      }
+      .nex-devp-subblock-title {
+        font-size: 10.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: #94a3b8;
+        margin-bottom: 5px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .nex-devp-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .nex-devp-mini-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10.5px;
+        padding: 3px 7px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        color: #cbd5e1;
+        text-decoration: none;
+      }
+      .nex-devp-mini-chip:hover {
+        border-color: rgba(56, 189, 248, 0.4);
+        color: #38bdf8;
+      }
       .nex-devp-repo-desc {
         font-size: 11.5px;
         color: #cbd5e1;
@@ -582,6 +654,48 @@
     }
   }
 
+  async function inspectRepoFull(fullName) {
+    const cleanFull = String(fullName || '').trim();
+    if (!cleanFull || !cleanFull.includes('/')) return null;
+    const cached = _repoDeepCache.get(cleanFull);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      return cached.detail;
+    }
+    const headers = { Accept: 'application/vnd.github+json' };
+    try {
+      const [repoRes, branchesRes, forksRes, commits] = await Promise.all([
+        fetch(`https://api.github.com/repos/${cleanFull}`, { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`https://api.github.com/repos/${cleanFull}/branches?per_page=30`, { headers }).then(r => (r.ok ? r.json() : [])).catch(() => []),
+        fetch(`https://api.github.com/repos/${cleanFull}/forks?sort=stargazers&per_page=15`, { headers }).then(r => (r.ok ? r.json() : [])).catch(() => []),
+        fetchRepoCommits(cleanFull)
+      ]);
+      const detail = {
+        fullName: cleanFull,
+        parent: repoRes?.parent ? {
+          fullName: repoRes.parent.full_name || '',
+          url: sanitizeHttpUrl(repoRes.parent.html_url, 'https://github.com')
+        } : null,
+        subscribersCount: Number(repoRes?.subscribers_count || repoRes?.watchers_count || 0),
+        networkCount: Number(repoRes?.network_count || repoRes?.forks_count || 0),
+        license: repoRes?.license?.spdx_id && repoRes.license.spdx_id !== 'NOASSERTION' ? repoRes.license.spdx_id : '',
+        sizeKb: Number(repoRes?.size || 0),
+        branches: Array.isArray(branchesRes) ? branchesRes.map(b => ({ name: b.name || '', protected: !!b.protected })) : [],
+        forksList: Array.isArray(forksRes) ? forksRes.map(f => ({
+          fullName: f.full_name || '',
+          owner: f.owner?.login || '',
+          stars: Number(f.stargazers_count || 0),
+          updatedAt: f.updated_at || '',
+          url: sanitizeHttpUrl(f.html_url, 'https://github.com')
+        })) : [],
+        commits: Array.isArray(commits) ? commits : []
+      };
+      _repoDeepCache.set(cleanFull, { ts: Date.now(), detail });
+      return detail;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function hydrateDeveloperStats(username, existingStats = {}, options = {}) {
     const cleanUser = String(username || '').trim().replace(/^@/, '');
     if (!cleanUser) return existingStats || null;
@@ -606,7 +720,7 @@
         const resolvedLogin = profile?.login || cleanUser;
 
         let allRepos = [];
-        for (let page = 1; page <= 5; page++) {
+        for (let page = 1; page <= 10; page++) {
           const rRes = await fetch(
             `https://api.github.com/users/${encodeURIComponent(resolvedLogin)}/repos?per_page=100&page=${page}&sort=updated`,
             { headers }
@@ -633,6 +747,9 @@
           if (repo.language) {
             langCounts.set(repo.language, (langCounts.get(repo.language) || 0) + 1);
           }
+          const spdx = repo.license && repo.license.spdx_id && repo.license.spdx_id !== 'NOASSERTION'
+            ? repo.license.spdx_id
+            : '';
           return {
             name: repo.name || '',
             fullName: repo.full_name || `${resolvedLogin}/${repo.name || ''}`,
@@ -642,10 +759,13 @@
             watchers: Number(repo.watchers_count || stars || 0),
             openIssues,
             isFork: Boolean(repo.fork),
+            archived: Boolean(repo.archived),
+            license: spdx,
+            sizeKb: Number(repo.size || 0),
             language: repo.language || '',
             defaultBranch: repo.default_branch || 'main',
-            topics: Array.isArray(repo.topics) ? repo.topics.slice(0, 6) : [],
-            updatedAt: repo.updated_at || repo.pushed_at || '',
+            topics: Array.isArray(repo.topics) ? repo.topics.slice(0, 8) : [],
+            updatedAt: repo.pushed_at || repo.updated_at || '',
             createdAt: repo.created_at || '',
             url: sanitizeHttpUrl(repo.html_url, `https://github.com/${resolvedLogin}`),
             homepage: repo.homepage ? sanitizeHttpUrl(repo.homepage, '') : ''
@@ -725,7 +845,9 @@
           bio: profile?.bio || existingStats?.bio || '',
           company: profile?.company || existingStats?.company || '',
           location: profile?.location || existingStats?.location || '',
-          blog: profile?.blog ? sanitizeHttpUrl(profile.blog, '') : (existingStats?.blog || ''),
+          blog: profile?.blog ? sanitizeHttpUrl(profile.blog.startsWith('http') ? profile.blog : `https://${profile.blog}`, '') : (existingStats?.blog || ''),
+          twitterUsername: profile?.twitter_username || existingStats?.twitterUsername || '',
+          hireable: Boolean(profile?.hireable ?? existingStats?.hireable),
           joinedAt: profile?.created_at || existingStats?.joinedAt || '',
           publicRepos,
           publicGists,
@@ -787,6 +909,9 @@
         bio: rawStats.bio || '',
         company: rawStats.company || '',
         location: rawStats.location || '',
+        blog: rawStats.blog || '',
+        twitterUsername: rawStats.twitterUsername || '',
+        hireable: Boolean(rawStats.hireable),
         joinedAt: rawStats.joinedAt || '',
         topLanguages: Array.isArray(rawStats.topLanguages) ? rawStats.topLanguages : [],
         repositories: Array.isArray(rawStats.repositories) ? rawStats.repositories : [],
@@ -838,6 +963,11 @@
         const fullName = r.fullName || `${state.stats.username}/${r.name || ''}`;
         const langDot = r.language ? `<span class="nex-devp-lang-dot" style="background:${getLanguageColor(r.language)};"></span>` : '';
         const updatedTxt = r.updatedAt ? formatRelativeTime(r.updatedAt) : '';
+        const createdYr = r.createdAt ? new Date(r.createdAt).getFullYear() : 0;
+        const sizeTxt = r.sizeKb ? formatSizeKb(r.sizeKb) : '';
+        const topicsHtml = Array.isArray(r.topics) && r.topics.length > 0
+          ? `<div class="nex-devp-topics">${r.topics.slice(0, 6).map(formatLanguageOrTopicPill).join('')}</div>`
+          : '';
         return `
           <div class="nex-devp-repo-card" data-repo-full="${escapeHtml(fullName)}">
             <div class="nex-devp-repo-top">
@@ -848,21 +978,28 @@
                 ${r.isFork
                   ? '<span class="nex-devp-badge-fork"><i class="fa-solid fa-code-fork"></i> Fork</span>'
                   : '<span class="nex-devp-badge-source">Source</span>'}
+                ${r.archived ? '<span class="nex-devp-badge-archived">Archived</span>' : ''}
               </div>
               <a href="${escapeHtml(repoUrl)}" target="_blank" rel="noopener" class="nex-devp-gh-link" title="Open on GitHub" style="font-size:11px;">
                 <i class="fa-solid fa-arrow-up-right-from-square"></i>
               </a>
             </div>
             ${r.description ? `<div class="nex-devp-repo-desc">${escapeHtml(r.description)}</div>` : ''}
+            ${topicsHtml}
             <div class="nex-devp-repo-stats">
               ${r.language ? `<span>${langDot}${escapeHtml(r.language)}</span>` : ''}
               <span title="Stars"><i class="fa-solid fa-star" style="color:#fbbf24;"></i> ${formatCompactNum(r.stars || 0)}</span>
               <span title="Forks"><i class="fa-solid fa-code-branch" style="color:#c084fc;"></i> ${formatCompactNum(r.forks || 0)}</span>
+              ${typeof r.watchers === 'number' ? `<span title="Watchers"><i class="fa-regular fa-eye" style="color:#94a3b8;"></i> ${formatCompactNum(r.watchers)}</span>` : ''}
               ${typeof r.openIssues === 'number' ? `<span title="Open Issues"><i class="fa-regular fa-circle-dot" style="color:#38bdf8;"></i> ${formatCompactNum(r.openIssues)}</span>` : ''}
+              ${r.license ? `<span title="License"><i class="fa-solid fa-scale-balanced"></i> ${escapeHtml(r.license)}</span>` : ''}
+              ${sizeTxt ? `<span title="Repository Size"><i class="fa-solid fa-hard-drive"></i> ${escapeHtml(sizeTxt)}</span>` : ''}
               ${r.defaultBranch ? `<span title="Default Branch"><i class="fa-solid fa-code-commit"></i> ${escapeHtml(r.defaultBranch)}</span>` : ''}
-              ${updatedTxt ? `<span title="Last Updated">Updated ${escapeHtml(updatedTxt)}</span>` : ''}
-              <button type="button" class="nex-devp-repo-commits-btn" data-action="toggle-commits" data-repo="${escapeHtml(fullName)}">
-                <i class="fa-solid fa-code-commit"></i> <span>Commits</span>
+              ${createdYr > 2005 ? `<span title="Created Year">Since ${createdYr}</span>` : ''}
+              ${updatedTxt ? `<span title="Last Push/Update">Updated ${escapeHtml(updatedTxt)}</span>` : ''}
+              ${r.homepage ? `<a href="${escapeHtml(sanitizeHttpUrl(r.homepage))}" target="_blank" rel="noopener" class="nex-devp-gh-link" title="Project Website"><i class="fa-solid fa-globe"></i> Live</a>` : ''}
+              <button type="button" class="nex-devp-repo-commits-btn" data-action="toggle-commits" data-repo="${escapeHtml(fullName)}" title="Inspect branches, forks &amp; commit history">
+                <i class="fa-solid fa-magnifying-glass-chart"></i> <span>Inspect Repo</span>
               </button>
             </div>
             <div class="nex-devp-repo-commit-drawer" style="display:none;"></div>
@@ -909,6 +1046,9 @@
       const metaItems = [];
       if (st.company) metaItems.push(`<span><i class="fa-solid fa-building"></i> ${escapeHtml(st.company)}</span>`);
       if (st.location) metaItems.push(`<span><i class="fa-solid fa-location-dot"></i> ${escapeHtml(st.location)}</span>`);
+      if (st.blog) metaItems.push(`<a href="${escapeHtml(sanitizeHttpUrl(st.blog))}" target="_blank" rel="noopener" class="nex-devp-gh-link"><i class="fa-solid fa-link"></i> Website</a>`);
+      if (st.twitterUsername) metaItems.push(`<a href="https://x.com/${encodeURIComponent(st.twitterUsername)}" target="_blank" rel="noopener" class="nex-devp-gh-link"><i class="fa-brands fa-x-twitter"></i> @${escapeHtml(st.twitterUsername)}</a>`);
+      if (st.hireable) metaItems.push(`<span style="color:#34d399;"><i class="fa-solid fa-briefcase"></i> Open to Work</span>`);
       if (st.joinedAt) {
         const yr = new Date(st.joinedAt).getFullYear();
         if (yr > 2005) metaItems.push(`<span><i class="fa-regular fa-calendar"></i> GitHub since ${yr}</span>`);
@@ -942,9 +1082,15 @@
                 </div>
               </div>
             </div>
-            <button type="button" class="nex-devp-refresh-btn" data-action="refresh" title="Sync latest repos, commits & forks from GitHub">
-              <i class="fa-solid fa-rotate ${state.loading ? 'fa-spin' : ''}"></i> <span>Sync</span>
-            </button>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <button type="button" class="nex-devp-refresh-btn" data-action="refresh" title="Sync latest repos, commits &amp; forks from GitHub">
+                <i class="fa-solid fa-rotate ${state.loading ? 'fa-spin' : ''}"></i> <span>Sync</span>
+              </button>
+              ${typeof options.onDisconnect === 'function' ? `
+                <button type="button" class="nex-devp-refresh-btn" data-action="disconnect" style="color:#fca5a5;border-color:rgba(248,113,113,0.35);" title="Disconnect GitHub Developer Profile">
+                  <i class="fa-solid fa-link-slash"></i>
+                </button>` : ''}
+            </div>
           </div>
 
           ${(st.bio || metaItems.length > 0) ? `
@@ -1043,6 +1189,13 @@
         });
       }
 
+      const disconnectBtn = containerEl.querySelector('[data-action="disconnect"]');
+      if (disconnectBtn && typeof options.onDisconnect === 'function') {
+        disconnectBtn.addEventListener('click', () => {
+          options.onDisconnect();
+        });
+      }
+
       function bindCommitButtons() {
         containerEl.querySelectorAll('[data-action="toggle-commits"]').forEach((btn) => {
           if (btn.dataset.bound === 'true') return;
@@ -1059,12 +1212,25 @@
               return;
             }
             drawer.style.display = 'flex';
-            drawer.innerHTML = '<div style="font-size:11px;color:#94a3b8;"><i class="fa-solid fa-spinner fa-spin"></i> Fetching commits...</div>';
-            const repoCommits = await fetchRepoCommits(fullName);
+            drawer.innerHTML = '<div style="font-size:11px;color:#94a3b8;"><i class="fa-solid fa-spinner fa-spin"></i> Loading branches, forks &amp; commit history...</div>';
+            const detail = await inspectRepoFull(fullName);
             if (containerEl._nexDevToken !== token) return;
-            drawer.innerHTML = repoCommits.length > 0
-              ? buildCommitsHtml(repoCommits)
-              : '<div style="font-size:11px;color:#94a3b8;">No commits returned for this repository.</div>';
+            if (!detail) {
+              drawer.innerHTML = '<div style="font-size:11px;color:#94a3b8;">Could not load repository details right now.</div>';
+              return;
+            }
+            const parentHtml = detail.parent
+              ? `<div class="nex-devp-subblock"><div class="nex-devp-subblock-title"><i class="fa-solid fa-code-fork"></i> Forked From</div><a href="${escapeHtml(detail.parent.url)}" target="_blank" rel="noopener" class="nex-devp-mini-chip"><i class="fa-brands fa-github"></i> ${escapeHtml(detail.parent.fullName)}</a></div>`
+              : '';
+            const branchesHtml = detail.branches.length > 0
+              ? `<div class="nex-devp-subblock"><div class="nex-devp-subblock-title"><i class="fa-solid fa-code-branch"></i> Branches (${detail.branches.length})</div><div class="nex-devp-chip-row">${detail.branches.map(b => `<span class="nex-devp-mini-chip"><i class="fa-solid fa-code-commit"></i> ${escapeHtml(b.name)}${b.protected ? ' <i class="fa-solid fa-lock" title="Protected"></i>' : ''}</span>`).join('')}</div></div>`
+              : '';
+            const forksHtml = detail.forksList.length > 0
+              ? `<div class="nex-devp-subblock"><div class="nex-devp-subblock-title"><i class="fa-solid fa-share-nodes"></i> Repository Forks (${detail.networkCount || detail.forksList.length})</div><div class="nex-devp-chip-row">${detail.forksList.map(fk => `<a href="${escapeHtml(fk.url)}" target="_blank" rel="noopener" class="nex-devp-mini-chip"><i class="fa-solid fa-code-branch"></i> ${escapeHtml(fk.fullName)} <i class="fa-solid fa-star" style="color:#fbbf24;"></i> ${fk.stars}</a>`).join('')}</div></div>`
+              : `<div class="nex-devp-subblock"><div class="nex-devp-subblock-title"><i class="fa-solid fa-share-nodes"></i> Repository Forks (${detail.networkCount || 0})</div><div style="font-size:11px;color:#64748b;">No public forks on GitHub yet.</div></div>`;
+            const commitsHtml = `<div class="nex-devp-subblock"><div class="nex-devp-subblock-title"><i class="fa-solid fa-code-commit"></i> Latest Commits (${detail.commits.length})</div>${detail.commits.length > 0 ? buildCommitsHtml(detail.commits) : '<div style="font-size:11px;color:#64748b;">No commits found.</div>'}</div>`;
+
+            drawer.innerHTML = parentHtml + branchesHtml + forksHtml + commitsHtml;
           });
         });
       }
@@ -1108,6 +1274,7 @@
     resolveGitHubUsername,
     hydrateDeveloperStats,
     fetchRepoCommits,
+    inspectRepoFull,
     renderInto
   };
 })(window);
