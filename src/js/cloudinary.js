@@ -49,18 +49,28 @@ async function getAuthHeaders(baseHeaders = {}) {
   return headers;
 }
 
+const resolveApiEndpoint = (path) => {
+  if (typeof window !== 'undefined') {
+    const portNum = Number(window.location?.port || 0);
+    const isDesktopLocalHost = window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
+    if (isDesktopLocalHost || window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:') {
+      return `https://nexchat-drab.vercel.app${path}`;
+    }
+  }
+  return path;
+};
+
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6500);
   try {
     const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch('/api/vault', {
+    const res = await fetch(resolveApiEndpoint('/api/vault'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ resourceType, folder, action: 'dispatch' }),
       signal: controller.signal
     });
-    clearTimeout(timeoutId);
     if (res.ok) {
       const data = await res.json();
       if (data && data.success && data.target) {
@@ -69,6 +79,8 @@ async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media')
     }
   } catch (err) {
     if (__isNexDebug()) console.warn('[COLD-VAULT] Failed to fetch dynamic vault target:', err.message);
+  } finally {
+    clearTimeout(timeoutId);
   }
   return null;
 }
@@ -79,7 +91,7 @@ async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media')
 async function reportVaultFailure(vaultId, reason) {
   try {
     const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
-    await fetch('/api/vault', {
+    await fetch(resolveApiEndpoint('/api/vault'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ action: 'report_failure', vaultId, reason })

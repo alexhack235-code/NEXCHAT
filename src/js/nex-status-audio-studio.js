@@ -347,11 +347,17 @@
         });
 
         // Set up real-time live analyser node for recording visualizer
-        this.recordAnalyser = this.audioCtx.createAnalyser();
-        this.recordAnalyser.fftSize = 128;
-        this.recordAnalyser.smoothingTimeConstant = 0.82;
-        const micSource = this.audioCtx.createMediaStreamSource(this.activeMicStream);
-        micSource.connect(this.recordAnalyser);
+        if (this.micSource) {
+          try { this.micSource.disconnect(); } catch (_) {}
+          this.micSource = null;
+        }
+        if (!this.recordAnalyser) {
+          this.recordAnalyser = this.audioCtx.createAnalyser();
+          this.recordAnalyser.fftSize = 128;
+          this.recordAnalyser.smoothingTimeConstant = 0.82;
+        }
+        this.micSource = this.audioCtx.createMediaStreamSource(this.activeMicStream);
+        this.micSource.connect(this.recordAnalyser);
         // NOTE: Never connect micSource to audioCtx.destination (prevents acoustic howl)
 
         const bufferLength = this.recordAnalyser.frequencyBinCount;
@@ -386,7 +392,7 @@
           this.recordingDuration++;
           const timerEl = document.getElementById('nexAudioStudioTimer');
           if (timerEl) {
-            timerEl.textContent = `${this.formatTime(this.recordingDuration)} / 0:30`;
+            timerEl.textContent = `${this.formatTime(this.recordingDuration)} / ${this.formatTime(MAX_RECORDING_SECONDS)}`;
           }
 
           if (this.recordingDuration >= MAX_RECORDING_SECONDS) {
@@ -418,6 +424,10 @@
     }
 
     stopHardwareMicTracks() {
+      if (this.micSource) {
+        try { this.micSource.disconnect(); } catch (_) {}
+        this.micSource = null;
+      }
       if (this.activeMicStream) {
         this.activeMicStream.getTracks().forEach(track => {
           try { track.stop(); } catch (_) {}
@@ -776,7 +786,7 @@
 
       const isCorsSafe = this._isCorsSafeAudioUrl(audioUrl);
       const dspReady = this.setupViewerDSPPipeline();
-      const useDspFirst = Boolean(dspReady && (isCorsSafe || !this._usingPlainAudioFallback));
+      const useDspFirst = Boolean(dspReady && isCorsSafe);
       const audio = useDspFirst ? this.dspAudioEl : this._getPlainAudioEl();
       if (!useDspFirst) {
         this._usingPlainAudioFallback = true;

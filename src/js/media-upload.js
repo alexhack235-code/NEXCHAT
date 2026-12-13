@@ -57,7 +57,11 @@ export async function uploadMediaBlob(file, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const url = `/api/upload?type=media&access=${encodeURIComponent(access)}&filename=${encodeURIComponent(filename)}`;
+    const relUrl = `/api/upload?type=media&access=${encodeURIComponent(access)}&filename=${encodeURIComponent(filename)}`;
+    const portNum = typeof window !== 'undefined' ? Number(window.location?.port || 0) : 0;
+    const isDesktopLocalHost = typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
+    const isNativeCap = isDesktopLocalHost || (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:'));
+    const url = isNativeCap ? `https://nexchat-drab.vercel.app${relUrl}` : relUrl;
 
     xhr.open('POST', url, true);
     xhr.setRequestHeader('x-filename', filename);

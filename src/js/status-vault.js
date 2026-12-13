@@ -85,7 +85,11 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const endpoint = `/api/upload?type=status&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`;
+    const relEndpoint = `/api/upload?type=status&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`;
+    const portNum = typeof window !== 'undefined' ? Number(window.location?.port || 0) : 0;
+    const isDesktopLocalHost = typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
+    const isNativeCap = isDesktopLocalHost || (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:'));
+    const endpoint = isNativeCap ? `https://nexchat-drab.vercel.app${relEndpoint}` : relEndpoint;
 
     xhr.open('POST', endpoint, true);
     xhr.setRequestHeader('x-filename', filename);
@@ -282,17 +286,19 @@ export async function uploadStatusMedia(file, options = {}) {
     ['gateway', tryGateway],
   ];
 
-  // Prioritize the last fast working provider first and defer recently failed providers
+  // Always prioritize Cloudinary (Cold Vault) first for Status uploads; only rotate fallbacks on failure
+  const fallbackOrder = baseOrder.slice(1);
   const ordered = [
-    ...baseOrder.filter(([k]) => k === _lastFastStatusProvider),
-    ...baseOrder.filter(([k]) => k !== _lastFastStatusProvider && !isProviderCoolingDown(k)),
-    ...baseOrder.filter(([k]) => k !== _lastFastStatusProvider && isProviderCoolingDown(k)),
+    baseOrder[0],
+    ...fallbackOrder.filter(([k]) => k === _lastFastStatusProvider),
+    ...fallbackOrder.filter(([k]) => k !== _lastFastStatusProvider && !isProviderCoolingDown(k)),
+    ...fallbackOrder.filter(([k]) => k !== _lastFastStatusProvider && isProviderCoolingDown(k)),
   ];
 
   for (const [key, runner] of ordered) {
     try {
       const result = await runner();
-      _lastFastStatusProvider = key;
+      if (key !== 'cloudinary') _lastFastStatusProvider = key;
       _failedStatusProviders.delete(key);
       return result;
     } catch (err) {

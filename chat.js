@@ -25574,9 +25574,17 @@ const textInput = document.getElementById('statusTextStoryInput');
     textInput.value = '';
     textInput.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
     textInput.style.textAlign = 'center';
+    textInput.dispatchEvent(new Event('input', { bubbles: true }));
   }
 const textCharCount = document.getElementById('statusTextCharCount');
   if (textCharCount) textCharCount.textContent = '0/280';
+  document.querySelectorAll('.gradient-swatch').forEach((b, idx) => {
+    b.classList.toggle('active', idx === 0);
+    b.style.borderColor = '';
+  });
+  selectedStatusGradient = 'linear-gradient(135deg, #090d16, #111b27)';
+  const textCanvasReset = document.getElementById('statusTextStoryCanvas');
+  if (textCanvasReset) textCanvasReset.style.background = selectedStatusGradient;
 const previewBox = document.getElementById('statusMediaPreviewBox');
   const dropPlaceholder = document.getElementById('statusDropPlaceholder');
   if (previewBox) previewBox.style.display = 'none';
@@ -25610,7 +25618,10 @@ const progressBox = document.getElementById('statusUploadProgressContainer');
   if (progressBox) progressBox.style.display = 'none';
 if (window.NexStatusEliteSuite) { window.NexStatusEliteSuite.clearRecordedVoice(); }
 const codeInput = document.getElementById('statusCodeStoryInput');
-  if (codeInput) codeInput.value = '';
+  if (codeInput) {
+    codeInput.value = '';
+    codeInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
 const audioCaption = document.getElementById('statusAudioCaptionInput');
   if (audioCaption) audioCaption.value = '';
   const dropZoneEl = document.getElementById('statusMediaDropZone');
@@ -25807,11 +25818,16 @@ if (dropZone && !dropZone.dataset.clickBound) {
   });
 document.querySelectorAll('.gradient-swatch').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.gradient-swatch').forEach(b => b.style.borderColor = 'rgba(255,255,255,0.3)');
-      btn.style.borderColor = '#ffffff';
-selectedStatusGradient = btn.getAttribute('data-gradient') || 'linear-gradient(135deg, #090d16, #111b27)';
+      document.querySelectorAll('.gradient-swatch').forEach(b => {
+        b.classList.remove('active');
+        b.style.borderColor = '';
+      });
+      btn.classList.add('active');
+      selectedStatusGradient = btn.getAttribute('data-gradient') || 'linear-gradient(135deg, #090d16, #111b27)';
       const canvas = document.getElementById('statusTextStoryCanvas');
       if (canvas) canvas.style.background = selectedStatusGradient;
+      const textInputEl = document.getElementById('statusTextStoryInput');
+      if (textInputEl) textInputEl.dispatchEvent(new Event('input', { bubbles: true }));
     });
   });
 document.getElementById('publishStatusBtn')?.addEventListener('click', async () => {
@@ -25882,10 +25898,12 @@ let uploadedUrl = null;
 try {
       if (activeTab === 'audio') {
         const voiceBlob = window.NexStatusEliteSuite.getRecordedAudioBlob();
-        const voiceFile = new File([voiceBlob], `voice_status_${Date.now()}.webm`, { type: 'audio/webm' });
+        const voiceMime = (voiceBlob && voiceBlob.type) ? voiceBlob.type : 'audio/webm';
+        const voiceExt = voiceMime.includes('mp4') ? 'm4a' : (voiceMime.includes('ogg') ? 'ogg' : 'webm');
+        const voiceFile = new File([voiceBlob], `voice_status_${Date.now()}.${voiceExt}`, { type: voiceMime });
         if (progressBox) progressBox.style.display = 'block';
         setStatusUploadProgress(0, 'Uploading voice story to vault...', true);
-        fileType = 'audio/webm';
+        fileType = voiceMime;
         try {
           const res = await uploadStatusMedia(voiceFile, {
             uid: myUID,

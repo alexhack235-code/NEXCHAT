@@ -200,6 +200,7 @@ export default async function handler(req, res) {
   try {
     const coldQuery = `${COLD_VAULT_BLOB_URL}?pathname=${encodeURIComponent(pathname)}&type=${encodeURIComponent(type)}&vault=${encodeURIComponent(vaultParam || '1')}`;
     const coldResp = await fetch(coldQuery, {
+      signal: AbortSignal.timeout(5000),
       headers: { 'x-nexchat-secret': NEXCHAT_SECRET },
       redirect: 'manual'
     });
@@ -207,7 +208,9 @@ export default async function handler(req, res) {
     if (coldResp.status === 302 || coldResp.status === 301) {
       const loc = coldResp.headers.get('location');
       if (loc && validateSafeUrl(loc).safe) {
-        return res.redirect(302, loc);
+        res.statusCode = 302;
+        res.setHeader('Location', loc);
+        return res.end();
       }
     }
   } catch (coldErr) {

@@ -96,7 +96,7 @@
   <link rel="stylesheet" href="css/nextgen-suite.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-professional-suite.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/layout-declutter.css?v=12.0">
-  <link rel="stylesheet" href="css/status-elite-suite.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/status-elite-suite.css?v=13.0">
   <link rel="stylesheet" href="css/global-drop.css?v=14.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0">
   <style id="globalDropMobileStyles">
@@ -170,7 +170,7 @@
   <link rel="stylesheet" href="css/chat-passcode-gate.css" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-vanish.css" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/stealth-sensors.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/nex-status-audio.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/nex-status-audio.css?v=1.1">
   <link rel="stylesheet" href="css/telegram-settings-theme.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
@@ -7020,37 +7020,40 @@
                     </div>
                   </div>
 
-                  <div class="status-studio-preview-card">
-                    <img id="statusModalImgPreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="Preview" class="status-studio-preview-media" style="display: none;">
-                    <video id="statusModalVideoPreview" src="" controls playsinline class="status-studio-preview-media" style="display: none;"></video>
-                    
-                    <!-- Floating Top Media Overlay Tools -->
-                    <div class="status-preview-overlay-top">
+                  <div class="status-preview-toolbar status-preview-overlay-top" id="statusMediaToolbar">
+                    <div class="status-toolbar-left">
                       <button type="button" id="removeStatusMediaPreviewBtn" class="status-preview-tool-btn danger" title="Discard and choose different file">
-                        <i class="fa-solid fa-arrow-rotate-left"></i> <span>Change</span>
+                        <i class="fa-solid fa-arrow-rotate-left"></i> <span>Change Media</span>
                       </button>
+                    </div>
+                    <div class="status-toolbar-right">
                       <button type="button" id="statusManualTrimBtn" class="status-preview-tool-btn" style="display: none;" title="Trim Video Duration">
                         <i class="fa-solid fa-scissors"></i> <span>Trim</span>
                       </button>
-                      <button type="button" id="statusAddMusicBtn" class="status-preview-tool-btn" title="Add Music Soundtrack (WhatsApp Style)">
-                        <i class="fa-solid fa-music"></i> <span>Music</span>
+                      <button type="button" id="statusAddMusicBtn" class="status-preview-tool-btn" title="Add Music Soundtrack">
+                        <i class="fa-solid fa-music"></i> <span>Add Music</span>
                       </button>
                     </div>
+                  </div>
 
-                    <!-- Floating Music Sticker Chip on Media Preview (Click to open Music Status & Time-Frame Studio) -->
-                    <div id="statusAttachedMusicSticker" class="status-attached-music-sticker" style="display: none;">
-                      <div class="music-sticker-disc-icon" id="statusAttachedMusicQuickPlay" title="Play or pause preview"><i class="fa-solid fa-compact-disc fa-spin"></i></div>
-                      <img id="statusAttachedMusicArt" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" class="music-sticker-art" alt="Track Art">
-                      <div class="music-sticker-info">
-                        <span id="statusAttachedMusicTitle" class="music-sticker-title">Track Name</span>
-                        <div class="music-sticker-title-row">
-                          <span id="statusAttachedMusicArtist" class="music-sticker-artist">Artist</span>
-                          <span id="statusAttachedMusicStatePill" class="music-sticker-state-pill">READY</span>
-                        </div>
+                  <div class="status-studio-preview-card">
+                    <img id="statusModalImgPreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="Preview" class="status-studio-preview-media" style="display: none;">
+                    <video id="statusModalVideoPreview" src="" controls playsinline class="status-studio-preview-media" style="display: none;"></video>
+                  </div>
+
+                  <!-- Docked Music Track Strip (Click to open Music Status & Time-Frame Mixer) -->
+                  <div id="statusAttachedMusicSticker" class="status-attached-music-sticker" style="display: none;">
+                    <div class="music-sticker-disc-icon" id="statusAttachedMusicQuickPlay" title="Play or pause preview"><i class="fa-solid fa-compact-disc fa-spin"></i></div>
+                    <img id="statusAttachedMusicArt" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" class="music-sticker-art" alt="Track Art">
+                    <div class="music-sticker-info">
+                      <span id="statusAttachedMusicTitle" class="music-sticker-title">Track Name</span>
+                      <div class="music-sticker-title-row">
+                        <span id="statusAttachedMusicArtist" class="music-sticker-artist">Artist</span>
+                        <span id="statusAttachedMusicStatePill" class="music-sticker-state-pill">READY</span>
                       </div>
-                      <span class="music-sticker-tune-hint" title="Adjust playback & video time frame"><i class="fa-solid fa-sliders"></i></span>
-                      <button type="button" id="statusRemoveMusicBtn" class="music-sticker-remove-btn" title="Remove Music Track"><i class="fa-solid fa-xmark"></i></button>
                     </div>
+                    <span class="music-sticker-tune-hint" title="Adjust playback & video time frame"><i class="fa-solid fa-sliders"></i></span>
+                    <button type="button" id="statusRemoveMusicBtn" class="music-sticker-remove-btn" title="Remove Music Track"><i class="fa-solid fa-xmark"></i></button>
                   </div>
 
                   <!-- Visual Filter Presets Strip (Positioned cleanly below media stage so video controls stay unobstructed) -->
@@ -7262,32 +7265,32 @@
 
             <div class="status-studio-footer-action-row">
               <div class="status-studio-meta-pills">
-                <!-- WhatsApp-Style Status Audience Privacy Selector -->
-                <div class="status-audience-pill-select-wrap" title="Status Audience Privacy (WhatsApp Architecture)" style="display: inline-flex; align-items: center; background: rgba(0, 255, 136, 0.08); border: 1px solid rgba(0, 255, 136, 0.35); border-radius: 9999px; padding: 0 4px 0 8px;">
-                  <i class="fa-solid fa-shield-halved" style="color: #00ff88; font-size: 11px;"></i>
-                  <select id="statusPrivacySelect" style="background: transparent; border: none; color: #00ff88; font-size: 11.5px; font-weight: 800; padding: 6px 6px 6px 4px; cursor: pointer; outline: none;">
-                    <option value="contacts" selected style="background: #0d1527; color: #fff;">👥 My Contacts</option>
-                    <option value="public" style="background: #0d1527; color: #fff;">🌐 Public (All Operatives)</option>
-                    <option value="contacts_except" style="background: #0d1527; color: #fff;">🚫 Contacts Except...</option>
-                    <option value="only_share" style="background: #0d1527; color: #fff;">🔒 Only Share With...</option>
+                <!-- Audience Privacy Selector -->
+                <div class="status-audience-pill-select-wrap" title="Status Audience Privacy">
+                  <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+                  <select id="statusPrivacySelect" class="status-select-control" aria-label="Status audience privacy">
+                    <option value="contacts" selected>My Contacts</option>
+                    <option value="public">Public (All Operatives)</option>
+                    <option value="contacts_except">Contacts Except...</option>
+                    <option value="only_share">Only Share With...</option>
                   </select>
                 </div>
 
-                <!-- Custom Display Duration Selector in Seconds -->
-                <div class="status-duration-pill-select-wrap" title="Slide display duration in seconds" style="display: inline-flex; align-items: center; background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.35); border-radius: 9999px; padding: 0 4px 0 8px;">
-                  <i class="fa-solid fa-stopwatch" style="color: #00d4ff; font-size: 11px;"></i>
-                  <select id="statusSlideDurationSelect" style="background: transparent; border: none; color: #00d4ff; font-size: 11.5px; font-weight: 800; padding: 6px 6px 6px 4px; cursor: pointer; outline: none;">
-                    <option value="5" style="background: #0d1527; color: #fff;">5s</option>
-                    <option value="7" selected style="background: #0d1527; color: #fff;">7s (Default)</option>
-                    <option value="10" style="background: #0d1527; color: #fff;">10s</option>
-                    <option value="15" style="background: #0d1527; color: #fff;">15s</option>
-                    <option value="30" style="background: #0d1527; color: #fff;">30s</option>
+                <!-- Display Duration Selector in Seconds -->
+                <div class="status-duration-pill-select-wrap" title="Slide display duration in seconds">
+                  <i class="fa-solid fa-stopwatch" aria-hidden="true"></i>
+                  <select id="statusSlideDurationSelect" class="status-select-control" aria-label="Slide duration">
+                    <option value="5">5s</option>
+                    <option value="7" selected>7s (Default)</option>
+                    <option value="10">10s</option>
+                    <option value="15">15s</option>
+                    <option value="30">30s</option>
                   </select>
                 </div>
 
                 <div class="status-ttl-badge" title="Status lifetime is 24 hours">
-                  <i class="fa-regular fa-clock"></i>
-                  <span>24h</span>
+                  <i class="fa-regular fa-clock" aria-hidden="true"></i>
+                  <span>24h TTL</span>
                 </div>
               </div>
 
@@ -7296,7 +7299,7 @@
                   Cancel
                 </button>
                 <button type="button" id="publishStatusBtn" class="status-publish-btn">
-                  <i class="fa-solid fa-paper-plane"></i>
+                  <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
                   <span>Share Status</span>
                 </button>
               </div>

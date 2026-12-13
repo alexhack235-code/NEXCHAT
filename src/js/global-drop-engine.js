@@ -1379,7 +1379,12 @@ class GlobalDropEngine {
 
         try {
           const timeoutDuration = isVideo ? 120000 : 18000;
-          const uploadPromise = uploadAnyMedia(file, { folder: 'global_drops', uid, preferImageKit: true });
+          const uploadPromise = uploadAnyMedia(file, {
+            folder: 'global_drops',
+            uid,
+            preferImageKit: !isVideo,
+            preferCloudinary: isVideo
+          });
           const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Media upload timed out')), timeoutDuration));
           const res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
             console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
@@ -1424,7 +1429,12 @@ class GlobalDropEngine {
       if (this.recordedVoiceBlob) {
         try {
           const voiceFile = new File([this.recordedVoiceBlob], `drop_voice_${Date.now()}.webm`, { type: 'audio/webm' });
-          const vRes = await uploadAnyMedia(voiceFile, { folder: 'global_drops', uid, preferImageKit: true });
+          const vRes = await uploadAnyMedia(voiceFile, {
+            folder: 'global_drops',
+            uid,
+            preferImageKit: false,
+            preferCloudinary: true
+          });
           const candidateVoice = vRes?.url || vRes?.downloadUrl || '';
           if (candidateVoice && !candidateVoice.startsWith('blob:') && (!candidateVoice.startsWith('data:') || candidateVoice.length <= 650000)) {
             voiceUrl = candidateVoice;

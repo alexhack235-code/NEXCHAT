@@ -163,6 +163,9 @@
           padding: 12px !important;
           margin: 0 !important;
           border: none !important;
+          resize: none !important;
+          overflow: auto !important;
+          white-space: pre !important;
         }
         .nex-voice-mic-prompt {
           display: flex;
@@ -451,19 +454,7 @@
     }
 
     wireFileInput() {
-      const fileInput = document.getElementById('statusMediaModalFileInput');
-      if (fileInput && !fileInput.dataset.trimmerAutoBound) {
-        fileInput.dataset.trimmerAutoBound = 'true';
-        fileInput.addEventListener('change', (e) => {
-          const file = e.target.files?.[0];
-          if (file && file.type.startsWith('video/')) {
-            this.activateTrimmer(file);
-          } else if (!file || !file.type.startsWith('video/')) {
-            this.hideTrimmer();
-          }
-        });
-      }
-
+      // Single owner for statusMediaModalFileInput change is chat.js (calls activateTrimmer / hideTrimmer)
       const removeBtn = document.getElementById('removeStatusMediaPreviewBtn');
       if (removeBtn && !removeBtn.dataset.trimmerAutoBound) {
         removeBtn.dataset.trimmerAutoBound = 'true';
@@ -793,7 +784,8 @@
     // =========================================================================
     async generateFilmstripThumbnails(videoSrc, duration) {
       const stripContainer = document.getElementById('trimmerFilmstripStrip');
-      if (!stripContainer || this.isGeneratingFilmstrip) return;
+      if (!stripContainer) return;
+      const genToken = (this._filmstripGenToken = (this._filmstripGenToken || 0) + 1);
       this.isGeneratingFilmstrip = true;
 
       // Seed placeholder cells with sleek gradient tiles
@@ -805,20 +797,29 @@
         stripContainer.appendChild(frame);
       }
 
+      let offVideo = null;
+      let offCanvas = null;
       try {
-        const offVideo = document.createElement('video');
+        offVideo = document.createElement('video');
         offVideo.preload = 'auto';
         offVideo.muted = true;
         offVideo.playsInline = true;
         offVideo.src = videoSrc;
 
         await new Promise((res) => {
-          offVideo.onloadedmetadata = () => res();
-          offVideo.onerror = () => res();
-          setTimeout(res, 2500);
+          const done = () => {
+            clearTimeout(metaTimer);
+            offVideo.onloadedmetadata = null;
+            offVideo.onerror = null;
+            res();
+          };
+          const metaTimer = setTimeout(done, 2500);
+          offVideo.onloadedmetadata = done;
+          offVideo.onerror = done;
         });
+        if (genToken !== this._filmstripGenToken) return;
 
-        const offCanvas = document.createElement('canvas');
+        offCanvas = document.createElement('canvas');
         offCanvas.width = 120;
         offCanvas.height = 68;
         const ctx = offCanvas.getContext('2d', { willReadFrequently: true });
@@ -827,17 +828,20 @@
         const interval = duration / FILMSTRIP_FRAME_COUNT;
 
         for (let i = 0; i < FILMSTRIP_FRAME_COUNT; i++) {
+          if (genToken !== this._filmstripGenToken) break;
           const targetTime = Math.min(duration - 0.05, i * interval + (interval / 2));
           offVideo.currentTime = targetTime;
 
           await new Promise((resolve) => {
             const onSeek = () => {
+              clearTimeout(seekTimer);
               offVideo.removeEventListener('seeked', onSeek);
               resolve();
             };
+            const seekTimer = setTimeout(onSeek, 300);
             offVideo.addEventListener('seeked', onSeek);
-            setTimeout(resolve, 300);
           });
+          if (genToken !== this._filmstripGenToken) break;
 
           if (ctx && offVideo.videoWidth > 0 && cells[i]) {
             ctx.drawImage(offVideo, 0, 0, offCanvas.width, offCanvas.height);
@@ -847,13 +851,22 @@
             cells[i].style.backgroundPosition = 'center';
           }
         }
-
-        offVideo.removeAttribute('src');
-        offVideo.load();
       } catch (err) {
         console.warn('[TRIMMER] Filmstrip extraction fallback:', err);
       } finally {
-        this.isGeneratingFilmstrip = false;
+        if (offVideo) {
+          try {
+            offVideo.removeAttribute('src');
+            offVideo.load();
+          } catch (_) {}
+        }
+        if (offCanvas) {
+          offCanvas.width = 0;
+          offCanvas.height = 0;
+        }
+        if (genToken === this._filmstripGenToken) {
+          this.isGeneratingFilmstrip = false;
+        }
       }
     }
 

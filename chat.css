@@ -19411,7 +19411,6 @@ body.in-conversation #bottomNav {
 .calls-modal-card,
 .reconstructed-search-modal,
 .terminal-modal-box,
-.create-status-content,
 .nexbot-modal-container,
 .radar-modal-container,
 .vault-modal-container,
@@ -19452,7 +19451,6 @@ body.in-conversation #bottomNav {
 .chronex-hud-header,
 .calls-modal-head,
 .search-modal-header,
-.create-status-header,
 .reconstructed-search-modal .search-modal-header,
 #e2eeInspectorModal > div > div:first-child {
   position: sticky !important;

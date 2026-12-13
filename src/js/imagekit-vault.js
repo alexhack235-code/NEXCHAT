@@ -47,11 +47,23 @@ async function getAuthHeaders(baseHeaders = {}) {
   return headers;
 }
 
+const resolveApiEndpoint = (path) => {
+  if (typeof window !== 'undefined') {
+    const portNum = Number(window.location?.port || 0);
+    const isDesktopLocalHost = window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
+    if (isDesktopLocalHost || window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:') {
+      return `https://nexchat-drab.vercel.app${path}`;
+    }
+  }
+  return path;
+};
+
 export async function getImageKitAuthParameters(vaultIndex) {
-  const url = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
+  const rel = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
+  const url = resolveApiEndpoint(rel);
   const headers = await getAuthHeaders();
   const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 4000);
+  const tid = setTimeout(() => controller.abort(), 6000);
   try {
     const resp = await fetch(url, { headers, signal: controller.signal });
     if (!resp.ok) {

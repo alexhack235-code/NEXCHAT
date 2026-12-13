@@ -504,207 +504,13 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .chat-options-dropdo
 /* --------------------------------------------------------------------------
    5. CRITICAL: ADD STATUS (#createStatusModal), ADD BADGE & TOAST POSITION
    -------------------------------------------------------------------------- */
-#createStatusModal#createStatusModal,
-#createStatusModal.status-studio-modal {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  max-width: 100vw !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 0 !important;
-  background: #000000 !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  align-items: stretch !important;
-  justify-content: stretch !important;
-  animation: none !important;
-  transform: none !important;
-  overflow: hidden !important;
-  box-sizing: border-box !important;
-}
-
-#createStatusModal#createStatusModal > .status-studio-card,
-#createStatusModal .status-studio-card {
-  width: 100vw !important;
-  max-width: 100vw !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
-  min-height: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 0 !important;
-  background: #000000 !important;
-  background-color: #000000 !important;
-  color: #f8fafc !important;
-  box-shadow: none !important;
-  display: flex !important;
-  flex-direction: column !important;
-  overflow: hidden !important;
-  box-sizing: border-box !important;
-  animation: none !important;
-}
-
-#createStatusModal .status-studio-header,
-#createStatusModal .status-studio-tabs {
-  flex-shrink: 0 !important;
-}
-
-#createStatusModal .status-studio-body {
-  flex: 1 1 0% !important;
-  min-height: 0 !important;
-  overflow-y: auto !important;
-  overflow-x: hidden !important;
-  overscroll-behavior: contain !important;
-  -webkit-overflow-scrolling: touch !important;
-}
-
-#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaDropZone.has-preview) .status-studio-body,
-#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: block"]) .status-studio-body,
-#createStatusModal:has(#statusTabMediaPane:not([style*="display: none"]):not([style*="display:none"]) #statusMediaPreviewBox[style*="display: flex"]) .status-studio-body {
-  padding: 0 !important;
-  gap: 0 !important;
-  overflow: hidden !important;
-}
-
-#createStatusModal .status-studio-dropzone.has-preview,
-#createStatusModal #statusMediaDropZone:has(#statusMediaPreviewBox[style*="display: block"]),
-#createStatusModal #statusMediaDropZone:has(#statusMediaPreviewBox[style*="display: flex"]) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  max-height: 100% !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 0 !important;
-  background: #000000 !important;
-  aspect-ratio: auto !important;
-  flex: 1 1 0% !important;
-}
-
-#createStatusModal .status-studio-preview-card {
-  flex: 1 1 0% !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  max-height: 100% !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 0 !important;
-  aspect-ratio: auto !important;
-  background: #000000 !important;
-  overflow: hidden !important;
-}
-
-#createStatusModal .status-studio-preview-media {
-  width: 100% !important;
-  height: 100% !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-  object-fit: contain !important;
-  background: #000000 !important;
-}
-
-#createStatusModal .status-studio-tabs {
-  display: flex !important;
-  flex-wrap: nowrap !important;
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
-  -webkit-overflow-scrolling: touch !important;
-  scrollbar-width: none !important;
-  padding-right: 28px !important;
-  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%) !important;
-  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%) !important;
-}
-
-#createStatusModal .status-studio-tabs::-webkit-scrollbar {
-  display: none !important;
-}
-
-#createStatusModal .status-studio-tab-btn {
-  flex: 1 0 auto !important;
-  min-height: 44px !important;
-  white-space: nowrap !important;
-  flex-shrink: 0 !important;
-  padding: 8px 14px !important;
-  font-size: 13px !important;
-}
-
-#createStatusModal .status-caption-input-inner {
-  min-height: 48px !important;
-  padding: 4px 14px !important;
-}
-
-#createStatusModal .status-caption-field,
-#statusMediaCaptionInput {
-  min-height: 44px !important;
-  font-size: 14px !important;
-  line-height: 1.4 !important;
-}
-
-#createStatusModal .status-studio-footer {
-  flex-shrink: 0 !important;
-  position: relative !important;
-  bottom: auto !important;
-  z-index: 25 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
-}
-
-#createStatusModal .status-studio-footer-action-row {
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: stretch !important;
-  gap: 10px !important;
-  width: 100% !important;
-  max-width: 100% !important;
-}
-
-#createStatusModal .status-studio-meta-pills {
-  width: 100% !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  flex-wrap: wrap !important;
-  gap: 8px !important;
-}
-
-#createStatusModal .status-ttl-badge,
-#createStatusModal .status-audience-pill {
-  white-space: nowrap !important;
-  flex-shrink: 0 !important;
-  font-size: 12px !important;
-}
-
-#createStatusModal .status-studio-btn-group {
-  display: flex !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  gap: 10px !important;
-}
-
-#createStatusModal .status-cancel-btn,
-#createStatusModal .status-publish-btn,
-#createStatusModal .share-status-btn,
-#publishStatusBtn {
-  min-height: 44px !important;
-  white-space: nowrap !important;
-  box-sizing: border-box !important;
-}
-
-@media (max-width: 600px) {
+@media (max-width: 767px) {
   #createStatusModal#createStatusModal,
   #createStatusModal.status-studio-modal {
     padding: 0 !important;
+    background: #05080d !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
   }
 
   #createStatusModal#createStatusModal > .status-studio-card,
@@ -718,46 +524,39 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .chat-options-dropdo
   }
 
   #createStatusModal .status-studio-header {
-    padding: calc(env(safe-area-inset-top, 0px) + 6px) 12px 6px 12px !important;
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px 12px !important;
   }
 
   #createStatusModal .status-studio-body {
-    padding: 10px 12px !important;
-  }
-
-  #createStatusModal .status-studio-dropzone:not(.has-preview):not(:has(#statusMediaPreviewBox[style*="display: block"])):not(:has(#statusMediaPreviewBox[style*="display: flex"])) {
-    min-height: 200px !important;
-    max-height: none !important;
-    padding: 18px 14px !important;
+    padding: 12px !important;
   }
 
   #createStatusModal .status-studio-footer {
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 12px !important;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 12px !important;
   }
+}
 
-  #createStatusModal .status-studio-footer-action-row {
-    gap: 8px !important;
-  }
+#createStatusModal .status-studio-card {
+  overscroll-behavior: contain;
+}
 
-  #createStatusModal .status-studio-btn-group {
-    flex-direction: row !important;
-    gap: 8px !important;
-  }
+#createStatusModal .status-studio-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 
-  #createStatusModal .status-cancel-btn {
-    flex: 0 0 auto !important;
-    width: auto !important;
-    min-width: 84px !important;
-    justify-content: center !important;
-  }
-
-  #createStatusModal .status-publish-btn,
-  #createStatusModal .share-status-btn,
-  #publishStatusBtn {
-    flex: 1 1 0% !important;
-    min-width: 0 !important;
-    justify-content: center !important;
-  }
+#createStatusModal .status-studio-tab-btn,
+#createStatusModal .status-cancel-btn,
+#createStatusModal .status-publish-btn,
+#createStatusModal .share-status-btn,
+#publishStatusBtn {
+  min-height: 44px;
+  white-space: nowrap;
+  box-sizing: border-box;
 }
 
 /* My Status "+" Add Button: >=44x44px hit target preserving 22px crisp badge visual */

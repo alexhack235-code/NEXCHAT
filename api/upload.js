@@ -109,12 +109,15 @@ export default async function handler(req, res) {
   const uploadType = req.headers['x-upload-type'] || req.query.type || 'media';
   const vaultParam = req.headers['x-vault-index'] !== undefined ? req.headers['x-vault-index'] : req.query.vault;
 
+  // Clean filename before security checks so sanitization cannot introduce unsafe patterns or bypass validation
+  const sanitizedFilename = String(rawFilename).replace(/[^a-zA-Z0-9_\-\.\/]/g, '_');
+
   // Immediate Defense: Reject dangerous file extensions (raw and decoded) immediately
-  let decodedFilename = String(rawFilename);
+  let decodedFilename = sanitizedFilename;
   try {
     decodedFilename = decodeURIComponent(decodedFilename);
   } catch (_) {}
-  if (DANGEROUS_EXTENSIONS.test(rawFilename) || DANGEROUS_EXTENSIONS.test(decodedFilename)) {
+  if (DANGEROUS_EXTENSIONS.test(sanitizedFilename) || DANGEROUS_EXTENSIONS.test(decodedFilename)) {
     return res.status(403).json({
       error: 'Prohibited file extension. Executable and script uploads are strictly forbidden.',
       code: 'PROHIBITED_EXTENSION'
@@ -130,7 +133,7 @@ export default async function handler(req, res) {
   }
 
   // 2. Prevent path / user spoofing: authenticated users must upload to their own UID path segment
-  if (!isOwnedBlobPath(rawFilename, authenticatedUser.uid, { allowGroupAttachments: true })) {
+  if (!isOwnedBlobPath(sanitizedFilename, authenticatedUser.uid, { allowGroupAttachments: true })) {
     return res.status(403).json({ error: 'Uploads must be stored under the signed-in user ID.' });
   }
 
@@ -145,26 +148,23 @@ export default async function handler(req, res) {
     }
 
     // 2. Security Check: Path Traversal & Extension Sanitizer
-    const pathCheck = validatePathname(rawFilename);
+    const pathCheck = validatePathname(sanitizedFilename);
     if (!pathCheck.valid) {
       return res.status(400).json({ error: `Invalid pathname: ${pathCheck.error}`, code: 'PATH_TRAVERSAL_DETECTED' });
     }
 
-    // 3. Security Check: Content-Type MIME type inspection (block text/html, SVG, JS, WASM)
+    // 3. Security Check: Content-Type MIME type inspection (block missing/text/html, SVG, JS, WASM)
     const reqContentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (
-      reqContentType &&
-      (BLOCKED_CONTENT_TYPES.has(reqContentType) ||
-        !ALLOWED_MIME_PREFIXES.some(prefix => reqContentType === prefix || (prefix.endsWith('/') && reqContentType.startsWith(prefix)) || (prefix.endsWith('.') && reqContentType.startsWith(prefix))))
+      !reqContentType ||
+      BLOCKED_CONTENT_TYPES.has(reqContentType) ||
+      !ALLOWED_MIME_PREFIXES.some(prefix => reqContentType === prefix || (prefix.endsWith('/') && reqContentType.startsWith(prefix)) || (prefix.endsWith('.') && reqContentType.startsWith(prefix)))
     ) {
       return res.status(415).json({
-        error: `Unsupported Media Type: "${reqContentType}". Only safe images, videos, audio, and documents are permitted.`,
+        error: `Unsupported Media Type: "${reqContentType || 'missing'}". Only safe images, videos, audio, and documents are permitted.`,
         code: 'UNSUPPORTED_MEDIA_TYPE'
       });
     }
-
-    // Clean filename
-    const sanitizedFilename = rawFilename.replace(/[^a-zA-Z0-9_\-\.\/]/g, '_');
 
     let token = '';
     let accessMode = req.headers['x-access-mode'] || req.query.access || 'public';
@@ -268,6 +268,7 @@ export default async function handler(req, res) {
     try {
       const coldResp = await fetch(COLD_VAULT_BLOB_URL, {
         method: 'POST',
+        signal: AbortSignal.timeout(6000),
         headers: {
           'Content-Type': reqContentType || 'application/octet-stream',
           'x-nexchat-secret': NEXCHAT_SECRET,

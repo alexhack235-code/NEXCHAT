@@ -52,7 +52,13 @@ for (const folder of folders) {
 
 // Copy root web files (e.g. sw.js, robots.txt, sitemap.xml) missed by Vite bundler
 const rootFileExtensions = ['.js', '.css', '.json', '.svg', '.ico', '.png', '.jpg', '.webp', '.html'];
-const sensitiveFiles = ['NEXCHAT_API_KEYS_FOR_DEVELOPER.txt', 'FIREBASE-SECURITY-RULES.txt', 'FIREBASE-STORAGE-RULES.txt', 'REALTIME-DATABASE-RULES.txt', 'AI_NEXT_TASKS.txt', 'NEXCHAT_BUG_HUNT_REPORT.txt', 'swarm-report.txt', 'tunnel_url.txt'];
+const sensitiveFiles = [
+  'NEXCHAT_API_KEYS_FOR_DEVELOPER.txt', 'FIREBASE-SECURITY-RULES.txt', 'FIREBASE-STORAGE-RULES.txt',
+  'REALTIME-DATABASE-RULES.txt', 'AI_NEXT_TASKS.txt', 'NEXCHAT_BUG_HUNT_REPORT.txt', 'swarm-report.txt',
+  'tunnel_url.txt', 'email-config.json', 'email-config.example.json', 'config.json', 'package.json',
+  'package-lock.json', 'vercel.json', 'firebase.json', 'firebase.secondary.json', 'firestore.indexes.json',
+  'firestore2.indexes.json', 'tsconfig.json', 'middleware.js', 'cors.json', 'firebase-storage-cors.json'
+];
 const allowedExtraFiles = ['robots.txt', 'sitemap.xml'];
 
 const rootFiles = fs.readdirSync('.').filter(file => {

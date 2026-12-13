@@ -522,7 +522,7 @@
       if (isCorsSafe) {
         attachAndPlay(this.dspVoiceAudioEl, true, true);
       } else {
-        attachAndPlay(this.dspVoiceAudioEl, true, true);
+        attachAndPlay(this._getPlainFallbackVoiceAudio(), false, false);
       }
     }
 
@@ -679,6 +679,9 @@
       let chunks = [];
 
       const setAudioBlob = (blob) => {
+        if (this.recordedAudioUrl) {
+          try { URL.revokeObjectURL(this.recordedAudioUrl); } catch (_) {}
+        }
         this.recordedAudioBlob = blob;
         this.recordedAudioUrl = blob ? URL.createObjectURL(blob) : null;
         if (typeof window !== 'undefined') {
