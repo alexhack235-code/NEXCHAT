@@ -149,8 +149,20 @@
       const hasPurgedThisSession = sessionStorage.getItem('nex_cache_purged_session') === 'true';
       const isFreshLogin = sessionStorage.getItem('nex_fresh_login_refresh') === 'true' || window.location.search.includes('fresh=');
 
+      try {
+        const bootParams = new URLSearchParams(window.location.search);
+        const pendingJoin = bootParams.get('joinGroup');
+        const pendingCode = bootParams.get('code');
+        if (pendingJoin) {
+          localStorage.setItem('nex_pending_join_group', JSON.stringify({ groupId: pendingJoin, code: pendingCode || '', ts: Date.now() }));
+        }
+      } catch (_) {}
+
       if (window.location.search.includes('fresh=')) {
-        const cleanUrl = window.location.pathname + window.location.hash;
+        const cleanedParams = new URLSearchParams(window.location.search);
+        cleanedParams.delete('fresh');
+        const qs = cleanedParams.toString();
+        const cleanUrl = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
         window.history.replaceState(null, '', cleanUrl);
       }
 

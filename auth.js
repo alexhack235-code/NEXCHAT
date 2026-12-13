@@ -1023,10 +1023,39 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+function buildChatRedirectTarget(baseTarget = 'chat.html') {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const joinGroup = params.get('joinGroup');
+    const code = params.get('code');
+    if (joinGroup) {
+      localStorage.setItem('nex_pending_join_group', JSON.stringify({ groupId: joinGroup, code: code || '', ts: Date.now() }));
+      const qs = new URLSearchParams();
+      qs.set('joinGroup', joinGroup);
+      if (code) qs.set('code', code);
+      const sep = baseTarget.includes('?') ? '&' : '?';
+      return `${baseTarget}${sep}${qs.toString()}`;
+    }
+    const storedRaw = localStorage.getItem('nex_pending_join_group');
+    if (storedRaw) {
+      const stored = JSON.parse(storedRaw);
+      if (stored && stored.groupId && (!stored.ts || Date.now() - stored.ts < 3600000)) {
+        const qs = new URLSearchParams();
+        qs.set('joinGroup', stored.groupId);
+        if (stored.code) qs.set('code', stored.code);
+        const sep = baseTarget.includes('?') ? '&' : '?';
+        return `${baseTarget}${sep}${qs.toString()}`;
+      }
+    }
+  } catch (_) {}
+  return baseTarget;
+}
+
 async function clearCacheAndRedirectToChat(targetUrl = 'chat.html', forceOnce = false) {
+  const resolvedTarget = buildChatRedirectTarget(targetUrl);
   const hasPurgedThisSession = sessionStorage.getItem('nex_cache_purged_session') === 'true';
   if (hasPurgedThisSession && !forceOnce) {
-    window.location.replace(targetUrl);
+    window.location.replace(resolvedTarget);
     return;
   }
 
@@ -1044,8 +1073,8 @@ async function clearCacheAndRedirectToChat(targetUrl = 'chat.html', forceOnce = 
   } catch (e) {
     console.warn('[AUTH] Cache clearance notice:', e);
   } finally {
-    const sep = targetUrl.includes('?') ? '&' : '?';
-    window.location.replace(`${targetUrl}${sep}fresh=${Date.now()}`);
+    const sep = resolvedTarget.includes('?') ? '&' : '?';
+    window.location.replace(`${resolvedTarget}${sep}fresh=${Date.now()}`);
   }
 }
 
@@ -1061,10 +1090,11 @@ function redirectIfOnAuthPage(user) {
       });
     } catch (_) { }
 
+    const chatTarget = buildChatRedirectTarget('chat.html');
     if (sessionStorage.getItem('nex_cache_purged_session') === 'true') {
-      window.location.replace('chat.html');
+      window.location.replace(chatTarget);
     } else {
-      clearCacheAndRedirectToChat('chat.html', true);
+      clearCacheAndRedirectToChat(chatTarget, true);
     }
   }
 }

@@ -1,4 +1,23 @@
-import { doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, deleteField } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
+import { doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, deleteField } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
+
+function generateCryptographicInviteCode(len = 16) {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  try {
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const bytes = new Uint8Array(len);
+      crypto.getRandomValues(bytes);
+      for (let i = 0; i < len; i++) {
+        out += chars[bytes[i] % chars.length];
+      }
+      return out;
+    }
+  } catch (_) {}
+  for (let i = 0; i < len; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return out;
+}
 import { db, auth } from '../../../firebase-config.js';
 import { getUserRole, hasPermission, PERMISSIONS } from './group-permissions.js';
 import { cacheGroup, getCachedGroup, cacheUserProfile, getCachedUserProfiles } from './group-cache.js';
@@ -158,8 +177,7 @@ export async function createGroup(params) {
       throw new Error(`Group member limit exceeded: maximum allowed is ${MAX_GROUP_MEMBERS} members (provided ${memberArray.length})`);
     }
 
-    const inviteCode = Math.random().toString(36).substring(2, 10);
-    const inviteLink = `${window.location.origin}?joinGroup=${inviteCode}`;
+    const inviteCode = generateCryptographicInviteCode(16);
 
     const groupData = {
       name: params.name,
@@ -186,7 +204,27 @@ export async function createGroup(params) {
     };
 
     const groupRef = await addDoc(collection(db, 'groups'), groupData);
-    return { groupId: groupRef.id, inviteLink };
+    const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
+    const inviteLink = `${window.location.origin}${pathname}chat.html?joinGroup=${encodeURIComponent(groupRef.id)}&code=${encodeURIComponent(inviteCode)}`;
+
+    try {
+      await setDoc(doc(db, 'groupInvites', inviteCode), {
+        groupId: groupRef.id,
+        inviteCode,
+        name: String(params.name || 'Group').slice(0, 128),
+        description: String(params.description || '').slice(0, 500),
+        profilePic: params.profilePicUrl || null,
+        privacy: params.privacy || 'public',
+        approval: params.approval || 'auto',
+        memberCount: memberArray.length,
+        createdBy: currentUser.uid,
+        updatedAt: serverTimestamp()
+      });
+    } catch (invErr) {
+      console.warn('[GROUP SERVICE] Invite lookup doc notice:', invErr);
+    }
+
+    return { groupId: groupRef.id, inviteLink, inviteCode };
   } catch (error) {
     console.error('Error creating group:', error);
     throw error;
@@ -1169,14 +1207,35 @@ export async function regenerateInviteLink(groupId) {
     const hasPerm = hasPermission(groupData, currentUser.uid, PERMISSIONS.MANAGE_SETTINGS);
     if (!hasPerm) throw new Error('Insufficient permissions to regenerate invite link');
 
-    const newCode = Math.random().toString(36).substring(2, 10);
+    const oldCode = groupData && typeof groupData.inviteCode === 'string' ? groupData.inviteCode : '';
+    const newCode = generateCryptographicInviteCode(16);
     const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
-    const inviteLink = `${window.location.origin}${pathname}chat.html?joinGroup=${encodeURIComponent(groupId)}&code=${newCode}`;
+    const inviteLink = `${window.location.origin}${pathname}chat.html?joinGroup=${encodeURIComponent(groupId)}&code=${encodeURIComponent(newCode)}`;
 
     const groupRef = doc(db, 'groups', groupId);
     await updateDoc(groupRef, {
       inviteCode: newCode
     });
+
+    try {
+      if (oldCode && oldCode !== newCode) {
+        await deleteDoc(doc(db, 'groupInvites', oldCode)).catch(() => {});
+      }
+      await setDoc(doc(db, 'groupInvites', newCode), {
+        groupId,
+        inviteCode: newCode,
+        name: String(groupData?.name || 'Group').slice(0, 128),
+        description: String(groupData?.description || '').slice(0, 500),
+        profilePic: groupData?.profilePic || null,
+        privacy: groupData?.privacy || 'public',
+        approval: groupData?.approval || 'auto',
+        memberCount: Array.isArray(groupData?.members) ? groupData.members.length : 1,
+        createdBy: currentUser.uid,
+        updatedAt: serverTimestamp()
+      });
+    } catch (invErr) {
+      console.warn('[GROUP SERVICE] Invite lookup doc update notice:', invErr);
+    }
 
     return inviteLink;
   } catch (error) {

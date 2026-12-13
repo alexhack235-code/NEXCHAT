@@ -949,6 +949,7 @@ const _isSameBootAccount = Boolean(myUID && (!_lastBootUid || _lastBootUid === m
 let myUsername = _isSameBootAccount ? (localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || localStorage.getItem('username') || localStorage.getItem('auth_name') || null) : null;
 let currentJoinModalGroupId = null;
 let currentJoinRequestDocId = null;
+let currentJoinModalGroupData = null;
 let myProfilePic = _isSameBootAccount ? (localStorage.getItem('myProfilePic') || localStorage.getItem('auth_profile_pic') || null) : null;
 if (myUID) window.myUID = myUID;
 if (myUsername) window.myUsername = myUsername;
@@ -22813,48 +22814,80 @@ function copyGroupLink(link) {
 showNotif('Failed to copy link', 'error', 2000);
   });
 }
-async function handleGroupJoinLink(groupId) {
+async function handleGroupJoinLink(groupId, inviteCode = '') {
   try {
-    if (!myUID) {
-      showNotif('Please log in first', 'error', 3000);
-return;
+    const activeUid = myUID || auth?.currentUser?.uid;
+    if (!activeUid) {
+      try {
+        localStorage.setItem('nex_pending_join_group', JSON.stringify({ groupId: String(groupId || ''), code: String(inviteCode || ''), ts: Date.now() }));
+      } catch (_) {}
+      showNotif('Please log in first to open this group invite', 'info', 3500);
+      return;
     }
-console.log(`?? Attempting to join group: ${groupId}`);
-let groupRef = doc(db, 'groups', groupId);
-    let groupSnap = await getDoc(groupRef);
-    let effectiveGroupId = groupId;
-if (!groupSnap.exists()) {
-      // Fallback: check if groupId is an 8-character invite code
-try {
-        const codeQuery = query(collection(db, 'groups'), where('inviteCode', '==', groupId));
-        const codeSnap = await getDocs(codeQuery);
-if (!codeSnap.empty) {
-          groupSnap = codeSnap.docs[0];
-effectiveGroupId = groupSnap.id;
-groupRef = doc(db, 'groups', effectiveGroupId);
+
+    const lookupCode = String(inviteCode || '').trim() || (!String(groupId || '').startsWith('-') ? String(groupId || '').trim() : '');
+    let effectiveGroupId = String(groupId || '').trim();
+    let invitePreview = null;
+
+    if (lookupCode) {
+      try {
+        const invSnap = await getDoc(doc(db, 'groupInvites', lookupCode));
+        if (invSnap.exists()) {
+          invitePreview = invSnap.data() || null;
+          if (invitePreview && invitePreview.groupId) {
+            effectiveGroupId = invitePreview.groupId;
+          }
         }
-      } catch (codeErr) {
-        console.warn('Invite code lookup notice:', codeErr);
+      } catch (invErr) {
+        console.warn('Invite lookup notice:', invErr?.code || invErr?.message || invErr);
       }
     }
-if (!groupSnap.exists()) {
-      showNotif('Group not found or link expired', 'error', 3000);
-console.error('Group not found:', groupId);
-return;
+
+    let groupSnap = null;
+    if (effectiveGroupId) {
+      try {
+        const snap = await getDoc(doc(db, 'groups', effectiveGroupId));
+        if (snap.exists()) {
+          groupSnap = snap;
+        }
+      } catch (grpErr) {
+        if (grpErr?.code !== 'permission-denied') {
+          console.warn('Group fetch notice:', grpErr?.code || grpErr?.message || grpErr);
+        }
+      }
     }
-const groupData = groupSnap.data();
-groupId = effectiveGroupId;
-if (groupData.members && groupData.members.includes(myUID)) {
-      console.log('? User already a member of this group');
-showNotif(`You're already a member of "${groupData.name}"`, 'info', 2000);
-await openChat(groupId, groupData.name, (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg'), 'group');
-return;
+
+    if (!groupSnap && !invitePreview && effectiveGroupId) {
+      try {
+        const codeQuery = query(collection(db, 'groups'), where('inviteCode', '==', effectiveGroupId));
+        const codeSnap = await getDocs(codeQuery);
+        if (!codeSnap.empty) {
+          groupSnap = codeSnap.docs[0];
+          effectiveGroupId = groupSnap.id;
+        }
+      } catch (codeErr) {
+        console.warn('Legacy invite lookup notice:', codeErr?.code || codeErr?.message || codeErr);
+      }
     }
-showGroupJoinModal(groupData, groupId);
-return;
-} catch (error) {
-    console.error('? Error joining group:', error);
-showNotif(`Error joining group: ${error.message}`, 'error', 3000);
+
+    const groupData = (groupSnap && groupSnap.data()) || invitePreview;
+    if (!groupData || !effectiveGroupId) {
+      showNotif('Group not found or invite link expired', 'error', 3500);
+      return;
+    }
+
+    groupId = effectiveGroupId;
+    if (Array.isArray(groupData.members) && groupData.members.includes(activeUid)) {
+      showNotif(`You're already a member of "${groupData.name || 'Group'}"`, 'info', 2000);
+      await openChat(groupId, groupData.name || 'Group', groupData.profilePic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg'), 'group');
+      return;
+    }
+
+    showGroupJoinModal(groupData, groupId);
+    return;
+  } catch (error) {
+    console.error('Error joining group:', error);
+    showNotif(`Error joining group: ${error.message}`, 'error', 3000);
   }
 }
 function showGroupJoinModal(groupData, groupId) {
@@ -22868,22 +22901,31 @@ function showGroupJoinModal(groupData, groupId) {
   const statusEl = document.getElementById('joinGroupStatus');
   const requestBtn = document.getElementById('joinGroupRequestBtn');
   const cancelBtn = document.getElementById('cancelGroupRequestBtn');
-if (!modal || !myUID) return;
+  const activeUid = myUID || auth?.currentUser?.uid;
+if (!modal || !activeUid) return;
 currentJoinModalGroupId = groupId;
+currentJoinModalGroupData = groupData || null;
 currentJoinRequestDocId = null;
 if (iconEl) iconEl.src = groupData.profilePic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg');
 if (nameEl) nameEl.textContent = groupData.name || 'Group';
 if (descEl) descEl.textContent = groupData.description || 'No description provided.';
-  const members = groupData.members || [];
-if (memberCountEl) memberCountEl.textContent = `${members.length} members`;
+  const members = Array.isArray(groupData.members) ? groupData.members : [];
+  const memberCountDisplay = members.length > 0 ? members.length : Math.max(1, Number(groupData.memberCount) || 1);
+if (memberCountEl) memberCountEl.textContent = `${memberCountDisplay} members`;
 if (approvalStatusEl) approvalStatusEl.textContent = (groupData.privacy === 'private' || groupData.approval === 'admin') ? 'Admin approval required' : 'Auto-join';
 if (statusEl) statusEl.textContent = (groupData.privacy === 'private' || groupData.approval === 'admin') ? 'This group requires approval before joining.' : 'You can join freely without approval.';
 if (memberListEl) memberListEl.innerHTML = '';
   const displayMembers = members.slice(0, 4);
+if (displayMembers.length === 0 && memberListEl) {
+    const noticeChip = document.createElement('span');
+    noticeChip.style.cssText = 'background: rgba(56,189,248,0.12); color: #94a3b8; padding: 6px 10px; border-radius: 999px; font-size: 12px;';
+    noticeChip.textContent = 'Private member list protected until approved';
+    memberListEl.appendChild(noticeChip);
+  }
 displayMembers.forEach(memberId => {
     const chip = document.createElement('span');
 chip.style.cssText = 'background: rgba(0,255,102,0.1); color: #fff; padding: 6px 10px; border-radius: 999px; font-size: 12px;';
-chip.textContent = memberId === myUID ? 'You' : memberId;
+chip.textContent = memberId === activeUid ? 'You' : memberId;
 memberListEl.appendChild(chip);
   });
 if (members.length > 4) {
@@ -22894,7 +22936,7 @@ memberListEl.appendChild(more);
   }
 requestBtn.disabled = false;
 cancelBtn.style.display = 'none';
-getDocs(query(collection(db, 'groupJoinRequests'), where('groupId', '==', groupId), where('userId', '==', myUID), where('status', '==', 'pending')))
+getDocs(query(collection(db, 'groupJoinRequests'), where('groupId', '==', groupId), where('userId', '==', activeUid), where('status', '==', 'pending')))
 .then(snapshot => {
       if (!snapshot.empty) {
         const requestId = snapshot.docs[0].id;
@@ -22925,8 +22967,15 @@ requestBtn.textContent = '[SENDING REQUEST...]';
   }
 try {
     const groupRef = doc(db, 'groups', currentJoinModalGroupId);
-    const groupSnap = await getDoc(groupRef);
-if (!groupSnap.exists()) {
+    let groupSnap = null;
+    try {
+      const snap = await getDoc(groupRef);
+      if (snap.exists()) groupSnap = snap;
+    } catch (grpErr) {
+      if (grpErr?.code !== 'permission-denied') throw grpErr;
+    }
+    const groupData = (groupSnap && groupSnap.data()) || currentJoinModalGroupData;
+if (!groupData) {
       showNotif('Group not found', 'error');
 if (requestBtn) {
         requestBtn.disabled = false;
@@ -22934,20 +22983,19 @@ requestBtn.textContent = 'Request to Join Group';
       }
 return;
     }
-const groupData = groupSnap.data();
-    const isAdminApproval = groupData.approval === 'admin' || groupData.privacy === 'private';
-if (!groupData.members) groupData.members = [];
-if (groupData.members.includes(uid)) {
+const isAdminApproval = groupData.approval === 'admin' || groupData.privacy === 'private';
+    const membersArr = Array.isArray(groupData.members) ? groupData.members : [];
+if (membersArr.includes(uid)) {
       showNotif(`You are already a member of "${groupData.name}"`, 'info');
 closeGroupJoinModal();
 return;
     }
-if (groupData.members.length >= 100) {
+if (membersArr.length >= 100 || (Number(groupData.memberCount) || 0) >= 100) {
       showNotif(`Group capacity reached: "${groupData.name}" has reached the maximum limit of 100 members.`, 'error', 4500);
 closeGroupJoinModal();
 return;
     }
-if (!isAdminApproval) {
+if (!isAdminApproval && groupSnap) {
       await updateDoc(groupRef, {
         members: arrayUnion(uid)
       });
@@ -22985,12 +23033,11 @@ requestBtn.disabled = true;
 if (cancelBtn) cancelBtn.style.display = 'block';
   } catch (error) {
     console.error('Error submitting group join request:', error);
-showNotif('[TRANSMITTED] Join request queued for admin review.', 'success', 4000);
+showNotif(`Could not send join request: ${error?.message || 'Permission or network error'}`, 'error', 4000);
 if (requestBtn) {
-      requestBtn.textContent = '[REQUEST PENDING APPROVAL]';
-requestBtn.disabled = true;
+      requestBtn.textContent = 'Request to Join Group';
+requestBtn.disabled = false;
     }
-if (cancelBtn) cancelBtn.style.display = 'block';
   }
 }
 async function cancelGroupJoinRequest() {
@@ -23033,6 +23080,7 @@ function closeGroupJoinModal() {
   const modal = document.getElementById('groupJoinModal');
 if (modal) modal.style.display = 'none';
 currentJoinModalGroupId = null;
+currentJoinModalGroupData = null;
 currentJoinRequestDocId = null;
 }
 window.submitGroupJoinRequest = submitGroupJoinRequest;
@@ -23040,20 +23088,85 @@ window.cancelGroupJoinRequest = cancelGroupJoinRequest;
 window.closeGroupJoinModal = closeGroupJoinModal;
 window.showGroupJoinModal = showGroupJoinModal;
 window.handleGroupJoinLink = handleGroupJoinLink;
+let _joinLinkHandled = false;
 function checkGroupJoinLink() {
+  if (_joinLinkHandled) return;
   const params = new URLSearchParams(window.location.search);
-  const groupId = params.get('joinGroup');
-if (groupId) {
-    console.log(`?? Detected group join link: ${groupId}`);
-    const checkInterval = setInterval(async () => {
-      if (myUID && auth.currentUser) {
-        clearInterval(checkInterval);
-await handleGroupJoinLink(groupId);
-window.history.replaceState({}, document.title, window.location.pathname);
+  let groupId = params.get('joinGroup');
+  let code = params.get('code') || '';
+
+  if (!groupId) {
+    try {
+      const storedRaw = localStorage.getItem('nex_pending_join_group');
+      if (storedRaw) {
+        const stored = JSON.parse(storedRaw);
+        if (stored && stored.groupId && (!stored.ts || Date.now() - stored.ts < 3600000)) {
+          groupId = stored.groupId;
+          code = stored.code || '';
+        } else {
+          localStorage.removeItem('nex_pending_join_group');
+        }
       }
-    }, 500);
-setTimeout(() => clearInterval(checkInterval), 10000);
+    } catch (_) {}
   }
+
+  if (!groupId) return;
+
+  try {
+    localStorage.setItem('nex_pending_join_group', JSON.stringify({ groupId, code, ts: Date.now() }));
+  } catch (_) {}
+
+  const triggerJoin = async () => {
+    if (_joinLinkHandled) return;
+    if (!(myUID || auth?.currentUser?.uid) || !auth?.currentUser) return;
+    _joinLinkHandled = true;
+    try {
+      localStorage.removeItem('nex_pending_join_group');
+    } catch (_) {}
+    await handleGroupJoinLink(groupId, code);
+    const cleaned = new URLSearchParams(window.location.search);
+    cleaned.delete('joinGroup');
+    cleaned.delete('code');
+    const qs = cleaned.toString();
+    window.history.replaceState({}, document.title, window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+  };
+
+  if ((myUID || auth?.currentUser?.uid) && auth?.currentUser) {
+    triggerJoin();
+    return;
+  }
+
+  let unsubAuth = null;
+  let pollTimer = null;
+  let maxTimer = null;
+  const cleanup = () => {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
+    if (typeof unsubAuth === 'function') { try { unsubAuth(); } catch (_) {} unsubAuth = null; }
+  };
+
+  try {
+    unsubAuth = onAuthStateChanged(auth, (u) => {
+      if (u && u.uid) {
+        cleanup();
+        triggerJoin();
+      }
+    });
+  } catch (_) {}
+
+  pollTimer = setInterval(() => {
+    if ((myUID || auth?.currentUser?.uid) && auth?.currentUser) {
+      cleanup();
+      triggerJoin();
+    }
+  }, 400);
+
+  maxTimer = setTimeout(() => {
+    cleanup();
+    if (!_joinLinkHandled && !(auth?.currentUser)) {
+      showNotif('Please sign in to join this invited group.', 'info', 4000);
+    }
+  }, 45000);
 }
 async function initOfflineDB() {
   return new Promise((resolve, reject) => {

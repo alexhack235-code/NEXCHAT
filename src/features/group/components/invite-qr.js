@@ -26,7 +26,17 @@ export function generateInviteLink(groupId) {
 export function generateInviteCode() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let code = '';
-  for (let i = 0; i < 8; i++) {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      for (let i = 0; i < 16; i++) {
+        code += chars.charAt(bytes[i] % chars.length);
+      }
+      return code;
+    }
+  } catch (_) {}
+  for (let i = 0; i < 16; i++) {
     code += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return code;
