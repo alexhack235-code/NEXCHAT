@@ -248,16 +248,20 @@ export class VirtualScroller {
     this._resizeObserver = new ResizeObserver((entries) => {
       if (this._destroyed) return;
       const prevClientHeight = this._lastClientHeight || this._clientHeight;
-      const entry = entries && entries[0];
-      const obsHeight = entry && entry.contentRect ? entry.contentRect.height : 0;
-      this._lastObservedHeight = obsHeight;
-      if (obsHeight > 0) {
-        this._clientHeight = obsHeight;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.target === this._container) {
+          const obsHeight = entry.contentRect ? entry.contentRect.height : 0;
+          this._lastObservedHeight = obsHeight;
+          if (obsHeight > 0) {
+            this._clientHeight = obsHeight;
+          }
+        }
       }
       if (this._resizeRafId != null) return;
       this._resizeRafId = requestAnimationFrame(() => {
         this._resizeRafId = null;
-        if (this._destroyed || this._isPrepending || !this._container || !this._container.isConnected) return;
+        if (this._destroyed || this._isPrepending || this._isScrollingToBottom || !this._container || !this._container.isConnected) return;
         const curClientHeight = this._container.clientHeight || this._lastObservedHeight;
         if (curClientHeight <= 0) return;
         this._clientHeight = curClientHeight;
@@ -278,6 +282,9 @@ export class VirtualScroller {
       });
     });
     this._resizeObserver.observe(this._container);
+    if (this._rendered) {
+      this._resizeObserver.observe(this._rendered);
+    }
   }
 
   _syncScrollToBottomButton() {
@@ -597,6 +604,9 @@ export class VirtualScroller {
         node.classList.add('nex-vs-item');
         if (animateNew && !wasSeen && item.type !== 'date-separator' && item.type !== 'system') {
           node.classList.add('nex-msg-enter');
+          setTimeout(() => {
+            if (node.isConnected) node.classList.remove('nex-msg-enter');
+          }, 280);
         }
         node.dataset.vsId = itemId;
         node.dataset.vsIndex = String(i);
@@ -616,6 +626,7 @@ export class VirtualScroller {
           this._renderItem(item, node, i);
         }
       } else {
+        node.classList.remove('nex-msg-enter');
         node.dataset.vsIndex = String(i);
         if (node._lastRenderedSig !== itemSig && this._renderItem) {
           node._lastRenderedItem = item;
@@ -733,19 +744,19 @@ export class VirtualScroller {
       }
     }
 
-    // Auto-scroll down ONLY if user was at bottom BEFORE this render expanded padding/height,
-    // did not just scroll up, and is not prepending.
+    // Auto-scroll synchronously right after DOM mutation before browser paint to eliminate 1-frame jump/flicker.
     if (wasNearBottomBeforeRender && !this._isPrepending && (Date.now() - this._lastUserScrollUpAt >= 1200)) {
-      if (this._autoScrollRafId != null) cancelAnimationFrame(this._autoScrollRafId);
-      this._autoScrollRafId = requestAnimationFrame(() => {
+      if (this._autoScrollRafId != null) {
+        cancelAnimationFrame(this._autoScrollRafId);
         this._autoScrollRafId = null;
-        if (this._destroyed || this._isPrepending || !this._isNearBottom) return;
-        if (Date.now() - this._lastUserScrollUpAt < 1200) return;
-        this.scrollToBottom(false);
-      });
+      }
+      this.scrollToBottom(false);
     } else if (!wasNearBottomBeforeRender && this._isNearBottom) {
       this._isNearBottom = false;
       this._syncScrollToBottomButton();
+    }
+    if (this._rendered && !this._rendered.classList.contains('nex-vs-ready')) {
+      this._rendered.classList.add('nex-vs-ready');
     }
   }
 

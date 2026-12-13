@@ -704,7 +704,8 @@ export async function editMessage(messageId, newText) {
   const msgSnap = await getDoc(msgRef);
   if (!msgSnap.exists()) return;
 
-  if (msgSnap.data().from !== uid) {
+  const msgData = msgSnap.data() || {};
+  if ((msgData.senderId || msgData.from) !== uid) {
     throw new Error('You can only edit your own messages');
   }
 
@@ -720,6 +721,7 @@ export async function editMessage(messageId, newText) {
  */
 export function closeGroupChat() {
   _openGeneration++;
+  _userProfileCache.clear();
   if (_realtimeUnsubscribe) {
     _realtimeUnsubscribe();
     _realtimeUnsubscribe = null;
@@ -1030,13 +1032,27 @@ async function _resolveUserProfiles(messages) {
         const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2000));
         const userDoc = await Promise.race([getDoc(doc(db, 'users', uid)), timeoutPromise]);
         if (userDoc && userDoc.exists()) {
-          const data = userDoc.data();
+          const data = userDoc.data() || {};
+          const verificationBadge = data.verificationBadge || data.verificationTier || data.verifiedTier || ((data.isVerified || data.verified || data.isNexVerified) ? 'TIER_PRO' : null);
+          const isVerified = Boolean(data.isVerified || data.verified || data.isNexVerified || (verificationBadge && verificationBadge !== 'NONE'));
           const profile = {
             uid,
             username: data.username || data.name || data.email || 'Unknown',
             displayName: data.displayName || data.name || data.username || 'Unknown',
             avatar: data.profilePicUrl || data.profilePic || data.photoURL || 'favicon.png',
-            email: data.email || ''
+            email: data.email || '',
+            bio: data.bio || data.about || data.statusText || '',
+            isVerified,
+            verificationBadge: (verificationBadge && verificationBadge !== 'NONE') ? verificationBadge : null,
+            isDeveloper: !!data.isDeveloper,
+            githubUsername: data.githubUsername || '',
+            githubStats: data.githubStats || null,
+            cyberStreak: Number(data.cyberStreak ?? data.streak ?? data.dailyStreak ?? data.streakDays ?? data.currentStreak ?? 0) || 0,
+            longestStreak: Number(data.longestStreak ?? data.bestStreak ?? data.maxStreak ?? 0) || 0,
+            xp: Number(data.xp ?? data.statusXp ?? data.synergyXp ?? 0) || 0,
+            online: data.online === true,
+            lastSeen: data.lastSeen || null,
+            createdAtMs: Number(data.createdAtMs || (data.createdAt?.seconds ? data.createdAt.seconds * 1000 : 0)) || 0
           };
           _userProfileCache.set(uid, profile);
           cacheUserProfile(uid, profile).catch(() => {});

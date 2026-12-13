@@ -2193,7 +2193,8 @@ class GlobalDropEngine {
 
     let ttlBadge = '';
     if (drop.ttl && drop.ttl !== 'permanent') {
-      ttlBadge = `<span class="x-drop-ttl-badge" title="Auto-purges after ${drop.ttl}"><i class="fa-regular fa-clock"></i> ${drop.ttl}</span>`;
+      const safeTtl = this.escapeHtml(String(drop.ttl));
+      ttlBadge = `<span class="x-drop-ttl-badge" title="Auto-purges after ${safeTtl}"><i class="fa-regular fa-clock"></i> ${safeTtl}</span>`;
     }
 
     let geoBadgeHtml = '';
@@ -2239,6 +2240,12 @@ class GlobalDropEngine {
     const authorTenureBadge = tenureBadgeLabel ? `<span class="x-drop-tenure-chip ${tenureTierClass}" title="NEXCHAT Member Tenure"><i class="fa-solid ${tenureBadgeIcon}"></i> ${this.escapeHtml(tenureBadgeLabel)}</span>` : '';
     const authorLocationBadge = (!geoBadgeHtml && drop.authorLocation) ? `<span class="x-drop-location-chip" title="Location"><i class="fa-solid fa-location-dot"></i> ${this.escapeHtml(drop.authorLocation)}</span>` : '';
 
+    const safeDropId = this.escapeHtml(String(drop.id ?? ''));
+    const safeRepliesCount = this.escapeHtml(String(drop.repliesCount || 0));
+    const safeEchoesCount = this.escapeHtml(String(drop.echoesCount || 0));
+    const safeLikesCount = this.escapeHtml(String(drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0)));
+    const safeViewsCount = this.escapeHtml(String(drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : '84')));
+
     card.innerHTML = `
       <div class="x-drop-avatar-col">
         <div class="x-avatar-wrap">
@@ -2260,7 +2267,7 @@ class GlobalDropEngine {
             ${ttlBadge}
             ${geoBadgeHtml}
           </div>
-          <button type="button" class="x-drop-more-btn global-drop-card-more-btn" data-drop-id="${drop.id}" title="More options">
+          <button type="button" class="x-drop-more-btn global-drop-card-more-btn" data-drop-id="${safeDropId}" title="More options">
             <i class="fa-solid fa-ellipsis"></i>
           </button>
         </div>
@@ -2273,45 +2280,45 @@ class GlobalDropEngine {
 
         <!-- X Action Row (Comment, Retweet, Like, Views, Bookmark, Share) -->
         <div class="x-action-row">
-          <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${drop.id}" title="Replies" aria-label="Replies: ${drop.repliesCount || 0}">
+          <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${safeDropId}" title="Replies" aria-label="Replies: ${safeRepliesCount}">
             <div class="x-action-icon-circle">
               <i class="fa-regular fa-comment"></i>
             </div>
-            <span class="x-action-count reply-count">${drop.repliesCount || 0}</span>
+            <span class="x-action-count reply-count">${safeRepliesCount}</span>
             <span class="x-action-label">Replies</span>
           </button>
 
-          <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${drop.id}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${drop.echoesCount || 0}">
+          <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${safeDropId}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}">
             <div class="x-action-icon-circle">
               <i class="fa-solid fa-retweet"></i>
             </div>
-            <span class="x-action-count echo-count">${drop.echoesCount || 0}</span>
+            <span class="x-action-count echo-count">${safeEchoesCount}</span>
             <span class="x-action-label">Reposts</span>
           </button>
 
-          <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${drop.id}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0)}">
+          <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${safeDropId}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}">
             <div class="x-action-icon-circle">
               <i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i>
             </div>
-            <span class="x-action-count signal-count">${drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0)}</span>
+            <span class="x-action-count signal-count">${safeLikesCount}</span>
             <span class="x-action-label">Likes</span>
           </button>
 
-          <button type="button" class="x-action-btn x-action-views" data-drop-id="${drop.id}" title="Views" aria-label="Views: ${drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : '84')}">
+          <button type="button" class="x-action-btn x-action-views" data-drop-id="${safeDropId}" title="Views" aria-label="Views: ${safeViewsCount}">
             <div class="x-action-icon-circle">
               <i class="fa-solid fa-chart-simple"></i>
             </div>
-            <span class="x-action-count">${drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : '84')}</span>
+            <span class="x-action-count">${safeViewsCount}</span>
             <span class="x-action-label">Views</span>
           </button>
 
           <div class="x-action-group-right">
-            <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark ${isBookmarked ? 'active' : ''}" data-drop-id="${drop.id}" title="Bookmark" aria-pressed="${isBookmarked ? 'true' : 'false'}" aria-label="Bookmark">
+            <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark ${isBookmarked ? 'active' : ''}" data-drop-id="${safeDropId}" title="Bookmark" aria-pressed="${isBookmarked ? 'true' : 'false'}" aria-label="Bookmark">
               <div class="x-action-icon-circle">
                 <i class="${isBookmarked ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark'}"></i>
               </div>
             </button>
-            <button type="button" class="x-action-btn x-action-share global-drop-action-btn forward" data-drop-id="${drop.id}" title="Share" aria-label="Share">
+            <button type="button" class="x-action-btn x-action-share global-drop-action-btn forward" data-drop-id="${safeDropId}" title="Share" aria-label="Share">
               <div class="x-action-icon-circle">
                 <i class="fa-solid fa-arrow-up-from-bracket"></i>
               </div>
@@ -3549,7 +3556,8 @@ class GlobalDropEngine {
     // Pinned / TTL badge
     let ttlBadge = '';
     if (drop.ttl && drop.ttl !== 'permanent') {
-      ttlBadge = `<span class="x-drop-ttl-badge" style="margin-left: 6px;"><i class="fa-regular fa-clock"></i> ${drop.ttl}</span>`;
+      const safeTtl = this.escapeHtml(String(drop.ttl));
+      ttlBadge = `<span class="x-drop-ttl-badge" style="margin-left: 6px;"><i class="fa-regular fa-clock"></i> ${safeTtl}</span>`;
     }
 
     // Engagement stats
@@ -3557,6 +3565,10 @@ class GlobalDropEngine {
     const echoesCount = drop.echoesCount || 0;
     const repliesCount = drop.repliesCount || 0;
     const viewsCount = drop.viewsCount || (likesCount ? likesCount * 4 + 18 : 84);
+    const safeLikesCount = this.escapeHtml(String(likesCount));
+    const safeEchoesCount = this.escapeHtml(String(echoesCount));
+    const safeRepliesCount = this.escapeHtml(String(repliesCount));
+    const safeCompactViews = this.escapeHtml(String(this.formatCompactNumber(viewsCount)));
 
     parentContainer.innerHTML = `
       <div class="x-thread-parent-author-row">
@@ -3594,26 +3606,26 @@ class GlobalDropEngine {
       </div>
 
       <div class="x-thread-metrics-bar">
-        <span><strong>${echoesCount}</strong> Reposts</span>
-        <span><strong>${repliesCount}</strong> Replies</span>
-        <span><strong id="threadParentLikesCount">${likesCount}</strong> Likes</span>
-        <span><strong>${this.formatCompactNumber(viewsCount)}</strong> Views</span>
+        <span><strong>${safeEchoesCount}</strong> Reposts</span>
+        <span><strong>${safeRepliesCount}</strong> Replies</span>
+        <span><strong id="threadParentLikesCount">${safeLikesCount}</strong> Likes</span>
+        <span><strong>${safeCompactViews}</strong> Views</span>
       </div>
 
       <div class="x-thread-parent-actions">
-        <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" title="Replies" aria-label="Replies: ${repliesCount}">
+        <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" title="Replies" aria-label="Replies: ${safeRepliesCount}">
           <div class="x-action-icon-circle"><i class="fa-regular fa-comment"></i></div>
-          <span class="x-action-count">${repliesCount}</span>
+          <span class="x-action-count">${safeRepliesCount}</span>
           <span class="x-action-label">Replies</span>
         </button>
-        <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${echoesCount}">
+        <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}">
           <div class="x-action-icon-circle"><i class="fa-solid fa-retweet"></i></div>
-          <span class="x-action-count">${echoesCount}</span>
+          <span class="x-action-count">${safeEchoesCount}</span>
           <span class="x-action-label">Reposts</span>
         </button>
-        <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" id="threadParentLikeBtn" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${likesCount}">
+        <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" id="threadParentLikeBtn" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}">
           <div class="x-action-icon-circle"><i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i></div>
-          <span class="x-action-count">${likesCount}</span>
+          <span class="x-action-count">${safeLikesCount}</span>
           <span class="x-action-label">Likes</span>
         </button>
         <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark ${isBookmarked ? 'active' : ''}" title="Bookmark" aria-pressed="${isBookmarked ? 'true' : 'false'}" aria-label="Bookmark">
@@ -5550,6 +5562,11 @@ class GlobalDropEngine {
     const isEchoed = (Array.isArray(drop.echoes) && drop.echoes.includes(myUid)) || (myUid && this.getResharedDropIds().includes(drop.id));
     const likesCount = drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0);
     const echoesCount = drop.echoesCount || drop.repostsCount || (Array.isArray(drop.echoes) ? drop.echoes.length : 0);
+    const safeDropId = this.escapeHtml(String(drop.id ?? ''));
+    const safeRepliesCount = this.escapeHtml(String(drop.repliesCount || 0));
+    const safeEchoesCount = this.escapeHtml(String(echoesCount));
+    const safeLikesCount = this.escapeHtml(String(likesCount));
+    const safeViewsCount = this.escapeHtml(String(drop.viewsCount || 42));
 
     const mediaHtml = this.buildMediaGridHtml(drop);
     const pollHtml = this.buildPollHtml(drop, myUid);
@@ -5578,10 +5595,10 @@ class GlobalDropEngine {
         ${pollHtml}
         ${codeHtml}
         <div class="x-action-row">
-          <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${drop.id}" title="Replies" aria-label="Replies: ${drop.repliesCount || 0}"><i class="fa-regular fa-comment"></i> <span class="x-action-count reply-count">${drop.repliesCount || 0}</span> <span class="x-action-label">Replies</span></button>
-          <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${drop.id}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${echoesCount}"><i class="fa-solid fa-retweet"></i> <span class="x-action-count echo-count">${echoesCount}</span> <span class="x-action-label">Reposts</span></button>
-          <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${drop.id}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${likesCount}"><i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i> <span class="x-action-count signal-count">${likesCount}</span> <span class="x-action-label">Likes</span></button>
-          <button type="button" class="x-action-btn x-action-views" data-drop-id="${drop.id}" title="Views" aria-label="Views: ${drop.viewsCount || 42}"><i class="fa-solid fa-chart-simple"></i> <span class="x-action-count">${drop.viewsCount || 42}</span> <span class="x-action-label">Views</span></button>
+          <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${safeDropId}" title="Replies" aria-label="Replies: ${safeRepliesCount}"><i class="fa-regular fa-comment"></i> <span class="x-action-count reply-count">${safeRepliesCount}</span> <span class="x-action-label">Replies</span></button>
+          <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${safeDropId}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}"><i class="fa-solid fa-retweet"></i> <span class="x-action-count echo-count">${safeEchoesCount}</span> <span class="x-action-label">Reposts</span></button>
+          <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${safeDropId}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}"><i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i> <span class="x-action-count signal-count">${safeLikesCount}</span> <span class="x-action-label">Likes</span></button>
+          <button type="button" class="x-action-btn x-action-views" data-drop-id="${safeDropId}" title="Views" aria-label="Views: ${safeViewsCount}"><i class="fa-solid fa-chart-simple"></i> <span class="x-action-count">${safeViewsCount}</span> <span class="x-action-label">Views</span></button>
         </div>
       </div>
     `;
@@ -5661,8 +5678,8 @@ class GlobalDropEngine {
             <div class="x-profile-video-footer-block">
               <div class="x-profile-video-caption">${this.escapeHtml(drop.content || 'Video drop')}</div>
               <div class="x-profile-video-footer">
-                <span><i class="fa-regular fa-heart"></i> ${drop.likesCount || 0} Likes</span>
-                <span><i class="fa-solid fa-chart-simple"></i> ${this.formatCompactNumber(drop.viewsCount || 1)} Views</span>
+                <span><i class="fa-regular fa-heart"></i> ${this.escapeHtml(String(drop.likesCount || 0))} Likes</span>
+                <span><i class="fa-solid fa-chart-simple"></i> ${this.escapeHtml(String(this.formatCompactNumber(drop.viewsCount || 1)))} Views</span>
               </div>
             </div>
           </div>

@@ -2402,32 +2402,54 @@ body[data-active-section="global-drop"] .top-header.header-hidden {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  max-width: 440px;
-  margin-top: 12px;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 10px;
+  margin-left: 0;
+  gap: 6px 8px;
+  box-sizing: border-box;
 }
 
 .x-action-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   background: transparent;
   border: none;
   color: var(--x-text-secondary);
-  font-size: 13px;
+  font-size: 12.5px;
   cursor: pointer;
   padding: 0;
+  min-width: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.18s ease;
 }
 
+.x-action-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: inherit;
+  opacity: 0.85;
+  letter-spacing: 0.1px;
+}
+
 .x-action-icon-circle {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: background 0.18s ease;
-  font-size: 15px;
+  font-size: 14.5px;
+  flex-shrink: 0;
+}
+
+.x-action-row > .x-action-btn:first-child .x-action-icon-circle,
+.x-thread-parent-actions > .x-action-btn:first-child .x-action-icon-circle {
+  margin-left: -8px;
 }
 
 /* Reply: Cyan hover */
@@ -2475,7 +2497,8 @@ body[data-active-section="global-drop"] .top-header.header-hidden {
 .x-action-group-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .x-action-bookmark:hover {
@@ -2819,6 +2842,7 @@ body[data-active-section="global-drop"] .top-header.header-hidden {
     padding: 12px 14px;
   }
   .x-action-row {
+    width: 100%;
     max-width: 100%;
   }
   .x-action-icon-circle {
@@ -2826,9 +2850,53 @@ body[data-active-section="global-drop"] .top-header.header-hidden {
     height: 30px;
     font-size: 13.5px;
   }
+  .x-action-row > .x-action-btn:first-child .x-action-icon-circle,
+  .x-thread-parent-actions > .x-action-btn:first-child .x-action-icon-circle {
+    margin-left: -7px;
+  }
   .x-action-btn {
     font-size: 12px;
     gap: 4px;
+  }
+  .x-action-label {
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 520px) {
+  .x-action-row,
+  .x-thread-parent-actions {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .x-action-btn {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 1px 4px;
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  .x-action-icon-circle {
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
+  }
+  .x-action-row > .x-action-btn:first-child .x-action-icon-circle,
+  .x-thread-parent-actions > .x-action-btn:first-child .x-action-icon-circle {
+    margin-left: -6px;
+  }
+  .x-action-label {
+    flex-basis: 100%;
+    text-align: left;
+    font-size: 10px;
+    line-height: 1.1;
+  }
+  .x-action-group-right {
+    gap: 2px;
+    align-self: flex-start;
   }
 }
 
@@ -3030,9 +3098,14 @@ body[data-active-section="global-drop"] .top-header.header-hidden {
 .x-thread-parent-actions {
   display: flex;
   align-items: center;
-  justify-content: space-around;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: 100%;
+  gap: 6px 8px;
   padding: 10px 0;
   border-bottom: 1px solid var(--x-border);
+  box-sizing: border-box;
 }
 
 /* 2B. In-Thread Composer */

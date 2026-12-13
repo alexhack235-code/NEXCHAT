@@ -275,8 +275,9 @@ export function renderPoll(pollId, pollData, currentUid, db, onVote) {
 
   if (!closed && currentUid === creatorId) {
     const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
     closeBtn.classList.add('nex-poll-close-btn');
-    closeBtn.textContent = 'Close Poll';
+    closeBtn.innerHTML = '<i class="fa-solid fa-lock"></i> Close Poll';
     closeBtn.addEventListener('click', async () => {
       try {
         await closePoll(db, pollId);

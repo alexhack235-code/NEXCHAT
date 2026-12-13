@@ -59,6 +59,7 @@
       this.callAcceptedTime = 0;
       this.currentCallPeerId = null;
       this._callRecordSaved = false;
+      this._callAttemptToken = 0;
 
       // Web Audio Synth for Ringing
       this.audioCtx = null;
@@ -263,23 +264,26 @@
         const choiceModal = document.createElement('div');
         choiceModal.id = 'callChoiceModal';
         choiceModal.className = 'call-choice-modal';
+        choiceModal.setAttribute('role', 'dialog');
+        choiceModal.setAttribute('aria-modal', 'true');
+        choiceModal.setAttribute('aria-labelledby', 'callChoiceTitle');
         choiceModal.style.display = 'none';
 
         choiceModal.innerHTML = `
           <div class="call-choice-card">
             <div class="call-choice-header">
-              <div class="flex items-center gap-2">
-                <i class="fa-solid fa-phone-volume text-[#00ff66] text-lg"></i>
-                <span class="font-bold text-white text-base" id="callChoiceTitle">Start Call</span>
+              <div class="call-choice-heading">
+                <span class="call-choice-title-icon"><i id="callChoiceModeIcon" class="fa-solid fa-phone-volume"></i></span>
+                <span class="call-choice-title-text" id="callChoiceTitle">Start Call</span>
               </div>
-              <button type="button" id="closeCallChoiceBtn" class="sticker-close-btn"><i class="fa-solid fa-xmark"></i></button>
+              <button type="button" id="closeCallChoiceBtn" class="call-choice-close-btn" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
             </div>
 
             <div class="call-choice-body">
-              <p class="text-xs text-gray-300 mb-4">Choose how you want to connect with <strong id="callTargetName" class="text-white">User</strong>:</p>
+              <p class="call-choice-subtitle">Choose how you want to connect with <strong id="callTargetName" class="call-choice-target">User</strong>:</p>
 
               <!-- Option 1: Direct WebRTC Call (Google STUN) -->
-              <div class="call-choice-option" id="startDirectWebRTCCallBtn">
+              <button type="button" class="call-choice-option" id="startDirectWebRTCCallBtn">
                 <div class="call-choice-icon webrtc-icon">
                   <i class="fa-solid fa-shield-halved"></i>
                 </div>
@@ -288,10 +292,10 @@
                   <span>Private encrypted peer-to-peer call (Optimized for WiFi &amp; Broadband)</span>
                 </div>
                 <span class="call-choice-badge">E2EE P2P</span>
-              </div>
+              </button>
 
               <!-- Option 2: Instant Google Meet Room -->
-              <div class="call-choice-option mt-3" id="startGoogleMeetCallBtn">
+              <button type="button" class="call-choice-option" id="startGoogleMeetCallBtn">
                 <div class="call-choice-icon meet-icon">
                   <i class="fa-solid fa-video"></i>
                 </div>
@@ -300,7 +304,7 @@
                   <span>HD call with AI captions (Recommended for Cellular &amp; Mobile Data)</span>
                 </div>
                 <span class="call-choice-badge google-badge">Google</span>
-              </div>
+              </button>
             </div>
           </div>
         `;
@@ -312,22 +316,35 @@
         const incomingModal = document.createElement('div');
         incomingModal.id = 'incomingCallModal';
         incomingModal.className = 'incoming-call-modal';
+        incomingModal.setAttribute('role', 'dialog');
+        incomingModal.setAttribute('aria-modal', 'true');
+        incomingModal.setAttribute('aria-labelledby', 'incomingCallerName');
         incomingModal.style.display = 'none';
 
         incomingModal.innerHTML = `
           <div class="incoming-call-card">
-            <div class="incoming-call-pulse-ring"></div>
-            <img id="incomingCallerAvatar" src="logo.jpg" class="incoming-caller-avatar" alt="Caller" onerror="this.src='logo.jpg'">
+            <div class="incoming-avatar-ring-wrap">
+              <div class="incoming-call-pulse-ring"></div>
+              <div class="incoming-call-pulse-ring ring-delay"></div>
+              <img id="incomingCallerAvatar" src="logo.jpg" class="incoming-caller-avatar" alt="Caller" onerror="this.src='logo.jpg'">
+            </div>
             <h3 id="incomingCallerName" class="incoming-caller-name">Incoming Call...</h3>
+            <span class="incoming-call-sub">Encrypted peer-to-peer call</span>
             <span id="incomingCallTypeBadge" class="incoming-call-badge"><i class="fa-solid fa-phone"></i> Voice Call</span>
 
             <div class="incoming-call-actions">
-              <button type="button" id="declineIncomingCallBtn" class="incoming-btn decline-btn" title="Decline">
-                <i class="fa-solid fa-phone-slash"></i>
-              </button>
-              <button type="button" id="acceptIncomingCallBtn" class="incoming-btn accept-btn" title="Accept Call">
-                <i class="fa-solid fa-phone"></i>
-              </button>
+              <div class="incoming-action-col">
+                <button type="button" id="declineIncomingCallBtn" class="incoming-btn decline-btn" title="Decline" aria-label="Decline call">
+                  <i class="fa-solid fa-phone-slash"></i>
+                </button>
+                <span class="incoming-action-label">Decline</span>
+              </div>
+              <div class="incoming-action-col">
+                <button type="button" id="acceptIncomingCallBtn" class="incoming-btn accept-btn" title="Accept Call" aria-label="Accept call">
+                  <i class="fa-solid fa-phone"></i>
+                </button>
+                <span class="incoming-action-label accept">Accept</span>
+              </div>
             </div>
           </div>
         `;
@@ -338,105 +355,142 @@
       if (!document.getElementById('activeWebRTCCallOverlay')) {
         const overlay = document.createElement('div');
         overlay.id = 'activeWebRTCCallOverlay';
-        overlay.className = 'active-call-overlay';
+        overlay.className = 'active-call-overlay is-voice-call';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-label', 'Active Call');
         overlay.style.display = 'none';
 
         overlay.innerHTML = `
-          <div class="active-call-container" style="position: relative; width: 100%; height: 100%; overflow: hidden; background: #050811;">
-            <!-- Call Network & Telemetry HUD -->
-            <div id="callTelemetryHUD" style="position: absolute; top: 20px; left: 20px; display: flex; align-items: center; gap: 8px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(0, 255, 102, 0.3); border-radius: 20px; padding: 6px 14px; font-size: 11px; font-family: monospace; color: #f8fafc; z-index: 40; backdrop-filter: blur(10px);">
-              <span id="callSignalDot" style="width: 8px; height: 8px; border-radius: 50%; background: #00ff66; box-shadow: 0 0 8px #00ff66;"></span>
-              <span id="callQualityText">HD 1080p • 18ms • 0% Loss</span>
-            </div>
+          <div class="active-call-container">
+            <!-- Top Safe-Area HUD Bar (Zero overlap with Local PiP) -->
+            <div class="active-call-top-bar">
+              <div id="callTelemetryHUD" class="call-telemetry-hud">
+                <span id="callSignalDot" class="call-signal-dot"></span>
+                <span id="callQualityText">HD 1080p • 18ms • 0% Loss</span>
+              </div>
 
-            <!-- Call Top Actions (Minimize to Floating Dock) -->
-            <div style="position: absolute; top: 20px; right: 20px; display: flex; align-items: center; gap: 10px; z-index: 45;">
-              <button type="button" id="minimizeCallOverlayBtn" class="call-hud-action-btn" title="Minimize Call to Floating Dock" style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(0, 255, 102, 0.4); border-radius: 50%; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: #00ff66; cursor: pointer; transition: all 0.2s; backdrop-filter: blur(10px); box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
-                <i class="fa-solid fa-down-left-and-up-right-to-center"></i>
-              </button>
+              <div class="active-call-top-actions">
+                <button type="button" id="toggleCallDevicesBtn" class="call-hud-action-btn" title="Audio &amp; Video Devices" aria-label="Audio and video devices">
+                  <i class="fa-solid fa-sliders"></i>
+                </button>
+                <button type="button" id="minimizeCallOverlayBtn" class="call-hud-action-btn" title="Minimize Call to Floating Dock" aria-label="Minimize call">
+                  <i class="fa-solid fa-down-left-and-up-right-to-center"></i>
+                </button>
+              </div>
             </div>
 
             <!-- Remote Video (Full Screen Background) -->
-            <video id="remoteCallVideo" class="remote-call-video" autoplay playsinline style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; display: none; background: #000;"></video>
-            
+            <video id="remoteCallVideo" class="remote-call-video" autoplay playsinline style="display: none;"></video>
+
             <!-- Dedicated Remote Audio Pipeline -->
             <audio id="remoteCallAudio" autoplay></audio>
 
             <!-- Video Off / Voice Call Luxury Avatar Stage -->
-            <div id="remoteAudioAvatarWrap" class="remote-avatar-stage" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 2;">
-              <div class="active-call-pulse"></div>
-              <img id="activeCallRemoteAvatar" src="logo.jpg" class="active-call-avatar" alt="Remote user" onerror="this.src='logo.jpg'">
-              <h3 id="activeCallPeerName" class="text-xl font-bold text-white mt-4 tracking-wide">Peer</h3>
+            <div id="remoteAudioAvatarWrap" class="remote-avatar-stage">
+              <div class="active-call-avatar-ring-wrap">
+                <div class="active-call-pulse"></div>
+                <div class="active-call-pulse ring-2"></div>
+                <img id="activeCallRemoteAvatar" src="logo.jpg" class="active-call-avatar" alt="Remote user" onerror="this.src='logo.jpg'">
+              </div>
+              <h3 id="activeCallPeerName" class="active-call-peer-name">Peer</h3>
+              <span id="activeCallModeLabel" class="active-call-mode-label">Voice Call</span>
               <span id="activeCallDuration" class="active-call-timer">Connecting...</span>
-              <span id="activeCallStatusBadge" class="text-[12px] text-[#00ff66] flex items-center gap-1 mt-2 font-mono">
+              <div id="activeCallRingingDots" class="active-call-ringing-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <span id="activeCallStatusBadge" class="active-call-status-badge">
                 <i class="fa-solid fa-satellite-dish"></i> Google STUN WebRTC
               </span>
             </div>
 
-            <!-- Local Camera Picture-in-Picture (Top-Right) -->
-            <div id="localVideoContainer" class="local-pip-container" style="display: none; position: absolute; top: 24px; right: 24px; width: 150px; height: 220px; border-radius: 16px; overflow: hidden; border: 2px solid rgba(0, 255, 102, 0.4); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.85); z-index: 30; background: #0b0f19;">
-              <video id="localCallVideo" class="local-pip-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);"></video>
-              <div id="localVideoOffPlaceholder" style="display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #0b0f19; color: #94a3b8; font-size: 11px; flex-direction: column; gap: 6px;">
-                <i class="fa-solid fa-video-slash" style="font-size: 20px; color: #ef4444;"></i>
-                <span style="font-family: monospace; font-size: 10px; letter-spacing: 0.5px;">CAMERA OFF</span>
+            <!-- Local Camera Picture-in-Picture (Draggable & Corner-Snappable) -->
+            <div id="localVideoContainer" class="local-pip-container" style="display: none;">
+              <video id="localCallVideo" class="local-pip-video" autoplay playsinline muted></video>
+              <div id="localVideoOffPlaceholder" class="local-pip-off-placeholder" style="display: none;">
+                <i class="fa-solid fa-video-slash"></i>
+                <span>CAMERA OFF</span>
+              </div>
+              <span class="local-pip-tag">YOU</span>
+            </div>
+
+            <!-- Popover: Device Selector (Anchored outside dock so never clipped) -->
+            <div id="callDevicePopover" class="call-floating-popover call-device-popover" style="display: none;">
+              <div class="call-popover-header">
+                <span><i class="fa-solid fa-headphones"></i> CALL DEVICES</span>
+                <button type="button" id="closeCallDevicePopoverBtn" class="call-popover-close" aria-label="Close devices"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <div class="call-device-field">
+                <label for="callMicSelect"><i class="fa-solid fa-microphone"></i> Microphone</label>
+                <select id="callMicSelect" class="call-device-select"></select>
+              </div>
+              <div class="call-device-field" id="callCamSelectWrap">
+                <label for="callCamSelect"><i class="fa-solid fa-video"></i> Camera</label>
+                <select id="callCamSelect" class="call-device-select"></select>
+              </div>
+              <div class="call-device-field" id="callSpeakerSelectWrap">
+                <label for="callSpeakerSelect"><i class="fa-solid fa-volume-high"></i> Speaker Output</label>
+                <select id="callSpeakerSelect" class="call-device-select"></select>
               </div>
             </div>
 
+            <!-- Popover: Cyber Audio Voice DSP Masker (Sibling outside dock so never clipped on mobile) -->
+            <div id="callVoiceDspPopover" class="call-floating-popover call-dsp-popover" style="display: none;">
+              <div class="call-popover-header">
+                <span><i class="fa-solid fa-robot"></i> VOICE DSP MASKER</span>
+                <button type="button" id="closeVoiceDspPopoverBtn" class="call-popover-close" aria-label="Close Voice DSP"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <button type="button" class="dsp-preset-opt active" data-preset="clean">Studio Clean</button>
+              <button type="button" class="dsp-preset-opt" data-preset="android">Cyber Android</button>
+              <button type="button" class="dsp-preset-opt" data-preset="radio">Radio Dispatch</button>
+              <button type="button" class="dsp-preset-opt" data-preset="ghost">Ghost Operative</button>
+              <button type="button" class="dsp-preset-opt" data-preset="vocoder">Harmonic Vocoder</button>
+            </div>
+
             <!-- In-Call Floating Control Dock -->
-            <div class="active-call-dock" style="z-index: 40;">
-              <button type="button" id="toggleCallMicBtn" class="call-dock-btn active" title="Mute/Unmute Mic">
+            <div class="active-call-dock" id="activeCallDock">
+              <button type="button" id="toggleCallMicBtn" class="call-dock-btn active" title="Mute/Unmute Mic" aria-label="Mute or unmute microphone">
                 <i class="fa-solid fa-microphone"></i>
               </button>
-              <button type="button" id="toggleCallCamBtn" class="call-dock-btn active" title="Enable/Disable Camera" style="display: none;">
+              <button type="button" id="toggleCallCamBtn" class="call-dock-btn active call-video-only-btn" title="Enable/Disable Camera" aria-label="Toggle camera" style="display: none;">
                 <i class="fa-solid fa-video"></i>
               </button>
-              <button type="button" id="toggleCameraFlipBtn" class="call-dock-btn" title="Flip Camera (Front/Rear)" style="display: none;">
+              <button type="button" id="toggleCameraFlipBtn" class="call-dock-btn call-video-only-btn" title="Flip Camera (Front/Rear)" aria-label="Flip camera" style="display: none;">
                 <i class="fa-solid fa-camera-rotate"></i>
               </button>
-              <button type="button" id="toggleCallScreenBtn" class="call-dock-btn" title="Share Screen (Desktop/Window)">
+              <button type="button" id="toggleCallScreenBtn" class="call-dock-btn" title="Share Screen (Desktop/Window)" aria-label="Share screen">
                 <i class="fa-solid fa-desktop"></i>
               </button>
-              <button type="button" id="toggleCallPipBtn" class="call-dock-btn" title="Picture-in-Picture Popout">
+              <button type="button" id="toggleCallPipBtn" class="call-dock-btn call-video-only-btn" title="Picture-in-Picture Popout" aria-label="Picture-in-picture">
                 <i class="fa-solid fa-clone"></i>
               </button>
-              <button type="button" id="toggleCallBlurBtn" class="call-dock-btn" title="Studio Audio Isolation Gate">
+              <button type="button" id="toggleCallBlurBtn" class="call-dock-btn" title="Studio Audio Isolation Gate" aria-label="Studio noise gate">
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
               </button>
-              <button type="button" id="toggleCallSpeechClarityBtn" class="call-dock-btn active" title="HD Voice Presence & Clarity Boost (+3.5dB)" style="color: #00ff66; border-color: rgba(0, 255, 102, 0.4);">
-                <i class="fa-solid fa-waveform"></i>
+              <button type="button" id="toggleCallSpeechClarityBtn" class="call-dock-btn active" title="HD Voice Presence &amp; Clarity Boost (+3.5dB)" aria-label="HD voice clarity boost">
+                <i class="fa-solid fa-wave-square"></i>
               </button>
-              
-              <!-- Cyber Audio Voice DSP Masker -->
-              <div style="position: relative; display: inline-block;">
-                <button type="button" id="toggleVoiceDspBtn" class="call-dock-btn" title="Cyber Voice DSP Masker and Vocoder">
-                  <i class="fa-solid fa-robot"></i>
-                </button>
-                <div id="callVoiceDspPopover" style="display: none; position: absolute; bottom: 58px; left: 50%; transform: translateX(-50%); background: #0f172a; border: 1px solid #00f2ff; border-radius: 8px; padding: 8px; width: 170px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,0.85);">
-                  <div style="font-size: 10px; font-weight: 800; color: #00f2ff; margin-bottom: 6px; font-family: monospace;">VOICE DSP MASKER</div>
-                  <button type="button" class="dsp-preset-opt active" data-preset="clean" style="width: 100%; text-align: left; padding: 5px 8px; font-size: 11px; background: rgba(0,242,255,0.15); border: 1px solid #00f2ff; border-radius: 4px; color: #fff; margin-bottom: 4px; cursor: pointer;">Studio Clean</button>
-                  <button type="button" class="dsp-preset-opt" data-preset="android" style="width: 100%; text-align: left; padding: 5px 8px; font-size: 11px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; color: #94a3b8; margin-bottom: 4px; cursor: pointer;">Cyber Android</button>
-                  <button type="button" class="dsp-preset-opt" data-preset="radio" style="width: 100%; text-align: left; padding: 5px 8px; font-size: 11px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; color: #94a3b8; margin-bottom: 4px; cursor: pointer;">Radio Dispatch</button>
-                  <button type="button" class="dsp-preset-opt" data-preset="ghost" style="width: 100%; text-align: left; padding: 5px 8px; font-size: 11px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; color: #94a3b8; margin-bottom: 4px; cursor: pointer;">Ghost Operative</button>
-                  <button type="button" class="dsp-preset-opt" data-preset="vocoder" style="width: 100%; text-align: left; padding: 5px 8px; font-size: 11px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; color: #94a3b8; cursor: pointer;">Harmonic Vocoder</button>
-                </div>
-              </div>
-
-              <button type="button" id="callSnapshotBtn" class="call-dock-btn" title="Capture HD Call Snapshot">
+              <button type="button" id="toggleVoiceDspBtn" class="call-dock-btn" title="Cyber Voice DSP Masker and Vocoder" aria-label="Voice DSP masker">
+                <i class="fa-solid fa-robot"></i>
+              </button>
+              <button type="button" id="callSnapshotBtn" class="call-dock-btn call-video-only-btn" title="Capture HD Call Snapshot" aria-label="Capture call snapshot">
                 <i class="fa-solid fa-camera"></i>
               </button>
-              <button type="button" id="callReactionBtn" class="call-dock-btn" title="Send Call Reaction">
+              <button type="button" id="callReactionBtn" class="call-dock-btn" title="Send Call Reaction" aria-label="Send call reaction">
                 <i class="fa-solid fa-fire"></i>
               </button>
-              <button type="button" id="switchGoogleMeetBtn" class="call-dock-btn" title="Switch to Google Meet Room">
+              <button type="button" id="switchGoogleMeetBtn" class="call-dock-btn" title="Switch to Google Meet Room" aria-label="Switch to Google Meet">
                 <i class="fa-solid fa-up-right-from-square"></i>
               </button>
-              <button type="button" id="hangupCallBtn" class="call-dock-btn hangup-btn" title="End Call">
+              <button type="button" id="hangupCallBtn" class="call-dock-btn hangup-btn" title="End Call" aria-label="End call">
                 <i class="fa-solid fa-phone-slash"></i>
               </button>
             </div>
           </div>
         `;
         document.body.appendChild(overlay);
+        const pipEl = document.getElementById('localVideoContainer');
+        if (pipEl) this.bindLocalPipDraggable(pipEl);
       }
 
       // 4. Floating Draggable Call Mini-Dock for In-App Multitasking
@@ -457,13 +511,13 @@
               <div class="mini-dock-timer" id="miniDockTimer">0:00</div>
             </div>
             <div class="mini-dock-actions">
-              <button type="button" id="miniDockMicBtn" class="mini-dock-btn" title="Toggle Mic">
+              <button type="button" id="miniDockMicBtn" class="mini-dock-btn" title="Toggle Mic" aria-label="Toggle mic">
                 <i class="fa-solid fa-microphone"></i>
               </button>
-              <button type="button" id="miniDockExpandBtn" class="mini-dock-btn expand-btn" title="Expand Call to Fullscreen">
+              <button type="button" id="miniDockExpandBtn" class="mini-dock-btn expand-btn" title="Expand Call to Fullscreen" aria-label="Expand call">
                 <i class="fa-solid fa-up-right-and-down-left-from-center"></i>
               </button>
-              <button type="button" id="miniDockHangupBtn" class="mini-dock-btn hangup-btn" title="End Call">
+              <button type="button" id="miniDockHangupBtn" class="mini-dock-btn hangup-btn" title="End Call" aria-label="End call">
                 <i class="fa-solid fa-phone-slash"></i>
               </button>
             </div>
@@ -474,16 +528,39 @@
       }
     }
 
+    closeTransientCallMenus() {
+      try {
+        if (typeof window.closeChatOptionsMenu === 'function') {
+          window.closeChatOptionsMenu();
+        }
+      } catch (_) {}
+      const optionsMenu = document.getElementById('chatOptionsMenu');
+      if (optionsMenu) {
+        optionsMenu.style.display = 'none';
+        optionsMenu.setAttribute('aria-hidden', 'true');
+      }
+      const optionsBackdrop = document.getElementById('chatOptionsBackdrop');
+      if (optionsBackdrop) {
+        optionsBackdrop.classList.remove('open');
+      }
+      try {
+        if (typeof window.closeMoreSheet === 'function') {
+          window.closeMoreSheet();
+        }
+      } catch (_) {}
+      const mobileDropdown = document.getElementById('mobileDropdownMenu');
+      if (mobileDropdown) {
+        mobileDropdown.style.display = 'none';
+      }
+    }
+
     interceptCallButtons() {
-      const headerCallBtn = document.getElementById('headerCallBtn');
-      const headerVideoBtn = document.getElementById('headerVideoBtn');
-      const callBtn = document.getElementById('callBtn');
-      const videoCallBtn = document.getElementById('videoCallBtn');
-      const infoAudioBtn = document.getElementById('infoAudioBtn');
-      const infoCallBtn = document.getElementById('infoCallBtn');
-      const infoVideoBtn = document.getElementById('infoVideoBtn');
+      if (this._domBound) return;
+      this._domBound = true;
 
       const triggerChoice = (isVideo) => {
+        this.closeTransientCallMenus();
+
         if (window.currentChatType === 'group' || (typeof currentChatType !== 'undefined' && currentChatType === 'group')) {
           if (typeof window.startCall === 'function') {
             window.startCall(isVideo);
@@ -502,17 +579,49 @@
         this.openChoiceModal(target, isVideo);
       };
 
-      if (headerCallBtn) headerCallBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(false); };
-      if (headerVideoBtn) headerVideoBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(true); };
-      if (callBtn) callBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(false); };
-      if (videoCallBtn) videoCallBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(true); };
-      if (infoAudioBtn) infoAudioBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(false); };
-      if (infoCallBtn) infoCallBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(false); };
-      if (infoVideoBtn) infoVideoBtn.onclick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); triggerChoice(true); };
+      // Capture-phase delegation handles static, moved, or dynamically injected call triggers cleanly
+      // without double-firing chat.js fallback listeners or leaving #chatOptionsBackdrop open.
+      document.addEventListener('click', (e) => {
+        const videoTrigger = e.target?.closest?.('#videoCallBtn, #headerVideoBtn, #infoVideoBtn');
+        if (videoTrigger) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          triggerChoice(true);
+          return;
+        }
+        const audioTrigger = e.target?.closest?.('#audioCallBtn, #callBtn, #headerCallBtn, #infoAudioBtn, #infoCallBtn');
+        if (audioTrigger) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          triggerChoice(false);
+        }
+      }, true);
 
-      // Choice modal buttons
+      // Choice modal buttons & backdrop close
+      const choiceModal = document.getElementById('callChoiceModal');
+      if (choiceModal) {
+        choiceModal.addEventListener('click', (e) => {
+          if (e.target === choiceModal) this.closeChoiceModal();
+        });
+      }
+
       const closeChoice = document.getElementById('closeCallChoiceBtn');
       if (closeChoice) closeChoice.addEventListener('click', () => this.closeChoiceModal());
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const choice = document.getElementById('callChoiceModal');
+        if (choice && choice.style.display !== 'none') {
+          this.closeChoiceModal();
+          return;
+        }
+        const dspPop = document.getElementById('callVoiceDspPopover');
+        const devPop = document.getElementById('callDevicePopover');
+        if (dspPop && dspPop.style.display !== 'none') dspPop.style.display = 'none';
+        if (devPop && devPop.style.display !== 'none') devPop.style.display = 'none';
+      });
 
       const startDirectBtn = document.getElementById('startDirectWebRTCCallBtn');
       if (startDirectBtn) {
@@ -576,28 +685,62 @@
       const reactionBtn = document.getElementById('callReactionBtn');
       if (reactionBtn) reactionBtn.addEventListener('click', () => this.sendInCallReaction());
 
+      // Device Selector Popover
+      const devicesBtn = document.getElementById('toggleCallDevicesBtn');
+      const devicePopover = document.getElementById('callDevicePopover');
+      const closeDevicePopoverBtn = document.getElementById('closeCallDevicePopoverBtn');
+      if (devicesBtn && devicePopover) {
+        devicesBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const dspPop = document.getElementById('callVoiceDspPopover');
+          if (dspPop) dspPop.style.display = 'none';
+          const isOpen = devicePopover.style.display === 'flex';
+          devicePopover.style.display = isOpen ? 'none' : 'flex';
+          if (!isOpen) this.populateCallDevices();
+        });
+      }
+      if (closeDevicePopoverBtn && devicePopover) {
+        closeDevicePopoverBtn.addEventListener('click', () => {
+          devicePopover.style.display = 'none';
+        });
+      }
+
+      const micSelect = document.getElementById('callMicSelect');
+      if (micSelect) {
+        micSelect.addEventListener('change', () => this.switchInputDevice('audioinput', micSelect.value));
+      }
+      const camSelect = document.getElementById('callCamSelect');
+      if (camSelect) {
+        camSelect.addEventListener('change', () => this.switchInputDevice('videoinput', camSelect.value));
+      }
+      const speakerSelect = document.getElementById('callSpeakerSelect');
+      if (speakerSelect) {
+        speakerSelect.addEventListener('change', () => this.switchOutputDevice(speakerSelect.value));
+      }
+
       // Voice DSP Popover
       const dspBtn = document.getElementById('toggleVoiceDspBtn');
       const dspPopover = document.getElementById('callVoiceDspPopover');
+      const closeDspBtn = document.getElementById('closeVoiceDspPopoverBtn');
       if (dspBtn && dspPopover) {
-        dspBtn.addEventListener('click', () => {
-          const isOpen = dspPopover.style.display === 'block';
-          dspPopover.style.display = isOpen ? 'none' : 'block';
+        dspBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (devicePopover) devicePopover.style.display = 'none';
+          const isOpen = dspPopover.style.display === 'flex';
+          dspPopover.style.display = isOpen ? 'none' : 'flex';
         });
+
+        if (closeDspBtn) {
+          closeDspBtn.addEventListener('click', () => {
+            dspPopover.style.display = 'none';
+          });
+        }
 
         dspPopover.querySelectorAll('.dsp-preset-opt').forEach(opt => {
           opt.addEventListener('click', () => {
             const preset = opt.getAttribute('data-preset');
-            dspPopover.querySelectorAll('.dsp-preset-opt').forEach(b => {
-              b.classList.remove('active');
-              b.style.background = 'rgba(255,255,255,0.04)';
-              b.style.borderColor = 'rgba(255,255,255,0.08)';
-              b.style.color = '#94a3b8';
-            });
+            dspPopover.querySelectorAll('.dsp-preset-opt').forEach(b => b.classList.remove('active'));
             opt.classList.add('active');
-            opt.style.background = 'rgba(0,242,255,0.15)';
-            opt.style.borderColor = '#00f2ff';
-            opt.style.color = '#fff';
 
             if (window.CyberAudioDSP && this.localStream) {
               try {
@@ -619,15 +762,33 @@
           });
         });
       }
+
+      // Dismiss call popovers when clicking outside them inside overlay
+      const activeOverlay = document.getElementById('activeWebRTCCallOverlay');
+      if (activeOverlay) {
+        activeOverlay.addEventListener('click', (e) => {
+          if (dspPopover && dspPopover.style.display !== 'none' && !dspPopover.contains(e.target) && !e.target.closest('#toggleVoiceDspBtn')) {
+            dspPopover.style.display = 'none';
+          }
+          if (devicePopover && devicePopover.style.display !== 'none' && !devicePopover.contains(e.target) && !e.target.closest('#toggleCallDevicesBtn')) {
+            devicePopover.style.display = 'none';
+          }
+        });
+      }
     }
 
     openChoiceModal(targetName, isVideo) {
+      this.closeTransientCallMenus();
+      this.callType = isVideo ? 'video' : 'voice';
+
       const modal = document.getElementById('callChoiceModal');
       const title = document.getElementById('callChoiceTitle');
+      const icon = document.getElementById('callChoiceModeIcon');
       const target = document.getElementById('callTargetName');
       if (modal) {
         if (title) title.textContent = isVideo ? 'Start Video Call' : 'Start Voice Call';
-        if (target) target.textContent = targetName;
+        if (icon) icon.className = isVideo ? 'fa-solid fa-video' : 'fa-solid fa-phone-volume';
+        if (target) target.textContent = targetName || 'User';
         modal.style.display = 'flex';
       }
     }
@@ -671,7 +832,12 @@
       const targetUid = window.currentChatUserId || window.currentChatUser;
       const targetName = window.currentChatName || window.currentChatUser || 'User';
       const targetAvatar = window.currentChatAvatar || document.getElementById('chatProfilePic')?.src || document.getElementById('activeChatAvatar')?.src || 'logo.jpg';
-      const myId = window.myUID || (window.auth?.currentUser?.uid) || (localStorage.getItem('nexchat_user') ? JSON.parse(localStorage.getItem('nexchat_user')).uid : null);
+      let storedUid = null;
+      try {
+        const rawUser = localStorage.getItem('nexchat_user');
+        if (rawUser) storedUid = JSON.parse(rawUser)?.uid || null;
+      } catch (_) {}
+      const myId = window.myUID || (window.auth?.currentUser?.uid) || storedUid;
       const myName = window.myUsername || 'User';
       const myAvatar = window.myProfilePic || window.auth?.currentUser?.photoURL || 'logo.jpg';
 
@@ -685,6 +851,7 @@
         return;
       }
 
+      const attemptToken = ++this._callAttemptToken;
       this.isCaller = true;
       this.callType = isVideo ? 'video' : 'voice';
       this.currentCallPeerId = targetUid;
@@ -697,17 +864,19 @@
 
       try {
         const { db, collection, addDoc, doc, onSnapshot, serverTimestamp } = await this.getFirestoreOps();
+        if (attemptToken !== this._callAttemptToken) return;
 
         // 1. Request local media with audio and optional video
+        let acquiredStream = null;
         try {
-          this.localStream = await navigator.mediaDevices.getUserMedia({
+          acquiredStream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
             video: isVideo ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } : false
           });
         } catch (mediaErr) {
           if (isVideo && (mediaErr.name === 'NotFoundError' || mediaErr.name === 'DevicesNotFoundError')) {
             console.warn('[WebRTC] Camera not detected, falling back to audio only');
-            this.localStream = await navigator.mediaDevices.getUserMedia({
+            acquiredStream = await navigator.mediaDevices.getUserMedia({
               audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
               video: false
             });
@@ -718,6 +887,12 @@
             throw mediaErr;
           }
         }
+
+        if (attemptToken !== this._callAttemptToken) {
+          if (acquiredStream) acquiredStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        this.localStream = acquiredStream;
 
         // 2. Initialize RTCPeerConnection with Google STUN
         this.peerConnection = new RTCPeerConnection(GOOGLE_ICE_CONFIG);
@@ -1000,11 +1175,12 @@
     }
 
     async acceptWebRTCCall(callId, callData) {
+      const attemptToken = ++this._callAttemptToken;
       this.isCaller = false;
       this.activeCallId = callId;
       this.currentCallPeerId = callData.callerId || this.currentCallPeerId;
       this.callStartTime = 0;
-      this.callAcceptedTime = Date.now();
+      this.callAcceptedTime = 0;
       this._callRecordSaved = false;
       this.callType = callData.callType || 'voice';
       const isVideo = this.callType === 'video';
@@ -1013,17 +1189,19 @@
 
       try {
         const { db, collection, addDoc, doc, updateDoc, onSnapshot, serverTimestamp } = await this.getFirestoreOps();
+        if (attemptToken !== this._callAttemptToken) return;
 
         // 1. Request local media
+        let acquiredStream = null;
         try {
-          this.localStream = await navigator.mediaDevices.getUserMedia({
+          acquiredStream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
             video: isVideo ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } : false
           });
         } catch (mediaErr) {
           if (isVideo && (mediaErr.name === 'NotFoundError' || mediaErr.name === 'DevicesNotFoundError')) {
             console.warn('[WebRTC] Camera not detected on accept, falling back to audio');
-            this.localStream = await navigator.mediaDevices.getUserMedia({
+            acquiredStream = await navigator.mediaDevices.getUserMedia({
               audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
               video: false
             });
@@ -1032,6 +1210,13 @@
             throw mediaErr;
           }
         }
+
+        if (attemptToken !== this._callAttemptToken) {
+          if (acquiredStream) acquiredStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        this.localStream = acquiredStream;
+        this.callAcceptedTime = Date.now();
 
         // 2. Initialize RTCPeerConnection
         this.peerConnection = new RTCPeerConnection(GOOGLE_ICE_CONFIG);
@@ -1220,8 +1405,13 @@
         if (this.callTimeoutTimer) {
           clearTimeout(this.callTimeoutTimer);
           this.callTimeoutTimer = null;
-      this.reconnectWatchdog = null;
         }
+        if (this.reconnectWatchdog) {
+          clearTimeout(this.reconnectWatchdog);
+          this.reconnectWatchdog = null;
+        }
+        const ringingDots = document.getElementById('activeCallRingingDots');
+        if (ringingDots) ringingDots.style.display = 'none';
         if (statusBadge) {
           statusBadge.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Connected (E2EE)';
           statusBadge.style.color = '#00ff66';
@@ -1262,10 +1452,12 @@
 
     updateCallStatusUI(statusText) {
       const statusBadge = document.getElementById('activeCallStatusBadge');
+      const ringingDots = document.getElementById('activeCallRingingDots');
       if (statusBadge) {
         if (statusText === 'connected') {
           statusBadge.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Connected (E2EE)';
           statusBadge.style.color = '#00ff66';
+          if (ringingDots) ringingDots.style.display = 'none';
         } else {
           statusBadge.textContent = statusText;
         }
@@ -1276,38 +1468,64 @@
       this.callActive = true;
       const overlay = document.getElementById('activeWebRTCCallOverlay');
       const nameEl = document.getElementById('activeCallPeerName');
+      const modeLabel = document.getElementById('activeCallModeLabel');
       const avatarEl = document.getElementById('activeCallRemoteAvatar');
       const pipContainer = document.getElementById('localVideoContainer');
       const localVid = document.getElementById('localCallVideo');
       const localPlaceholder = document.getElementById('localVideoOffPlaceholder');
       const camBtn = document.getElementById('toggleCallCamBtn');
       const flipBtn = document.getElementById('toggleCameraFlipBtn');
+      const pipBtn = document.getElementById('toggleCallPipBtn');
+      const snapshotBtn = document.getElementById('callSnapshotBtn');
       const timerEl = document.getElementById('activeCallDuration');
+      const ringingDots = document.getElementById('activeCallRingingDots');
+      const statusBadge = document.getElementById('activeCallStatusBadge');
       const miniName = document.getElementById('miniDockPeerName');
       const miniAvatar = document.getElementById('miniDockAvatar');
+      const camSelectWrap = document.getElementById('callCamSelectWrap');
       if (miniName) miniName.textContent = peerName;
       if (miniAvatar) miniAvatar.src = peerAvatar || 'logo.jpg';
 
-      if (overlay) overlay.style.display = 'flex';
+      if (overlay) {
+        overlay.classList.toggle('is-video-call', !!isVideo);
+        overlay.classList.toggle('is-voice-call', !isVideo);
+        overlay.style.display = 'flex';
+      }
       if (nameEl) nameEl.textContent = peerName;
+      if (modeLabel) modeLabel.textContent = isVideo ? 'Video Call' : 'Voice Call';
       if (avatarEl) avatarEl.src = peerAvatar || 'logo.jpg';
       if (timerEl) timerEl.textContent = this.isCaller ? 'Calling...' : 'Connecting...';
+      if (ringingDots) ringingDots.style.display = 'inline-flex';
+      if (statusBadge) {
+        statusBadge.innerHTML = '<i class="fa-solid fa-satellite-dish"></i> Google STUN WebRTC';
+        statusBadge.style.color = '#00ff66';
+      }
+      if (camSelectWrap) camSelectWrap.style.display = isVideo ? 'flex' : 'none';
 
       if (isVideo && pipContainer && localVid && this.localStream) {
         pipContainer.style.display = 'block';
+        pipContainer.style.left = '';
+        pipContainer.style.top = '';
+        pipContainer.style.right = '';
+        pipContainer.style.bottom = '';
         localVid.srcObject = this.localStream;
         localVid.muted = true;
         localVid.playsInline = true;
         localVid.autoplay = true;
         localVid.style.display = 'block';
+        localVid.style.transform = this.currentFacingMode === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
         if (localPlaceholder) localPlaceholder.style.display = 'none';
         localVid.play().catch(e => console.warn('[WebRTC] Local video play error:', e));
         if (camBtn) camBtn.style.display = 'inline-flex';
         if (flipBtn) flipBtn.style.display = 'inline-flex';
+        if (pipBtn) pipBtn.style.display = 'inline-flex';
+        if (snapshotBtn) snapshotBtn.style.display = 'inline-flex';
       } else {
         if (pipContainer) pipContainer.style.display = 'none';
         if (camBtn) camBtn.style.display = 'none';
         if (flipBtn) flipBtn.style.display = 'none';
+        if (pipBtn) pipBtn.style.display = 'none';
+        if (snapshotBtn) snapshotBtn.style.display = 'none';
       }
 
       this.updateRemoteVideoDisplay();
@@ -1410,7 +1628,13 @@
               await videoSender.replaceTrack(this.savedCameraTrack);
             }
             const localVid = document.getElementById('localCallVideo');
-            if (localVid) localVid.srcObject = new MediaStream([this.savedCameraTrack]);
+            if (localVid) {
+              localVid.srcObject = new MediaStream([this.savedCameraTrack]);
+              localVid.style.transform = this.currentFacingMode === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
+            }
+          } else if (this.callType !== 'video') {
+            const pipContainer = document.getElementById('localVideoContainer');
+            if (pipContainer) pipContainer.style.display = 'none';
           }
           if (this.screenStream) {
             this.screenStream.getTracks().forEach(t => t.stop());
@@ -1419,22 +1643,43 @@
           this.isSharingScreen = false;
           if (screenBtn) {
             screenBtn.classList.remove('active');
-            screenBtn.style.color = '#fff';
+            screenBtn.style.color = '';
           }
           if (window.showNotif) window.showNotif('Screen share stopped. Camera restored.', 'info');
         } else {
           this.screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-          const screenTrack = this.screenStream.getVideoTracks()[0];
+          const screenTrack = this.screenStream?.getVideoTracks?.()[0];
+          if (!screenTrack) {
+            if (this.screenStream) {
+              this.screenStream.getTracks().forEach(t => t.stop());
+              this.screenStream = null;
+            }
+            if (window.showNotif) window.showNotif('No video track selected for screen share', 'warning');
+            return;
+          }
 
           const senders = this.peerConnection.getSenders();
           const videoSender = senders.find(s => s.track && s.track.kind === 'video');
+          let hasRemoteVideoTrack = false;
           if (videoSender) {
             this.savedCameraTrack = videoSender.track;
             await videoSender.replaceTrack(screenTrack);
+            hasRemoteVideoTrack = true;
+          } else {
+            this.savedCameraTrack = null;
+            if (window.showNotif) {
+              window.showNotif('Local screen preview active (start a Video Call to stream screen to peer)', 'info', 3500);
+            }
           }
 
+          const pipContainer = document.getElementById('localVideoContainer');
+          if (pipContainer) pipContainer.style.display = 'block';
           const localVid = document.getElementById('localCallVideo');
-          if (localVid) localVid.srcObject = this.screenStream;
+          if (localVid) {
+            localVid.srcObject = this.screenStream;
+            localVid.style.display = 'block';
+            localVid.style.transform = 'scaleX(1)';
+          }
 
           screenTrack.onended = () => {
             if (this.isSharingScreen) this.toggleScreenShare();
@@ -1445,7 +1690,9 @@
             screenBtn.classList.add('active');
             screenBtn.style.color = '#00ff66';
           }
-          if (window.showNotif) window.showNotif('Screen share broadcast active', 'success');
+          if (hasRemoteVideoTrack && window.showNotif) {
+            window.showNotif('Screen share broadcast active', 'success');
+          }
         }
       } catch (err) {
         console.warn('[SCREEN SHARE]', err);
@@ -1535,7 +1782,7 @@
         left: ${40 + Math.random() * 20}%;
         font-size: 32px;
         color: #ffd700;
-        z-index: 10005;
+        z-index: 200030;
         pointer-events: none;
         animation: burstFloatUp 1.8s ease-out forwards;
       `;
@@ -1620,11 +1867,13 @@
     }
 
     endCall(notifyRemote = true, explicitStatus = null) {
+      this._callAttemptToken++;
       const effectiveStart = this.callStartTime || this.callAcceptedTime || 0;
       const durationSec = effectiveStart ? Math.floor((Date.now() - effectiveStart) / 1000) : 0;
       const wasActiveOrAttempted = !!(this.callActive || this.activeCallId || this.currentCallPeerId);
-      const wasConnected = !!(this.callStartTime || this.callAcceptedTime || this.hasSetRemoteAnswer || !this.isCaller);
+      const wasConnected = !!(this.callStartTime || this.callAcceptedTime || this.hasSetRemoteAnswer);
       const savedPeerId = this.currentCallPeerId;
+      const endedCallId = this.activeCallId;
       this.callActive = false;
       this.stopRinging();
 
@@ -1680,10 +1929,10 @@
         this.incomingCallDocUnsubscribe = null;
       }
 
-      // Notify remote peer via Firestore
-      if (notifyRemote && this.activeCallId) {
+      // Notify remote peer via Firestore (capture endedCallId before clearing this.activeCallId)
+      if (notifyRemote && endedCallId) {
         this.getFirestoreOps().then(({ db, doc, updateDoc, serverTimestamp }) => {
-          updateDoc(doc(db, 'calls', this.activeCallId), {
+          updateDoc(doc(db, 'calls', endedCallId), {
             status: 'ended',
             endedAt: serverTimestamp(),
             duration: durationSec,
@@ -1716,7 +1965,57 @@
 
       // Close overlays and floating dock
       const overlay = document.getElementById('activeWebRTCCallOverlay');
-      if (overlay) overlay.style.display = 'none';
+      if (overlay) {
+        overlay.style.display = 'none';
+        overlay.classList.remove('is-video-call', 'is-voice-call');
+      }
+
+      const dspPop = document.getElementById('callVoiceDspPopover');
+      if (dspPop) dspPop.style.display = 'none';
+      const devPop = document.getElementById('callDevicePopover');
+      if (devPop) devPop.style.display = 'none';
+
+      // Reset dock & mini-dock control visual states for next call
+      const micBtn = document.getElementById('toggleCallMicBtn');
+      if (micBtn) {
+        micBtn.classList.add('active');
+        micBtn.innerHTML = '<i class="fa-solid fa-microphone"></i>';
+        micBtn.style.color = '';
+        micBtn.style.borderColor = '';
+      }
+      const miniMicBtn = document.getElementById('miniDockMicBtn');
+      if (miniMicBtn) {
+        miniMicBtn.innerHTML = '<i class="fa-solid fa-microphone"></i>';
+        miniMicBtn.style.color = '';
+      }
+      const camBtn = document.getElementById('toggleCallCamBtn');
+      if (camBtn) {
+        camBtn.classList.add('active');
+        camBtn.innerHTML = '<i class="fa-solid fa-video"></i>';
+        camBtn.style.color = '';
+        camBtn.style.borderColor = '';
+      }
+      const screenBtn = document.getElementById('toggleCallScreenBtn');
+      if (screenBtn) {
+        screenBtn.classList.remove('active');
+        screenBtn.style.color = '';
+      }
+      const blurBtn = document.getElementById('toggleCallBlurBtn');
+      if (blurBtn) {
+        blurBtn.classList.remove('active');
+        blurBtn.style.color = '';
+      }
+      this.studioNoiseGateActive = false;
+      this.savedCameraTrack = null;
+
+      const pipContainer = document.getElementById('localVideoContainer');
+      if (pipContainer) {
+        pipContainer.style.display = 'none';
+        pipContainer.style.left = '';
+        pipContainer.style.top = '';
+        pipContainer.style.right = '';
+        pipContainer.style.bottom = '';
+      }
 
       const miniDock = document.getElementById('nexFloatingCallMiniDock');
       if (miniDock) miniDock.style.display = 'none';
@@ -1749,18 +2048,6 @@
       }
       if (this.audioCtx && this.audioCtx.state !== 'closed') {
         try { this.audioCtx.suspend().catch(() => {}); } catch (_) {}
-      }
-      if (this.remoteAudioSourceNode) {
-        try { this.remoteAudioSourceNode.disconnect(); } catch (_) {}
-        this.remoteAudioSourceNode = null;
-      }
-      if (this.remoteAudioFilterNode) {
-        try { this.remoteAudioFilterNode.disconnect(); } catch (_) {}
-        this.remoteAudioFilterNode = null;
-      }
-      if (this.remoteAudioHpFilter) {
-        try { this.remoteAudioHpFilter.disconnect(); } catch (_) {}
-        this.remoteAudioHpFilter = null;
       }
       const miniVid = document.getElementById('miniDockVideo');
       if (miniVid) miniVid.srcObject = null;
@@ -1961,6 +2248,180 @@
       miniDock.addEventListener('pointermove', onPointerMove);
       miniDock.addEventListener('pointerup', onPointerUp);
       miniDock.addEventListener('pointercancel', onPointerUp);
+    }
+
+    // =========================================================================
+    // DRAGGABLE & CORNER-SNAPPABLE LOCAL VIDEO PiP
+    // =========================================================================
+    bindLocalPipDraggable(pipEl) {
+      if (!pipEl || pipEl.dataset.nexPipBound === '1') return;
+      pipEl.dataset.nexPipBound = '1';
+
+      let isDragging = false;
+      let startX = 0;
+      let startY = 0;
+      let initialLeft = 0;
+      let initialTop = 0;
+
+      const getBounds = () => {
+        const margin = 14;
+        const topSafe = 74;
+        const bottomSafe = window.innerWidth <= 768 ? 112 : 104;
+        const maxLeft = Math.max(margin, window.innerWidth - pipEl.offsetWidth - margin);
+        const maxTop = Math.max(topSafe, window.innerHeight - pipEl.offsetHeight - bottomSafe);
+        return { margin, topSafe, maxLeft, maxTop };
+      };
+
+      const onPointerDown = (e) => {
+        if (e.button && e.button !== 0) return;
+        isDragging = true;
+        pipEl.classList.remove('is-snapping');
+        pipEl.classList.add('is-dragging');
+        startX = e.clientX;
+        startY = e.clientY;
+        const rect = pipEl.getBoundingClientRect();
+        initialLeft = rect.left;
+        initialTop = rect.top;
+        pipEl.style.right = 'auto';
+        pipEl.style.bottom = 'auto';
+        pipEl.style.left = `${initialLeft}px`;
+        pipEl.style.top = `${initialTop}px`;
+        try { pipEl.setPointerCapture(e.pointerId); } catch (_) {}
+      };
+
+      const onPointerMove = (e) => {
+        if (!isDragging) return;
+        const { margin, topSafe, maxLeft, maxTop } = getBounds();
+        const nextLeft = Math.max(margin, Math.min(initialLeft + (e.clientX - startX), maxLeft));
+        const nextTop = Math.max(topSafe, Math.min(initialTop + (e.clientY - startY), maxTop));
+        pipEl.style.left = `${nextLeft}px`;
+        pipEl.style.top = `${nextTop}px`;
+      };
+
+      const onPointerUp = (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        pipEl.classList.remove('is-dragging');
+        try { pipEl.releasePointerCapture(e.pointerId); } catch (_) {}
+
+        const rect = pipEl.getBoundingClientRect();
+        const { margin, topSafe, maxLeft, maxTop } = getBounds();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+
+        const snapLeft = centerX < window.innerWidth / 2 ? margin : maxLeft;
+        const snapTop = centerY < (topSafe + maxTop) / 2 ? topSafe : maxTop;
+
+        pipEl.classList.add('is-snapping');
+        pipEl.style.left = `${snapLeft}px`;
+        pipEl.style.top = `${snapTop}px`;
+      };
+
+      pipEl.addEventListener('pointerdown', onPointerDown);
+      pipEl.addEventListener('pointermove', onPointerMove);
+      pipEl.addEventListener('pointerup', onPointerUp);
+      pipEl.addEventListener('pointercancel', onPointerUp);
+    }
+
+    // =========================================================================
+    // AUDIO / VIDEO DEVICE SELECTOR
+    // =========================================================================
+    async populateCallDevices() {
+      const micSelect = document.getElementById('callMicSelect');
+      const camSelect = document.getElementById('callCamSelect');
+      const speakerSelect = document.getElementById('callSpeakerSelect');
+      const speakerWrap = document.getElementById('callSpeakerSelectWrap');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const fillSelect = (el, list, fallbackLabel, currentId) => {
+          if (!el) return;
+          el.innerHTML = '';
+          if (list.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = fallbackLabel;
+            el.appendChild(opt);
+            return;
+          }
+          list.forEach((d, idx) => {
+            const opt = document.createElement('option');
+            opt.value = d.deviceId;
+            opt.textContent = d.label || `${fallbackLabel} ${idx + 1}`;
+            if (currentId && d.deviceId === currentId) opt.selected = true;
+            el.appendChild(opt);
+          });
+        };
+
+        const activeAudioId = this.localStream?.getAudioTracks?.()[0]?.getSettings?.()?.deviceId || '';
+        const activeVideoId = this.localStream?.getVideoTracks?.()[0]?.getSettings?.()?.deviceId || '';
+
+        fillSelect(micSelect, devices.filter(d => d.kind === 'audioinput'), 'Default Microphone', activeAudioId);
+        fillSelect(camSelect, devices.filter(d => d.kind === 'videoinput'), 'Default Camera', activeVideoId);
+
+        const remoteAud = document.getElementById('remoteCallAudio');
+        const canSelectSink = remoteAud && typeof remoteAud.setSinkId === 'function';
+        const outputs = devices.filter(d => d.kind === 'audiooutput');
+        if (speakerWrap) speakerWrap.style.display = canSelectSink && outputs.length > 0 ? 'flex' : 'none';
+        if (canSelectSink) {
+          fillSelect(speakerSelect, outputs, 'Default Speaker', remoteAud.sinkId || '');
+        }
+      } catch (err) {
+        console.warn('[WebRTC Devices] Unable to enumerate devices:', err);
+      }
+    }
+
+    async switchInputDevice(kind, deviceId) {
+      if (!deviceId || !this.localStream || !navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const constraints = kind === 'audioinput'
+          ? { audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }
+          : { video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+
+        const newStream = await navigator.mediaDevices.getUserMedia(constraints);
+        const isAudio = kind === 'audioinput';
+        const newTrack = isAudio ? newStream.getAudioTracks()[0] : newStream.getVideoTracks()[0];
+        if (!newTrack) return;
+
+        const oldTracks = isAudio ? this.localStream.getAudioTracks() : this.localStream.getVideoTracks();
+        const wasEnabled = oldTracks[0] ? oldTracks[0].enabled : true;
+        newTrack.enabled = wasEnabled;
+
+        if (this.peerConnection) {
+          const trackKind = isAudio ? 'audio' : 'video';
+          const sender = this.peerConnection.getSenders().find(s => s.track && s.track.kind === trackKind);
+          if (sender) await sender.replaceTrack(newTrack);
+        }
+
+        oldTracks.forEach(t => {
+          this.localStream.removeTrack(t);
+          t.stop();
+        });
+        this.localStream.addTrack(newTrack);
+
+        if (!isAudio) {
+          const localVid = document.getElementById('localCallVideo');
+          if (localVid) localVid.srcObject = this.localStream;
+        }
+        if (window.showNotif) window.showNotif(`${isAudio ? 'Microphone' : 'Camera'} switched`, 'success');
+      } catch (err) {
+        console.warn('[WebRTC Devices] Switch input error:', err);
+        if (window.showNotif) window.showNotif('Unable to switch selected device', 'warning');
+      }
+    }
+
+    async switchOutputDevice(deviceId) {
+      if (!deviceId) return;
+      const remoteAud = document.getElementById('remoteCallAudio');
+      if (remoteAud && typeof remoteAud.setSinkId === 'function') {
+        try {
+          await remoteAud.setSinkId(deviceId);
+          if (window.showNotif) window.showNotif('Audio output switched', 'success');
+        } catch (err) {
+          console.warn('[WebRTC Devices] setSinkId error:', err);
+        }
+      }
     }
 
     // =========================================================================

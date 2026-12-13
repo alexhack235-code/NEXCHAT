@@ -4,62 +4,71 @@
  * Stacked pills below message showing emoji + count.
  */
 
-export const QUICK_REACTIONS = ['❤️', '👍', '🔥', '😂', '😮', '😢'];
+export const QUICK_REACTION_ITEMS = [
+  { key: 'heart', iconClass: 'fa-solid fa-heart', color: '#ef4444', label: 'Heart' },
+  { key: 'thumbs_up', iconClass: 'fa-solid fa-thumbs-up', color: '#3b82f6', label: 'Like' },
+  { key: 'fire', iconClass: 'fa-solid fa-fire', color: '#f97316', label: 'Fire' },
+  { key: 'star', iconClass: 'fa-solid fa-star', color: '#eab308', label: 'Star' },
+  { key: 'check', iconClass: 'fa-solid fa-circle-check', color: '#22c55e', label: 'Check' },
+  { key: 'bolt', iconClass: 'fa-solid fa-bolt', color: '#a855f7', label: 'Bolt' }
+];
+export const QUICK_REACTIONS = QUICK_REACTION_ITEMS.map(item => item.key);
 
 let currentPicker = null;
+let currentOutsideHandler = null;
 
 /**
  * Creates a floating picker tray DOM element.
- * @param {Function} onSelect Callback when an emoji is selected
+ * @param {Function} onSelect Callback when a reaction key is selected
  * @returns {HTMLElement} The picker element
  */
 export function createReactionPicker(onSelect) {
   const picker = document.createElement('div');
-  picker.className = 'nex-reaction-picker';
-  picker.style.position = 'absolute';
-  picker.style.zIndex = '100';
+  picker.className = 'nex-reaction-picker visible';
+  picker.style.position = 'fixed';
+  picker.style.zIndex = '10080';
   picker.style.display = 'flex';
-  picker.style.gap = '8px';
-  picker.style.padding = '8px';
-  picker.style.background = '#1a1d23';
-  picker.style.borderRadius = '24px';
-  picker.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
-  picker.style.transform = 'scale(0)';
-  picker.style.transition = 'transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
-  
-  QUICK_REACTIONS.forEach(emoji => {
+  picker.style.alignItems = 'center';
+  picker.style.gap = '6px';
+  picker.style.padding = '6px 10px';
+  picker.style.background = '#111b21';
+  picker.style.border = '1px solid rgba(0, 255, 102, 0.28)';
+  picker.style.borderRadius = '999px';
+  picker.style.boxShadow = '0 8px 24px rgba(0,0,0,0.55)';
+  picker.style.opacity = '1';
+  picker.style.pointerEvents = 'auto';
+  picker.style.transform = 'scale(0.85)';
+  picker.style.transition = 'transform 160ms cubic-bezier(0.22, 1.25, 0.36, 1), opacity 140ms ease';
+
+  QUICK_REACTION_ITEMS.forEach(({ key, iconClass, color, label }) => {
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'nex-reaction-btn';
-    btn.textContent = emoji;
-    btn.style.background = 'none';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = `<i class="${iconClass}" style="color:${color};"></i>`;
+    btn.style.background = 'rgba(255,255,255,0.04)';
     btn.style.border = 'none';
-    btn.style.fontSize = '20px';
+    btn.style.borderRadius = '50%';
+    btn.style.width = '32px';
+    btn.style.height = '32px';
+    btn.style.fontSize = '15px';
     btn.style.cursor = 'pointer';
-    btn.style.padding = '4px';
-    btn.style.transition = 'transform 0.1s';
-    
-    btn.onmouseover = () => btn.style.transform = 'scale(1.2)';
-    btn.onmouseout = () => btn.style.transform = 'scale(1)';
-    
+    btn.style.display = 'flex';
+    btn.style.alignItems = 'center';
+    btn.style.justifyContent = 'center';
+    btn.style.transition = 'transform 0.12s ease, background-color 0.12s ease';
+
+    btn.onmouseover = () => { btn.style.transform = 'scale(1.18)'; btn.style.background = 'rgba(255,255,255,0.12)'; };
+    btn.onmouseout = () => { btn.style.transform = 'scale(1)'; btn.style.background = 'rgba(255,255,255,0.04)'; };
+
     btn.onclick = (e) => {
       e.stopPropagation();
-      onSelect(emoji);
+      onSelect(key);
       hideReactionPicker();
     };
     picker.appendChild(btn);
   });
-
-  const plusBtn = document.createElement('button');
-  plusBtn.className = 'nex-reaction-btn nex-reaction-plus';
-  plusBtn.textContent = '+';
-  plusBtn.style.background = 'rgba(255,255,255,0.1)';
-  plusBtn.style.border = 'none';
-  plusBtn.style.borderRadius = '50%';
-  plusBtn.style.width = '32px';
-  plusBtn.style.height = '32px';
-  plusBtn.style.color = '#fff';
-  plusBtn.style.cursor = 'pointer';
-  picker.appendChild(plusBtn);
 
   return picker;
 }
@@ -125,29 +134,32 @@ export function renderReactionsRow(reactions, currentUid, onReactionClick) {
  */
 export function showReactionPicker(anchorElement, onSelect) {
   hideReactionPicker();
-  
+  if (!anchorElement) return;
+
   currentPicker = createReactionPicker(onSelect);
   document.body.appendChild(currentPicker);
 
   const rect = anchorElement.getBoundingClientRect();
-  
-  currentPicker.style.top = `${rect.top - 50 + window.scrollY}px`;
-  currentPicker.style.left = `${Math.max(10, rect.left)}px`;
-  
-  // Trigger animation
+  const pickerWidth = 248;
+  const left = Math.max(12, Math.min(window.innerWidth - pickerWidth - 12, rect.left));
+  const top = rect.top > 64 ? rect.top - 52 : Math.min(window.innerHeight - 56, rect.bottom + 8);
+  currentPicker.style.top = `${top}px`;
+  currentPicker.style.left = `${left}px`;
+
   requestAnimationFrame(() => {
-    currentPicker.style.transform = 'scale(1)';
+    if (currentPicker) currentPicker.style.transform = 'scale(1)';
   });
-  
-  const handleOutsideClick = (e) => {
+
+  currentOutsideHandler = (e) => {
     if (currentPicker && !currentPicker.contains(e.target)) {
       hideReactionPicker();
-      document.removeEventListener('click', handleOutsideClick);
     }
   };
-  
+
   setTimeout(() => {
-    document.addEventListener('click', handleOutsideClick);
+    if (currentOutsideHandler) {
+      document.addEventListener('click', currentOutsideHandler);
+    }
   }, 0);
 }
 
@@ -155,14 +167,19 @@ export function showReactionPicker(anchorElement, onSelect) {
  * Hides the current reaction picker.
  */
 export function hideReactionPicker() {
+  if (currentOutsideHandler) {
+    document.removeEventListener('click', currentOutsideHandler);
+    currentOutsideHandler = null;
+  }
   if (currentPicker) {
     const picker = currentPicker;
-    picker.style.transform = 'scale(0)';
+    picker.style.opacity = '0';
+    picker.style.transform = 'scale(0.85)';
     setTimeout(() => {
       if (picker.parentNode) {
         picker.parentNode.removeChild(picker);
       }
-    }, 200);
+    }, 150);
     currentPicker = null;
   }
 }

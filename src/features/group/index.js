@@ -38,7 +38,7 @@ import {
   getUserProfile
 } from './group-message-service.js';
 
-import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
+import { doc, getDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 
 import {
   createGroup,
@@ -127,6 +127,10 @@ let _initialized = false;
 let _storeUnsubs = [];
 let _slowModePillInterval = null;
 const _dismissedAnnouncements = new Set();
+const _pinnedFallbackCache = new Map();
+let _inGroupSearchQuery = '';
+let _inGroupSearchMatches = [];
+let _inGroupSearchIdx = -1;
 
 function _computeFeedSig(messages) {
   if (!Array.isArray(messages) || messages.length === 0) return 'empty';
@@ -398,6 +402,33 @@ async function open(groupId, messagesContainer, options = {}) {
           }
         }
       }
+      if (profile.isVerified || profile.verificationBadge) {
+        const verKey = profile.verificationBadge || 'TIER_PRO';
+        const tier = (typeof window !== 'undefined' && window.NexVerificationCatalog?.getVerificationTier)
+          ? window.NexVerificationCatalog.getVerificationTier(verKey)
+          : { icon: 'fa-circle-check', color: '#1d9bf0', title: 'Verified' };
+        if (tier) {
+          const senderLeft = wrapper.querySelector('.nex-msg-sender-left');
+          if (senderLeft && !senderLeft.querySelector('.nex-msg-verify-icon')) {
+            const verBadge = document.createElement('span');
+            verBadge.className = 'nex-msg-verify-icon';
+            verBadge.title = tier.title || 'Verified NEX User';
+            verBadge.style.color = tier.color;
+            verBadge.innerHTML = `<i class="fa-solid ${tier.icon}"></i>`;
+            senderLeft.appendChild(verBadge);
+          }
+          const avWrap = wrapper.querySelector('.nex-msg-avatar-wrap');
+          if (avWrap && avWrap.style.visibility !== 'hidden' && !avWrap.querySelector('.nex-msg-avatar-verify-badge')) {
+            const avBadge = document.createElement('span');
+            avBadge.className = 'nex-msg-avatar-verify-badge';
+            avBadge.style.color = tier.color;
+            avBadge.style.borderColor = tier.color;
+            avBadge.title = tier.title || 'Verified';
+            avBadge.innerHTML = `<i class="fa-solid ${tier.icon}"></i>`;
+            avWrap.appendChild(avBadge);
+          }
+        }
+      }
     });
     const currentGroup = groupStore.getState().currentGroup;
     if (currentGroup) {
@@ -521,12 +552,14 @@ async function open(groupId, messagesContainer, options = {}) {
     }
   }
 
-  // Scroll to bottom after initial load only if user hasn't scrolled away
-  requestAnimationFrame(() => {
-    if (seq === _groupOpenSeq && _scroller && _scroller.isNearBottom()) {
-      _scroller.scrollToBottom(false);
-    }
-  });
+  // Ensure initial scroll settles cleanly once if not yet scrolled
+  if (_scroller && !_scroller._hasInitialScroll && _scroller.isNearBottom()) {
+    requestAnimationFrame(() => {
+      if (seq === _groupOpenSeq && _scroller && _scroller.isNearBottom()) {
+        _scroller.scrollToBottom(false);
+      }
+    });
+  }
 
   // Trigger Auto-Translate on load for Group Chat
   try {
@@ -559,13 +592,12 @@ async function send(params = {}) {
     params.groupId = groupStore.getState().currentGroupId;
   }
 
-  // Scroll to bottom immediately upon sending (0ms feel)
+  const msgId = await sendMessage(params);
+  hideReplyPreview();
+
   requestAnimationFrame(() => {
     _scroller?.scrollToBottom(true);
   });
-
-  const msgId = await sendMessage(params);
-  hideReplyPreview();
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nex:group-message-sent', {
@@ -733,11 +765,15 @@ function _processMessages(messages, currentUid) {
     const current = messages[i];
     const prev = i > 0 ? messages[i - 1] : null;
 
+    const prevSender = prev ? (prev.senderId || prev.from || '') : '';
+    const curSender = current ? (current.senderId || current.from || '') : '';
     if (
       prev &&
       !prev.type &&
       !prev.isSystem &&
-      prev.from === current.from
+      prevSender &&
+      curSender &&
+      prevSender === curSender
     ) {
       const curTime = current.timestamp?.toMillis ? current.timestamp.toMillis() : (current.timestamp?.toDate ? current.timestamp.toDate().getTime() : (current.timestamp instanceof Date ? current.timestamp.getTime() : (typeof current.timestamp === 'number' ? current.timestamp : 0)));
       const prevTime = prev.timestamp?.toMillis ? prev.timestamp.toMillis() : (prev.timestamp?.toDate ? prev.timestamp.toDate().getTime() : (prev.timestamp instanceof Date ? prev.timestamp.getTime() : (typeof prev.timestamp === 'number' ? prev.timestamp : 0)));
@@ -884,6 +920,48 @@ function _renderItem(item, element, currentUid, options = {}) {
   const senderAvatar = item.senderAvatar || senderProfile.avatar || 'favicon.png';
   const senderRole = group ? getUserRole(group, senderId) : 'member';
   const totalMembers = group?.members?.length || 1;
+  const resolveMember = (handleOrName, hintUids = []) => {
+    const clean = String(handleOrName || '').trim().replace(/^@/, '').toLowerCase();
+    const curMembers = groupStore.getState().members;
+    const curGroup = groupStore.getState().currentGroup;
+    if (Array.isArray(hintUids) && hintUids.length === 1 && curMembers?.has(hintUids[0])) {
+      const p = curMembers.get(hintUids[0]);
+      return { ...p, role: curGroup ? getUserRole(curGroup, p.uid) : 'member' };
+    }
+    if (curMembers && clean) {
+      for (const [mUid, prof] of curMembers.entries()) {
+        const h = String(prof?.username || '').replace(/^@/, '').toLowerCase();
+        const d = String(prof?.displayName || '').replace(/\s+/g, '').toLowerCase();
+        const dRaw = String(prof?.displayName || '').toLowerCase();
+        if (h === clean || d === clean || dRaw === clean || mUid.toLowerCase() === clean) {
+          return { ...prof, uid: mUid, role: curGroup ? getUserRole(curGroup, mUid) : 'member' };
+        }
+      }
+    }
+    if (typeof window !== 'undefined' && Array.isArray(window.loadedContactData) && clean) {
+      const hit = window.loadedContactData.find(c => c && (String(c.username || '').replace(/^@/, '').toLowerCase() === clean || String(c.name || '').toLowerCase() === clean));
+      if (hit) {
+        const cUid = hit.uid || hit.id || '';
+        return {
+          uid: cUid,
+          displayName: hit.name || hit.username || handleOrName,
+          username: hit.username || handleOrName,
+          avatar: hit.profilePic || hit.profilePicUrl || '',
+          isVerified: !!hit.isVerified,
+          verificationBadge: hit.verificationBadge || null,
+          online: hit.online === true,
+          lastSeen: hit.lastSeen || null,
+          role: curGroup && cUid ? getUserRole(curGroup, cUid) : 'member'
+        };
+      }
+    }
+    return null;
+  };
+
+  const pinnedList = groupStore.getState().pinnedMessages || [];
+  const canPinMsg = hasPermission(group, currentUid, PERMISSIONS.PIN_MESSAGE);
+  const canDeleteAnyMsg = hasPermission(group, currentUid, PERMISSIONS.DELETE_ANY_MESSAGE);
+  const isMsgPinned = Array.isArray(pinnedList) && pinnedList.includes(item.id);
 
   renderMessageBubble(item, element, {
     isOwn,
@@ -892,6 +970,21 @@ function _renderItem(item, element, currentUid, options = {}) {
     senderUsername,
     senderAvatar,
     senderRole,
+    canPin: canPinMsg,
+    isPinned: isMsgPinned,
+    canDeleteAny: canDeleteAnyMsg,
+    isVerified: !!senderProfile.isVerified,
+    verificationBadge: senderProfile.verificationBadge || null,
+    isDeveloper: !!senderProfile.isDeveloper,
+    senderBio: senderProfile.bio || '',
+    senderStreak: senderProfile.cyberStreak || 0,
+    senderLongestStreak: senderProfile.longestStreak || 0,
+    senderXp: senderProfile.xp || 0,
+    senderOnline: senderProfile.online === true,
+    senderLastSeen: senderProfile.lastSeen || null,
+    groupId: group?.id || groupStore.getState().currentGroupId || '',
+    groupName: group?.name || '',
+    resolveMember,
     currentUid,
     totalMembers,
     isConsecutive: !!item.isConsecutive,
@@ -916,9 +1009,17 @@ function _renderItem(item, element, currentUid, options = {}) {
       }
     },
     onPin: async (msg) => {
+      const gid = groupStore.getState().currentGroupId;
+      const curPinned = groupStore.getState().pinnedMessages || [];
+      const alreadyPinned = curPinned.includes(msg.id);
       try {
-        await pinMessage(groupStore.getState().currentGroupId, msg.id);
-        if (options.onNotify) options.onNotify(' Message pinned', 'success');
+        if (alreadyPinned) {
+          await unpinMessage(gid, msg.id);
+          if (options.onNotify) options.onNotify('Message unpinned', 'info');
+        } else {
+          await pinMessage(gid, msg.id);
+          if (options.onNotify) options.onNotify('Message pinned', 'success');
+        }
       } catch (e) {
         if (options.onNotify) options.onNotify(e.message, 'error');
       }
@@ -986,6 +1087,111 @@ function _hideGroupHeaderBars() {
   if (annBar) annBar.style.display = 'none';
   const annEditor = document.getElementById('groupAnnouncementEditor');
   if (annEditor) annEditor.style.display = 'none';
+  _closeInGroupSearch();
+}
+
+function _ensureInGroupSearchBar() {
+  if (typeof document === 'undefined') return null;
+  let bar = document.getElementById('groupInChatSearchBar');
+  if (bar) return bar;
+  const hostAnchor = document.getElementById('groupMetaPillsBar') || document.getElementById('groupPinnedMessageBar');
+  if (!hostAnchor || !hostAnchor.parentElement) return null;
+
+  bar = document.createElement('div');
+  bar.id = 'groupInChatSearchBar';
+  bar.className = 'nex-group-search-bar';
+  bar.style.display = 'none';
+  bar.innerHTML = `
+    <i class="fa-solid fa-magnifying-glass nex-group-search-icon"></i>
+    <input type="text" id="groupInChatSearchInput" class="nex-group-search-input" placeholder="Search messages in this group..." autocomplete="off">
+    <span id="groupInChatSearchCount" class="nex-group-search-count">0 / 0</span>
+    <button type="button" id="groupInChatSearchPrev" class="nex-group-search-nav" title="Previous match"><i class="fa-solid fa-chevron-up"></i></button>
+    <button type="button" id="groupInChatSearchNext" class="nex-group-search-nav" title="Next match"><i class="fa-solid fa-chevron-down"></i></button>
+    <button type="button" id="groupInChatSearchClose" class="nex-group-search-close" title="Close search"><i class="fa-solid fa-xmark"></i></button>
+  `;
+  hostAnchor.insertAdjacentElement('afterend', bar);
+
+  const input = bar.querySelector('#groupInChatSearchInput');
+  const countEl = bar.querySelector('#groupInChatSearchCount');
+  const prevBtn = bar.querySelector('#groupInChatSearchPrev');
+  const nextBtn = bar.querySelector('#groupInChatSearchNext');
+  const closeBtn = bar.querySelector('#groupInChatSearchClose');
+
+  const jumpToMatch = (idx) => {
+    if (_inGroupSearchMatches.length === 0) {
+      if (countEl) countEl.textContent = _inGroupSearchQuery ? '0 / 0' : '';
+      return;
+    }
+    const len = _inGroupSearchMatches.length;
+    _inGroupSearchIdx = ((idx % len) + len) % len;
+    if (countEl) countEl.textContent = `${_inGroupSearchIdx + 1} / ${len}`;
+    const targetMsg = _inGroupSearchMatches[_inGroupSearchIdx];
+    if (targetMsg?.id && _scroller) {
+      _scroller.scrollToItem(targetMsg.id);
+    }
+  };
+
+  const runFilter = () => {
+    _inGroupSearchQuery = String(input?.value || '').trim().toLowerCase();
+    if (!_inGroupSearchQuery) {
+      _inGroupSearchMatches = [];
+      _inGroupSearchIdx = -1;
+      if (countEl) countEl.textContent = '';
+      return;
+    }
+    const msgs = groupStore.getState().messages || [];
+    const membersMap = groupStore.getState().members;
+    _inGroupSearchMatches = msgs.filter((m) => {
+      if (!m || m.isDeleted || m.deletedForEveryone) return false;
+      const txt = String(m.text || m.message || '').toLowerCase();
+      const attName = String(m.attachment?.fileName || '').toLowerCase();
+      const sUid = m.senderId || m.from || '';
+      const prof = sUid ? membersMap?.get(sUid) : null;
+      const sName = String(m.senderName || prof?.displayName || prof?.username || '').toLowerCase();
+      return txt.includes(_inGroupSearchQuery) || attName.includes(_inGroupSearchQuery) || sName.includes(_inGroupSearchQuery);
+    });
+    jumpToMatch(_inGroupSearchMatches.length - 1);
+  };
+
+  input?.addEventListener('input', runFilter);
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      jumpToMatch(e.shiftKey ? _inGroupSearchIdx - 1 : _inGroupSearchIdx + 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      _closeInGroupSearch();
+    }
+  });
+  prevBtn?.addEventListener('click', () => jumpToMatch(_inGroupSearchIdx - 1));
+  nextBtn?.addEventListener('click', () => jumpToMatch(_inGroupSearchIdx + 1));
+  closeBtn?.addEventListener('click', _closeInGroupSearch);
+
+  return bar;
+}
+
+function _openInGroupSearch() {
+  const bar = _ensureInGroupSearchBar();
+  if (!bar) return;
+  bar.style.display = 'flex';
+  const input = bar.querySelector('#groupInChatSearchInput');
+  input?.focus();
+  input?.select();
+}
+
+function _closeInGroupSearch() {
+  _inGroupSearchQuery = '';
+  _inGroupSearchMatches = [];
+  _inGroupSearchIdx = -1;
+  if (typeof document === 'undefined') return;
+  const bar = document.getElementById('groupInChatSearchBar');
+  if (bar) {
+    bar.style.display = 'none';
+    const input = bar.querySelector('#groupInChatSearchInput');
+    if (input) input.value = '';
+    const countEl = bar.querySelector('#groupInChatSearchCount');
+    if (countEl) countEl.textContent = '';
+  }
 }
 
 function _openAnnouncementEditorUI() {
@@ -1275,7 +1481,59 @@ function _syncGroupMetaPills(group, currentUid) {
     if (activePill && activeText) {
       activeText.textContent = `${totalCount} ${totalCount === 1 ? 'member' : 'members'} · ${activeCount} active`;
       activePill.style.display = 'inline-flex';
+      if (activePill.dataset.groupInfoBound !== '1') {
+        activePill.dataset.groupInfoBound = '1';
+        activePill.style.cursor = 'pointer';
+        activePill.title = 'View group members & info';
+        activePill.addEventListener('click', () => {
+          const gid = groupStore.getState().currentGroupId || group.id;
+          if (gid && typeof window !== 'undefined' && typeof window.showGroupInfoPanel === 'function') {
+            window.showGroupInfoPanel(gid);
+          } else {
+            document.getElementById('infoBtn')?.click();
+          }
+        });
+      }
     }
+
+    // Disappearing messages live pill
+    const disCfg = group.disappearingMessages || group.settings?.disappearingMessages;
+    let disPill = document.getElementById('groupDisappearingPill');
+    if (!disPill && disCfg?.enabled) {
+      disPill = document.createElement('span');
+      disPill.id = 'groupDisappearingPill';
+      disPill.className = 'nex-group-meta-pill is-disappearing';
+      pillsBar.appendChild(disPill);
+    }
+    if (disPill) {
+      if (disCfg?.enabled) {
+        const mins = Number(disCfg.durationMinutes || 60);
+        const label = mins >= 1440 ? `${Math.round(mins / 1440)}d` : (mins >= 60 ? `${Math.round(mins / 60)}h` : `${mins}m`);
+        disPill.innerHTML = `<i class="fa-solid fa-clock-rotate-left"></i><span>Auto-delete ${label}</span>`;
+        disPill.style.display = 'inline-flex';
+      } else {
+        disPill.style.display = 'none';
+      }
+    }
+
+    // In-group quick message search pill
+    let searchPill = document.getElementById('groupQuickSearchBtn');
+    if (!searchPill) {
+      searchPill = document.createElement('button');
+      searchPill.type = 'button';
+      searchPill.id = 'groupQuickSearchBtn';
+      searchPill.className = 'nex-group-meta-pill is-action';
+      searchPill.title = 'Search messages in this group';
+      searchPill.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i><span>Search</span>';
+      searchPill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const bar = document.getElementById('groupInChatSearchBar');
+        if (bar && bar.style.display !== 'none') _closeInGroupSearch();
+        else _openInGroupSearch();
+      });
+      pillsBar.appendChild(searchPill);
+    }
+    searchPill.style.display = 'inline-flex';
 
     // Staff shortcut pill to pin/edit announcement even when none is set yet
     let noticeBtn = document.getElementById('groupQuickNoticeBtn');
@@ -1323,16 +1581,50 @@ function _updatePinnedBar(pinnedMessageIds, options = {}) {
   const fallbackParent = messagesArea?.parentElement || (options.pinnedBarContainer && options.pinnedBarContainer.id !== 'pinnedMessagesBar' ? options.pinnedBarContainer : null);
   if (!dedicatedHost && !fallbackParent) return;
 
-  // Resolve pinned message texts from store
-  const messages = groupStore.getState().messages;
+  const state = groupStore.getState();
+  const messages = state.messages || [];
+  const membersMap = state.members;
+  const group = state.currentGroup;
+  const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' ? window.myUID : '') || '';
+  const canUnpin = !!(group && currentUid && hasPermission(group, currentUid, PERMISSIONS.PIN_MESSAGE));
+
+  const missingIds = [];
   const pinnedMessages = (pinnedMessageIds || [])
-    .map(id => messages.find(m => m.id === id))
-    .filter(Boolean)
-    .map(m => ({
-      id: m.id,
-      text: m.text || (m.attachment?.isGif ? 'GIF' : 'Attachment'),
-      senderName: getUserProfile(m.from)?.username || 'Unknown'
-    }));
+    .map((id) => {
+      const found = messages.find(m => m.id === id) || _pinnedFallbackCache.get(id);
+      if (!found) {
+        if (id && !_pinnedFallbackCache.has(id)) missingIds.push(id);
+        return null;
+      }
+      const sUid = found.senderId || found.from || '';
+      const prof = (sUid ? membersMap?.get(sUid) : null) || getUserProfile(sUid);
+      return {
+        id: found.id,
+        text: found.text || (found.attachment?.isGif ? 'GIF' : 'Attachment'),
+        senderName: found.senderName || prof?.displayName || prof?.username || 'Member'
+      };
+    })
+    .filter(Boolean);
+
+  if (missingIds.length > 0 && db) {
+    Promise.all(missingIds.slice(0, 5).map(async (pid) => {
+      try {
+        const snap = await getDoc(doc(db, 'groupMessages', pid));
+        if (snap.exists()) {
+          _pinnedFallbackCache.set(pid, { id: snap.id, ...snap.data() });
+        } else {
+          _pinnedFallbackCache.set(pid, null);
+        }
+      } catch (_) {}
+    })).then(() => {
+      if (groupStore.getState().currentGroupId === group?.id) {
+        const latestPinned = groupStore.getState().pinnedMessages;
+        if (Array.isArray(latestPinned) && latestPinned.length > 0) {
+          _updatePinnedBar(latestPinned, options);
+        }
+      }
+    });
+  }
 
   if (pinnedMessages.length === 0) {
     if (_pinnedBar) hidePinnedBar(_pinnedBar);
@@ -1347,9 +1639,23 @@ function _updatePinnedBar(pinnedMessageIds, options = {}) {
     hidePinnedBar(_pinnedBar);
     _hidePinnedMessageHost();
   };
+  const pinBarOpts = {
+    canUnpin,
+    onUnpin: async (messageId) => {
+      try {
+        const gid = groupStore.getState().currentGroupId;
+        if (gid && messageId) {
+          await unpinMessage(gid, messageId);
+          if (options.onNotify) options.onNotify('Message unpinned', 'info');
+        }
+      } catch (err) {
+        if (options.onNotify) options.onNotify(err?.message || 'Could not unpin message', 'error');
+      }
+    }
+  };
 
   if (!_pinnedBar) {
-    _pinnedBar = createPinnedBar(pinnedMessages, onJump, onDismiss);
+    _pinnedBar = createPinnedBar(pinnedMessages, onJump, onDismiss, pinBarOpts);
     if (dedicatedHost) {
       dedicatedHost.replaceChildren(_pinnedBar);
     } else if (messagesArea && messagesArea.parentElement === fallbackParent) {
@@ -1358,7 +1664,7 @@ function _updatePinnedBar(pinnedMessageIds, options = {}) {
       fallbackParent.insertBefore(_pinnedBar, fallbackParent.firstChild);
     }
   } else {
-    updatePinnedBar(_pinnedBar, pinnedMessages, 0, onJump, onDismiss);
+    updatePinnedBar(_pinnedBar, pinnedMessages, 0, onJump, onDismiss, pinBarOpts);
   }
 
   if (dedicatedHost) dedicatedHost.style.display = 'block';
@@ -1443,6 +1749,10 @@ export const GroupChat = {
   // Pinning
   pinMessage,
   unpinMessage,
+
+  // Search
+  openInGroupSearch: _openInGroupSearch,
+  closeInGroupSearch: _closeInGroupSearch,
 
   // Messages
   addReaction,

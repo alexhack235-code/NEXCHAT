@@ -83,11 +83,25 @@ async function fetchUserProfilesBatched(uids) {
           ]);
           if (userSnap && userSnap.exists()) {
             const udata = userSnap.data() || {};
+            const verificationBadge = udata.verificationBadge || udata.verificationTier || udata.verifiedTier || ((udata.isVerified || udata.verified || udata.isNexVerified) ? 'TIER_PRO' : null);
+            const isVerified = Boolean(udata.isVerified || udata.verified || udata.isNexVerified || (verificationBadge && verificationBadge !== 'NONE'));
             const profile = {
               uid,
               username: udata.username || udata.displayName || udata.name || 'Unknown User',
               displayName: udata.displayName || udata.name || udata.username || 'Unknown User',
-              avatar: udata.profilePicUrl || udata.profilePic || udata.photoURL || null
+              avatar: udata.profilePicUrl || udata.profilePic || udata.photoURL || null,
+              bio: udata.bio || udata.about || udata.statusText || '',
+              isVerified,
+              verificationBadge: (verificationBadge && verificationBadge !== 'NONE') ? verificationBadge : null,
+              isDeveloper: !!udata.isDeveloper,
+              githubUsername: udata.githubUsername || '',
+              githubStats: udata.githubStats || null,
+              cyberStreak: Number(udata.cyberStreak ?? udata.streak ?? udata.dailyStreak ?? udata.streakDays ?? udata.currentStreak ?? 0) || 0,
+              longestStreak: Number(udata.longestStreak ?? udata.bestStreak ?? udata.maxStreak ?? 0) || 0,
+              xp: Number(udata.xp ?? udata.statusXp ?? udata.synergyXp ?? 0) || 0,
+              online: udata.online === true,
+              lastSeen: udata.lastSeen || null,
+              createdAtMs: Number(udata.createdAtMs || (udata.createdAt?.seconds ? udata.createdAt.seconds * 1000 : 0)) || 0
             };
             profileMap.set(uid, profile);
             cacheUserProfile(uid, profile).catch(() => {});

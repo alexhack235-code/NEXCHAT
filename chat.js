@@ -1289,11 +1289,11 @@ const isOwn = m.from === myUID;
       }
     }
 if (isOwn) {
-      html.push('<div class="nex-msg-wrapper sent" data-message-id="' + (m.id || '') + '"><div class="nex-msg-content-area"><div class="nex-msg-bubble sent">' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span><span class="nex-msg-tick read-all"><i class="fa-solid fa-check-double"></i></span></div></div></div></div>');
+      html.push('<div class="nex-msg-wrapper sent" data-message-id="' + escape(String(m.id || '')) + '"><div class="nex-msg-content-area"><div class="nex-msg-bubble sent">' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span><span class="nex-msg-tick read-all"><i class="fa-solid fa-check-double"></i></span></div></div></div></div>');
     } else {
       const senderPhoneOrHandle = m.senderPhone || m.phoneNumber || (m.senderHandle ? '@' + m.senderHandle.replace(/^@/, '') : '');
       const phoneHtml = senderPhoneOrHandle ? '<span class="nex-msg-sender-phone" style="font-size: 11px; color: #8696a0; font-weight: normal; margin-left: auto; flex-shrink: 0;">' + escape(senderPhoneOrHandle) + '</span>' : '';
-html.push('<div class="nex-msg-wrapper received" data-message-id="' + (m.id || '') + '"><div class="nex-msg-avatar-wrap"><div class="nex-msg-avatar nex-msg-avatar-fallback" style="background-color: ' + senderColor + ';">' + escape(initialChar) + '</div></div><div class="nex-msg-content-area"><div class="nex-msg-bubble received"><div class="nex-msg-sender" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;"><span class="nex-msg-sender-name" style="color: ' + senderColor + '; font-weight: 600; font-size: 12.5px;">~ ' + escape(cleanSender) + '</span>' + phoneHtml + '</div>' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span></div></div></div></div>');
+html.push('<div class="nex-msg-wrapper received" data-message-id="' + escape(String(m.id || '')) + '"><div class="nex-msg-avatar-wrap"><div class="nex-msg-avatar nex-msg-avatar-fallback" style="background-color: ' + senderColor + ';">' + escape(initialChar) + '</div></div><div class="nex-msg-content-area"><div class="nex-msg-bubble received"><div class="nex-msg-sender" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;"><span class="nex-msg-sender-name" style="color: ' + senderColor + '; font-weight: 600; font-size: 12.5px;">~ ' + escape(cleanSender) + '</span>' + phoneHtml + '</div>' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span></div></div></div></div>');
     }
   });
 messagesDiv.innerHTML = html.join('');
@@ -3620,17 +3620,31 @@ if (mediaCountEl) mediaCountEl.textContent = mediaCount;
       const mediaPreview = document.getElementById('mediaPreview');
 if (mediaPreview) mediaPreview.innerHTML = '';
 mediaItems.forEach(attachment => {
-        if (attachment.downloadURL) {
+        const rawMediaUrl = String(attachment?.downloadURL || '').trim();
+        const isSafeMediaUrl = /^(https?:|blob:|data:image\/|\/(?!\/)|[a-zA-Z0-9._-]+\/)/i.test(rawMediaUrl);
+        if (rawMediaUrl && isSafeMediaUrl) {
           const item = document.createElement('div');
 item.className = 'media-item';
 if (attachment.fileType && attachment.fileType.startsWith('image/')) {
-            item.innerHTML = `<img src="${attachment.downloadURL}" alt="media">`;
+            const imgEl = document.createElement('img');
+            imgEl.src = rawMediaUrl;
+            imgEl.alt = 'media';
+            imgEl.loading = 'lazy';
+            imgEl.style.cursor = 'pointer';
+            imgEl.addEventListener('click', () => {
+              if (typeof window.openMediaLightbox === 'function') {
+                window.openMediaLightbox({ type: 'image', url: rawMediaUrl, title: attachment.fileName || 'Group Media' });
+              }
+            });
+            item.appendChild(imgEl);
           } else if (attachment.fileType && attachment.fileType.startsWith('video/')) {
-            item.innerHTML = `<video src="${attachment.downloadURL}"></video>`;
+            const vidEl = document.createElement('video');
+            vidEl.src = rawMediaUrl;
+            vidEl.preload = 'metadata';
+            item.appendChild(vidEl);
           } else {
             item.innerHTML = `<div style="display: flex; align-items: center; justify-content: center; height: 100%; background: #1a1a1a; color: #00ff66;"><i class="fa-solid fa-file"></i></div>`;
           }
-const mediaPreview = document.getElementById('mediaPreview');
 if (mediaPreview) mediaPreview.appendChild(item);
         }
       });
@@ -3645,46 +3659,118 @@ if (membersContent) membersContent.innerHTML = '';
     const modMembers = groupData.moderators || [];
     const mutedMembersMap = normalizeGroupMutedMembers(groupData.mutedMembers || {});
     const isOwnerUser = Boolean(myUID && (groupData.createdBy === myUID || groupData.creator === myUID || groupData.creatorId === myUID));
-for (const memberId of members) {
-      const userDoc = await getDoc(doc(db, 'users', memberId));
-      const userData = userDoc.data() || {};
-      const username = userData.username || userData.name || 'Unknown';
+    const memberDocs = await Promise.allSettled(members.map(mId => getDoc(doc(db, 'users', mId))));
+    members.forEach((memberId, idx) => {
+      const snapRes = memberDocs[idx];
+      const userData = (snapRes && snapRes.status === 'fulfilled' && snapRes.value?.exists?.()) ? (snapRes.value.data() || {}) : {};
+      const displayName = userData.displayName || userData.name || userData.username || 'Member';
+      const handle = String(userData.username || '').replace(/^@/, '');
+      const avatarUrl = userData.profilePic || userData.profilePicUrl || userData.photoURL || '';
       const isMemberOwner = Boolean(memberId && (memberId === groupData.createdBy || memberId === groupData.creator || memberId === groupData.creatorId));
       const isAdminMember = adminMembers.includes(memberId);
       const isModMember = modMembers.includes(memberId);
       const isYou = memberId === myUID;
+      const memberRole = isMemberOwner ? 'creator' : (isAdminMember ? 'admin' : (isModMember ? 'moderator' : 'member'));
       const muteInfo = mutedMembersMap[memberId];
       let muteStatus = '';
 if (muteInfo) {
         const expiresAt = muteInfo.toDate ? muteInfo.toDate() : new Date(muteInfo);
 if (expiresAt > new Date()) {
-          muteStatus = ` ·  Muted (${formatTimeRemaining(muteInfo)})`;
+          muteStatus = ` <span class="nex-member-muted-pill"><i class="fa-solid fa-volume-xmark"></i> Muted (${escapeHtml(formatTimeRemaining(muteInfo))})</span>`;
         }
       }
-      const roleLabel = isMemberOwner ? '👑 Owner' : (isAdminMember ? ' Admin' : (isModMember ? ' Moderator' : 'Member'));
-      const ownerBadge = isMemberOwner
-        ? '<span style="font-size:10px;color:#ffd700;border:1px solid rgba(255,215,0,0.5);background:rgba(255,215,0,0.12);padding:1px 6px;border-radius:10px;margin-left:6px;font-weight:700;"><i class="fa-solid fa-crown"></i> Owner</span>'
+      const roleIcon = isMemberOwner
+        ? '<i class="fa-solid fa-crown"></i> Owner'
+        : (isAdminMember ? '<i class="fa-solid fa-shield-halved"></i> Admin' : (isModMember ? '<i class="fa-solid fa-bolt"></i> Moderator' : '<i class="fa-solid fa-user"></i> Member'));
+      const roleClass = isMemberOwner ? 'owner' : (isAdminMember ? 'admin' : (isModMember ? 'mod' : 'member'));
+      const verTier = _resolveNexVerificationTier(userData);
+      const isOnline = isUserStrictlyOnline(userData);
+      const streakNum = Number(userData.cyberStreak ?? userData.streak ?? userData.dailyStreak ?? userData.streakDays ?? userData.currentStreak ?? 0) || 0;
+      const hasCustomPic = avatarUrl && avatarUrl !== 'favicon.png' && avatarUrl !== 'logo.jpg' && avatarUrl !== 'default-avatar.png';
+      const initialChar = (displayName || 'M').trim().charAt(0).toUpperCase() || 'M';
+      const avatarHtml = hasCustomPic
+        ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(displayName)}" class="nex-member-avatar-img" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';"><span class="nex-member-avatar-fallback" style="display:none;">${escapeHtml(initialChar)}</span>`
+        : `<span class="nex-member-avatar-fallback">${escapeHtml(initialChar)}</span>`;
+      const verCornerHtml = verTier
+        ? `<span class="nex-member-verify-corner" title="${escapeHtml(verTier.title)}" style="color:${verTier.color};border-color:${verTier.color};"><i class="fa-solid ${verTier.icon}"></i></span>`
         : '';
-const memberDiv = document.createElement('div');
-memberDiv.className = 'member-item';
-memberDiv.innerHTML = `
-<div class="member-avatar">${username.charAt(0).toUpperCase()}</div>
+      const verAdjacentHtml = verTier
+        ? `<span class="nex-member-verify-adjacent" title="${escapeHtml(verTier.title)} - ${escapeHtml(verTier.subtitle || '')}" style="color:${verTier.color};"><i class="fa-solid ${verTier.icon}"></i></span>`
+        : '';
+      const streakPillHtml = streakNum > 0
+        ? `<span class="nex-member-streak-pill" title="${streakNum} day streak"><i class="fa-solid ${streakNum >= 30 ? 'fa-crown' : (streakNum >= 7 ? 'fa-bolt' : 'fa-fire')}"></i> ${streakNum}d</span>`
+        : '';
+
+      const memberDiv = document.createElement('div');
+      memberDiv.className = 'member-item nex-member-row-interactive';
+      memberDiv.setAttribute('role', 'button');
+      memberDiv.setAttribute('tabindex', '0');
+      memberDiv.innerHTML = `
+<div class="member-avatar nex-member-avatar-wrap" style="${verTier ? `border-color:${verTier.color};` : ''}">
+  ${avatarHtml}
+  <span class="nex-member-presence-dot ${isOnline ? 'online' : 'offline'}" title="${isOnline ? 'Online' : 'Offline'}"></span>
+  ${verCornerHtml}
+</div>
 <div class="member-info" style="flex: 1; min-width: 0;">
-<div class="member-name" style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
-  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escape(username)} ${isYou ? '(You)' : ''}</span>
-  ${ownerBadge}
+<div class="member-name" style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(displayName)}${isYou ? ' (You)' : ''}</span>
+  ${verAdjacentHtml}
+  ${streakPillHtml}
   ${muteStatus}
 </div>
-<div class="member-role">${roleLabel}</div>
+<div class="member-role nex-member-role-row">
+  <span class="nex-member-role-chip ${roleClass}">${roleIcon}</span>
+  ${handle ? `<span class="nex-member-handle-sub">@${escapeHtml(handle)}</span>` : ''}
+</div>
 </div>
 ${isOwnerUser && !isYou ? `
-<button type="button" onclick="window.openTransferOwnershipConfirmation('${groupId}', '${memberId}', 'group')" title="Transfer Group Ownership" style="margin-left:auto; background: rgba(255,215,0,0.12); border: 1px solid rgba(255,215,0,0.4); color: #ffd700; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+<button type="button" class="nex-member-transfer-btn" title="Transfer Group Ownership" style="margin-left:auto; background: rgba(255,215,0,0.12); border: 1px solid rgba(255,215,0,0.4); color: #ffd700; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
   <i class="fa-solid fa-crown"></i> Transfer
 </button>
 ` : ''}
 `;
+      const transferBtn = memberDiv.querySelector('.nex-member-transfer-btn');
+      if (transferBtn) {
+        transferBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof window.openTransferOwnershipConfirmation === 'function') {
+            window.openTransferOwnershipConfirmation(groupId, memberId, 'group');
+          }
+        });
+      }
+      const openMemberProfile = (e) => {
+        if (e.target.closest('.nex-member-transfer-btn')) return;
+        window.openUserProfileModal(memberId, {
+          uid: memberId,
+          displayName,
+          username: handle,
+          avatar: avatarUrl,
+          bio: userData.bio || userData.about || userData.statusText || '',
+          role: memberRole,
+          isVerified: Boolean(verTier),
+          verificationBadge: verTier?.key || userData.verificationBadge || null,
+          isDeveloper: !!userData.isDeveloper,
+          githubUsername: userData.githubUsername || '',
+          githubStats: userData.githubStats || null,
+          streak: streakNum,
+          longestStreak: Number(userData.longestStreak ?? userData.bestStreak ?? userData.maxStreak ?? 0) || 0,
+          xp: Number(userData.xp ?? userData.statusXp ?? userData.synergyXp ?? 0) || 0,
+          online: userData.online === true,
+          lastSeen: userData.lastSeen || null,
+          createdAtMs: Number(userData.createdAtMs || (userData.createdAt?.seconds ? userData.createdAt.seconds * 1000 : 0)) || 0,
+          groupId,
+          groupName: groupData.name || 'Group'
+        });
+      };
+      memberDiv.addEventListener('click', openMemberProfile);
+      memberDiv.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openMemberProfile(e);
+        }
+      });
 if (membersContent) membersContent.appendChild(memberDiv);
-    }
+    });
 const currentUserAdmins = groupData.admins || [groupData.createdBy];
     const isAdmin = currentUserAdmins.includes(myUID);
 const groupAdminActionsSection = document.getElementById('groupAdminActionsSection');
@@ -4016,125 +4102,692 @@ document.getElementById('closeInfoBtn2')?.addEventListener('click', () => {
 if (infoSidebar) infoSidebar.style.display = 'none';
 });
 const _nexQuickProfileCache = new Map();
+const _nexMutualGroupsCache = new Map();
+const _NEX_FALLBACK_TIERS = {
+  TIER_BEGINNER: { key: 'TIER_BEGINNER', title: 'Beginner Verified', subtitle: 'Rising Talent & Verified Identity', icon: 'fa-circle-check', color: '#10b981', glow: 'rgba(16, 185, 129, 0.45)' },
+  TIER_PRO: { key: 'TIER_PRO', title: 'Pro Creator (X Blue)', subtitle: 'Official Blue Checkmark Standard', icon: 'fa-circle-check', color: '#1d9bf0', glow: 'rgba(29, 155, 240, 0.5)' },
+  TIER_PRO_MAX: { key: 'TIER_PRO_MAX', title: 'Pro Master (Premium+ Ultra)', subtitle: 'High-Velocity Top Creator', icon: 'fa-certificate', color: '#00f2ff', glow: 'rgba(0, 242, 255, 0.55)' },
+  TIER_BUSINESS_GOLD: { key: 'TIER_BUSINESS_GOLD', title: 'Verified Business & Studio (X Gold)', subtitle: 'Official Organization Gold Check', icon: 'fa-certificate', color: '#ffd700', glow: 'rgba(255, 215, 0, 0.55)' },
+  TIER_GOVERNMENT_GREY: { key: 'TIER_GOVERNMENT_GREY', title: 'Government & Sovereign Authority (X Grey)', subtitle: 'Official Regulatory & Public Entity', icon: 'fa-circle-check', color: '#94a3b8', glow: 'rgba(148, 163, 184, 0.45)' },
+  TIER_VIP_SOVEREIGN: { key: 'TIER_VIP_SOVEREIGN', title: 'VIP Sovereign Master Node', subtitle: 'Consensus Governance VIP Crown', icon: 'fa-crown', color: '#c084fc', glow: 'rgba(192, 132, 252, 0.55)' },
+  TIER_TOP_PATRON: { key: 'TIER_TOP_PATRON', title: 'Apex Patron & Investor', subtitle: 'Treasury Guild Diamond Patron', icon: 'fa-gem', color: '#f43f5e', glow: 'rgba(244, 63, 94, 0.55)' },
+  TIER_C2PA_HARDWARE: { key: 'TIER_C2PA_HARDWARE', title: 'C2PA Hardware Sensor Provenance', subtitle: 'Cryptographic Anti-Deepfake Seal', icon: 'fa-shield-halved', color: '#00ff88', glow: 'rgba(0, 255, 136, 0.55)' }
+};
+
+function _resolveNexVerificationTier(userData = {}, seedData = {}) {
+  const rawKey = userData?.verificationBadge || userData?.verificationTier || userData?.verifiedTier ||
+    seedData?.verificationBadge || seedData?.verificationTier || null;
+  const isTruthVerified = Boolean(
+    userData?.isVerified || userData?.verified || userData?.isNexVerified ||
+    seedData?.isVerified || (rawKey && rawKey !== 'NONE' && rawKey !== 'none')
+  );
+  const effectiveKey = (rawKey && rawKey !== 'NONE' && rawKey !== 'none')
+    ? rawKey
+    : (isTruthVerified ? 'TIER_PRO' : null);
+
+  if (effectiveKey) {
+    if (window.NexVerificationCatalog && typeof window.NexVerificationCatalog.getVerificationTier === 'function') {
+      const catTier = window.NexVerificationCatalog.getVerificationTier(effectiveKey);
+      if (catTier) return catTier;
+    }
+    const clean = String(effectiveKey).trim().toUpperCase();
+    return _NEX_FALLBACK_TIERS[clean] || _NEX_FALLBACK_TIERS.TIER_PRO;
+  }
+
+  const joinedMs = Number(userData?.createdAtMs || seedData?.createdAtMs || (userData?.createdAt?.seconds ? userData.createdAt.seconds * 1000 : 0)) || 0;
+  if (joinedMs > 0 && window.NexVerificationCatalog && typeof window.NexVerificationCatalog.getTenureTierFromJoinedMs === 'function') {
+    const tenure = window.NexVerificationCatalog.getTenureTierFromJoinedMs(joinedMs);
+    if (tenure?.tier) return tenure.tier;
+  }
+  return null;
+}
+
+function _resolveNexStreakTelemetry(uid, userData = {}, seedData = {}) {
+  const fsStreak = Number(userData?.cyberStreak ?? userData?.streak ?? userData?.dailyStreak ?? userData?.streakDays ?? userData?.currentStreak ?? seedData?.streak ?? 0) || 0;
+  const fsLongest = Number(userData?.longestStreak ?? userData?.bestStreak ?? userData?.maxStreak ?? seedData?.longestStreak ?? 0) || 0;
+  const fsXp = Number(userData?.xp ?? userData?.statusXp ?? userData?.synergyXp ?? seedData?.xp ?? 0) || 0;
+
+  let pairStreak = 0;
+  if (uid && window.cyberStreaksEngine && typeof window.cyberStreaksEngine.getStreak === 'function') {
+    const s = window.cyberStreaksEngine.getStreak(uid);
+    pairStreak = Number(s?.count || 0) || 0;
+  }
+
+  let selfLocalStreak = 0;
+  let selfLocalLongest = 0;
+  let selfLocalXp = 0;
+  if (uid && typeof myUID !== 'undefined' && uid === myUID) {
+    try {
+      const localCS = JSON.parse(localStorage.getItem('nexchat_cyber_streak') || '{}');
+      selfLocalStreak = Math.max(selfLocalStreak, Number(localCS.streak || 0));
+      selfLocalLongest = Math.max(selfLocalLongest, Number(localCS.longestStreak || 0));
+      selfLocalXp = Math.max(selfLocalXp, Number(localCS.totalClaimed || 0));
+      const localDS = JSON.parse(localStorage.getItem('nex_daily_streak_v2') || '{}');
+      selfLocalStreak = Math.max(selfLocalStreak, Number(localDS.currentDay || 0));
+    } catch (_) {}
+  }
+
+  let groupChatterXp = 0;
+  const activeGroupId = seedData?.groupId || window.groupStore?.getState?.()?.currentGroupId || (currentChatType === 'group' ? currentChatUser : null);
+  if (activeGroupId && window.NexGroupChatSuite && typeof window.NexGroupChatSuite.getGroupSynergyData === 'function') {
+    try {
+      const syn = window.NexGroupChatSuite.getGroupSynergyData(activeGroupId);
+      const chatters = syn?.chatters || {};
+      const keyCandidates = [
+        uid === myUID ? 'You' : null,
+        userData?.displayName,
+        userData?.name,
+        userData?.username,
+        seedData?.displayName,
+        seedData?.username
+      ].filter(Boolean);
+      for (const k of keyCandidates) {
+        if (typeof chatters[k] === 'number') {
+          groupChatterXp = Math.max(groupChatterXp, chatters[k]);
+        }
+      }
+    } catch (_) {}
+  }
+
+  const current = Math.max(fsStreak, pairStreak, selfLocalStreak);
+  const longest = Math.max(fsLongest, selfLocalLongest, current);
+  const xp = Math.max(fsXp, groupChatterXp, selfLocalXp);
+
+  let tierLabel = 'Standby Node';
+  let tierIcon = 'fa-snowflake';
+  let tierColor = '#94a3b8';
+  if (current >= 30) {
+    tierLabel = 'Quantum Legend';
+    tierIcon = 'fa-crown';
+    tierColor = '#facc15';
+  } else if (current >= 7) {
+    tierLabel = 'Neon Spark';
+    tierIcon = 'fa-bolt';
+    tierColor = '#00d4ff';
+  } else if (current >= 1) {
+    tierLabel = 'Active Flame';
+    tierIcon = 'fa-fire';
+    tierColor = '#fb923c';
+  }
+
+  return { current, longest, xp, pairStreak, tierLabel, tierIcon, tierColor };
+}
+
+function _formatRoleMeta(roleRaw) {
+  const r = String(roleRaw || 'member').toLowerCase();
+  if (r === 'creator' || r === 'owner') {
+    return { key: 'owner', label: 'Owner', icon: 'fa-crown' };
+  }
+  if (r === 'admin') {
+    return { key: 'admin', label: 'Admin', icon: 'fa-shield-halved' };
+  }
+  if (r === 'moderator' || r === 'mod') {
+    return { key: 'mod', label: 'Moderator', icon: 'fa-bolt' };
+  }
+  return { key: 'member', label: 'Member', icon: 'fa-user' };
+}
+
+async function _fetchMutualGroupsForUser(targetUid) {
+  if (!myUID || !targetUid || targetUid === 'chronex-ai' || targetUid === 'group_defense_bot') return [];
+  const cacheKey = `${myUID}:${targetUid}`;
+  const cached = _nexMutualGroupsCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 30000) {
+    return cached.groups;
+  }
+  const mutual = [];
+  const seen = new Set();
+  const activeGroup = window.groupStore?.getState?.()?.currentGroup || window._currentGroupData;
+  if (activeGroup && Array.isArray(activeGroup.members) && activeGroup.members.includes(targetUid) && activeGroup.members.includes(myUID)) {
+    const gid = activeGroup.id || currentChatUser;
+    if (gid && !seen.has(gid)) {
+      seen.add(gid);
+      mutual.push({
+        id: gid,
+        name: activeGroup.name || currentChatName || 'Current Group',
+        avatar: activeGroup.profilePic || activeGroup.groupPic || ''
+      });
+    }
+  }
+  try {
+    const q = query(collection(db, 'groups'), where('members', 'array-contains', myUID), limit(40));
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const g = docSnap.data() || {};
+      const members = Array.isArray(g.members) ? g.members : [];
+      if ((targetUid === myUID || members.includes(targetUid)) && !seen.has(docSnap.id)) {
+        seen.add(docSnap.id);
+        mutual.push({
+          id: docSnap.id,
+          name: g.name || 'Group',
+          avatar: g.profilePic || g.groupPic || g.icon || ''
+        });
+      }
+    });
+  } catch (_) {}
+  _nexMutualGroupsCache.set(cacheKey, { groups: mutual, at: Date.now() });
+  return mutual;
+}
+
 window.openUserProfileModal = function openUserProfileModal(targetUid, seedData = {}) {
-  if (!targetUid && !seedData?.displayName) return;
-  const uid = String(targetUid || '').trim();
+  if (!targetUid && !seedData?.displayName && !seedData?.username) return;
+  let uid = String(targetUid || seedData?.uid || '').trim();
+  const storeMembers = window.groupStore?.getState?.()?.members;
+  const storeGroup = window.groupStore?.getState?.()?.currentGroup || window._currentGroupData;
+
+  if (!uid && seedData?.username && storeMembers instanceof Map) {
+    const cleanTarget = String(seedData.username).replace(/^@/, '').toLowerCase();
+    for (const [mUid, prof] of storeMembers.entries()) {
+      const mHandle = String(prof?.username || '').replace(/^@/, '').toLowerCase();
+      const mDisp = String(prof?.displayName || '').replace(/\s+/g, '').toLowerCase();
+      if (mHandle === cleanTarget || mDisp === cleanTarget) {
+        uid = mUid;
+        break;
+      }
+    }
+  }
+
   const contactHit = Array.isArray(window.loadedContactData)
     ? window.loadedContactData.find(c => c && (c.id === uid || c.uid === uid))
     : null;
+  const storeHit = (uid && storeMembers instanceof Map) ? storeMembers.get(uid) : null;
   const cached = (uid && _nexQuickProfileCache.get(uid)) || {};
-  const initialName = seedData.displayName || cached.displayName || contactHit?.name || contactHit?.username || cached.username || 'Member';
-  const initialHandle = (seedData.username || cached.username || contactHit?.username || '').replace(/^@/, '');
-  const initialAvatar = seedData.avatar || cached.avatar || contactHit?.profilePic || contactHit?.profilePicUrl || '';
-  const initialBio = seedData.bio || cached.bio || contactHit?.bio || contactHit?.status || 'NEXCHAT End-to-End Encrypted Node';
-  const roleLabel = seedData.role && seedData.role !== 'member' ? seedData.role.toUpperCase() : '';
+
+  const resolvedSeed = {
+    ...cached,
+    ...storeHit,
+    ...seedData
+  };
+
+  const initialName = resolvedSeed.displayName || contactHit?.name || contactHit?.username || resolvedSeed.username || 'Member';
+  const initialHandle = String(resolvedSeed.username || contactHit?.username || '').replace(/^@/, '');
+  const initialAvatar = resolvedSeed.avatar || contactHit?.profilePic || contactHit?.profilePicUrl || '';
+  const initialBio = resolvedSeed.bio || contactHit?.bio || contactHit?.status || 'NEXCHAT End-to-End Encrypted Node';
+
+  let derivedRole = resolvedSeed.role;
+  if (!derivedRole && storeGroup && uid) {
+    if (storeGroup.createdBy === uid || storeGroup.creator === uid || storeGroup.creatorId === uid) derivedRole = 'creator';
+    else if (Array.isArray(storeGroup.admins) && storeGroup.admins.includes(uid)) derivedRole = 'admin';
+    else if (Array.isArray(storeGroup.moderators) && storeGroup.moderators.includes(uid)) derivedRole = 'moderator';
+    else derivedRole = 'member';
+  }
+  const roleMeta = _formatRoleMeta(derivedRole);
 
   let modal = document.getElementById('nexQuickProfileModal');
   if (!modal) {
     modal = document.createElement('div');
     modal.id = 'nexQuickProfileModal';
-    modal.style.cssText = 'position:fixed;inset:0;z-index:99995;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(4,8,14,0.74);';
+    modal.className = 'nex-p2p-modal-overlay';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
     modal.innerHTML = `
-      <div class="nex-quick-profile-card" style="width:100%;max-width:340px;background:#111b21;border:1px solid rgba(0,255,102,0.28);border-radius:20px;padding:22px 20px 18px;box-shadow:0 20px 48px rgba(0,0,0,0.65);color:#e9edef;text-align:center;position:relative;transform:translateZ(0);transition:transform 260ms cubic-bezier(0.22,1.35,0.36,1),opacity 180ms ease;">
-        <button type="button" id="nexQuickProfileClose" style="position:absolute;top:12px;right:12px;width:32px;height:32px;border-radius:50%;border:none;background:rgba(255,255,255,0.08);color:#aebac1;cursor:pointer;display:flex;align-items:center;justify-content:center;"><i class="fa-solid fa-xmark"></i></button>
-        <div id="nexQuickProfileAvatarWrap" style="width:82px;height:82px;margin:4px auto 12px;border-radius:50%;overflow:hidden;border:2px solid #00ff66;display:flex;align-items:center;justify-content:center;background:#1f2c34;font-size:30px;font-weight:700;color:#fff;"></div>
-        <div id="nexQuickProfileName" style="font-size:18px;font-weight:700;color:#f1f5f9;line-height:1.25;"></div>
-        <div id="nexQuickProfileHandle" style="font-size:13px;color:#00ff66;margin-top:2px;"></div>
-        <div id="nexQuickProfileRole" style="display:none;margin:8px auto 0;padding:2px 10px;border-radius:99px;font-size:10px;font-weight:700;letter-spacing:0.5px;background:rgba(0,255,102,0.14);color:#00ff66;border:1px solid rgba(0,255,102,0.35);width:fit-content;"></div>
-        <p id="nexQuickProfileBio" style="font-size:12.5px;color:#94a3b8;margin:10px 0 16px;line-height:1.4;word-break:normal;"></p>
-        <div style="display:flex;gap:10px;justify-content:center;">
-          <button type="button" id="nexQuickProfileDmBtn" style="flex:1;padding:10px 14px;border-radius:12px;border:none;background:#00a884;color:#052e16;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;"><i class="fa-solid fa-comment-dots"></i> <span>Message</span></button>
-          <button type="button" id="nexQuickProfileInfoBtn" style="padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.06);color:#e9edef;font-weight:600;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;"><i class="fa-solid fa-circle-info"></i> <span>Details</span></button>
+      <div class="nex-p2p-drawer-card nex-quick-profile-card">
+        <div class="nex-p2p-sheet-handle" aria-hidden="true"></div>
+        <div class="nex-p2p-topbar">
+          <div class="nex-p2p-node-pill">
+            <i class="fa-solid fa-link"></i>
+            <span>PROFILE-TO-PROFILE LINK</span>
+          </div>
+          <button type="button" id="nexQuickProfileClose" class="nex-p2p-close-btn" aria-label="Close profile">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <div class="nex-p2p-hero">
+          <div class="nex-p2p-avatar-row">
+            <div class="nex-p2p-avatar-shell" id="nexP2pAvatarShell">
+              <div id="nexQuickProfileAvatarWrap" class="nex-p2p-avatar-wrap"></div>
+              <span id="nexP2pPresenceDot" class="nex-p2p-presence-dot offline" title="Offline"></span>
+              <span id="nexP2pAvatarVerifyCorner" class="nex-p2p-avatar-corner-badge" style="display:none;"></span>
+            </div>
+            <button type="button" id="nexP2pAdjacentVerify" class="nex-p2p-adjacent-verify" style="display:none;" title="Verification Tier"></button>
+          </div>
+
+          <div class="nex-p2p-identity">
+            <div class="nex-p2p-name-row">
+              <span id="nexQuickProfileName" class="nex-p2p-name"></span>
+              <span id="nexP2pDevBadgeHost"></span>
+            </div>
+            <div class="nex-p2p-sub-row">
+              <span id="nexQuickProfileHandle" class="nex-p2p-handle"></span>
+              <span id="nexQuickProfileRole" class="nex-p2p-role-badge"></span>
+            </div>
+            <div id="nexP2pPresenceText" class="nex-p2p-presence-text"></div>
+          </div>
+        </div>
+
+        <p id="nexQuickProfileBio" class="nex-p2p-bio"></p>
+
+        <div id="nexP2pCompareStrip" class="nex-p2p-compare-card"></div>
+
+        <div id="nexP2pStreakSection" class="nex-p2p-streak-card"></div>
+
+        <div class="nex-p2p-context-card">
+          <div class="nex-p2p-e2ee-row">
+            <span class="nex-p2p-e2ee-label"><i class="fa-solid fa-shield-halved"></i> Shared E2EE Node</span>
+            <span id="nexP2pNodeFingerprint" class="nex-p2p-e2ee-fp">AES-256-GCM · Verified</span>
+          </div>
+          <div class="nex-p2p-mutual-wrap">
+            <div class="nex-p2p-mutual-title"><i class="fa-solid fa-users"></i> Mutual Groups <span id="nexP2pMutualCount"></span></div>
+            <div id="nexP2pMutualList" class="nex-p2p-mutual-list"></div>
+          </div>
+        </div>
+
+        <div class="nex-p2p-actions-grid">
+          <button type="button" id="nexQuickProfileDmBtn" class="nex-p2p-action-btn primary">
+            <i class="fa-solid fa-comment-dots"></i><span>Message</span>
+          </button>
+          <button type="button" id="nexQuickProfileVoiceBtn" class="nex-p2p-action-btn">
+            <i class="fa-solid fa-phone"></i><span>Voice Call</span>
+          </button>
+          <button type="button" id="nexQuickProfileVideoBtn" class="nex-p2p-action-btn">
+            <i class="fa-solid fa-video"></i><span>Video Call</span>
+          </button>
+          <button type="button" id="nexQuickProfileInfoBtn" class="nex-p2p-action-btn">
+            <i class="fa-solid fa-circle-info"></i><span>Full Details</span>
+          </button>
         </div>
       </div>
     `;
     document.body.appendChild(modal);
-    const closeFn = () => { modal.style.display = 'none'; };
+    const closeFn = () => {
+      modal.classList.remove('open');
+      setTimeout(() => {
+        if (!modal.classList.contains('open')) {
+          modal.style.display = 'none';
+        }
+      }, 190);
+    };
+    modal._nexCloseFn = closeFn;
     modal.addEventListener('click', (e) => { if (e.target === modal) closeFn(); });
     modal.querySelector('#nexQuickProfileClose')?.addEventListener('click', closeFn);
+    if (!document._nexP2pEscBound) {
+      document._nexP2pEscBound = true;
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          const m = document.getElementById('nexQuickProfileModal');
+          if (m && m.style.display !== 'none' && typeof m._nexCloseFn === 'function') {
+            m._nexCloseFn();
+          }
+        }
+      });
+    }
   }
 
-  const card = modal.querySelector('.nex-quick-profile-card');
+  const avatarShell = modal.querySelector('#nexP2pAvatarShell');
   const avWrap = modal.querySelector('#nexQuickProfileAvatarWrap');
+  const presenceDot = modal.querySelector('#nexP2pPresenceDot');
+  const avatarCornerBadge = modal.querySelector('#nexP2pAvatarVerifyCorner');
+  const adjacentVerifyBtn = modal.querySelector('#nexP2pAdjacentVerify');
   const nameEl = modal.querySelector('#nexQuickProfileName');
+  const devBadgeHost = modal.querySelector('#nexP2pDevBadgeHost');
   const handleEl = modal.querySelector('#nexQuickProfileHandle');
   const roleEl = modal.querySelector('#nexQuickProfileRole');
+  const presenceTextEl = modal.querySelector('#nexP2pPresenceText');
   const bioEl = modal.querySelector('#nexQuickProfileBio');
+  const compareStrip = modal.querySelector('#nexP2pCompareStrip');
+  const streakSection = modal.querySelector('#nexP2pStreakSection');
+  const fpEl = modal.querySelector('#nexP2pNodeFingerprint');
+  const mutualCountEl = modal.querySelector('#nexP2pMutualCount');
+  const mutualListEl = modal.querySelector('#nexP2pMutualList');
   const dmBtn = modal.querySelector('#nexQuickProfileDmBtn');
+  const voiceBtn = modal.querySelector('#nexQuickProfileVoiceBtn');
+  const videoBtn = modal.querySelector('#nexQuickProfileVideoBtn');
   const infoBtn = modal.querySelector('#nexQuickProfileInfoBtn');
 
-  const renderProfileFields = (nameVal, handleVal, avatarVal, bioVal, roleVal) => {
-    if (nameEl) nameEl.textContent = nameVal || 'Member';
+  let currentResolved = {
+    uid,
+    displayName: initialName,
+    username: initialHandle,
+    avatar: initialAvatar,
+    bio: initialBio,
+    ...resolvedSeed
+  };
+
+  const renderModalContent = (userObj) => {
+    const dispName = userObj.displayName || userObj.name || userObj.username || 'Member';
+    const handleVal = String(userObj.username || '').replace(/^@/, '');
+    const avatarVal = userObj.avatar || userObj.profilePic || userObj.profilePicUrl || userObj.photoURL || '';
+    const bioVal = userObj.bio || userObj.about || userObj.statusText || 'NEXCHAT End-to-End Encrypted Node';
+    const verTier = _resolveNexVerificationTier(userObj, resolvedSeed);
+    const streakInfo = _resolveNexStreakTelemetry(userObj.uid || uid, userObj, resolvedSeed);
+    const isOnline = isUserStrictlyOnline(userObj);
+    const presenceLabel = isOnline ? 'Online now' : getUserPresenceStatus(userObj);
+
+    if (nameEl) nameEl.textContent = dispName;
+    if (devBadgeHost) {
+      devBadgeHost.innerHTML = userObj.isDeveloper ? renderDeveloperBadgeHtml(userObj, true) : '';
+    }
     if (handleEl) {
       handleEl.textContent = handleVal ? `@${handleVal}` : '';
-      handleEl.style.display = handleVal ? 'block' : 'none';
+      handleEl.style.display = handleVal ? 'inline-block' : 'none';
     }
     if (roleEl) {
-      roleEl.textContent = roleVal || '';
-      roleEl.style.display = roleVal ? 'inline-block' : 'none';
+      roleEl.className = `nex-p2p-role-badge is-${roleMeta.key}`;
+      roleEl.innerHTML = `<i class="fa-solid ${roleMeta.icon}"></i><span>${escapeHtml(roleMeta.label)}</span>`;
+      roleEl.style.display = 'inline-flex';
     }
-    if (bioEl) bioEl.textContent = bioVal || 'NEXCHAT End-to-End Encrypted Node';
+    if (presenceDot) {
+      presenceDot.className = `nex-p2p-presence-dot ${isOnline ? 'online' : 'offline'}`;
+      presenceDot.title = presenceLabel;
+    }
+    if (presenceTextEl) {
+      presenceTextEl.innerHTML = `<span class="nex-p2p-presence-pill ${isOnline ? 'online' : 'offline'}"><i class="fa-solid fa-circle"></i> ${escapeHtml(presenceLabel)}</span>`;
+    }
+    if (bioEl) bioEl.textContent = bioVal;
+
+    if (avatarShell) {
+      avatarShell.style.borderColor = verTier ? verTier.color : 'rgba(0, 255, 102, 0.55)';
+      avatarShell.style.boxShadow = verTier ? `0 0 18px ${verTier.glow}` : '0 0 12px rgba(0, 255, 102, 0.18)';
+    }
+    if (avatarCornerBadge) {
+      if (verTier) {
+        avatarCornerBadge.style.display = 'flex';
+        avatarCornerBadge.style.background = '#0b141a';
+        avatarCornerBadge.style.borderColor = verTier.color;
+        avatarCornerBadge.style.color = verTier.color;
+        avatarCornerBadge.title = `${verTier.title} - ${verTier.subtitle || ''}`;
+        avatarCornerBadge.innerHTML = `<i class="fa-solid ${verTier.icon}"></i>`;
+      } else {
+        avatarCornerBadge.style.display = 'none';
+      }
+    }
+    if (adjacentVerifyBtn) {
+      if (verTier) {
+        adjacentVerifyBtn.style.display = 'inline-flex';
+        adjacentVerifyBtn.style.borderColor = verTier.color;
+        adjacentVerifyBtn.style.color = verTier.color;
+        adjacentVerifyBtn.style.background = 'rgba(255,255,255,0.04)';
+        adjacentVerifyBtn.title = `${verTier.title} (${verTier.authority || 'NEXCHAT Verified'})`;
+        adjacentVerifyBtn.innerHTML = `
+          <span class="nex-p2p-adj-icon" style="color:${verTier.color};"><i class="fa-solid ${verTier.icon}"></i></span>
+          <span class="nex-p2p-adj-text">
+            <strong>${escapeHtml(verTier.title)}</strong>
+            <small>${escapeHtml(verTier.subtitle || 'Verified Identity')}</small>
+          </span>
+        `;
+        adjacentVerifyBtn.onclick = (e) => {
+          e.stopPropagation();
+          if (window.NexReelsSuite?.verification?.openCertificateModal) {
+            window.NexReelsSuite.verification.openCertificateModal(handleVal || dispName, verTier.key);
+          }
+        };
+      } else {
+        adjacentVerifyBtn.style.display = 'inline-flex';
+        adjacentVerifyBtn.style.borderColor = 'rgba(148,163,184,0.28)';
+        adjacentVerifyBtn.style.color = '#94a3b8';
+        adjacentVerifyBtn.style.background = 'rgba(148,163,184,0.06)';
+        adjacentVerifyBtn.title = 'Standard Encrypted Node';
+        adjacentVerifyBtn.innerHTML = `
+          <span class="nex-p2p-adj-icon"><i class="fa-solid fa-shield"></i></span>
+          <span class="nex-p2p-adj-text">
+            <strong>Standard Node</strong>
+            <small>Unverified Tier</small>
+          </span>
+        `;
+        adjacentVerifyBtn.onclick = null;
+      }
+    }
+
     if (avWrap) {
       const hasAv = avatarVal && avatarVal !== 'favicon.png' && avatarVal !== 'logo.jpg' && avatarVal !== 'default-avatar.png';
       if (hasAv) {
         avWrap.innerHTML = '';
         const img = document.createElement('img');
         img.src = avatarVal;
-        img.alt = nameVal || 'User';
-        img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
-        img.onerror = () => { avWrap.textContent = (nameVal || 'U').charAt(0).toUpperCase(); };
+        img.alt = dispName || 'User';
+        img.className = 'nex-p2p-avatar-img';
+        img.onerror = () => {
+          avWrap.innerHTML = `<span class="nex-p2p-avatar-fallback">${escapeHtml((dispName || 'U').trim().replace(/^~\s*/, '').charAt(0).toUpperCase() || 'U')}</span>`;
+        };
         avWrap.appendChild(img);
       } else {
-        avWrap.textContent = (nameVal || 'U').trim().replace(/^~\s*/, '').charAt(0).toUpperCase() || 'U';
+        avWrap.innerHTML = `<span class="nex-p2p-avatar-fallback">${escapeHtml((dispName || 'U').trim().replace(/^~\s*/, '').charAt(0).toUpperCase() || 'U')}</span>`;
       }
+    }
+
+    if (compareStrip) {
+      const myData = window.currentUserData || {};
+      const myDisp = myData.displayName || myData.name || (typeof myUsername !== 'undefined' && myUsername) || 'You';
+      const myPic = myData.profilePic || myData.profilePicUrl || myData.photoURL || '';
+      const myRoleRaw = (storeGroup && myUID)
+        ? ((storeGroup.createdBy === myUID || storeGroup.creator === myUID || storeGroup.creatorId === myUID) ? 'creator'
+          : (Array.isArray(storeGroup.admins) && storeGroup.admins.includes(myUID) ? 'admin'
+            : (Array.isArray(storeGroup.moderators) && storeGroup.moderators.includes(myUID) ? 'moderator' : 'member')))
+        : 'member';
+      const myRoleMeta = _formatRoleMeta(myRoleRaw);
+      const myStreakInfo = _resolveNexStreakTelemetry(myUID, myData, {});
+      const isViewingSelf = Boolean(uid && myUID && uid === myUID);
+
+      const buildThumb = (pic, nameStr) => {
+        const valid = pic && pic !== 'favicon.png' && pic !== 'logo.jpg' && pic !== 'default-avatar.png';
+        if (valid) {
+          return `<img src="${escapeHtml(pic)}" alt="${escapeHtml(nameStr)}" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';"><span class="nex-p2p-mini-fallback" style="display:none;">${escapeHtml((nameStr || 'U').charAt(0).toUpperCase())}</span>`;
+        }
+        return `<span class="nex-p2p-mini-fallback">${escapeHtml((nameStr || 'U').charAt(0).toUpperCase())}</span>`;
+      };
+
+      if (isViewingSelf) {
+        compareStrip.innerHTML = `
+          <div class="nex-p2p-compare-self">
+            <i class="fa-solid fa-user-shield"></i>
+            <span>Viewing your active profile in <strong>${escapeHtml(storeGroup?.name || resolvedSeed.groupName || 'NEXCHAT')}</strong></span>
+          </div>
+        `;
+      } else {
+        compareStrip.innerHTML = `
+          <div class="nex-p2p-compare-side">
+            <div class="nex-p2p-mini-avatar">${buildThumb(myPic, myDisp)}</div>
+            <div class="nex-p2p-compare-meta">
+              <strong>You</strong>
+              <span>${escapeHtml(myRoleMeta.label)} · ${myStreakInfo.current}d</span>
+            </div>
+          </div>
+          <div class="nex-p2p-compare-bridge">
+            <span class="nex-p2p-bridge-line"></span>
+            <span class="nex-p2p-bridge-node" title="End-to-End Encrypted Link"><i class="fa-solid fa-lock"></i></span>
+            <span class="nex-p2p-bridge-line"></span>
+          </div>
+          <div class="nex-p2p-compare-side is-target">
+            <div class="nex-p2p-compare-meta is-right">
+              <strong>${escapeHtml(dispName)}</strong>
+              <span>${escapeHtml(roleMeta.label)} · ${streakInfo.current}d</span>
+            </div>
+            <div class="nex-p2p-mini-avatar">${buildThumb(avatarVal, dispName)}</div>
+          </div>
+        `;
+      }
+    }
+
+    if (streakSection) {
+      const pairPill = (!uid || uid === myUID || streakInfo.pairStreak <= 0)
+        ? ''
+        : `<span class="nex-p2p-streak-pair-pill"><i class="fa-solid fa-handshake"></i> ${streakInfo.pairStreak}d Shared Streak</span>`;
+      streakSection.innerHTML = `
+        <div class="nex-p2p-streak-header">
+          <span class="nex-p2p-streak-title"><i class="fa-solid fa-fire-flame-curved"></i> Achievement Streak</span>
+          <span class="nex-p2p-streak-tier" style="color:${streakInfo.tierColor};border-color:${streakInfo.tierColor}44;background:${streakInfo.tierColor}18;">
+            <i class="fa-solid ${streakInfo.tierIcon}"></i> ${escapeHtml(streakInfo.tierLabel)}
+          </span>
+        </div>
+        <div class="nex-p2p-streak-stats">
+          <div class="nex-p2p-stat-box">
+            <span class="nex-p2p-stat-val" style="color:${streakInfo.tierColor};"><i class="fa-solid ${streakInfo.tierIcon}"></i> ${streakInfo.current}</span>
+            <span class="nex-p2p-stat-lbl">Current Days</span>
+          </div>
+          <div class="nex-p2p-stat-box">
+            <span class="nex-p2p-stat-val"><i class="fa-solid fa-trophy" style="color:#fbbf24;"></i> ${streakInfo.longest}</span>
+            <span class="nex-p2p-stat-lbl">Longest Streak</span>
+          </div>
+          <div class="nex-p2p-stat-box">
+            <span class="nex-p2p-stat-val"><i class="fa-solid fa-bolt" style="color:#38bdf8;"></i> ${streakInfo.xp.toLocaleString()}</span>
+            <span class="nex-p2p-stat-lbl">Status XP</span>
+          </div>
+        </div>
+        ${pairPill ? `<div class="nex-p2p-streak-footer">${pairPill}</div>` : ''}
+      `;
+    }
+
+    if (fpEl) {
+      const shortNode = uid ? uid.slice(0, 8).toUpperCase() : 'LOCAL';
+      fpEl.textContent = `NODE-${shortNode} · AES-256-GCM`;
     }
   };
 
-  renderProfileFields(initialName, initialHandle, initialAvatar, initialBio, roleLabel);
+  renderModalContent(currentResolved);
 
-  const isSelfOrSpecial = !uid || uid === myUID || uid === 'chronex-ai' || uid === 'group_defense_bot';
+  const getIsSelfOrSpecial = () => !uid || uid === myUID || uid === 'chronex-ai' || uid === 'group_defense_bot';
+  const triggerClose = () => {
+    if (typeof modal._nexCloseFn === 'function') modal._nexCloseFn();
+    else modal.style.display = 'none';
+  };
+
   if (dmBtn) {
-    dmBtn.style.display = isSelfOrSpecial ? 'none' : 'flex';
+    dmBtn.style.display = getIsSelfOrSpecial() ? 'none' : 'inline-flex';
     dmBtn.onclick = () => {
-      modal.style.display = 'none';
-      const resolved = (uid && _nexQuickProfileCache.get(uid)) || {};
-      const finalName = resolved.displayName || resolved.username || initialName;
-      const finalAvatar = resolved.avatar || initialAvatar || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg');
+      if (getIsSelfOrSpecial()) return;
+      triggerClose();
+      const finalName = currentResolved.displayName || currentResolved.username || initialName;
+      const finalAvatar = currentResolved.avatar || initialAvatar || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg');
       if (typeof openChat === 'function') openChat(uid, finalName, finalAvatar, 'direct');
     };
   }
+  const triggerUserCall = async (isVideo) => {
+    if (getIsSelfOrSpecial()) return;
+    triggerClose();
+    const finalName = currentResolved.displayName || currentResolved.username || initialName;
+    const finalAvatar = currentResolved.avatar || initialAvatar || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg');
+    if ((currentChatType !== 'direct' || currentChatUser !== uid) && typeof openChat === 'function') {
+      await openChat(uid, finalName, finalAvatar, 'direct');
+    }
+    if (currentChatType === 'direct' && currentChatUser === uid && typeof startCall === 'function') {
+      startCall(isVideo);
+    }
+  };
+  if (voiceBtn) {
+    voiceBtn.style.display = getIsSelfOrSpecial() ? 'none' : 'inline-flex';
+    voiceBtn.onclick = () => triggerUserCall(false);
+  }
+  if (videoBtn) {
+    videoBtn.style.display = getIsSelfOrSpecial() ? 'none' : 'inline-flex';
+    videoBtn.onclick = () => triggerUserCall(true);
+  }
   if (infoBtn) {
-    infoBtn.style.display = (!uid || uid === 'group_defense_bot') ? 'none' : 'flex';
+    infoBtn.style.display = (!uid || uid === 'group_defense_bot') ? 'none' : 'inline-flex';
     infoBtn.onclick = () => {
-      modal.style.display = 'none';
+      triggerClose();
       if (typeof showUserInfoPanel === 'function') showUserInfoPanel(uid);
     };
   }
 
-  modal.style.display = 'flex';
-  if (card) {
-    card.style.opacity = '0';
-    card.style.transform = 'scale(0.92) translateY(8px)';
-    requestAnimationFrame(() => {
-      card.style.opacity = '1';
-      card.style.transform = 'scale(1) translateY(0)';
-    });
+  if (mutualListEl && mutualCountEl) {
+    if (storeGroup && uid && (uid === myUID || (Array.isArray(storeGroup.members) && storeGroup.members.includes(uid)))) {
+      mutualCountEl.textContent = '(1+)';
+      mutualListEl.innerHTML = `<span class="nex-p2p-mutual-chip is-current"><i class="fa-solid fa-users"></i> ${escapeHtml(storeGroup.name || currentChatName || 'Current Group')}</span>`;
+    } else {
+      mutualCountEl.textContent = '';
+      mutualListEl.innerHTML = `<span class="nex-p2p-mutual-empty"><i class="fa-solid fa-spinner fa-spin"></i> Syncing mutual nodes...</span>`;
+    }
   }
 
+  modal.style.display = 'flex';
+  modal.classList.remove('open');
+  requestAnimationFrame(() => {
+    modal.classList.add('open');
+  });
+
+  const hydrateFromDoc = (snapDoc) => {
+    if (!snapDoc || !snapDoc.exists()) return;
+    const d = snapDoc.data() || {};
+    const resolvedUid = snapDoc.id || uid;
+    uid = resolvedUid;
+    const merged = {
+      uid: resolvedUid,
+      displayName: d.displayName || d.name || d.username || initialName,
+      username: String(d.username || initialHandle || '').replace(/^@/, ''),
+      avatar: d.profilePic || d.profilePicUrl || d.photoURL || initialAvatar,
+      bio: d.bio || d.about || d.statusText || initialBio,
+      isVerified: Boolean(d.isVerified || d.verified || d.isNexVerified || (d.verificationBadge && d.verificationBadge !== 'NONE')),
+      verificationBadge: d.verificationBadge || d.verificationTier || d.verifiedTier || null,
+      isDeveloper: !!d.isDeveloper,
+      githubUsername: d.githubUsername || '',
+      githubStats: d.githubStats || null,
+      cyberStreak: Number(d.cyberStreak ?? d.streak ?? d.dailyStreak ?? d.streakDays ?? d.currentStreak ?? 0) || 0,
+      longestStreak: Number(d.longestStreak ?? d.bestStreak ?? d.maxStreak ?? 0) || 0,
+      xp: Number(d.xp ?? d.statusXp ?? d.synergyXp ?? 0) || 0,
+      online: d.online === true,
+      lastSeen: d.lastSeen || null,
+      createdAtMs: Number(d.createdAtMs || (d.createdAt?.seconds ? d.createdAt.seconds * 1000 : 0)) || 0
+    };
+    currentResolved = merged;
+    _nexQuickProfileCache.set(resolvedUid, merged);
+    if (modal.style.display !== 'none') {
+      renderModalContent(merged);
+    }
+  };
+
   if (uid && uid !== 'group_defense_bot' && uid !== 'chronex-ai') {
-    getDoc(doc(db, 'users', uid)).then((snap) => {
-      if (!snap || !snap.exists()) return;
-      const d = snap.data() || {};
-      const merged = {
-        displayName: d.name || d.displayName || d.username || initialName,
-        username: (d.username || initialHandle || '').replace(/^@/, ''),
-        avatar: d.profilePic || d.profilePicUrl || d.photoURL || initialAvatar,
-        bio: d.bio || d.about || d.statusText || initialBio
-      };
-      _nexQuickProfileCache.set(uid, merged);
-      if (modal.style.display === 'flex') {
-        renderProfileFields(merged.displayName, merged.username, merged.avatar, merged.bio, roleLabel);
+    getDoc(doc(db, 'users', uid)).then(hydrateFromDoc).catch(() => {});
+  } else if (!uid && initialHandle) {
+    getDocs(query(collection(db, 'users'), where('username', '==', initialHandle), limit(1)))
+      .then((qSnap) => {
+        if (qSnap && !qSnap.empty) {
+          hydrateFromDoc(qSnap.docs[0]);
+          const resolvedUid = qSnap.docs[0].id;
+          if (resolvedUid && resolvedUid !== myUID) {
+            if (dmBtn) dmBtn.style.display = 'inline-flex';
+            if (voiceBtn) voiceBtn.style.display = 'inline-flex';
+            if (videoBtn) videoBtn.style.display = 'inline-flex';
+            if (infoBtn) infoBtn.style.display = 'inline-flex';
+          }
+          _fetchMutualGroupsForUser(resolvedUid).then((groups) => {
+            if (modal.style.display === 'none' || !mutualListEl || !mutualCountEl) return;
+            mutualCountEl.textContent = `(${groups.length})`;
+            if (groups.length === 0) {
+              mutualListEl.innerHTML = `<span class="nex-p2p-mutual-empty">No mutual groups</span>`;
+              return;
+            }
+            mutualListEl.innerHTML = '';
+            groups.slice(0, 8).forEach((g) => {
+              const chip = document.createElement('button');
+              chip.type = 'button';
+              chip.className = 'nex-p2p-mutual-chip' + (g.id === currentChatUser ? ' is-current' : '');
+              chip.innerHTML = `<i class="fa-solid fa-users"></i><span>${escapeHtml(g.name)}</span>`;
+              chip.onclick = () => {
+                triggerClose();
+                if (g.id !== currentChatUser && typeof openChat === 'function') {
+                  openChat(g.id, g.name, g.avatar || 'logo.jpg', 'group');
+                }
+              };
+              mutualListEl.appendChild(chip);
+            });
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
+  if (uid && uid !== 'group_defense_bot' && uid !== 'chronex-ai' && mutualListEl && mutualCountEl) {
+    _fetchMutualGroupsForUser(uid).then((groups) => {
+      if (modal.style.display === 'none') return;
+      mutualCountEl.textContent = `(${groups.length})`;
+      if (groups.length === 0) {
+        mutualListEl.innerHTML = `<span class="nex-p2p-mutual-empty">No mutual groups</span>`;
+        return;
       }
+      mutualListEl.innerHTML = '';
+      groups.slice(0, 8).forEach((g) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'nex-p2p-mutual-chip' + (g.id === currentChatUser ? ' is-current' : '');
+        chip.innerHTML = `<i class="fa-solid fa-users"></i><span>${escapeHtml(g.name)}</span>`;
+        chip.onclick = () => {
+          triggerClose();
+          if (g.id !== currentChatUser && typeof openChat === 'function') {
+            openChat(g.id, g.name, g.avatar || 'logo.jpg', 'group');
+          }
+        };
+        mutualListEl.appendChild(chip);
+      });
     }).catch(() => {});
   }
 };
@@ -4149,8 +4802,10 @@ return;
     }
 const groupData = groupDoc.data();
     const adminMembers = groupData.admins || [groupData.createdBy];
+    const modMembers = groupData.moderators || [];
+    const mutedMembersMap = normalizeGroupMutedMembers(groupData.mutedMembers || {});
     const isOwnerUser = Boolean(myUID && (groupData.createdBy === myUID || groupData.creator === myUID || groupData.creatorId === myUID));
-if (!adminMembers.includes(myUID)) {
+if (!adminMembers.includes(myUID) && !isOwnerUser) {
       showNotif('Only admins can manage members', 'error');
 return;
     }
@@ -4162,43 +4817,58 @@ document.body.appendChild(adminPanel);
     }
 const members = groupData.members || [];
     const suspendedMembers = groupData.suspendedMembers || [];
-let membersHTML = '<div style="max-height: 400px; overflow-y: auto;">';
-for (const memberId of members) {
-      if (memberId === myUID) continue; // Don't show controls for self
-const userDoc = await getDoc(doc(db, 'users', memberId));
-      const userData = userDoc.data() || {};
-      const username = userData.username || userData.name || memberId;
+    const targetMembers = members.filter(memberId => memberId && memberId !== myUID);
+    const userSnaps = await Promise.allSettled(targetMembers.map(memberId => getDoc(doc(db, 'users', memberId))));
+    let membersHTML = '<div style="max-height: 420px; overflow-y: auto;">';
+targetMembers.forEach((memberId, idx) => {
+      const snapRes = userSnaps[idx];
+      const userData = (snapRes && snapRes.status === 'fulfilled' && snapRes.value?.exists?.()) ? (snapRes.value.data() || {}) : {};
+      const username = userData.displayName || userData.username || userData.name || memberId;
       const isSuspended = suspendedMembers.includes(memberId);
       const isAdmin = adminMembers.includes(memberId);
+      const isMod = modMembers.includes(memberId);
       const isMemberOwner = Boolean(memberId && (memberId === groupData.createdBy || memberId === groupData.creator || memberId === groupData.creatorId));
-const suspendStatus = isSuspended ? '<i class="fa-solid fa-triangle-exclamation"></i> Suspended' : '<i class="fa-solid fa-circle-check"></i> Active';
+      const muteExp = mutedMembersMap[memberId];
+      const isMuted = Boolean(muteExp && ((muteExp.toDate ? muteExp.toDate() : new Date(muteExp)) > new Date()));
+const suspendStatus = isSuspended
+        ? '<i class="fa-solid fa-triangle-exclamation"></i> Suspended'
+        : (isMuted ? `<i class="fa-solid fa-volume-xmark"></i> Muted (${escapeHtml(formatTimeRemaining(muteExp))})` : '<i class="fa-solid fa-circle-check"></i> Active');
       const adminBadge = isMemberOwner
         ? ' <span style="font-size:10px;color:#ffd700;border:1px solid #ffd700;background:rgba(255,215,0,0.15);padding:1px 6px;border-radius:10px;font-weight:700;"><i class="fa-solid fa-crown"></i> Owner</span>'
-        : (isAdmin ? ' <span style="font-size:10px;color:#00d4ff;border:1px solid #00d4ff;padding:1px 6px;border-radius:10px;"><i class="fa-solid fa-shield-halved"></i> Admin</span>' : '');
+        : (isAdmin ? ' <span style="font-size:10px;color:#00d4ff;border:1px solid #00d4ff;padding:1px 6px;border-radius:10px;"><i class="fa-solid fa-shield-halved"></i> Admin</span>'
+          : (isMod ? ' <span style="font-size:10px;color:#c084fc;border:1px solid #c084fc;padding:1px 6px;border-radius:10px;"><i class="fa-solid fa-bolt"></i> Mod</span>' : ''));
+      const safeGid = escapeHtml(String(groupId));
+      const safeMid = escapeHtml(String(memberId));
 membersHTML += `
 <div class="group-admin-member-row">
 <div style="flex: 1; min-width: 0;">
 <p style="margin: 0; font-weight: 600; color: #00ff66;">${escape(username)}${adminBadge}</p>
-<p style="margin: 4px 0 0 0; font-size: 12px; color: ${isSuspended ? '#ff6b6b' : '#4CAF50'};">${suspendStatus}</p>
+<p style="margin: 4px 0 0 0; font-size: 12px; color: ${isSuspended || isMuted ? '#ff6b6b' : '#4CAF50'};">${suspendStatus}</p>
 </div>
 <div class="admin-actions-btns" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
-${isOwnerUser && !isMemberOwner ? `<button onclick="window.openTransferOwnershipConfirmation('${groupId}', '${memberId}', 'group')" style="padding: 6px 10px; background: rgba(255, 215, 0, 0.18); border: 1px solid #ffd700; color: #ffd700; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 700;"><i class="fa-solid fa-crown"></i> Transfer Ownership</button>` : ''}
-${!isAdmin ? `<button onclick="promoteToAdmin('${groupId}', '${memberId}')" style="padding: 6px 10px; background: #00d4ff; color: #000; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid fa-award"></i> Promote</button>` : (isMemberOwner ? '<span style="color: #ffd700; font-size: 12px; font-weight:700;">Owner</span>' : '<span style="color: #00d4ff; font-size: 12px;">Admin</span>')}
-            <button onclick="toggleSuspendMember('${groupId}', '${memberId}', ${isSuspended})" style="padding: 6px 10px; background: ${isSuspended ? '#4CAF50' : '#ff6b6b'}; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">${isSuspended ? '<i class="fa-solid fa-play"></i> Unsuspend' : '<i class="fa-solid fa-pause"></i> Suspend'}</button>
-            <button onclick="kickMember('${groupId}', '${memberId}')" style="padding: 6px 10px; background: #ff4444; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid fa-user-xmark"></i> Kick</button>
+${isOwnerUser && !isMemberOwner ? `<button type="button" data-admin-act="transfer" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: rgba(255, 215, 0, 0.18); border: 1px solid #ffd700; color: #ffd700; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 700;"><i class="fa-solid fa-crown"></i> Transfer</button>` : ''}
+${!isMemberOwner && !isAdmin ? `<button type="button" data-admin-act="promote-admin" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: #00d4ff; color: #000; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid fa-shield-halved"></i> Admin</button>` : ''}
+${!isMemberOwner && !isAdmin && !isMod ? `<button type="button" data-admin-act="promote-mod" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: rgba(192,132,252,0.2); border: 1px solid #c084fc; color: #c084fc; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid fa-bolt"></i> Mod</button>` : ''}
+${!isMemberOwner && (isMod || (isOwnerUser && isAdmin)) ? `<button type="button" data-admin-act="demote" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: rgba(148,163,184,0.18); border: 1px solid #94a3b8; color: #e2e8f0; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid fa-arrow-down"></i> Demote</button>` : ''}
+${!isMemberOwner ? `<button type="button" data-admin-act="${isMuted ? 'unmute' : 'mute'}" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: ${isMuted ? 'rgba(0,255,102,0.18)' : 'rgba(245,158,11,0.2)'}; border: 1px solid ${isMuted ? '#00ff66' : '#f59e0b'}; color: ${isMuted ? '#00ff66' : '#fbbf24'}; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid ${isMuted ? 'fa-volume-high' : 'fa-volume-xmark'}"></i> ${isMuted ? 'Unmute' : 'Mute 1h'}</button>` : ''}
+${!isMemberOwner ? `<button type="button" data-admin-act="suspend" data-suspended="${isSuspended ? '1' : '0'}" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: ${isSuspended ? '#4CAF50' : '#ff6b6b'}; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;">${isSuspended ? '<i class="fa-solid fa-play"></i> Unsuspend' : '<i class="fa-solid fa-pause"></i> Suspend'}</button>` : ''}
+${!isMemberOwner ? `<button type="button" data-admin-act="kick" data-gid="${safeGid}" data-mid="${safeMid}" style="padding: 6px 10px; background: #ff4444; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;"><i class="fa-solid fa-user-xmark"></i> Kick</button>` : ''}
           </div>
         </div>
       `;
+    });
+    if (targetMembers.length === 0) {
+      membersHTML += '<p style="color:#94a3b8;text-align:center;padding:18px 8px;font-size:13px;">No other members in this group yet.</p>';
     }
 membersHTML += '</div>';
 adminPanel.innerHTML = `
-<div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.7); display: flex; align-items: center; justify-content: center; z-index: 1000;" onclick="document.getElementById('groupAdminPanel').style.display='none'">
-<div style="background: #0a0f1a; border: 2px solid #00ff66; border-radius: 12px; padding: 20px; max-width: 520px; width: 90%; max-height: 80vh; overflow-y: auto;" onclick="event.stopPropagation()">
+<div class="nex-admin-panel-backdrop" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.72); display: flex; align-items: center; justify-content: center; z-index: 10000;">
+<div class="nex-admin-panel-card" style="background: #0a0f1a; border: 2px solid #00ff66; border-radius: 12px; padding: 20px; max-width: 560px; width: 92%; max-height: 82vh; overflow-y: auto;">
 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; gap: 8px; flex-wrap: wrap;">
 <h3 style="margin: 0; color: #00ff66; display: flex; align-items: center;"><i class="fa-solid fa-users-gear" style="margin-right:8px;"></i>Manage Members</h3>
 <div style="display: flex; align-items: center; gap: 8px;">
-  ${isOwnerUser ? `<button onclick="window.openTransferOwnershipModal('${groupId}', 'group')" style="padding: 5px 10px; background: rgba(255,215,0,0.18); border: 1px solid #ffd700; color: #ffd700; border-radius: 6px; cursor: pointer; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px;"><i class="fa-solid fa-crown"></i> Transfer Ownership</button>` : ''}
-  <button onclick="document.getElementById('groupAdminPanel').style.display='none'" style="background: none; border: none; color: #00ff66; font-size: 24px; cursor: pointer; line-height: 1;">&times;</button>
+  ${isOwnerUser ? `<button type="button" id="nexAdminPanelTransferAllBtn" style="padding: 5px 10px; background: rgba(255,215,0,0.18); border: 1px solid #ffd700; color: #ffd700; border-radius: 6px; cursor: pointer; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px;"><i class="fa-solid fa-crown"></i> Transfer Ownership</button>` : ''}
+  <button type="button" id="nexAdminPanelCloseBtn" style="background: none; border: none; color: #00ff66; font-size: 20px; cursor: pointer; line-height: 1;"><i class="fa-solid fa-xmark"></i></button>
 </div>
 </div>
           ${membersHTML}
@@ -4206,6 +4876,52 @@ adminPanel.innerHTML = `
       </div>
     `;
 adminPanel.style.display = 'block';
+    adminPanel.querySelector('.nex-admin-panel-backdrop')?.addEventListener('click', (ev) => {
+      if (ev.target.classList.contains('nex-admin-panel-backdrop')) adminPanel.style.display = 'none';
+    });
+    adminPanel.querySelector('#nexAdminPanelCloseBtn')?.addEventListener('click', () => {
+      adminPanel.style.display = 'none';
+    });
+    adminPanel.querySelector('#nexAdminPanelTransferAllBtn')?.addEventListener('click', () => {
+      if (typeof window.openTransferOwnershipModal === 'function') window.openTransferOwnershipModal(groupId, 'group');
+    });
+    adminPanel.querySelectorAll('[data-admin-act]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const act = btn.getAttribute('data-admin-act');
+        const gid = btn.getAttribute('data-gid');
+        const mid = btn.getAttribute('data-mid');
+        if (!act || !gid || !mid) return;
+        try {
+          if (act === 'transfer') {
+            window.openTransferOwnershipConfirmation?.(gid, mid, 'group');
+          } else if (act === 'promote-admin') {
+            await promoteToAdmin(gid, mid);
+          } else if (act === 'promote-mod') {
+            await GroupChat.promoteToModerator(gid, mid);
+            showNotif('Member promoted to moderator', 'success');
+            await showGroupAdminPanel(gid);
+          } else if (act === 'demote') {
+            await GroupChat.demoteToMember(gid, mid);
+            showNotif('Member demoted to regular member', 'info');
+            await showGroupAdminPanel(gid);
+          } else if (act === 'mute') {
+            await GroupChat.muteMember(gid, mid, 60);
+            showNotif('Member muted for 1 hour', 'info');
+            await showGroupAdminPanel(gid);
+          } else if (act === 'unmute') {
+            await GroupChat.unmuteMember(gid, mid);
+            showNotif('Member unmuted', 'success');
+            await showGroupAdminPanel(gid);
+          } else if (act === 'suspend') {
+            await toggleSuspendMember(gid, mid, btn.getAttribute('data-suspended') === '1');
+          } else if (act === 'kick') {
+            await kickMember(gid, mid);
+          }
+        } catch (actErr) {
+          showNotif(actErr?.message || 'Action failed', 'error');
+        }
+      });
+    });
   } catch (error) {
     console.error('Error showing admin panel:', error);
 showNotif('Error loading admin panel: ' + error.message, 'error');
@@ -9898,7 +10614,7 @@ return '<div class="whatsapp-code-card" data-lang="' + escape(lang) + '">' +
 '<button type="button" class="code-action-btn code-copy-action" onclick="window.copyCodeSnippet(this)" title="Copy code">' +
 '<i class="fa-regular fa-copy"></i> <span>Copy code</span>' +
 '</button>' +
-'<button type="button" class="code-action-btn code-dl-action" onclick="window.downloadCodeSnippet(this, \'' + ext + '\')" title="Download .' + ext + '"><i class="fa-solid fa-download"></i> <span>.' + ext + '</span></button>' +
+'<button type="button" class="code-action-btn code-dl-action" onclick="window.downloadCodeSnippet(this, \'' + ext + '\')" title="Download .' + ext + '">' +
 '<i class="fa-solid fa-download"></i> <span>.' + ext + '</span>' +
 '</button>' +
 '</div>' +
@@ -9950,7 +10666,7 @@ text = text.replace(/<p class="ai-para">\s*(<h[1-4]|<hr|<ul|<ol|<div)/g, '$1');
 text = text.replace(/(<\/h[1-4]>|<\/div>|<\/hr>|<\/ul>|<\/ol>)\s*<\/p>/g, '$1');
 // 10. Re-inject Protected Code Blocks
 codeBlocks.forEach((blockHtml, idx) => {
-    text = text.replace('__WA_CODE_BLOCK_' + idx + '__', blockHtml);
+    text = text.replace('__WA_CODE_BLOCK_' + idx + '__', () => blockHtml);
   });
 return text;
 }
@@ -10064,11 +10780,12 @@ div.className = "message-wrapper sent chronex-user-msg-wrapper";
 div.style.cssText = "display: flex; justify-content: flex-end; margin: 8px 0; padding: 0 12px; position: relative; width: 100%; box-sizing: border-box; clear: both; content-visibility: visible !important; contain: none !important;";
 let mediaHtml = '';
 if (attachment) {
-    const src = attachment.data ? `data:${attachment.mimeType || 'image/jpeg'};base64,${attachment.data}` : (attachment.url || attachment.fileUrl || attachment.downloadURL);
-if (src) {
+    const rawSrc = String(attachment.data ? `data:${attachment.mimeType || 'image/jpeg'};base64,${attachment.data}` : (attachment.url || attachment.fileUrl || attachment.downloadURL || '')).trim();
+    const safeSrc = /^(https?:|blob:|data:image\/|\/(?!\/)|[a-zA-Z0-9._-]+\/)/i.test(rawSrc) ? rawSrc : '';
+if (safeSrc) {
       mediaHtml = `
 <div style="margin-bottom: 8px; border-radius: 12px; overflow: hidden; max-height: 220px; border: 1px solid rgba(255,255,255,0.2);">
-<img src="${src}" alt="Attached Image" style="width: 100%; height: auto; max-height: 220px; object-fit: contain; display: block;" />
+<img src="${escapeHtml(safeSrc)}" alt="Attached Image" style="width: 100%; height: auto; max-height: 220px; object-fit: contain; display: block;" />
 </div>
 `;
     }
@@ -13589,13 +14306,17 @@ incomingCallListener = onSnapshot(incomingQuery, (snapshot) => {
           try { incomingCallOverlay.remove(); } catch (_) {}
 incomingCallOverlay = null;
         }
+if (window.nexCallingEngine && typeof window.nexCallingEngine.stopRinging === 'function') {
+  try { window.nexCallingEngine.stopRinging(); } catch (_) {}
+}
 stopRinging();
 return;
       }
 if (change.type !== 'added') return;
       const callData = change.doc.data();
       const callId = change.doc.id;
-if (callActive) {
+      const isCallBusy = Boolean(callActive || (window.nexCallingEngine && window.nexCallingEngine.callActive));
+if (isCallBusy) {
         updateDoc(doc(db, 'calls', callId), {
           status: 'busy',
 updatedAt: serverTimestamp()
@@ -13889,6 +14610,12 @@ document.getElementById("infoDeleteGroupBtn")?.addEventListener("click", async (
   }
 });
 document.getElementById("infoSearchBtn")?.addEventListener("click", () => {
+  if (currentChatType === 'group' && typeof GroupChat !== 'undefined' && typeof GroupChat.openInGroupSearch === 'function') {
+    const sidebar = document.getElementById("infoSidebar");
+    if (sidebar) sidebar.style.display = "none";
+    GroupChat.openInGroupSearch();
+    return;
+  }
   openSearch();
 showNotif("Search within this chat", "info");
 });

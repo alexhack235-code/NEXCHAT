@@ -337,7 +337,7 @@ export function upgradePollDataMessage(wrapper, textEl, bubble) {
             const votes = opt.votes || 0;
             const pct = total === 0 ? 0 : Math.round((votes / total) * 100);
             return `
-              <div class="nex-poll-option-row ${opt.userVoted ? 'voted' : ''}" data-opt-id="${opt.id}">
+              <div class="nex-poll-option-row ${opt.userVoted ? 'voted' : ''}" data-opt-id="${escapeHtml(String(opt.id ?? ''))}">
                 <div class="nex-poll-bar-fill" style="width: ${pct}%;"></div>
                 <span class="nex-poll-option-text">${escapeHtml(opt.text)}</span>
                 <span class="nex-poll-option-pct">${pct}%</span>
@@ -439,31 +439,222 @@ export function formatTimestamp(timestamp) {
   return date.toLocaleTimeString([], timeOptions).toLowerCase();
 }
 
+let _activeBubbleContextMenu = null;
+
+function _closeBubbleContextMenu() {
+  if (_activeBubbleContextMenu) {
+    try { _activeBubbleContextMenu.remove(); } catch (_) {}
+    _activeBubbleContextMenu = null;
+  }
+}
+
+function _openBubbleContextMenu(anchorEventOrEl, wrapper, message, options, openDeleteForThis) {
+  _closeBubbleContextMenu();
+  const currentMsg = wrapper._nexCurrentMsg || message;
+  const menu = document.createElement('div');
+  menu.className = 'nex-context-menu';
+  menu.style.zIndex = '10075';
+
+  const items = [];
+  if (typeof options.onReact === 'function') {
+    items.push({ icon: 'fa-solid fa-heart', label: 'React', color: '#f43f5e', action: () => options.onReact(currentMsg) });
+  }
+  if (typeof options.onReply === 'function') {
+    items.push({ icon: 'fa-solid fa-reply', label: 'Reply', color: '#00ff66', action: () => options.onReply(currentMsg) });
+  }
+  if (currentMsg.text && typeof options.onCopy === 'function') {
+    items.push({ icon: 'fa-regular fa-copy', label: 'Copy Text', color: '#cbd5e1', action: () => options.onCopy(currentMsg) });
+  }
+  if (options.canPin && typeof options.onPin === 'function') {
+    items.push({
+      icon: 'fa-solid fa-thumbtack',
+      label: options.isPinned ? 'Unpin Message' : 'Pin Message',
+      color: '#fbbf24',
+      action: () => options.onPin(currentMsg)
+    });
+  }
+  const readCount = Array.isArray(currentMsg.readBy) ? currentMsg.readBy.length : 0;
+  if (readCount > 0 && typeof (wrapper._nexOnTickClick || options.onTickClick) === 'function') {
+    items.push({
+      icon: 'fa-solid fa-eye',
+      label: `Read By (${readCount})`,
+      color: '#38bdf8',
+      action: () => (wrapper._nexOnTickClick || options.onTickClick)(currentMsg)
+    });
+  }
+  if (options.isOwn || options.canDeleteAny) {
+    items.push({ divider: true });
+    items.push({
+      icon: 'fa-solid fa-trash-can',
+      label: 'Delete',
+      color: '#f87171',
+      action: () => openDeleteForThis()
+    });
+  }
+
+  if (items.length === 0) {
+    openDeleteForThis();
+    return;
+  }
+
+  items.forEach((it) => {
+    if (it.divider) {
+      const div = document.createElement('div');
+      div.className = 'nex-context-menu-divider';
+      menu.appendChild(div);
+      return;
+    }
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'nex-context-menu-item';
+    row.style.cssText = 'width:100%;background:none;border:none;text-align:left;';
+    row.innerHTML = `<i class="${it.icon}" style="color:${it.color};width:16px;text-align:center;"></i><span>${escapeHtml(it.label)}</span>`;
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      _closeBubbleContextMenu();
+      it.action();
+    });
+    menu.appendChild(row);
+  });
+
+  document.body.appendChild(menu);
+  _activeBubbleContextMenu = menu;
+
+  let clientX = 0;
+  let clientY = 0;
+  if (anchorEventOrEl && typeof anchorEventOrEl.clientX === 'number' && anchorEventOrEl.clientX > 0) {
+    clientX = anchorEventOrEl.clientX;
+    clientY = anchorEventOrEl.clientY;
+  } else {
+    const targetEl = anchorEventOrEl?.nodeType === 1 ? anchorEventOrEl : wrapper.querySelector('.nex-msg-bubble') || wrapper;
+    const rect = targetEl.getBoundingClientRect();
+    clientX = options.isOwn ? rect.left : rect.right - 165;
+    clientY = rect.top + 8;
+  }
+  const maxLeft = Math.max(12, window.innerWidth - 190);
+  const maxTop = Math.max(12, window.innerHeight - Math.min(280, menu.offsetHeight || 220) - 12);
+  menu.style.left = `${Math.max(12, Math.min(maxLeft, clientX))}px`;
+  menu.style.top = `${Math.max(12, Math.min(maxTop, clientY))}px`;
+
+  const onOutside = (e) => {
+    if (!menu.contains(e.target)) {
+      _closeBubbleContextMenu();
+      document.removeEventListener('click', onOutside, true);
+      document.removeEventListener('keydown', onEsc, true);
+    }
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') {
+      _closeBubbleContextMenu();
+      document.removeEventListener('click', onOutside, true);
+      document.removeEventListener('keydown', onEsc, true);
+    }
+  };
+  setTimeout(() => {
+    document.addEventListener('click', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
+  }, 0);
+}
+
+const _FALLBACK_VERIFICATION_TIERS = {
+  TIER_BEGINNER: { key: 'TIER_BEGINNER', title: 'Beginner Verified', icon: 'fa-circle-check', color: '#10b981', glow: 'rgba(16, 185, 129, 0.45)' },
+  TIER_PRO: { key: 'TIER_PRO', title: 'Pro Creator (X Blue)', icon: 'fa-circle-check', color: '#1d9bf0', glow: 'rgba(29, 155, 240, 0.5)' },
+  TIER_PRO_MAX: { key: 'TIER_PRO_MAX', title: 'Pro Master (Premium+ Ultra)', icon: 'fa-certificate', color: '#00f2ff', glow: 'rgba(0, 242, 255, 0.55)' },
+  TIER_BUSINESS_GOLD: { key: 'TIER_BUSINESS_GOLD', title: 'Verified Business & Studio (X Gold)', icon: 'fa-certificate', color: '#ffd700', glow: 'rgba(255, 215, 0, 0.55)' },
+  TIER_GOVERNMENT_GREY: { key: 'TIER_GOVERNMENT_GREY', title: 'Government & Sovereign Authority (X Grey)', icon: 'fa-circle-check', color: '#94a3b8', glow: 'rgba(148, 163, 184, 0.45)' },
+  TIER_VIP_SOVEREIGN: { key: 'TIER_VIP_SOVEREIGN', title: 'VIP Sovereign Master Node', icon: 'fa-crown', color: '#c084fc', glow: 'rgba(192, 132, 252, 0.55)' },
+  TIER_TOP_PATRON: { key: 'TIER_TOP_PATRON', title: 'Apex Patron & Investor', icon: 'fa-gem', color: '#f43f5e', glow: 'rgba(244, 63, 94, 0.55)' },
+  TIER_C2PA_HARDWARE: { key: 'TIER_C2PA_HARDWARE', title: 'C2PA Hardware Sensor Provenance', icon: 'fa-shield-halved', color: '#00ff88', glow: 'rgba(0, 255, 136, 0.55)' }
+};
+
+function _resolveBubbleVerificationTier(isVerified, verificationBadge) {
+  const key = (verificationBadge && verificationBadge !== 'NONE' && verificationBadge !== 'none')
+    ? verificationBadge
+    : (isVerified ? 'TIER_PRO' : null);
+  if (!key) return null;
+  if (typeof window !== 'undefined' && window.NexVerificationCatalog && typeof window.NexVerificationCatalog.getVerificationTier === 'function') {
+    const tier = window.NexVerificationCatalog.getVerificationTier(key);
+    if (tier) return tier;
+  }
+  const clean = String(key).trim().toUpperCase();
+  return _FALLBACK_VERIFICATION_TIERS[clean] || _FALLBACK_VERIFICATION_TIERS.TIER_PRO;
+}
+
+function _openGroupUserProfile(targetUid, seed) {
+  if (typeof window === 'undefined') return;
+  if (typeof window.openUserProfileModal === 'function') {
+    window.openUserProfileModal(targetUid, seed);
+  } else if (typeof window.showUserProfile === 'function') {
+    window.showUserProfile(targetUid, seed);
+  } else if (typeof window.openChatInfoModal === 'function') {
+    window.openChatInfoModal(targetUid, seed);
+  }
+}
+
 /**
- * Highlights mentions in text by wrapping them in spans
+ * Highlights mentions in text by wrapping them in clickable spans
  * @param {string} text 
  * @param {string[]} mentionedUserIds 
  * @param {string} currentUid 
+ * @param {Object} [options]
  * @returns {HTMLElement} 
  */
-export function highlightMentions(text, mentionedUserIds, currentUid) {
+export function highlightMentions(text, mentionedUserIds, currentUid, options = {}) {
   const container = document.createElement('span');
   if (!text) return container;
-  
-  if (!mentionedUserIds || mentionedUserIds.length === 0) {
+
+  const mentionRegex = /(@[\w.-]+)/g;
+  const parts = String(text).split(mentionRegex);
+  if (parts.length <= 1) {
     container.textContent = text;
     return container;
   }
 
-  const words = text.split(/(\s+)/);
-  words.forEach(word => {
-    if (word.startsWith('@') && word.length > 1) {
+  parts.forEach((part) => {
+    if (part && part.startsWith('@') && part.length > 1) {
+      const cleanHandle = part.slice(1);
+      const resolved = typeof options.resolveMember === 'function'
+        ? options.resolveMember(cleanHandle, mentionedUserIds)
+        : null;
       const span = document.createElement('span');
       span.className = 'nex-mention';
-      span.textContent = word;
+      if (resolved?.uid && currentUid && resolved.uid === currentUid) {
+        span.classList.add('nex-mention-self');
+      }
+      span.dataset.mentionUsername = cleanHandle;
+      if (resolved?.uid) span.dataset.mentionUid = resolved.uid;
+      span.textContent = part;
+      span.title = `View @${cleanHandle} profile`;
+      span.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (typeof options.onMentionClick === 'function') {
+          options.onMentionClick(cleanHandle, resolved);
+          return;
+        }
+        const latestResolved = (typeof options.resolveMember === 'function'
+          ? options.resolveMember(cleanHandle, mentionedUserIds)
+          : resolved) || {};
+        _openGroupUserProfile(latestResolved.uid || '', {
+          uid: latestResolved.uid || '',
+          displayName: latestResolved.displayName || cleanHandle,
+          username: latestResolved.username || cleanHandle,
+          avatar: latestResolved.avatar || '',
+          role: latestResolved.role || 'member',
+          isVerified: !!latestResolved.isVerified,
+          verificationBadge: latestResolved.verificationBadge || null,
+          bio: latestResolved.bio || '',
+          streak: latestResolved.cyberStreak || 0,
+          longestStreak: latestResolved.longestStreak || 0,
+          xp: latestResolved.xp || 0,
+          online: latestResolved.online === true,
+          lastSeen: latestResolved.lastSeen || null,
+          groupId: options.groupId || '',
+          groupName: options.groupName || ''
+        });
+      });
       container.appendChild(span);
-    } else {
-      container.appendChild(document.createTextNode(word));
+    } else if (part) {
+      container.appendChild(document.createTextNode(part));
     }
   });
 
@@ -593,7 +784,7 @@ export function renderMessageBubble(message, container, options = {}) {
     };
     wrapper.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      openDeleteForThis();
+      _openBubbleContextMenu(e, wrapper, message, options, openDeleteForThis);
     });
     let touchTimer = null;
     let touchMoved = false;
@@ -609,8 +800,10 @@ export function renderMessageBubble(message, container, options = {}) {
       touchMoved = false;
       touchTimer = setTimeout(() => {
         touchTimer = null;
-        if (!touchMoved && wrapper.isConnected) openDeleteForThis();
-      }, 380);
+        if (!touchMoved && wrapper.isConnected) {
+          _openBubbleContextMenu(bubble, wrapper, message, options, openDeleteForThis);
+        }
+      }, 420);
     }, { passive: true });
     wrapper.addEventListener('touchend', clearTouchTimer, { passive: true });
     wrapper.addEventListener('touchcancel', () => {
@@ -637,6 +830,25 @@ export function renderMessageBubble(message, container, options = {}) {
     wrapper.appendChild(selectWrap);
 
     const senderColor = getSenderColor(message.from || message.senderId || options.senderName || 'user');
+    const senderVerTier = _resolveBubbleVerificationTier(options.isVerified, options.verificationBadge);
+    const buildSenderProfileSeed = () => ({
+      uid: effectiveSenderId,
+      displayName: options.senderName || 'Member',
+      username: options.senderUsername || '',
+      avatar: options.senderAvatar || '',
+      role: options.senderRole || 'member',
+      isVerified: Boolean(senderVerTier || options.isVerified),
+      verificationBadge: senderVerTier?.key || options.verificationBadge || null,
+      isDeveloper: !!options.isDeveloper,
+      bio: options.senderBio || '',
+      streak: options.senderStreak || 0,
+      longestStreak: options.senderLongestStreak || 0,
+      xp: options.senderXp || 0,
+      online: options.senderOnline === true,
+      lastSeen: options.senderLastSeen || null,
+      groupId: options.groupId || '',
+      groupName: options.groupName || ''
+    });
 
     // 1. Mini circular sender avatar next to received message bubbles
     if (!options.isOwn) {
@@ -661,6 +873,7 @@ export function renderMessageBubble(message, container, options = {}) {
       const initialCircle = document.createElement('div');
       initialCircle.className = 'nex-msg-avatar nex-msg-avatar-fallback';
       initialCircle.style.backgroundColor = senderColor;
+      if (senderVerTier) initialCircle.style.borderColor = senderVerTier.color;
       initialCircle.textContent = initialChar;
 
       const hasCustomPic = options.senderAvatar &&
@@ -675,6 +888,7 @@ export function renderMessageBubble(message, container, options = {}) {
         avatarImg.decoding = 'async';
         avatarImg.width = 30;
         avatarImg.height = 30;
+        if (senderVerTier) avatarImg.style.borderColor = senderVerTier.color;
         avatarImg.src = options.senderAvatar;
         avatarImg.alt = options.senderName || 'User';
         avatarImg.onerror = function() {
@@ -688,24 +902,21 @@ export function renderMessageBubble(message, container, options = {}) {
         avatarWrap.appendChild(initialCircle);
       }
 
+      if (senderVerTier) {
+        const avBadge = document.createElement('span');
+        avBadge.className = 'nex-msg-avatar-verify-badge';
+        avBadge.style.color = senderVerTier.color;
+        avBadge.style.borderColor = senderVerTier.color;
+        avBadge.title = senderVerTier.title;
+        avBadge.innerHTML = `<i class="fa-solid ${senderVerTier.icon}"></i>`;
+        avatarWrap.appendChild(avBadge);
+      }
+
       avatarWrap.style.cursor = 'pointer';
       avatarWrap.addEventListener('click', (e) => {
         e.stopPropagation();
         if (touchMoved || !effectiveSenderId) return;
-        const seed = {
-          uid: effectiveSenderId,
-          displayName: options.senderName || 'Member',
-          username: options.senderUsername || '',
-          avatar: options.senderAvatar || '',
-          role: options.senderRole || 'member'
-        };
-        if (typeof window.openUserProfileModal === 'function') {
-          window.openUserProfileModal(effectiveSenderId, seed);
-        } else if (typeof window.showUserProfile === 'function') {
-          window.showUserProfile(effectiveSenderId, seed);
-        } else if (typeof window.openChatInfoModal === 'function') {
-          window.openChatInfoModal(effectiveSenderId, seed);
-        }
+        _openGroupUserProfile(effectiveSenderId, buildSenderProfileSeed());
       });
       }
 
@@ -758,11 +969,12 @@ export function renderMessageBubble(message, container, options = {}) {
       }
       senderLeft.appendChild(badge);
     }
-    if (options.isVerified) {
+    if (senderVerTier) {
       const verBadge = document.createElement('span');
-      verBadge.className = 'nex-role-badge verified';
-      verBadge.title = 'Verified NEX User';
-      verBadge.innerHTML = '<i class="fa-solid fa-circle-check"></i> VERIFIED';
+      verBadge.className = 'nex-msg-verify-icon';
+      verBadge.title = senderVerTier.title || 'Verified NEX User';
+      verBadge.style.color = senderVerTier.color;
+      verBadge.innerHTML = `<i class="fa-solid ${senderVerTier.icon}"></i>`;
       senderLeft.appendChild(verBadge);
     }
     senderDiv.appendChild(senderLeft);
@@ -779,20 +991,11 @@ export function renderMessageBubble(message, container, options = {}) {
     senderDiv.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!effectiveSenderId) return;
-      const seed = {
-        uid: effectiveSenderId,
+      _openGroupUserProfile(effectiveSenderId, {
+        ...buildSenderProfileSeed(),
         displayName: rawDispName,
-        username: rawUsername,
-        avatar: options.senderAvatar || '',
-        role: options.senderRole || 'member'
-      };
-      if (typeof window.openUserProfileModal === 'function') {
-        window.openUserProfileModal(effectiveSenderId, seed);
-      } else if (typeof window.showUserProfile === 'function') {
-        window.showUserProfile(effectiveSenderId, seed);
-      } else if (typeof window.openChatInfoModal === 'function') {
-        window.openChatInfoModal(effectiveSenderId, seed);
-      }
+        username: rawUsername
+      });
     });
 
     if (!isSticker) {
@@ -805,7 +1008,8 @@ export function renderMessageBubble(message, container, options = {}) {
       quoteBlock.className = 'nex-msg-quote';
       quoteBlock.style.cssText = 'background: rgba(0, 0, 0, 0.25); border-left: 3.5px solid; padding: 5px 8px; margin-bottom: 6px; border-radius: 4px;';
 
-      const quotedSenderId = message.replyTo.senderId || message.replyTo.from || message.replyTo.senderName || 'user';
+      const rawQuotedUid = message.replyTo.senderId || message.replyTo.from || '';
+      const quotedSenderId = rawQuotedUid || message.replyTo.senderName || 'user';
       const quotedSenderColor = getSenderColor(quotedSenderId);
       quoteBlock.style.borderLeftColor = quotedSenderColor;
 
@@ -815,6 +1019,34 @@ export function renderMessageBubble(message, container, options = {}) {
       const qRawName = String(message.replyTo.senderName || 'Member').trim().replace(/^~\s*/, '');
       const isQuotedOwn = (quotedSenderId === options.currentUid) || qRawName.toLowerCase() === 'you';
       quoteSenderEl.textContent = isQuotedOwn ? 'Replying to You' : `Replying to ${qRawName}`;
+      if (rawQuotedUid || (qRawName && !isQuotedOwn)) {
+        quoteSenderEl.style.cursor = 'pointer';
+        quoteSenderEl.title = isQuotedOwn ? 'View your profile' : `View ${qRawName} profile`;
+        quoteSenderEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const resolvedQuoted = typeof options.resolveMember === 'function'
+            ? options.resolveMember(qRawName, rawQuotedUid ? [rawQuotedUid] : [])
+            : null;
+          const targetQid = rawQuotedUid || resolvedQuoted?.uid || (isQuotedOwn ? options.currentUid : '');
+          _openGroupUserProfile(targetQid, {
+            uid: targetQid,
+            displayName: resolvedQuoted?.displayName || (isQuotedOwn ? 'You' : qRawName),
+            username: resolvedQuoted?.username || '',
+            avatar: resolvedQuoted?.avatar || '',
+            role: resolvedQuoted?.role || 'member',
+            isVerified: !!resolvedQuoted?.isVerified,
+            verificationBadge: resolvedQuoted?.verificationBadge || null,
+            bio: resolvedQuoted?.bio || '',
+            streak: resolvedQuoted?.cyberStreak || 0,
+            longestStreak: resolvedQuoted?.longestStreak || 0,
+            xp: resolvedQuoted?.xp || 0,
+            online: resolvedQuoted?.online === true,
+            lastSeen: resolvedQuoted?.lastSeen || null,
+            groupId: options.groupId || '',
+            groupName: options.groupName || ''
+          });
+        });
+      }
       quoteBlock.appendChild(quoteSenderEl);
 
       const quoteTextEl = document.createElement('div');
@@ -1042,7 +1274,12 @@ export function renderMessageBubble(message, container, options = {}) {
       const textDiv = document.createElement('div');
       textDiv.className = 'nex-msg-text';
       try {
-        const mentionResult = highlightMentions(String(message.text), message.mentionedUserIds, options.currentUid);
+        const mentionResult = highlightMentions(String(message.text), message.mentionedUserIds, options.currentUid, {
+          resolveMember: options.resolveMember,
+          onMentionClick: options.onMentionClick,
+          groupId: options.groupId,
+          groupName: options.groupName
+        });
         if (mentionResult instanceof Node) {
           textDiv.appendChild(mentionResult);
         } else {
@@ -1089,6 +1326,19 @@ export function renderMessageBubble(message, container, options = {}) {
       }
       metaRow.appendChild(tickSpan);
     }
+
+    // Quick action trigger button inside meta row
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'nex-msg-more-btn';
+    moreBtn.title = 'Message actions';
+    moreBtn.setAttribute('aria-label', 'Message actions');
+    moreBtn.innerHTML = '<i class="fa-solid fa-ellipsis-vertical"></i>';
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      _openBubbleContextMenu(moreBtn, wrapper, message, options, openDeleteForThis);
+    });
+    metaRow.appendChild(moreBtn);
 
     bubble.appendChild(metaRow);
     contentArea.appendChild(bubble);
@@ -1165,7 +1415,6 @@ export function renderMessageBubble(message, container, options = {}) {
     }
 
     wrapper.appendChild(contentArea);
-    wrapper.classList.add('nex-msg-enter');
     wrapper.dataset.dateLabel = 'Today';
     container.appendChild(wrapper);
     if (typeof window !== 'undefined' && typeof window.initNexDelegatedSwipeReply === 'function') {

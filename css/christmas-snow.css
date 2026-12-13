@@ -1,0 +1,237 @@
+/* ==========================================================================
+   NEXCHAT Christmas Snowfall ("Snow Drop"), Snow Pile & Flanking Snowmen
+   Low-end-device optimized: pointer-events: none, zero heavy CSS/SVG blurs,
+   GPU-composited transforms only, and full prefers-reduced-motion support.
+   ========================================================================== */
+
+.nex-christmas-scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.45s ease-out;
+}
+
+.nex-christmas-scene.is-ready {
+  opacity: 1;
+}
+
+/* Soft ambient frost glow along the bottom horizon (gradient only, no blur) */
+.nex-snow-horizon-glow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(92px, 16vh, 176px);
+  background: linear-gradient(
+    to top,
+    rgba(176, 224, 255, 0.16) 0%,
+    rgba(0, 212, 255, 0.06) 40%,
+    rgba(0, 240, 118, 0.02) 70%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Single lightweight Snowfall Canvas */
+.nex-snow-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Sculpted Multi-Layered Snow Pile Along Bottom */
+.nex-snow-pile {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: clamp(78px, 12.5vh, 134px);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.nex-snow-pile-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Flanking Vector SVG Snowmen */
+.nex-snowman {
+  position: absolute;
+  bottom: clamp(32px, 5vh, 66px);
+  width: clamp(96px, 11vw, 152px);
+  height: auto;
+  pointer-events: none;
+  z-index: 4;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
+.nex-snowman-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.nex-snowman-left {
+  left: clamp(10px, 3vw, 54px);
+  animation: nexSnowmanBobLeft 4.8s ease-in-out infinite;
+}
+
+.nex-snowman-right {
+  right: clamp(10px, 3vw, 54px);
+  animation: nexSnowmanBobRight 5.2s ease-in-out infinite;
+}
+
+/* Gentle waving twig arms (GPU transform only) */
+.nex-snowman-arm-wave-right {
+  transform-box: fill-box;
+  transform-origin: 10% 85%;
+  animation: nexSnowmanWaveRight 2.9s ease-in-out infinite;
+}
+
+.nex-snowman-arm-wave-left {
+  transform-box: fill-box;
+  transform-origin: 90% 85%;
+  animation: nexSnowmanWaveLeft 3.1s ease-in-out infinite;
+}
+
+@keyframes nexSnowmanBobLeft {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(-0.8deg);
+  }
+}
+
+@keyframes nexSnowmanBobRight {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(0.8deg);
+  }
+}
+
+@keyframes nexSnowmanWaveRight {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-11deg);
+  }
+}
+
+@keyframes nexSnowmanWaveLeft {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(11deg);
+  }
+}
+
+/* Low-end device simplification: stop SVG transform animations to save CPU/GPU */
+.nex-christmas-scene.is-low-end .nex-snowman,
+.nex-christmas-scene.is-low-end .nex-snowman-arm-wave-right,
+.nex-christmas-scene.is-low-end .nex-snowman-arm-wave-left {
+  animation: none !important;
+  will-change: auto;
+}
+
+/* Tablet / compact laptop flanking */
+@media (max-width: 960px) {
+  .nex-snowman {
+    width: clamp(80px, 12vw, 114px);
+    bottom: clamp(32px, 4.6vh, 54px);
+  }
+
+  .nex-snowman-left {
+    left: clamp(6px, 1.6vw, 22px);
+  }
+
+  .nex-snowman-right {
+    right: clamp(6px, 1.6vw, 22px);
+  }
+}
+
+/* Narrow / mobile screens: tuck snowmen neatly into bottom corners below card */
+@media (max-width: 760px) {
+  .nex-snow-pile {
+    height: clamp(64px, 10vh, 94px);
+  }
+
+  .nex-snowman {
+    width: clamp(62px, 15vw, 86px);
+    bottom: 34px;
+    opacity: 0.94;
+  }
+
+  .nex-snowman-left {
+    left: 2px;
+  }
+
+  .nex-snowman-right {
+    right: 2px;
+  }
+}
+
+/* Extra-narrow phones */
+@media (max-width: 420px) {
+  .nex-snowman {
+    width: 58px;
+    bottom: 32px;
+    opacity: 0.9;
+  }
+
+  .nex-snowman-left {
+    left: -2px;
+  }
+
+  .nex-snowman-right {
+    right: -2px;
+  }
+}
+
+/* Very short viewports (e.g. landscape phone or small embedded webview) */
+@media (max-height: 540px) {
+  .nex-snow-pile {
+    height: 54px;
+  }
+
+  .nex-snowman {
+    width: 56px;
+    bottom: 28px;
+    opacity: 0.86;
+  }
+}
+
+/* Accessibility: honor reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .nex-christmas-scene {
+    transition: none !important;
+  }
+
+  .nex-snowman,
+  .nex-snowman-arm-wave-right,
+  .nex-snowman-arm-wave-left {
+    animation: none !important;
+    will-change: auto !important;
+  }
+}

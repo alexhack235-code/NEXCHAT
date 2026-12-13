@@ -1452,7 +1452,7 @@
       </button>
 
       <!-- Keypad Dialpad Glassmorphic Modal -->
-      <div class="calls-modal-backdrop" id="callsKeypadModal" style="display: none;">
+      <div class="calls-modal-backdrop" id="callsKeypadModal" role="dialog" aria-modal="true" style="display: none;">
         <div class="calls-keypad-card">
           <div class="calls-modal-head">
             <span class="calls-modal-title"><i class="fa-solid fa-table-cells" style="color: #22c55e; margin-right: 8px;"></i>Dial Keypad</span>
@@ -1484,7 +1484,7 @@
       </div>
 
       <!-- Schedule Call Modal -->
-      <div class="calls-modal-backdrop" id="callsScheduleModal" style="display: none;">
+      <div class="calls-modal-backdrop" id="callsScheduleModal" role="dialog" aria-modal="true" style="display: none;">
         <div class="calls-schedule-card">
           <div class="calls-modal-head">
             <span class="calls-modal-title"><i class="fa-solid fa-calendar-days" style="color: #22c55e; margin-right: 8px;"></i>Schedule a Call</span>
@@ -1531,7 +1531,7 @@
       </div>
 
       <!-- New Call / Contact Picker Modal -->
-      <div class="calls-modal-backdrop" id="callsNewCallModal" style="display: none;">
+      <div class="calls-modal-backdrop" id="callsNewCallModal" role="dialog" aria-modal="true" style="display: none;">
         <div class="calls-picker-card">
           <div class="calls-modal-head">
             <span class="calls-modal-title"><i class="fa-solid fa-phone" style="color: #22c55e; margin-right: 8px;"></i>New Call</span>
@@ -2182,8 +2182,8 @@
         <!-- Chat Options Menu -->
         <div id="chatOptionsMenu" class="chat-options-dropdown" style="display: none;">
           <div class="dropdown-header">Options</div>
-          <button id="callBtn" class="option-item call-option">Call User</button>
-          <button id="videoCallBtn" class="option-item video-option">Video Call</button>
+          <button id="callBtn" class="option-item call-option"><i class="fa-solid fa-phone" style="margin-right: 8px; color: #00ff66;"></i>Call User</button>
+          <button id="videoCallBtn" class="option-item video-option"><i class="fa-solid fa-video" style="margin-right: 8px; color: #00f2fe;"></i>Video Call</button>
           <button id="menuSearchInChatBtn" class="option-item" onclick="document.getElementById('chatSearchToggleBtn')?.click(); window.closeChatOptionsMenu?.();"><i class="fa-solid fa-magnifying-glass" style="margin-right: 8px; color: #00ff66;"></i>Search in Chat</button>
           <button id="menuWallpaperBtn" class="option-item" onclick="document.getElementById('quickWallpaperBtn')?.click(); window.closeChatOptionsMenu?.();"><i class="fa-solid fa-palette" style="margin-right: 8px; color: #a78bfa;"></i>Change Wallpaper</button>
           <button id="groupAdminBtn" class="option-item" style="display: none; background: #00d4ff; color: #000;">Manage Members</button>
