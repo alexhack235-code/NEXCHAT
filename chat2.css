@@ -10240,23 +10240,28 @@ body.bubble-theme-neon-onyx .message-bubble.received {
 
 /* TRANSLATION BUTTON & BOX IN CHATS */
 .nex-msg-translate-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(0, 255, 157, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(0, 255, 157, 0.22);
   color: #00ff9d;
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 6px;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 2px 5px;
+  min-width: 22px;
+  min-height: 18px;
+  border-radius: 5px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 5px;
-  transition: transform 0.2s, opacity 0.2s, background-color 0.2s, border-color 0.2s, color 0.2s;
+  justify-content: center;
+  margin-top: 3px;
+  opacity: 0.72;
+  transition: opacity 0.15s, background-color 0.15s, border-color 0.15s;
   user-select: none;
 }
 
 .nex-msg-translate-btn:hover {
-  background: rgba(0, 255, 157, 0.18);
+  opacity: 1;
+  background: rgba(0, 255, 157, 0.16);
   border-color: #00ff9d;
 }
 

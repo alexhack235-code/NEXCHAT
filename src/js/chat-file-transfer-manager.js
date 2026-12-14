@@ -414,23 +414,30 @@
             <label for="chkAlsoDeleteForPartner" style="font-size: 13px; color: #e2e8f0; cursor: pointer; user-select: none;">Also delete for ${this.escapeHtml(recipientName)}</label>
           </div>
 
-          <div style="display: flex; justify-content: flex-end; gap: 10px;">
-            <button type="button" id="btnCancelDeleteMessage" style="padding: 7px 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: transparent; color: #cbd5e1; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;">
-              Cancel
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button type="button" id="btnSelectMultiMessages" style="padding: 7px 11px; border-radius: 8px; border: 1px solid rgba(0,229,117,0.38); background: rgba(0,229,117,0.1); color: #34d399; font-size: 12px; font-weight: 700; cursor: pointer;">
+              <i class="fa-solid fa-check-double"></i> Select Multiple
             </button>
-            <button type="button" id="btnConfirmDeleteSubmit" style="padding: 7px 18px; border-radius: 8px; border: none; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(239,68,68,0.4); transition: opacity 0.15s;">
-              Delete
-            </button>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="btnCancelDeleteMessage" style="padding: 7px 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: transparent; color: #cbd5e1; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;">
+                Cancel
+              </button>
+              <button type="button" id="btnConfirmDeleteSubmit" style="padding: 7px 16px; border-radius: 8px; border: none; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(239,68,68,0.4); transition: opacity 0.15s;">
+                Delete
+              </button>
+            </div>
           </div>
         </div>
       `;
 
       modal.style.setProperty('display', 'flex', 'important');
+      modal.style.pointerEvents = 'auto';
       modal.classList.remove('hidden');
       modal.removeAttribute('aria-hidden');
 
       const closeModal = () => {
         modal.style.setProperty('display', 'none', 'important');
+        modal.style.pointerEvents = 'none';
         modal.classList.add('hidden');
         modal.setAttribute('aria-hidden', 'true');
       };
@@ -440,6 +447,23 @@
         if (e.target === modal) closeModal();
       };
 
+      const selectMultiBtn = modal.querySelector('#btnSelectMultiMessages');
+      if (selectMultiBtn) {
+        selectMultiBtn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeModal();
+          const docId = (msg && (msg.docId || msg.id)) || (typeof msg === 'string' ? msg : '');
+          if (window.NexMultiSelect && docId) {
+            window.NexMultiSelect.enterMsgSelection(docId, {
+              docId,
+              isOwn: effectiveIsOwn,
+              isGroup: isGroupChat
+            });
+          }
+        };
+      }
+
       const cancelBtn = modal.querySelector('#btnCancelDeleteMessage');
       if (cancelBtn) {
         cancelBtn.onclick = (e) => {
@@ -447,15 +471,13 @@
           e.stopPropagation();
           closeModal();
         };
-        cancelBtn.addEventListener('pointerdown', (e) => {
-          e.stopPropagation();
-          closeModal();
-        });
       }
 
       const submitBtn = modal.querySelector('#btnConfirmDeleteSubmit');
       if (submitBtn) {
-        submitBtn.onclick = async () => {
+        submitBtn.onclick = async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
           closeModal();
           const alsoDelete = modal.querySelector('#chkAlsoDeleteForPartner')?.checked;
           if (alsoDelete && (effectiveIsOwn || isGroupStaff)) {
@@ -469,34 +491,110 @@
     }
 
     /**
+     * Opens confirmation dialog for bulk-deleting N selected messages sequentially/batch.
+     */
+    openBatchDeleteModal(msgs, onComplete) {
+      const items = Array.isArray(msgs) ? msgs.filter(Boolean) : [];
+      if (!items.length) return;
+
+      const currentUid = (window.currentUser && window.currentUser.uid) || window.myUID || (typeof myUID !== 'undefined' ? myUID : null);
+      const isGroupChat = window.currentChatType === 'group' || !!document.querySelector('.group-chat') || (typeof GroupChat !== 'undefined' && GroupChat.isOpen);
+      const isGroupStaff = isGroupChat && Boolean(
+        (window.currentGroupData && (
+          window.currentGroupData.creatorId === currentUid ||
+          window.currentGroupData.createdBy === currentUid ||
+          (Array.isArray(window.currentGroupData.admins) && window.currentGroupData.admins.includes(currentUid))
+        )) || window.isCurrentGroupAdmin === true
+      );
+      const allCanDeleteEveryone = isGroupStaff || items.every((m) => m.isOwn || (currentUid && m.senderUid === currentUid));
+
+      let modal = document.getElementById('nexDeleteMessageModal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'nexDeleteMessageModal';
+        modal.className = 'nex-delete-modal-overlay';
+        document.body.appendChild(modal);
+      }
+
+      modal.innerHTML = `
+        <div class="nex-delete-modal-card" style="background: #1e293b; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 22px 24px; max-width: 340px; width: 90%; box-shadow: 0 12px 36px rgba(0,0,0,0.75); color: #e2e8f0; font-family: inherit; box-sizing: border-box;">
+          <h3 style="margin: 0 0 10px 0; font-size: 17px; font-weight: 700; color: #f8fafc;">Delete ${items.length} message${items.length > 1 ? 's' : ''}?</h3>
+          <p style="margin: 0 0 16px 0; font-size: 13.5px; color: #94a3b8; line-height: 1.45;">All ${items.length} selected messages will be removed right away.</p>
+          ${allCanDeleteEveryone ? `
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 20px; cursor: pointer;" onclick="const cb=document.getElementById('chkBatchDeleteForEveryone'); if(cb) cb.checked = !cb.checked;">
+            <input type="checkbox" id="chkBatchDeleteForEveryone" checked style="width: 17px; height: 17px; accent-color: #00e575; cursor: pointer;" onclick="event.stopPropagation();">
+            <label for="chkBatchDeleteForEveryone" style="font-size: 13px; color: #e2e8f0; cursor: pointer; user-select: none;">Also delete for everyone</label>
+          </div>` : ''}
+          <div style="display: flex; justify-content: flex-end; gap: 10px;">
+            <button type="button" id="btnCancelBatchDelete" style="padding: 7px 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: transparent; color: #cbd5e1; font-size: 13px; font-weight: 600; cursor: pointer;">Cancel</button>
+            <button type="button" id="btnConfirmBatchDelete" style="padding: 7px 18px; border-radius: 8px; border: none; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer;">Delete (${items.length})</button>
+          </div>
+        </div>
+      `;
+
+      modal.style.setProperty('display', 'flex', 'important');
+      modal.style.pointerEvents = 'auto';
+      modal.classList.remove('hidden');
+      modal.removeAttribute('aria-hidden');
+
+      const closeModal = () => {
+        modal.style.setProperty('display', 'none', 'important');
+        modal.style.pointerEvents = 'none';
+        modal.classList.add('hidden');
+        modal.setAttribute('aria-hidden', 'true');
+      };
+      window.closeNexDeleteMessageModal = closeModal;
+      modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+      modal.querySelector('#btnCancelBatchDelete')?.addEventListener('click', (e) => { e.stopPropagation(); closeModal(); });
+      modal.querySelector('#btnConfirmBatchDelete')?.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const forEveryone = Boolean(allCanDeleteEveryone && modal.querySelector('#chkBatchDeleteForEveryone')?.checked);
+        closeModal();
+        for (const item of items) {
+          if (forEveryone) {
+            await this.executeDeleteForEveryone(item);
+          } else {
+            await this.executeDeleteForMe(item);
+          }
+        }
+        if (typeof window.showNotif === 'function') {
+          window.showNotif(`Deleted ${items.length} message${items.length > 1 ? 's' : ''}`, 'success', 1800);
+        }
+        if (typeof onComplete === 'function') onComplete();
+      });
+    }
+
+    /**
      * Executes Delete for Everyone: Purges Firestore doc or marks it recalled tombstone.
      */
     async executeDeleteForEveryone(msg) {
-      const docId = (msg && (msg.docId || msg.id)) || (typeof msg === 'string' ? msg : null);
+      const docId = (msg && (msg.docId || msg.id || msg.clientMsgId)) || (typeof msg === 'string' ? msg : null);
       if (!docId) {
         if (typeof window.showNotif === 'function') window.showNotif('Unable to resolve message ID', 'error');
         return;
       }
-      const isGroup = window.currentChatType === 'group';
+      const isGroup = Boolean(msg?.isGroup) || window.currentChatType === 'group';
       const collectionName = isGroup ? 'groupMessages' : 'messages';
 
       try {
-        if (typeof window.showNotif === 'function') window.showNotif('Deleting message for everyone...', 'info', 1200);
+        if (typeof window.hideMessageLocally === 'function') {
+          window.hideMessageLocally(docId);
+        }
 
-        // 1. Optimistic DOM removal immediately with Ash-Fade Pro
-        const targets = [
+        // 1. Optimistic DOM removal immediately with Ash-Fade Pro (guarded against double trigger)
+        const targets = Array.from(new Set([
           document.getElementById(`msg-wrapper-${docId}`),
           document.getElementById(`wrapper-${docId}`),
-          document.querySelector(`[data-doc-id="${docId}"]`)
-        ].filter(Boolean);
+          document.querySelector(`[data-doc-id="${docId}"]`)?.closest?.('.message-wrapper, .nex-msg-wrapper')
+        ].filter(Boolean)));
 
         targets.forEach(wrapper => {
+          if (wrapper.dataset.nexDeleting === '1') return;
+          wrapper.dataset.nexDeleting = '1';
           if (typeof window.nexDeleteUnified === 'function') {
             window.nexDeleteUnified(wrapper, docId);
           } else if (typeof window.nexDeleteAdvanced === 'function') {
             window.nexDeleteAdvanced(wrapper, docId);
-          } else if (typeof window.triggerAshDeleteAnimation === 'function') {
-            window.triggerAshDeleteAnimation(wrapper, docId);
           } else {
             wrapper.remove();
           }
@@ -523,8 +621,6 @@
             detail: { docId, collectionName, forEveryone: true }
           }));
         }
-
-        if (typeof window.showNotif === 'function') window.showNotif('Message deleted for everyone', 'success', 1800);
       } catch (err) {
         console.error('[NEX FILE MGR] Error deleting message for everyone:', err);
         if (typeof window.showNotif === 'function') window.showNotif('Failed to delete message: ' + (err.message || 'Network error'), 'error');
@@ -535,22 +631,28 @@
      * Executes Delete for Me: Adds user UID to deletedFor array.
      */
     async executeDeleteForMe(msg) {
-      const docId = (msg && (msg.docId || msg.id)) || (typeof msg === 'string' ? msg : null);
+      const docId = (msg && (msg.docId || msg.id || msg.clientMsgId)) || (typeof msg === 'string' ? msg : null);
       if (!docId) return;
-      const isGroup = window.currentChatType === 'group';
+      const isGroup = Boolean(msg?.isGroup) || window.currentChatType === 'group';
       const collectionName = isGroup ? 'groupMessages' : 'messages';
 
       try {
-        // 1. Optimistic DOM removal immediately
-        const targets = [
+        if (typeof window.hideMessageLocally === 'function') {
+          window.hideMessageLocally(docId);
+        }
+
+        // 1. Optimistic DOM removal immediately (deduped wrapper list)
+        const targets = Array.from(new Set([
           document.getElementById(`msg-wrapper-${docId}`),
           document.getElementById(`wrapper-${docId}`),
-          document.querySelector(`[data-doc-id="${docId}"]`)
-        ].filter(Boolean);
+          document.querySelector(`[data-doc-id="${docId}"]`)?.closest?.('.message-wrapper, .nex-msg-wrapper')
+        ].filter(Boolean)));
 
         targets.forEach(wrapper => {
+          if (wrapper.dataset.nexDeleting === '1') return;
+          wrapper.dataset.nexDeleting = '1';
           if (typeof window.triggerAshDeleteAnimation === 'function') {
-            window.triggerAshDeleteAnimation(wrapper);
+            window.triggerAshDeleteAnimation(wrapper, docId);
           } else {
             wrapper.style.transition = 'opacity 180ms ease, transform 180ms ease';
             wrapper.style.opacity = '0';

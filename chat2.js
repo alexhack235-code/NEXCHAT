@@ -3,6 +3,12 @@ import { chronexAI } from "./chronex-ai-service.js";
 import { initGlobalDropEngine, globalDropEngine } from "./src/js/global-drop-engine.js";
 import "./src/js/low-end-perf.js";
 import {
+  savePersistentTranslation,
+  getSavedTranslation,
+  removePersistentMessageTranslation,
+  restorePersistedTranslationsInDom
+} from "./src/js/nex-persistent-translate.js";
+import {
   doc, updateDoc, deleteDoc, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
 
@@ -233,7 +239,25 @@ export function createContactListItem(chat) {
     <button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
   `;
 
+  li.querySelector('.chat-menu-btn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (window.NexMultiSelect?.isChatListSelectionActive?.()) {
+      window.NexMultiSelect.toggleChatListSelection(chat.uid);
+      return;
+    }
+    if (typeof window.openChatContextMenu === 'function') {
+      window.openChatContextMenu(e, chat.uid);
+    }
+  });
+
   li.addEventListener('click', (e) => {
+    if (window.NexMultiSelect?.isChatListSelectionActive?.()) {
+      e.preventDefault();
+      e.stopPropagation();
+      window.NexMultiSelect.toggleChatListSelection(chat.uid);
+      return;
+    }
     if (e.target?.closest?.('.chat-menu-btn, button')) return;
     e.stopPropagation();
     if (typeof window.openChat === 'function') {
@@ -689,7 +713,7 @@ export async function askChronexAI(promptText) {
           <i class="fa-solid fa-microchip"></i> CHRONEX AI
         </div>
         <div class="message-text" style="white-space: pre-wrap;">${escapeHtml(replyText)}</div>
-        <button class="nex-msg-translate-btn" type="button" title="Translate response"><i class="fa-solid fa-language"></i> Translate</button>
+        <button class="nex-msg-translate-btn" type="button" title="Translate via NEX Translation Engine" aria-label="Translate"><i class="fa-solid fa-language"></i></button>
       </div>
     `;
     if (shouldStickAfterReply) {
@@ -829,9 +853,13 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
 
   if (!rawText) return;
 
+  const wrapper = bubbleEl.closest('.message-wrapper, .nex-msg-wrapper');
+  const docId = bubbleEl.dataset?.docId || wrapper?.dataset?.docId || wrapper?.dataset?.messageId || '';
+
   // Check if translation box already present and user toggled it off without picking new target
   let box = bubbleEl.querySelector('.nex-translated-box');
   if (box && !requestedTarget) {
+    removePersistentMessageTranslation(docId);
     box.remove();
     return;
   }
@@ -856,10 +884,17 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
   }
   const cacheKey = `${targetLang.toLowerCase()}:${rawText}`;
 
-  // Tier 0: 0ms Instant Memory Cache (< 0.05ms)
+  // Tier 0: 0ms Instant Memory & Permanent Storage Cache (< 0.05ms)
   if (clientTranslationCache.has(cacheKey)) {
     const hit = clientTranslationCache.get(cacheKey);
+    savePersistentTranslation({ docId, rawText, translated: hit.translated, detected: hit.detected, target: hit.target, auto: false });
     renderTranslationBox(box, bubbleEl, hit.translated, hit.detected, hit.target);
+    return;
+  }
+  const persistedHit = getSavedTranslation(docId, rawText, targetLang);
+  if (persistedHit && persistedHit.translated) {
+    clientTranslationCache.set(cacheKey, persistedHit);
+    renderTranslationBox(box, bubbleEl, persistedHit.translated, persistedHit.detected || 'NEX', persistedHit.target || targetLang);
     return;
   }
 
@@ -867,26 +902,29 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
   if (typeof window !== 'undefined' && typeof window.fastTranslateSync === 'function') {
     const syncHit = window.fastTranslateSync(rawText, targetLang);
     if (syncHit) {
-      clientTranslationCache.set(cacheKey, { translated: syncHit, detected: 'Auto', target: targetLang });
-      renderTranslationBox(box, bubbleEl, syncHit, 'Auto', targetLang);
+      clientTranslationCache.set(cacheKey, { translated: syncHit, detected: 'NEX', target: targetLang });
+      savePersistentTranslation({ docId, rawText, translated: syncHit, detected: 'NEX', target: targetLang, auto: false });
+      renderTranslationBox(box, bubbleEl, syncHit, 'NEX', targetLang);
       return;
     }
   }
 
-  // Tier 2: Speculative Client-Side Fast Translation (< 150ms via Google GTX / Edge MT)
+  // Tier 2: Speculative Client-Side Fast Translation (< 150ms via NEX Engine)
   if (typeof window !== 'undefined' && typeof window.fastTranslateAsync === 'function') {
     try {
       const fastResult = await window.fastTranslateAsync(rawText, targetLang);
       if (fastResult && fastResult.trim() && fastResult.trim().toLowerCase() !== rawText.toLowerCase()) {
-        clientTranslationCache.set(cacheKey, { translated: fastResult.trim(), detected: 'Auto', target: targetLang });
-        renderTranslationBox(box, bubbleEl, fastResult.trim(), 'Auto', targetLang);
+        const cleanFast = fastResult.trim();
+        clientTranslationCache.set(cacheKey, { translated: cleanFast, detected: 'NEX', target: targetLang });
+        savePersistentTranslation({ docId, rawText, translated: cleanFast, detected: 'NEX', target: targetLang, auto: false });
+        renderTranslationBox(box, bubbleEl, cleanFast, 'NEX', targetLang);
         return;
       }
     } catch (_) {}
   }
 
-  // Tier 3: Sub-Second Server Fallback (/api/translate - single non-redundant call)
-  box.innerHTML = `<span class="nex-trans-label"><i class="fa-solid fa-spinner fa-spin"></i> Translating...</span>`;
+  // Tier 3: Sub-Second Server Fallback (/api/translate - NEX Translation Engine)
+  box.innerHTML = `<span class="nex-trans-label"><i class="fa-solid fa-spinner fa-spin"></i> NEX Engine...</span>`;
 
   try {
     const headers = await getChat2ApiHeaders();
@@ -902,13 +940,14 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
 
     const data = await res.json();
     let translated = data.translatedText || data.result || data.response || rawText;
-    let detected = data.detectedLang || 'Auto';
+    let detected = data.detectedLang || 'NEX';
     let target = data.targetLang || targetLang;
 
     clientTranslationCache.set(cacheKey, { translated, detected, target });
+    savePersistentTranslation({ docId, rawText, translated, detected, target, auto: false });
     renderTranslationBox(box, bubbleEl, translated, detected, target);
   } catch (err) {
-    box.innerHTML = `<span style="color: #ff4d4d; font-size: 11px;"><i class="fa-solid fa-triangle-exclamation"></i> Translation failed</span>`;
+    box.innerHTML = `<span style="color: #ff4d4d; font-size: 11px;"><i class="fa-solid fa-triangle-exclamation"></i> NEX Translation failed</span>`;
   }
 }
 
@@ -930,8 +969,9 @@ export function injectTranslateButtons(targetRoot = null) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'nex-msg-translate-btn';
-    btn.title = 'Translate message';
-    btn.innerHTML = `<i class="fa-solid fa-language"></i> Translate`;
+    btn.title = 'Translate via NEX Translation Engine';
+    btn.setAttribute('aria-label', 'Translate message');
+    btn.innerHTML = `<i class="fa-solid fa-language"></i>`;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       translateMessageElement(b);
@@ -943,6 +983,7 @@ export function injectTranslateButtons(targetRoot = null) {
       b.appendChild(btn);
     }
   });
+  restorePersistedTranslationsInDom(scope);
 }
 
 /**

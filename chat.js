@@ -457,6 +457,13 @@ function scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, expectedGen) {
 import { app, auth, db, rtdb, secondaryDb } from "./firebase-config.js";
 import { openEmailVerificationOtpDialog } from "./src/js/nex-email-otp-ui.js";
 import { initNexEditionGyroEngine } from "./src/js/nex-edition-gyro.js";
+import {
+  savePersistentTranslation,
+  getSavedTranslation,
+  removePersistentMessageTranslation,
+  restorePersistedTranslationsInDom
+} from "./src/js/nex-persistent-translate.js";
+import { initMultiSelectHandlers } from "./src/js/nex-multi-select.js";
 import { chronexAI } from "./chronex-ai-service.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
@@ -6733,6 +6740,14 @@ if (window.NexLockedChats) {
     }
   };
 menu.appendChild(lockBtn);
+const selectMultiChatBtn = createMenuBtn('<i class="fa-solid fa-check-double" style="width:16px;"></i> Select Multiple Chats', "#00ffd5", true);
+selectMultiChatBtn.onclick = () => {
+    menu.remove();
+    if (window.NexMultiSelect?.enterChatListSelection) {
+      window.NexMultiSelect.enterChatListSelection(chatId);
+    }
+  };
+menu.appendChild(selectMultiChatBtn);
 const deleteBtn = createMenuBtn('<i class="fa-solid fa-trash-can" style="width:16px;"></i> Delete Chat', "#ff6b6b", true);
 deleteBtn.onclick = async () => {
     menu.remove();
@@ -6748,6 +6763,8 @@ document.removeEventListener("click", closeMenu);
     });
   }, 0);
 }
+window.showChatContextMenu = showChatContextMenu;
+window.openChatContextMenu = showChatContextMenu;
 async function toggleFavorite(chatId) {
   try {
     const userRef = doc(db, "users", myUID);
@@ -7563,6 +7580,7 @@ filterSearchResults();
 function cleanupActiveConversationListeners({ clearSelectedChat = false } = {}) {
   chatSwitchGen++;
   cancelPendingDirectReadMarks();
+  try { window.NexMultiSelect?.exitAll?.(); } catch (_) {}
   if (window._slowModeTimerInterval) {
     clearInterval(window._slowModeTimerInterval);
     window._slowModeTimerInterval = null;
@@ -10069,9 +10087,13 @@ if (typeof document !== 'undefined') {
 
 async function handleInlineMessageTranslate(bubble, m) {
   if (!bubble) return;
+  const wrapper = bubble.closest('.message-wrapper, .nex-msg-wrapper');
+  const docId = m?.docId || m?.id || bubble.dataset?.docId || wrapper?.dataset?.docId || wrapper?.dataset?.messageId || '';
   let card = bubble.querySelector('.inline-msg-translation-card');
 if (card) {
-    card.style.display = (card.style.display === 'none') ? 'block' : 'none';
+    const hiding = card.style.display !== 'none';
+    card.style.display = hiding ? 'none' : 'block';
+    if (hiding && docId) removePersistentMessageTranslation(docId);
 return;
   }
 const isAudioMsg = (m && m.attachment && (
@@ -10102,32 +10124,32 @@ card.innerHTML = `
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 10.5px; font-weight: 700; color: #00f2ff; text-transform: uppercase;">
 <div style="display: flex; align-items: center; gap: 4px;">
 <i class="fa-solid fa-language"></i>
-<span class="inline-trans-label">Translated (${activeTargetLang.toUpperCase()})</span>
+<span class="inline-trans-label">NEX Engine (${activeTargetLang.toUpperCase()})</span>
 </div>
 <div style="display: flex; align-items: center; gap: 6px;">
-<button type="button" class="inline-trans-speak-btn" title="Speak translation" style="background: rgba(0, 242, 255, 0.1); border: 1px solid rgba(0, 242, 255, 0.2); color: #00f2ff; cursor: pointer; min-width: 36px; min-height: 36px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; touch-action: manipulation;">
+<button type="button" class="inline-trans-speak-btn" title="Speak translation" style="background: rgba(0, 242, 255, 0.1); border: 1px solid rgba(0, 242, 255, 0.2); color: #00f2ff; cursor: pointer; min-width: 30px; min-height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; touch-action: manipulation;">
 <i class="fa-solid fa-volume-high"></i>
 </button>
-<button type="button" class="inline-trans-copy-btn" title="Copy translated text" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); color: #cbd5e1; cursor: pointer; min-width: 36px; min-height: 36px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; touch-action: manipulation;">
+<button type="button" class="inline-trans-copy-btn" title="Copy translated text" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); color: #cbd5e1; cursor: pointer; min-width: 30px; min-height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; touch-action: manipulation;">
 <i class="fa-solid fa-copy"></i>
 </button>
-<button type="button" class="inline-trans-close-btn" title="Dismiss" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); color: #94a3b8; cursor: pointer; min-width: 36px; min-height: 36px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; touch-action: manipulation;">
+<button type="button" class="inline-trans-close-btn" title="Dismiss" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); color: #94a3b8; cursor: pointer; min-width: 30px; min-height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; touch-action: manipulation;">
 <i class="fa-solid fa-xmark"></i>
 </button>
 </div>
 </div>
 <div class="inline-trans-content" style="font-size: 12.5px; line-height: 1.45; color: #f8fafc; word-break: normal;">
-<i class="fa-solid fa-spinner fa-spin"></i> Translating...
+<i class="fa-solid fa-spinner fa-spin"></i> NEX Engine...
 </div>
 <div class="inline-trans-pills" style="margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap;">
-<button type="button" class="trans-pill ${activeTargetLang === 'en' ? 'active' : ''}" data-lang="en" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">EN</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'es' ? 'active' : ''}" data-lang="es" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">ES</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'pidgin' ? 'active' : ''}" data-lang="pidgin" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">PIDGIN</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'fr' ? 'active' : ''}" data-lang="fr" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">FR</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'de' ? 'active' : ''}" data-lang="de" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">DE</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'zh' ? 'active' : ''}" data-lang="zh" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">ZH</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'ar' ? 'active' : ''}" data-lang="ar" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">AR</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'ru' ? 'active' : ''}" data-lang="ru" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 34px; min-width: 36px; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">RU</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'en' ? 'active' : ''}" data-lang="en" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">EN</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'es' ? 'active' : ''}" data-lang="es" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">ES</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'pidgin' ? 'active' : ''}" data-lang="pidgin" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">PIDGIN</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'fr' ? 'active' : ''}" data-lang="fr" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">FR</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'de' ? 'active' : ''}" data-lang="de" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">DE</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'zh' ? 'active' : ''}" data-lang="zh" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">ZH</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'ar' ? 'active' : ''}" data-lang="ar" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">AR</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'ru' ? 'active' : ''}" data-lang="ru" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">RU</button>
 </div>
 `;
 const insertBeforeEl = bubble.querySelector('.message-hover-actions, .time-span') || bubble.lastElementChild;
@@ -10138,52 +10160,49 @@ if (insertBeforeEl && insertBeforeEl.parentNode === bubble) {
   }
 let currentTranslatedText = '';
   let activeTranslateReqId = 0;
+const persistAndShow = (target, textVal) => {
+    currentTranslatedText = sanitizeTranslationResult(textVal, rawText, target);
+    const contentEl = card.querySelector('.inline-trans-content');
+    const labelEl = card.querySelector('.inline-trans-label');
+    if (labelEl) labelEl.textContent = `NEX Engine (${target.toUpperCase()})`;
+    if (contentEl) contentEl.textContent = currentTranslatedText;
+    savePersistentTranslation({ docId, rawText, translated: currentTranslatedText, detected: 'NEX', target, auto: false });
+  };
 const doTranslate = async (target) => {
     const currentReqId = ++activeTranslateReqId;
 activeTargetLang = target;
     const contentEl = card.querySelector('.inline-trans-content');
     const labelEl = card.querySelector('.inline-trans-label');
-// AI Assistant Mode Gatekeeper
-if (typeof window.tryAIFeature === 'function') {
-      const targetChat = (typeof currentChatUser !== 'undefined' && currentChatUser) ? currentChatUser : ((m && (m.from || m.to)) || 'chat');
-      const isAllowed = await window.tryAIFeature({
-        featureName: 'Translate',
-chatId: targetChat,
-container: contentEl,
-executeFn: () => doTranslate(target)
-      });
-if (!isAllowed) return;
+    const persisted = getSavedTranslation(docId, rawText, target);
+    if (persisted && persisted.translated) {
+      if (currentReqId !== activeTranslateReqId) return;
+      persistAndShow(target, persisted.translated);
+      return;
     }
-// Tier 0 & 1: 0ms Synchronous Cache & Lexicon Match (< 0.1ms)
+// Tier 1: 0ms Synchronous NEX Translation Lexicon Match (< 0.1ms)
 if (typeof window.fastTranslateSync === 'function') {
       const syncMatch = window.fastTranslateSync(rawText, target);
 if (syncMatch) {
         if (currentReqId !== activeTranslateReqId) return;
-currentTranslatedText = syncMatch;
-if (labelEl) labelEl.textContent = `Translated (${target.toUpperCase()})`;
-currentTranslatedText = sanitizeTranslationResult(currentTranslatedText, rawText, target);
-      if (contentEl) contentEl.textContent = currentTranslatedText;
+        persistAndShow(target, syncMatch);
 return;
       }
     }
-if (contentEl) contentEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Translating...';
-if (labelEl) labelEl.textContent = `Translated (${target.toUpperCase()})`;
+if (contentEl) contentEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> NEX Engine...';
+if (labelEl) labelEl.textContent = `NEX Engine (${target.toUpperCase()})`;
 try {
-      // Tier 2: Speculative Client-Side Fast Translation (< 150ms)
+      // Tier 2: Speculative NEX Client-Side Fast Translation (< 150ms)
 if (typeof window.fastTranslateAsync === 'function') {
         try {
           const fastRes = await window.fastTranslateAsync(rawText, target);
 if (fastRes && fastRes.trim() && fastRes.trim().toLowerCase() !== rawText.trim().toLowerCase()) {
             if (currentReqId !== activeTranslateReqId) return;
-currentTranslatedText = fastRes.trim();
-if (contentEl) contentEl.textContent = currentTranslatedText;
+            persistAndShow(target, fastRes.trim());
 return;
           }
         } catch (_) {}
       }
-if (window.chronexAI && typeof window.chronexAI.translateText === 'function') {
-        currentTranslatedText = await window.chronexAI.translateText(rawText, target);
-      } else if (window.CyberFeatures && window.CyberFeatures.translator) {
+if (window.CyberFeatures && window.CyberFeatures.translator) {
         currentTranslatedText = await window.CyberFeatures.translator.translateText(rawText, target);
       } else {
         const headers = await getNexApiHeaders();
@@ -10200,9 +10219,9 @@ currentTranslatedText = data.translatedText || data.result || data.response || r
         }
       }
 if (currentReqId !== activeTranslateReqId) return;
-if (contentEl) contentEl.textContent = currentTranslatedText;
+persistAndShow(target, currentTranslatedText);
     } catch (e) {
-      if (contentEl) contentEl.textContent = "Translation temporarily unavailable.";
+      if (contentEl) contentEl.textContent = "NEX Translation Engine temporarily unavailable.";
     }
   };
 doTranslate(activeTargetLang);
@@ -10221,6 +10240,7 @@ if (typeof showNotif === 'function') showNotif("Translated text copied to clipbo
   });
 card.querySelector('.inline-trans-close-btn')?.addEventListener('click', (ev) => {
     ev.stopPropagation();
+    if (docId) removePersistentMessageTranslation(docId);
 card.remove();
   });
 card.querySelectorAll('.trans-pill').forEach(pill => {
@@ -11335,8 +11355,10 @@ document.getElementById(`wrapper-${docId}`),
 document.querySelector(`[data-doc-id="${docId}"]`)
   ].filter(Boolean);
 targets.forEach(wrapper => {
+    if (wrapper.dataset.nexDeleting === '1' || wrapper.querySelector('.nex-ash-pro, .nex-void-dissolve')) return;
+    wrapper.dataset.nexDeleting = '1';
     if (typeof window.triggerAshDeleteAnimation === 'function') {
-      window.triggerAshDeleteAnimation(wrapper);
+      window.triggerAshDeleteAnimation(wrapper, docId);
     } else {
       wrapper.remove();
     }
@@ -11835,7 +11857,11 @@ selectCb.className = 'msg-select-checkbox';
 selectCb.dataset.messageId = effectiveMid;
 selectCb.onclick = (e) => {
         e.stopPropagation();
-div.classList.toggle('is-selected', selectCb.checked);
+if (window.NexMultiSelect?.isMsgSelectionActive?.()) {
+          window.NexMultiSelect.toggleMsgSelection(effectiveMid, { docId: effectiveMid, isOwn, isGroup: currentChatType === 'group' });
+        } else {
+          window.NexMultiSelect?.enterMsgSelection?.(effectiveMid, { docId: effectiveMid, isOwn, isGroup: currentChatType === 'group' });
+        }
       };
 selectWrap.appendChild(selectCb);
 div.appendChild(selectWrap);
@@ -12215,6 +12241,16 @@ if (window.NexChatFileManager && typeof window.NexChatFileManager.openDeleteMess
           }
         });
 actionsBar.appendChild(deleteMsgBtn);
+const selectMsgBtn = document.createElement("button");
+selectMsgBtn.type = "button";
+selectMsgBtn.className = "reaction-quick-btn msg-select-trigger-btn";
+selectMsgBtn.title = "Select Multiple Messages";
+selectMsgBtn.innerHTML = '<i class="fa-solid fa-square-check"></i>';
+selectMsgBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          window.NexMultiSelect?.enterMsgSelection?.(effectiveMid, { docId: effectiveMid, isOwn, isGroup: currentChatType === 'group' });
+        });
+actionsBar.appendChild(selectMsgBtn);
 // Report Message Action Button (for messages sent by other party)
 if (!isOwn && !isAI) {
           const reportMsgBtn = document.createElement("button");
@@ -12319,6 +12355,8 @@ if (isFirstRenderOfChat || wasNearBottomBeforeRender) {
       });
     }
 try {
+      restorePersistedTranslationsInDom(messagesDiv);
+      window.NexMultiSelect?.syncMsgSelectionVisuals?.();
       if (window.CyberFeatures && window.CyberFeatures.translator) {
         window.CyberFeatures.translator.onChatLoaded(currentChatUser, false);
       }
@@ -20565,6 +20603,7 @@ async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
 
 async function setupInitialization() {
   try { initNexEditionGyroEngine(); } catch (_) {}
+  try { initMultiSelectHandlers(); } catch (_) {}
   // Prevent multiple listener setup
 if (authListenersInitialized) {
     console.log(" Auth listeners already initialized");

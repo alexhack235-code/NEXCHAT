@@ -1958,11 +1958,11 @@ class NexTranslator {
       if (isActive) {
         headerBtn.style.color = '#00ff66';
         headerBtn.style.boxShadow = '0 0 10px rgba(0, 255, 102, 0.4)';
-        headerBtn.title = `Auto-Translate Active (${langName}) - Click to toggle`;
+        headerBtn.title = `NEX Auto-Translate (${langName}) - Click to toggle`;
       } else {
         headerBtn.style.color = '#00f2ff';
         headerBtn.style.boxShadow = 'none';
-        headerBtn.title = 'Babel Neural Translation (Toggle Auto-Translate)';
+        headerBtn.title = 'NEX Translation Engine (Toggle Auto-Translate)';
       }
     }
   }
@@ -1974,6 +1974,10 @@ class NexTranslator {
     this.autoTranslateTargetLang = localStorage.getItem('nex_auto_translate_target_lang') || this.autoTranslateTargetLang || 'en';
     this.setupFeedObserver();
     this.updateChatHeaderBadge();
+
+    try {
+      window.NexPersistentTranslations?.restoreMessageTranslations?.(document.getElementById('messages-area'));
+    } catch (_) {}
 
     if (this.isAutoTranslateActiveForCurrentChat()) {
       clearTimeout(this.scanDebounceTimeout);
@@ -2117,9 +2121,15 @@ class NexTranslator {
 
     const targetLang = localStorage.getItem('nex_auto_translate_target_lang') || this.autoTranslateTargetLang || localStorage.getItem('nexchat_preferred_language') || 'en';
     const langName = (this.languageNames[targetLang] || targetLang).toUpperCase();
+    const wrapper = bubble.closest('.message-wrapper, .nex-msg-wrapper');
+    const docId = bubble.dataset?.docId || wrapper?.dataset?.docId || wrapper?.dataset?.messageId || '';
 
     try {
-      const translated = await this.translateText(rawText, targetLang);
+      const savedHit = window.NexPersistentTranslations?.getSavedTranslation?.(docId, rawText, targetLang);
+      let translated = savedHit?.translated || '';
+      if (!translated) {
+        translated = await this.translateText(rawText, targetLang);
+      }
       if (!translated || !translated.trim() || !bubble.isConnected) return;
 
       let cleanTrans = String(translated).trim();
@@ -2140,6 +2150,17 @@ class NexTranslator {
 
       if (!cleanTrans || cleanTrans.toLowerCase() === rawText.toLowerCase()) return;
 
+      try {
+        window.NexPersistentTranslations?.saveMessageTranslation?.({
+          docId,
+          rawText,
+          translated: cleanTrans,
+          detected: 'NEX',
+          target: targetLang,
+          auto: true
+        });
+      } catch (_) {}
+
       // Deduplicate: check message bubble for existing card and update in place
       let card = bubble.querySelector('.auto-translated-card');
       const showOrig = this.autoTranslateShowOriginal !== false;
@@ -2157,7 +2178,7 @@ class NexTranslator {
 
       card.innerHTML = `
         <div class="auto-trans-badge">
-          <i class="fa-solid fa-language"></i> AUTO-TRANSLATED (${this.escapeMarkup(langName)})
+          <i class="fa-solid fa-language"></i> NEX TRANSLATE (${this.escapeMarkup(langName)})
           <button type="button" class="auto-trans-speak-btn" title="Pronounce" style="background:none;border:none;color:#00f3ff;cursor:pointer;margin-left:6px;padding:0 3px;">
             <i class="fa-solid fa-volume-high"></i>
           </button>
@@ -2354,7 +2375,7 @@ class NexTranslator {
           }
         } catch (_) {}
       }
-      throw new Error('AI_UNAVAILABLE');
+      throw new Error('NEX_ENGINE_UNAVAILABLE');
     })();
 
     try {
@@ -2410,7 +2431,7 @@ class NexTranslator {
     if (!txt) return;
 
     const lang = this.targetLangSelect ? this.targetLangSelect.value : 'es';
-    this.outputText.value = "Translating with ChronEX Neural Babel Matrix...";
+    this.outputText.value = "Translating via NEX Translation Engine...";
 
     const translated = await this.translateText(txt, lang);
     this.outputText.value = translated;
