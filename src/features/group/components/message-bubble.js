@@ -1105,6 +1105,7 @@ export function renderMessageBubble(message, container, options = {}) {
         mediaWrap.style.cssText = 'position: relative; display: inline-block; max-width: 100%; border-radius: 10px; overflow: hidden; background: rgba(0, 0, 0, 0.25);';
 
         const img = document.createElement('img');
+        img.src = attUrl;
         img.alt = altText || att.fileName || (isGifAtt ? 'Animated GIF' : 'Photo attachment');
         img.className = 'nex-attachment-img' + (isGifAtt ? ' is-gif-attachment' : '');
         img.style.cssText = isGifAtt
@@ -1112,11 +1113,6 @@ export function renderMessageBubble(message, container, options = {}) {
           : 'max-width: 100%; max-height: 320px; object-fit: cover; border-radius: 10px; display: block; cursor: pointer;';
         img.loading = 'lazy';
         img.decoding = 'async';
-        if (typeof window !== 'undefined' && window.NexLazyMediaWindow?.registerChatMediaLazy) {
-          window.NexLazyMediaWindow.registerChatMediaLazy(mediaWrap, img, attUrl);
-        } else {
-          img.src = attUrl;
-        }
         const attW = Number(att.width || att.w || att.dimensions?.width || 0);
         const attH = Number(att.height || att.h || att.dimensions?.height || 0);
         if (attW > 0 && attH > 0) {
