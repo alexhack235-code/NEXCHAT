@@ -8,8 +8,6 @@
  * - Zero idle timers, zero background polling, strictly zero Unicode emojis.
  */
 
-import QRCode from 'qrcode/lib/browser.js';
-
 export const COMMITMENTS_KEY = 'nex_super_commitments_v1';
 export const ICE_CARD_KEY = 'nex_super_ice_card_v1';
 export const QUICK_NOTES_KEY = 'nex_super_daily_notes_v1';
@@ -263,6 +261,8 @@ export async function generateIceQrDataUrl(iceData) {
     `Blood Type: ${String(safe.bloodGroup || 'Unknown').trim()}`,
     `Notes: ${String(safe.notes || 'None').trim()}`
   ].join('\n');
+  const qrMod = await import('qrcode/lib/browser.js');
+  const QRCode = qrMod.default || qrMod;
   const svg = await QRCode.toString(payload, {
     type: 'svg',
     width: 196,
