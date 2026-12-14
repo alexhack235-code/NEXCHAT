@@ -69,7 +69,66 @@
       this.pendingMediaAttachment = null;
       this.activeFeedChannelId = null;
       this.currentTab = 'explore';
+      this.profileTab = 'info';
+      this.mutedChannelIds = new Set();
       this.hasMountedUI = false;
+    }
+
+    _getMutedStorageKey() {
+      return `nexchat_muted_channels${this._getUidSuffix()}`;
+    }
+
+    loadMutedChannels() {
+      try {
+        const raw = localStorage.getItem(this._getMutedStorageKey());
+        const arr = raw ? JSON.parse(raw) : [];
+        this.mutedChannelIds = new Set(Array.isArray(arr) ? arr : []);
+      } catch (_) {
+        this.mutedChannelIds = new Set();
+      }
+    }
+
+    saveMutedChannels() {
+      try {
+        localStorage.setItem(this._getMutedStorageKey(), JSON.stringify(Array.from(this.mutedChannelIds)));
+      } catch (_) {}
+    }
+
+    isChannelMuted(channelId) {
+      return Boolean(channelId && this.mutedChannelIds.has(channelId));
+    }
+
+    toggleChannelMute(channelId) {
+      const targetId = channelId || this.activeFeedChannelId;
+      if (!targetId) return false;
+      const nowMuted = !this.mutedChannelIds.has(targetId);
+      if (nowMuted) this.mutedChannelIds.add(targetId);
+      else this.mutedChannelIds.delete(targetId);
+      this.saveMutedChannels();
+      this.syncChannelMuteUI(targetId);
+      if (window.showNotif) {
+        window.showNotif(nowMuted ? 'Channel notifications muted' : 'Channel notifications unmuted', 'info');
+      }
+      return nowMuted;
+    }
+
+    syncChannelMuteUI(channelId) {
+      const muted = this.isChannelMuted(channelId || this.activeFeedChannelId);
+      const menuBtn = document.getElementById('menuMuteBtn');
+      if (menuBtn) {
+        menuBtn.innerHTML = muted
+          ? '<i class="fa-solid fa-bell"></i> Unmute'
+          : '<i class="fa-solid fa-bell-slash"></i> Mute';
+      }
+      const profMuteBtn = document.getElementById('channelProfileMuteBtn');
+      if (profMuteBtn) {
+        profMuteBtn.classList.toggle('is-muted', muted);
+        profMuteBtn.innerHTML = muted
+          ? '<i class="fa-solid fa-bell"></i> <span>Unmuted? Enable</span>'.replace('Unmuted? Enable', 'Unmute')
+          : '<i class="fa-solid fa-bell-slash"></i> <span>Mute</span>';
+      }
+      const settingsToggle = document.getElementById('channelSettingMuteToggle');
+      if (settingsToggle) settingsToggle.checked = muted;
     }
 
     _getUidSuffix() {
@@ -80,6 +139,7 @@
     init() {
 
       this.loadStorage();
+      this.loadMutedChannels();
 
       this.injectStyles();
 
@@ -2490,6 +2550,228 @@
           border: 1px solid rgba(0, 255, 102, 0.45) !important;
           color: #00ff66 !important;
         }
+        /* Channel Full Profile & Control Modal */
+        .channel-profile-card {
+          max-width: 500px;
+          background: #0b141a;
+          border: 1px solid rgba(0, 255, 136, 0.22);
+          border-radius: 20px;
+          overflow: hidden;
+          max-height: 90vh;
+          display: flex;
+          flex-direction: column;
+        }
+        .channel-profile-hero {
+          position: relative;
+          padding: 20px 18px 16px 18px;
+          background: linear-gradient(160deg, rgba(0, 168, 132, 0.22), rgba(11, 20, 26, 0.96));
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          text-align: center;
+          gap: 8px;
+        }
+        .channel-profile-close {
+          position: absolute;
+          top: 12px;
+          right: 12px;
+          width: 34px;
+          height: 34px;
+          border-radius: 50%;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: rgba(15, 23, 42, 0.7);
+          color: #e2e8f0;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .channel-profile-avatar-wrap {
+          position: relative;
+          width: 78px;
+          height: 78px;
+          border-radius: 50%;
+          border: 2.5px solid #00ff66;
+          overflow: hidden;
+          background: #111b21;
+        }
+        .channel-profile-avatar-wrap img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+        .channel-profile-title-row {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .channel-profile-name {
+          margin: 0;
+          font-size: 18px;
+          font-weight: 800;
+          color: #ffffff;
+        }
+        .channel-profile-sub {
+          font-size: 12.5px;
+          color: #94a3b8;
+        }
+        .channel-profile-actions {
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
+          gap: 8px;
+          padding: 10px 14px;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+          background: rgba(255, 255, 255, 0.02);
+        }
+        .channel-profile-act-btn {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          padding: 8px 4px;
+          border-radius: 12px;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: rgba(255, 255, 255, 0.04);
+          color: #e2e8f0;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .channel-profile-act-btn i {
+          font-size: 14px;
+          color: #00ff66;
+        }
+        .channel-profile-act-btn.following {
+          background: rgba(0, 255, 102, 0.14);
+          border-color: rgba(0, 255, 102, 0.45);
+          color: #00ff66;
+        }
+        .channel-profile-act-btn.is-muted i {
+          color: #f59e0b;
+        }
+        .channel-profile-tabs {
+          display: flex;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+          background: #111b21;
+        }
+        .channel-profile-tab-btn {
+          flex: 1;
+          padding: 11px 8px;
+          background: transparent;
+          border: none;
+          border-bottom: 2px solid transparent;
+          color: #94a3b8;
+          font-size: 12.5px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .channel-profile-tab-btn.active {
+          color: #00ff66;
+          border-bottom-color: #00ff66;
+          background: rgba(0, 255, 102, 0.05);
+        }
+        .channel-profile-body {
+          flex: 1;
+          overflow-y: auto;
+          padding: 14px 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .channel-profile-info-card {
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 12px;
+          padding: 12px;
+        }
+        .channel-profile-field-label {
+          display: block;
+          font-size: 10.5px;
+          text-transform: uppercase;
+          letter-spacing: 0.6px;
+          color: #64748b;
+          font-weight: 700;
+          margin-bottom: 4px;
+        }
+        .channel-follower-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 8px 10px;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .channel-follower-left {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          min-width: 0;
+        }
+        .channel-follower-avatar {
+          width: 36px;
+          height: 36px;
+          border-radius: 50%;
+          object-fit: cover;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+        }
+        .channel-follower-role {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(0, 255, 102, 0.12);
+          color: #00ff66;
+          border: 1px solid rgba(0, 255, 102, 0.3);
+        }
+        .channel-profile-input {
+          width: 100%;
+          box-sizing: border-box;
+          background: rgba(255, 255, 255, 0.05);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 10px;
+          padding: 9px 11px;
+          color: #f8fafc;
+          font-size: 13px;
+          margin-bottom: 8px;
+        }
+        .channel-profile-toggle-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 8px 0;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+          font-size: 13px;
+          color: #e2e8f0;
+        }
+        .channel-profile-save-btn {
+          width: 100%;
+          padding: 10px 14px;
+          border-radius: 10px;
+          border: none;
+          background: #00a884;
+          color: #0b141a;
+          font-weight: 800;
+          font-size: 13px;
+          cursor: pointer;
+        }
+        .channel-profile-danger-btn {
+          width: 100%;
+          padding: 9px 14px;
+          border-radius: 10px;
+          border: 1px solid rgba(248, 113, 113, 0.45);
+          background: rgba(239, 68, 68, 0.14);
+          color: #fca5a5;
+          font-weight: 700;
+          font-size: 12.5px;
+          cursor: pointer;
+        }
       `;
 
         document.head.appendChild(style);
@@ -2828,6 +3110,130 @@
 
       document.body.appendChild(feedModal);
 
+      // 4. Full Channel Profile & Settings Modal (Group-Info style)
+      const profileModal = document.createElement('div');
+      profileModal.id = 'channelProfileModal';
+      profileModal.className = 'channels-modal-overlay';
+      profileModal.hidden = true;
+      profileModal.inert = true;
+      profileModal.setAttribute('aria-hidden', 'true');
+      profileModal.innerHTML = `
+        <div class="channels-modal-card channel-profile-card" role="dialog" aria-modal="true" aria-label="Channel Profile">
+          <div class="channel-profile-hero">
+            <button type="button" class="channel-profile-close" id="closeChannelProfileBtn" title="Close">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="channel-profile-avatar-wrap">
+              <img id="channelProfileAvatar" src="assets/camshot_logo.svg" alt="Channel Avatar">
+            </div>
+            <div class="channel-profile-title-row">
+              <h3 id="channelProfileName" class="channel-profile-name">Channel</h3>
+              <i id="channelProfileVerifiedBadge" class="fa-solid fa-circle-check" style="color:#00ff66;font-size:14px;display:none;" title="Verified Channel"></i>
+            </div>
+            <div id="channelProfileSub" class="channel-profile-sub">@channel.nex • 0 followers</div>
+          </div>
+
+          <div class="channel-profile-actions">
+            <button type="button" class="channel-profile-act-btn" id="channelProfileFollowBtn">
+              <i class="fa-solid fa-plus" id="channelProfileFollowIcon"></i>
+              <span id="channelProfileFollowText">Follow</span>
+            </button>
+            <button type="button" class="channel-profile-act-btn" id="channelProfileMuteBtn">
+              <i class="fa-solid fa-bell-slash"></i>
+              <span>Mute</span>
+            </button>
+            <button type="button" class="channel-profile-act-btn" id="channelProfileCopyBtn">
+              <i class="fa-solid fa-link"></i>
+              <span>Copy Link</span>
+            </button>
+            <button type="button" class="channel-profile-act-btn" id="channelProfileShareBtn">
+              <i class="fa-solid fa-share-nodes"></i>
+              <span>Share</span>
+            </button>
+          </div>
+
+          <div class="channel-profile-tabs" role="tablist">
+            <button type="button" class="channel-profile-tab-btn active" data-channel-profile-tab="info">Info</button>
+            <button type="button" class="channel-profile-tab-btn" data-channel-profile-tab="followers">Followers</button>
+            <button type="button" class="channel-profile-tab-btn" data-channel-profile-tab="settings">Settings</button>
+          </div>
+
+          <div class="channel-profile-body">
+            <div id="channelProfilePaneInfo">
+              <div class="channel-profile-info-card" style="margin-bottom:10px;">
+                <span class="channel-profile-field-label">Description</span>
+                <p id="channelProfileAbout" style="margin:0;color:#e2e8f0;font-size:13px;line-height:1.45;">Broadcast updates.</p>
+              </div>
+              <div class="channel-profile-info-card" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+                <div>
+                  <span class="channel-profile-field-label">Created By</span>
+                  <div id="channelProfileCreator" style="color:#fff;font-size:13px;font-weight:700;">Official</div>
+                </div>
+                <div>
+                  <span class="channel-profile-field-label">Privacy</span>
+                  <div id="channelProfilePrivacyLabel" style="color:#00ff66;font-size:13px;font-weight:700;">Public Channel</div>
+                </div>
+              </div>
+              <div class="channel-profile-info-card">
+                <span class="channel-profile-field-label">Channel Invite Link</span>
+                <div id="channelProfileLinkText" style="font-size:12px;color:#38bdf8;word-break:break-all;margin-top:2px;"></div>
+              </div>
+            </div>
+
+            <div id="channelProfilePaneFollowers" style="display:none;">
+              <input type="text" id="channelFollowersSearchInput" class="channel-profile-input" placeholder="Search followers...">
+              <div id="channelProfileFollowersCountLabel" style="font-size:11.5px;color:#94a3b8;margin-bottom:8px;">Loading followers...</div>
+              <div id="channelProfileFollowersList" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+
+            <div id="channelProfilePaneSettings" style="display:none;">
+              <div class="channel-profile-info-card" style="margin-bottom:10px;">
+                <span class="channel-profile-field-label">Notifications &amp; Privacy</span>
+                <label class="channel-profile-toggle-row">
+                  <span>Mute Channel Notifications</span>
+                  <input type="checkbox" id="channelSettingMuteToggle">
+                </label>
+                <label class="channel-profile-toggle-row" style="border-bottom:none;">
+                  <span>Public Channel Directory</span>
+                  <input type="checkbox" id="channelSettingPublicToggle">
+                </label>
+              </div>
+
+              <div id="channelProfileOwnerControls" class="channel-profile-info-card" style="display:none;margin-bottom:10px;">
+                <span class="channel-profile-field-label">Owner Studio</span>
+                <label class="channel-profile-field-label" style="margin-top:6px;">Channel Name</label>
+                <input type="text" id="channelEditNameInput" class="channel-profile-input" maxlength="60" placeholder="Channel name">
+                <label class="channel-profile-field-label">Channel Handle</label>
+                <input type="text" id="channelEditHandleInput" class="channel-profile-input" maxlength="40" placeholder="@handle.nex">
+                <label class="channel-profile-field-label">Description</label>
+                <textarea id="channelEditDescInput" rows="3" class="channel-profile-input" maxlength="400" placeholder="Channel bio or topic"></textarea>
+                <label class="channel-profile-toggle-row" style="margin-bottom:10px;">
+                  <span>Allow Follower Reactions</span>
+                  <input type="checkbox" id="channelSettingReactionsToggle" checked>
+                </label>
+                <button type="button" id="channelSaveSettingsBtn" class="channel-profile-save-btn">
+                  <i class="fa-solid fa-floppy-disk"></i> Save Channel Settings
+                </button>
+                <button type="button" id="channelProfileTransferBtn" class="channel-profile-act-btn" style="width:100%;flex-direction:row;margin-top:8px;padding:9px;border-color:rgba(255,215,0,0.35);color:#ffd700;">
+                  <i class="fa-solid fa-crown" style="color:#ffd700;"></i> <span>Transfer Ownership</span>
+                </button>
+                <button type="button" id="channelProfileDeleteBtn" class="channel-profile-danger-btn" style="margin-top:8px;">
+                  <i class="fa-solid fa-trash"></i> Delete Channel
+                </button>
+              </div>
+
+              <div id="channelProfileViewerNote" class="channel-profile-info-card" style="display:none;color:#94a3b8;font-size:12px;">
+                Only channel owners and admins can edit channel metadata. You can manage notifications or leave anytime.
+                <button type="button" id="channelProfileUnfollowExitBtn" class="channel-profile-danger-btn" style="margin-top:10px;">
+                  <i class="fa-solid fa-right-from-bracket"></i> Unfollow Channel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(profileModal);
+
       this.bindModalEvents();
 
       this.hasMountedUI = true;
@@ -2955,21 +3361,21 @@
       document.getElementById('menuChannelInfoBtn')?.addEventListener('click', () => {
         const optMenu = document.getElementById('feedOptionsMenu');
         if (optMenu) optMenu.style.display = 'none';
-        this.toggleChannelInfoPanel(true);
+        this.openChannelProfileModal(this.activeFeedChannelId);
       });
 
       document.getElementById('feedAvatarContainer')?.addEventListener('click', () => {
-        this.toggleChannelInfoPanel();
+        this.openChannelProfileModal(this.activeFeedChannelId);
       });
 
       document.getElementById('feedMetaContainer')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.toggleChannelInfoPanel();
+        this.openChannelProfileModal(this.activeFeedChannelId);
       });
 
       document.getElementById('channelHeaderExpandBtn')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.toggleChannelInfoPanel();
+        this.openChannelProfileModal(this.activeFeedChannelId);
       });
 
       document.getElementById('channelInfoCloseBtn')?.addEventListener('click', () => {
@@ -2985,12 +3391,13 @@
         this.toggleFollow(this.activeFeedChannelId);
         this.updateFeedHeader(this.activeFeedChannelId);
         this.syncChannelInfoPanelContent(this.activeFeedChannelId);
+        this.syncChannelProfileModal(this.activeFeedChannelId);
       };
 
       document.getElementById('dropdownFollowBtn')?.addEventListener('click', handleFollowFromPanel);
       document.getElementById('followerBarFollowBtn')?.addEventListener('click', handleFollowFromPanel);
       document.getElementById('followerBarInfoBtn')?.addEventListener('click', () => {
-        this.toggleChannelInfoPanel(true);
+        this.openChannelProfileModal(this.activeFeedChannelId);
       });
 
       document.getElementById('menuShareBtn')?.addEventListener('click', () => {
@@ -3000,7 +3407,57 @@
 
       document.getElementById('menuMuteBtn')?.addEventListener('click', () => {
         document.getElementById('feedOptionsMenu').style.display = 'none';
-        if (window.showNotif) window.showNotif('Notifications muted for this channel', 'info');
+        this.toggleChannelMute(this.activeFeedChannelId);
+      });
+
+      // Channel Profile Modal Bindings
+      document.getElementById('closeChannelProfileBtn')?.addEventListener('click', () => this.closeChannelProfileModal());
+      document.getElementById('channelProfileModal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'channelProfileModal') this.closeChannelProfileModal();
+      });
+      document.getElementById('channelProfileFollowBtn')?.addEventListener('click', handleFollowFromPanel);
+      document.getElementById('channelProfileMuteBtn')?.addEventListener('click', () => {
+        this.toggleChannelMute(this.activeFeedChannelId);
+      });
+      document.getElementById('channelProfileCopyBtn')?.addEventListener('click', () => this.handleCopyChannelLink());
+      document.getElementById('channelProfileShareBtn')?.addEventListener('click', () => this.handleShareChannel());
+      document.querySelectorAll('[data-channel-profile-tab]').forEach((tabBtn) => {
+        tabBtn.addEventListener('click', () => {
+          const tab = tabBtn.getAttribute('data-channel-profile-tab') || 'info';
+          this.switchChannelProfileTab(tab);
+        });
+      });
+      document.getElementById('channelFollowersSearchInput')?.addEventListener('input', (e) => {
+        this.filterChannelFollowersList(e.target.value);
+      });
+      document.getElementById('channelSettingMuteToggle')?.addEventListener('change', (e) => {
+        const targetId = this.activeFeedChannelId;
+        if (!targetId) return;
+        const checked = Boolean(e.target.checked);
+        if (checked) this.mutedChannelIds.add(targetId);
+        else this.mutedChannelIds.delete(targetId);
+        this.saveMutedChannels();
+        this.syncChannelMuteUI(targetId);
+      });
+      document.getElementById('channelSaveSettingsBtn')?.addEventListener('click', () => {
+        this.handleSaveChannelProfileSettings();
+      });
+      document.getElementById('channelProfileTransferBtn')?.addEventListener('click', () => {
+        if (this.activeFeedChannelId && typeof window.openTransferOwnershipModal === 'function') {
+          this.closeChannelProfileModal();
+          window.openTransferOwnershipModal(this.activeFeedChannelId, 'channel');
+        }
+      });
+      document.getElementById('channelProfileDeleteBtn')?.addEventListener('click', () => {
+        this.handleDeleteActiveChannel();
+      });
+      document.getElementById('channelProfileUnfollowExitBtn')?.addEventListener('click', () => {
+        if (!this.activeFeedChannelId) return;
+        if (this.followedChannelIds.has(this.activeFeedChannelId)) {
+          this.toggleFollow(this.activeFeedChannelId);
+        }
+        this.closeChannelProfileModal();
+        this.updateFeedHeader(this.activeFeedChannelId);
       });
 
       document.getElementById('menuToggleFollowBtn')?.addEventListener('click', () => {
@@ -3861,6 +4318,7 @@
       if (fBtn) fBtn.classList.toggle('following', isFollowing);
       if (fIcon) fIcon.className = isFollowing ? 'fa-solid fa-check' : 'fa-solid fa-plus';
       if (fText) fText.textContent = isFollowing ? 'Following' : 'Follow';
+      this.syncChannelMuteUI(channelId);
     }
 
     escapeAndFormat(text) {
@@ -4197,10 +4655,283 @@
 
     showChannelInfoModal() {
       if (!this.activeFeedChannelId) return;
-      this.toggleChannelInfoPanel(true);
+      this.openChannelProfileModal(this.activeFeedChannelId);
+    }
+
+    openChannelProfileModal(channelId) {
+      const targetId = channelId || this.activeFeedChannelId;
+      if (!targetId) return;
+      const modal = document.getElementById('channelProfileModal');
+      if (!modal) {
+        this.toggleChannelInfoPanel(true);
+        return;
+      }
+      this.syncChannelProfileModal(targetId);
+      this.switchChannelProfileTab('info');
+      this.loadChannelFollowersDirectory(targetId);
+      modal.hidden = false;
+      modal.removeAttribute('hidden');
+      modal.inert = false;
+      modal.removeAttribute('inert');
+      modal.setAttribute('aria-hidden', 'false');
+      modal.classList.add('open');
+      modal.style.setProperty('display', 'flex', 'important');
+    }
+
+    closeChannelProfileModal() {
+      const modal = document.getElementById('channelProfileModal');
+      if (!modal) return;
+      try {
+        if (document.activeElement && modal.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      } catch (_) {}
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+      modal.hidden = true;
+      modal.inert = true;
+      modal.setAttribute('inert', '');
+      modal.style.display = 'none';
+    }
+
+    switchChannelProfileTab(tab = 'info') {
+      this.profileTab = tab;
+      document.querySelectorAll('[data-channel-profile-tab]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-channel-profile-tab') === tab);
+      });
+      const pInfo = document.getElementById('channelProfilePaneInfo');
+      const pFollowers = document.getElementById('channelProfilePaneFollowers');
+      const pSettings = document.getElementById('channelProfilePaneSettings');
+      if (pInfo) pInfo.style.display = tab === 'info' ? 'block' : 'none';
+      if (pFollowers) pFollowers.style.display = tab === 'followers' ? 'block' : 'none';
+      if (pSettings) pSettings.style.display = tab === 'settings' ? 'block' : 'none';
+    }
+
+    syncChannelProfileModal(channelId) {
+      const channel = this.channels.find(c => c.id === (channelId || this.activeFeedChannelId));
+      if (!channel) return;
+      const avatarEl = document.getElementById('channelProfileAvatar');
+      const nameEl = document.getElementById('channelProfileName');
+      const verifiedEl = document.getElementById('channelProfileVerifiedBadge');
+      const subEl = document.getElementById('channelProfileSub');
+      const aboutEl = document.getElementById('channelProfileAbout');
+      const creatorEl = document.getElementById('channelProfileCreator');
+      const privLabel = document.getElementById('channelProfilePrivacyLabel');
+      const linkEl = document.getElementById('channelProfileLinkText');
+      const fBtn = document.getElementById('channelProfileFollowBtn');
+      const fIcon = document.getElementById('channelProfileFollowIcon');
+      const fText = document.getElementById('channelProfileFollowText');
+
+      if (avatarEl) avatarEl.src = channel.avatar || 'assets/camshot_logo.svg';
+      if (nameEl) nameEl.textContent = channel.name || 'Channel';
+      if (verifiedEl) verifiedEl.style.display = channel.isVerified ? 'inline-block' : 'none';
+      if (subEl) subEl.textContent = `${channel.handle || '@channel.nex'} • ${this.formatFollowerCount(channel.followerCount)}`;
+      if (aboutEl) aboutEl.textContent = channel.description || 'Broadcast updates and announcements.';
+      if (creatorEl) creatorEl.textContent = channel.creatorName || 'Official';
+      const isPublic = channel.isPublic !== false;
+      if (privLabel) privLabel.textContent = isPublic ? 'Public Channel' : 'Private Invite-Only';
+      if (linkEl) linkEl.textContent = `https://nexchat-drab.vercel.app/channel/${channel.id}`;
+
+      const isFollowing = this.followedChannelIds.has(channel.id);
+      if (fBtn) fBtn.classList.toggle('following', isFollowing);
+      if (fIcon) fIcon.className = isFollowing ? 'fa-solid fa-check' : 'fa-solid fa-plus';
+      if (fText) fText.textContent = isFollowing ? 'Following' : 'Follow';
+      this.syncChannelMuteUI(channel.id);
+
+      const user = this.getCurrentUser();
+      const currentUid = user?.uid || window.myUID || (typeof auth !== 'undefined' && auth.currentUser ? auth.currentUser.uid : null);
+      const isOwner = Boolean(currentUid && (channel.creatorId === currentUid || channel.createdBy === currentUid || channel.creator === currentUid));
+
+      const ownerControls = document.getElementById('channelProfileOwnerControls');
+      const viewerNote = document.getElementById('channelProfileViewerNote');
+      const publicToggle = document.getElementById('channelSettingPublicToggle');
+      const reactionsToggle = document.getElementById('channelSettingReactionsToggle');
+      const nameInput = document.getElementById('channelEditNameInput');
+      const handleInput = document.getElementById('channelEditHandleInput');
+      const descInput = document.getElementById('channelEditDescInput');
+
+      if (publicToggle) {
+        publicToggle.checked = isPublic;
+        publicToggle.disabled = !isOwner;
+      }
+      if (reactionsToggle) {
+        reactionsToggle.checked = channel.allowReactions !== false;
+      }
+      if (ownerControls) ownerControls.style.display = isOwner ? 'block' : 'none';
+      if (viewerNote) viewerNote.style.display = isOwner ? 'none' : 'block';
+      if (nameInput) nameInput.value = channel.name || '';
+      if (handleInput) handleInput.value = channel.handle || '';
+      if (descInput) descInput.value = channel.description || '';
+    }
+
+    async loadChannelFollowersDirectory(channelId) {
+      const channel = this.channels.find(c => c.id === channelId);
+      const countLabel = document.getElementById('channelProfileFollowersCountLabel');
+      const listEl = document.getElementById('channelProfileFollowersList');
+      if (!channel || !listEl) return;
+
+      const user = this.getCurrentUser();
+      const followers = [];
+      const seenUids = new Set();
+
+      if (channel.creatorId) {
+        seenUids.add(channel.creatorId);
+        followers.push({
+          uid: channel.creatorId,
+          name: channel.creatorName || 'Channel Owner',
+          avatar: channel.avatar || 'assets/camshot_logo.svg',
+          role: 'Owner'
+        });
+      }
+
+      if (user?.uid && !seenUids.has(user.uid) && this.followedChannelIds.has(channelId)) {
+        seenUids.add(user.uid);
+        followers.push({
+          uid: user.uid,
+          name: user.username || 'You',
+          avatar: user.avatar || 'assets/camshot_logo.svg',
+          role: 'Follower'
+        });
+      }
+
+      const fs = window.nexFirestore || {};
+      const db = fs.db || window.db;
+      const colFn = fs.collection || window.collection;
+      const getDocsFn = fs.getDocs || window.getDocs;
+      if (db && typeof colFn === 'function' && typeof getDocsFn === 'function') {
+        try {
+          const snap = await getDocsFn(colFn(db, 'channels', channelId, 'subscribers'));
+          snap.forEach((d) => {
+            if (!seenUids.has(d.id)) {
+              seenUids.add(d.id);
+              const data = d.data() || {};
+              followers.push({
+                uid: d.id,
+                name: data.username || data.displayName || `Follower ${d.id.slice(0, 6)}`,
+                avatar: data.avatarUrl || data.photoURL || 'assets/camshot_logo.svg',
+                role: 'Follower'
+              });
+            }
+          });
+        } catch (_) {}
+      }
+
+      this._activeFollowersDirectory = followers;
+      if (countLabel) {
+        countLabel.textContent = `${this.formatFollowerCount(Math.max(followers.length, Number(channel.followerCount) || 0))} • ${followers.length} listed`;
+      }
+      this.filterChannelFollowersList(document.getElementById('channelFollowersSearchInput')?.value || '');
+    }
+
+    filterChannelFollowersList(query = '') {
+      const listEl = document.getElementById('channelProfileFollowersList');
+      if (!listEl) return;
+      const items = Array.isArray(this._activeFollowersDirectory) ? this._activeFollowersDirectory : [];
+      const q = String(query || '').trim().toLowerCase();
+      const filtered = q ? items.filter(f => (f.name || '').toLowerCase().includes(q) || (f.role || '').toLowerCase().includes(q)) : items;
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div style="padding:18px;text-align:center;color:#64748b;font-size:12.5px;">No matching followers found.</div>';
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((f) => {
+        const div = document.createElement('div');
+        div.textContent = f.name || 'Follower';
+        const safeName = div.innerHTML;
+        const safeAvatar = (f.avatar || 'assets/camshot_logo.svg').replace(/"/g, '&quot;');
+        return `
+          <div class="channel-follower-row">
+            <div class="channel-follower-left">
+              <img src="${safeAvatar}" alt="${safeName}" class="channel-follower-avatar" onerror="this.src='assets/camshot_logo.svg'">
+              <div style="min-width:0;">
+                <div style="color:#f8fafc;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${safeName}</div>
+                <div style="color:#64748b;font-size:11px;">@${(f.uid || 'user').slice(0, 12)}</div>
+              </div>
+            </div>
+            <span class="channel-follower-role">${f.role || 'Follower'}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async handleSaveChannelProfileSettings() {
+      const channelId = this.activeFeedChannelId;
+      const channel = this.channels.find(c => c.id === channelId);
+      if (!channel) return;
+
+      const nextName = (document.getElementById('channelEditNameInput')?.value || '').trim();
+      let nextHandle = (document.getElementById('channelEditHandleInput')?.value || '').trim();
+      const nextDesc = (document.getElementById('channelEditDescInput')?.value || '').trim();
+      const isPublic = Boolean(document.getElementById('channelSettingPublicToggle')?.checked);
+      const allowReactions = Boolean(document.getElementById('channelSettingReactionsToggle')?.checked);
+
+      if (!nextName) {
+        if (window.showNotif) window.showNotif('Channel name cannot be empty', 'error');
+        return;
+      }
+      if (nextHandle && !nextHandle.startsWith('@')) nextHandle = '@' + nextHandle;
+
+      channel.name = nextName;
+      channel.handle = nextHandle || channel.handle;
+      channel.description = nextDesc;
+      channel.isPublic = isPublic;
+      channel.allowReactions = allowReactions;
+      this.saveChannels();
+
+      const fsRef = _getChannelFsRef('channels', channel.id);
+      if (fsRef) {
+        try {
+          await fsRef.set({
+            name: channel.name,
+            handle: channel.handle,
+            description: channel.description,
+            isPublic: channel.isPublic,
+            allowReactions: channel.allowReactions,
+            updatedAt: fsRef.timestamp()
+          }, { merge: true });
+        } catch (_) {}
+      }
+
+      this.updateFeedHeader(channel.id);
+      this.syncChannelInfoPanelContent(channel.id);
+      this.syncChannelProfileModal(channel.id);
+      this.renderChannelsInUpdates();
+      if (window.showNotif) window.showNotif('Channel settings saved', 'success');
+    }
+
+    async handleDeleteActiveChannel() {
+      const channelId = this.activeFeedChannelId;
+      if (!channelId) return;
+      const btn = document.getElementById('channelProfileDeleteBtn');
+      if (btn && btn.dataset.confirmDelete !== 'true') {
+        btn.dataset.confirmDelete = 'true';
+        btn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Tap Again to Confirm Delete';
+        setTimeout(() => {
+          if (btn.isConnected) {
+            btn.dataset.confirmDelete = 'false';
+            btn.innerHTML = '<i class="fa-solid fa-trash"></i> Delete Channel';
+          }
+        }, 4000);
+        return;
+      }
+
+      const fsRef = _getChannelFsRef('channels', channelId);
+      if (fsRef) {
+        try { await fsRef.delete(); } catch (_) {}
+      }
+      this.channels = this.channels.filter(c => c.id !== channelId);
+      this.followedChannelIds.delete(channelId);
+      this.saveChannels();
+      this.saveFollowed();
+      this.closeChannelProfileModal();
+      this.closeFeedModal();
+      this.renderChannelsInUpdates();
+      if (window.showNotif) window.showNotif('Channel deleted', 'info');
     }
 
     closeFeedModal() {
+      this.closeChannelProfileModal();
       this.toggleChannelInfoPanel(false);
       const modal = document.getElementById('channelFeedModal');
       if (modal) {

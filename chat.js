@@ -24141,6 +24141,26 @@ let storyProgressValue = 0;
 let isStoryPaused = false;
 async function loadStatusFeed() {
   try {
+    const moodStripEl = document.getElementById('nexMoodRippleStrip');
+    const updatesMoodBtn = document.getElementById('updatesMoodRippleBtn');
+    if (updatesMoodBtn && !updatesMoodBtn.dataset.nexMoodBound) {
+      updatesMoodBtn.dataset.nexMoodBound = 'true';
+      updatesMoodBtn.addEventListener('click', async () => {
+        await _loadLazyFeature('moodRipple').catch(() => {});
+        if (window.NexMoodRipple?.openComposer) {
+          window.NexMoodRipple.openComposer();
+        }
+      });
+    }
+    _loadLazyFeature('moodRipple').then(() => {
+      if (window.NexMoodRipple && moodStripEl) {
+        window.NexMoodRipple.renderUpdatesStrip(moodStripEl);
+        window.NexMoodRipple.fetchMoodStatuses?.().then(() => {
+          if (moodStripEl.isConnected) window.NexMoodRipple.renderUpdatesStrip(moodStripEl);
+        }).catch(() => {});
+      }
+    }).catch(() => {});
+
     const horizontalFeed = document.getElementById('statusHorizontalFeed');
     const recentList = document.getElementById('statusRecentList');
     const viewedList = document.getElementById('statusViewedList');
@@ -24489,8 +24509,10 @@ function _getViewerMusicSynth() {
         currentTime: 0,
         _ctx: null,
         _gain: null,
-        _osc: null,
+        _oscList: [],
         _timer: 0,
+        _chordTimer: 0,
+        _chordStep: 0,
         setBounds(a, b) {
           this.clipStart = Math.max(0, Number(a) || 0);
           this.clipEnd = Math.max(this.clipStart + 1, Number(b) || 30);
@@ -24498,7 +24520,7 @@ function _getViewerMusicSynth() {
         },
         setVolume(v) {
           this.volume = Math.max(0, Math.min(1, Number(v)));
-          if (this._gain && this._ctx) this._gain.gain.value = this.muted ? 0 : this.volume * 0.25;
+          if (this._gain && this._ctx) this._gain.gain.value = this.muted ? 0 : this.volume * 0.55;
         },
         setMuted(m) {
           this.muted = Boolean(m);
@@ -24507,6 +24529,38 @@ function _getViewerMusicSynth() {
         seek(sec) {
           this.currentTime = Math.max(this.clipStart, Math.min(this.clipEnd, Number(sec) || this.clipStart));
           _syncViewerMusicProgressUI(this.currentTime);
+        },
+        _playChord() {
+          if (!this.playing || !this._ctx || !this._gain || this._ctx.state !== 'running') return;
+          const chords = [
+            [174.61, 220.0, 261.63, 329.63],
+            [164.81, 196.0, 246.94, 293.66],
+            [146.83, 174.61, 220.0, 329.63],
+            [130.81, 164.81, 196.0, 246.94]
+          ];
+          const notes = chords[this._chordStep % chords.length];
+          this._chordStep++;
+          const now = this._ctx.currentTime;
+          notes.forEach((freq, idx) => {
+            try {
+              const osc = this._ctx.createOscillator();
+              const g = this._ctx.createGain();
+              osc.type = idx === 0 ? 'triangle' : 'sine';
+              osc.frequency.setValueAtTime(freq, now);
+              g.gain.setValueAtTime(0.0001, now);
+              g.gain.linearRampToValueAtTime(idx === 0 ? 0.22 : 0.12, now + 0.12);
+              g.gain.exponentialRampToValueAtTime(0.001, now + 1.9);
+              osc.connect(g);
+              g.connect(this._gain);
+              osc.start(now);
+              osc.stop(now + 1.95);
+              this._oscList.push(osc);
+              osc.onended = () => {
+                this._oscList = this._oscList.filter((o) => o !== osc);
+                try { g.disconnect(); } catch (_) {}
+              };
+            } catch (_) {}
+          });
         },
         play(startAt) {
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -24524,15 +24578,11 @@ function _getViewerMusicSynth() {
               _syncViewerAudioControlsUI();
               return false;
             }
-            if (!this._osc) {
-              this._osc = this._ctx.createOscillator();
-              this._osc.type = 'triangle';
-              this._osc.frequency.value = 220;
-              this._osc.connect(this._gain);
-              this._osc.start();
-            }
             this.playing = true;
             window._nexViewerAudioBlocked = false;
+            clearInterval(this._chordTimer);
+            this._playChord();
+            this._chordTimer = setInterval(() => this._playChord(), 2000);
             clearInterval(this._timer);
             this._timer = setInterval(() => {
               if (!this.playing) return;
@@ -24552,8 +24602,10 @@ function _getViewerMusicSynth() {
         },
         pause() {
           clearInterval(this._timer);
+          clearInterval(this._chordTimer);
           this.playing = false;
-          if (this._osc) { try { this._osc.stop(); this._osc.disconnect(); } catch (_) {} this._osc = null; }
+          this._oscList.forEach((osc) => { try { osc.stop(); osc.disconnect(); } catch (_) {} });
+          this._oscList = [];
           _syncViewerAudioControlsUI();
         },
         stop() {
@@ -24999,20 +25051,38 @@ if (hasMusicTrack) {
         musicAudio.addEventListener('loadedmetadata', applyStartOnce);
       }
 
+      if (musicAudio._nexStallTimer) {
+        clearTimeout(musicAudio._nexStallTimer);
+        musicAudio._nexStallTimer = 0;
+      }
       musicAudio._nexPendingPlay = true;
+      musicAudio._nexStallTimer = setTimeout(() => {
+        musicAudio._nexStallTimer = 0;
+        if (musicAudio._nexTargetSlideId !== slideIdToken || window._nexViewerUsingSynth || isStoryPaused) return;
+        if (musicAudio.paused || musicAudio.readyState < 2) {
+          const mTrack = currentSlide.musicTrack;
+          if (mTrack) mTrack._nexStreamDead = true;
+          try { musicAudio.pause(); } catch (_) {}
+          _startViewerSynthFallback(clipStart, clipEnd, targetVol);
+        }
+      }, 2200);
       const playPromise = musicAudio.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise.then(() => {
           musicAudio._nexPendingPlay = false;
-          if (musicAudio._nexTargetSlideId !== slideIdToken) return;
+          if (musicAudio._nexStallTimer) {
+            clearTimeout(musicAudio._nexStallTimer);
+            musicAudio._nexStallTimer = 0;
+          }
+          if (musicAudio._nexTargetSlideId !== slideIdToken || window._nexViewerUsingSynth) return;
           if (clipStart > 0 && Math.abs(musicAudio.currentTime - clipStart) > 0.35 && musicAudio.currentTime < clipStart) {
             try { musicAudio.currentTime = clipStart; } catch (_) {}
           }
           window._nexViewerAudioBlocked = false;
+          const safeTargetVol = Math.max(0, Math.min(1, Number.isFinite(Number(targetVol)) ? Number(targetVol) : 0.85));
           if (!musicAudio.muted && !document.body.classList.contains('nex-low-end')) {
             if (musicAudio._nexFadeRaf) cancelAnimationFrame(musicAudio._nexFadeRaf);
-            const safeTargetVol = Math.max(0, Math.min(1, Number.isFinite(Number(targetVol)) ? Number(targetVol) : 0.85));
-            const startVol = Math.min(safeTargetVol, 0.05);
+            const startVol = Math.min(safeTargetVol, 0.25);
             musicAudio.volume = startVol;
             let t0 = null;
             const ramp = (nowTs) => {
@@ -25024,10 +25094,16 @@ if (hasMusicTrack) {
               musicAudio._nexFadeRaf = p < 1 ? requestAnimationFrame(ramp) : 0;
             };
             musicAudio._nexFadeRaf = requestAnimationFrame(ramp);
+          } else {
+            musicAudio.volume = safeTargetVol;
           }
           _syncViewerAudioControlsUI();
         }).catch(async (err) => {
           musicAudio._nexPendingPlay = false;
+          if (musicAudio._nexStallTimer) {
+            clearTimeout(musicAudio._nexStallTimer);
+            musicAudio._nexStallTimer = 0;
+          }
           if (err?.name === 'AbortError' || musicAudio._nexTargetSlideId !== slideIdToken) return;
           console.warn('[STATUS MUSIC] Playback notice:', err.message);
           if (err?.name === 'NotAllowedError') {
@@ -25094,6 +25170,45 @@ if (audioStage) {
       const timer = document.getElementById('statusViewerAudioTimer');
       const avatar = document.getElementById('statusViewerAudioAvatar');
 if (avatar) avatar.src = getValidImageSrc(currentGrp.avatarUrl, 'logo.jpg');
+      if (currentSlide.mode === 'MOOD_RIPPLE') {
+        _loadLazyFeature('moodRipple').then(async () => {
+          if (window.NexMoodRipple && window.currentStatusSlide === currentSlide) {
+            let moodItem = null;
+            try {
+              moodItem = await window.NexMoodRipple.fetchMoodStatus(currentSlide.threadId || currentSlide.id);
+            } catch (_) {}
+            if (!moodItem) {
+              const parts = String(currentSlide.fontFamily || '').split(':');
+              moodItem = {
+                statusId: currentSlide.threadId || currentSlide.id,
+                id: currentSlide.threadId || currentSlide.id,
+                userId: currentGrp.userId,
+                username: currentGrp.userName || 'User',
+                profilePic: currentGrp.avatarUrl || 'logo.jpg',
+                audioUrl: currentSlide.mediaUrl,
+                durationSec: currentSlide.duration || 6,
+                palette: parts[1] || 'chill',
+                particleStyle: parts[2] || 'aurora',
+                caption: currentSlide.caption || currentSlide.content || '',
+                createdAtMs: currentSlide.timestamp || Date.now()
+              };
+            }
+            if (typeof window.NexMoodRipple.renderStatusCard === 'function' && audioStage.isConnected) {
+              const moodMountId = 'statusViewerMoodRippleMount';
+              let mount = document.getElementById(moodMountId);
+              if (!mount) {
+                mount = document.createElement('div');
+                mount.id = moodMountId;
+                mount.style.cssText = 'position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;z-index:5;';
+                audioStage.appendChild(mount);
+              }
+              mount.innerHTML = '';
+              mount.style.display = 'flex';
+              window.NexMoodRipple.renderStatusCard(moodItem, { container: mount, autoplay: true });
+            }
+          }
+        }).catch(() => {});
+      }
 if (window.NexStatusEliteSuite) {
         window.NexStatusEliteSuite.playVoiceSlide(currentSlide.mediaUrl, canvas, timer, () => {
           setStatusProgressPct(currentStorySlideIndex, 100);
@@ -25298,6 +25413,19 @@ function cleanupStorySlide() {
   if (storyProgressRafId) {
     cancelAnimationFrame(storyProgressRafId);
     storyProgressRafId = 0;
+  }
+  const moodMount = document.getElementById('statusViewerMoodRippleMount');
+  if (moodMount) {
+    moodMount.querySelectorAll('.nex-mood-player-card').forEach((c) => {
+      if (typeof c.destroy === 'function') { try { c.destroy(); } catch (_) {} }
+    });
+    moodMount.innerHTML = '';
+    moodMount.style.display = 'none';
+  }
+  const viewerMusicEl = window._nexStatusViewerAudioEl;
+  if (viewerMusicEl && viewerMusicEl._nexStallTimer) {
+    clearTimeout(viewerMusicEl._nexStallTimer);
+    viewerMusicEl._nexStallTimer = 0;
   }
   if (storyProgressTimer) {
     clearInterval(storyProgressTimer);
@@ -25507,11 +25635,29 @@ if (muteBtn && !muteBtn.dataset.hasListener) {
         return;
       }
 
-      if (hasVideo) {
-        // Toggle original video audio independently — never force background music muted!
+      if (hasVideo && !hasMusic) {
         video.muted = !video.muted;
         if (!video.muted && video.paused && !isStoryPaused) {
           video.play().catch(() => {});
+        }
+      } else if (hasVideo && hasMusic) {
+        const currentlyAudible = !video.muted || !window._nexViewerMusicMuted;
+        const targetMute = currentlyAudible;
+        video.muted = targetMute;
+        window._nexViewerMusicMuted = targetMute;
+        if (!targetMute && video.paused && !isStoryPaused) {
+          video.play().catch(() => {});
+        }
+        if (window._nexViewerUsingSynth && window._nexViewerMusicSynth) {
+          window._nexViewerMusicSynth.setMuted(targetMute);
+          if (!targetMute && !window._nexViewerMusicSynth.playing && !isStoryPaused) {
+            window._nexViewerMusicSynth.play(window._nexViewerMusicSynth.currentTime);
+          }
+        } else if (musicEl) {
+          musicEl.muted = targetMute;
+          if (!targetMute && musicEl.paused && !isStoryPaused) {
+            musicEl.play().catch(() => {});
+          }
         }
       } else if (hasMusic) {
         window._nexViewerMusicMuted = !window._nexViewerMusicMuted;

@@ -308,11 +308,11 @@
       if (!this.masterGain || !this.filter) {
         this.filter = this.ctx.createBiquadFilter();
         this.filter.type = 'lowpass';
-        this.filter.frequency.value = 950;
-        this.filter.Q.value = 0.7;
+        this.filter.frequency.value = 1950;
+        this.filter.Q.value = 0.6;
 
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.muted ? 0 : Math.max(0, Math.min(1, this.volume)) * 0.42;
+        this.masterGain.gain.value = this.muted ? 0 : Math.max(0, Math.min(1, this.volume)) * 0.78;
 
         this.filter.connect(this.masterGain);
         this.masterGain.connect(this.ctx.destination);
@@ -356,9 +356,9 @@
           osc.type = idx === 0 ? 'triangle' : 'sine';
           osc.frequency.setValueAtTime(freq, now);
 
-          const peak = idx === 0 ? 0.16 : 0.09;
+          const peak = idx === 0 ? 0.24 : 0.14;
           gain.gain.setValueAtTime(0.0001, now);
-          gain.gain.linearRampToValueAtTime(peak, now + 0.14);
+          gain.gain.linearRampToValueAtTime(peak, now + 0.12);
           gain.gain.exponentialRampToValueAtTime(0.001, now + chordDur);
 
           osc.connect(gain);
@@ -383,7 +383,7 @@
           osc.type = 'sine';
           osc.frequency.setValueAtTime(arpFreq, now + offset);
           gain.gain.setValueAtTime(0.0001, now + offset);
-          gain.gain.linearRampToValueAtTime(0.045, now + offset + 0.04);
+          gain.gain.linearRampToValueAtTime(0.075, now + offset + 0.04);
           gain.gain.exponentialRampToValueAtTime(0.0008, now + offset + 0.42);
           osc.connect(gain);
           gain.connect(this.filter);
@@ -431,7 +431,7 @@
     setVolume(vol) {
       this.volume = Math.max(0, Math.min(1, Number(vol)));
       if (this.masterGain && this.ctx) {
-        const target = this.muted ? 0 : this.volume * 0.42;
+        const target = this.muted ? 0 : this.volume * 0.78;
         try {
           this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
         } catch (_) {
@@ -678,8 +678,11 @@
         audio.volume = targetVolume;
         return;
       }
-      const startVol = Math.min(targetVolume, 0.05);
+      const startVol = document.body?.classList?.contains('nex-low-end')
+        ? targetVolume
+        : Math.min(targetVolume, 0.25);
       audio.volume = startVol;
+      if (startVol >= targetVolume) return;
       const startTime = performance.now();
       const step = (now) => {
         if (audio.paused) {
@@ -1339,43 +1342,69 @@
       }
     }
 
+    _clearStallWatchdog() {
+      if (this._stallWatchdogTimer) {
+        clearTimeout(this._stallWatchdogTimer);
+        this._stallWatchdogTimer = 0;
+      }
+    }
+
+    _armStallWatchdog(audio, seq, onStall) {
+      this._clearStallWatchdog();
+      if (!audio) return;
+      this._stallWatchdogTimer = setTimeout(() => {
+        this._stallWatchdogTimer = 0;
+        if (seq !== this._playSeq || this.usingSynthFallback) return;
+        if (this.playbackStatus === 'paused' || this.playbackStatus === 'stopped') return;
+        if (audio.paused || audio.readyState < 2) {
+          onStall();
+        }
+      }, 2200);
+    }
+
     async resolveFreshPreviewUrl(track) {
       if (!track) return '';
       const q = `${track.trackName || ''} ${track.artistName || ''}`.trim();
       if (!q) return '';
       const encoded = encodeURIComponent(q);
-      let results = [];
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3500);
-        const res = await fetch(`https://itunes.apple.com/search?term=${encoded}&entity=song&limit=5`, {
-          signal: controller.signal
-        });
-        clearTimeout(timer);
-        if (res.ok) {
-          const data = await res.json();
-          results = Array.isArray(data?.results) ? data.results : [];
-        }
-      } catch (_) {}
-
-      if (results.length === 0) {
+      const fetchAttempt = (async () => {
         try {
-          const jsonp = await new Promise((resolve, reject) => {
-            const cbName = 'itunes_fix_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
-            const script = document.createElement('script');
-            const to = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, 3500);
-            function cleanup() {
-              clearTimeout(to);
-              try { delete window[cbName]; } catch (_) {}
-              if (script.parentNode) script.remove();
-            }
-            window[cbName] = (d) => { cleanup(); resolve(d); };
-            script.onerror = () => { cleanup(); reject(new Error('error')); };
-            script.src = `https://itunes.apple.com/search?term=${encoded}&entity=song&limit=5&callback=${cbName}`;
-            document.head.appendChild(script);
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 1800);
+          const res = await fetch(`https://itunes.apple.com/search?term=${encoded}&entity=song&limit=5`, {
+            signal: controller.signal
           });
-          results = Array.isArray(jsonp?.results) ? jsonp.results : [];
+          clearTimeout(timer);
+          if (res.ok) {
+            const data = await res.json();
+            return Array.isArray(data?.results) ? data.results : [];
+          }
         } catch (_) {}
+        return [];
+      })();
+
+      const jsonpAttempt = new Promise((resolve) => {
+        try {
+          const cbName = 'itunes_fix_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+          const script = document.createElement('script');
+          const to = setTimeout(() => { cleanup(); resolve([]); }, 1800);
+          function cleanup() {
+            clearTimeout(to);
+            try { delete window[cbName]; } catch (_) {}
+            if (script.parentNode) script.remove();
+          }
+          window[cbName] = (d) => { cleanup(); resolve(Array.isArray(d?.results) ? d.results : []); };
+          script.onerror = () => { cleanup(); resolve([]); };
+          script.src = `https://itunes.apple.com/search?term=${encoded}&entity=song&limit=5&callback=${cbName}`;
+          document.head.appendChild(script);
+        } catch (_) {
+          resolve([]);
+        }
+      });
+
+      let results = await fetchAttempt;
+      if (results.length === 0) {
+        results = await jsonpAttempt;
       }
 
       const fresh = results.find(item => item?.previewUrl);
@@ -1667,14 +1696,26 @@
         });
         el.addEventListener('play', () => {
           if (this.usingSynthFallback) return;
+          this._clearStallWatchdog();
           const sticker = document.getElementById('statusAttachedMusicSticker');
           this.playbackStatus = 'playing';
+          el.volume = this.musicVolume;
           if (sticker && this.selectedTrack) sticker.classList.add('playing');
+          this._syncControlPanelUI();
+          this.updatePlayStateUI();
+        });
+        el.addEventListener('playing', () => {
+          if (this.usingSynthFallback) return;
+          this._clearStallWatchdog();
+          this.playbackStatus = 'playing';
+          el.muted = false;
+          el.volume = this.musicVolume;
           this._syncControlPanelUI();
           this.updatePlayStateUI();
         });
         el.addEventListener('pause', () => {
           if (this.usingSynthFallback) return;
+          this._clearStallWatchdog();
           const sticker = document.getElementById('statusAttachedMusicSticker');
           if (this.playbackStatus === 'playing') this.playbackStatus = 'paused';
           if (sticker) sticker.classList.remove('playing');
@@ -1765,12 +1806,17 @@
         this._syncControlPanelUI();
 
         audio._nexPendingPlay = true;
+        this._armStallWatchdog(audio, seq, () => {
+          track._nexStreamDead = true;
+          this._activateSynthFallback({ fromStart: true, track });
+        });
         const playPromise = audio.play();
         if (playPromise && typeof playPromise.then === 'function') {
           await playPromise;
         }
         audio._nexPendingPlay = false;
-        if (seq !== this._playSeq) return;
+        if (seq !== this._playSeq || this.usingSynthFallback) return;
+        this._clearStallWatchdog();
         this.playbackStatus = 'playing';
         if (this.currentlyPlayingId === track.id && !audio.paused) {
           this._fadeAudioTo(audio, this.musicVolume, 180);
@@ -1806,6 +1852,7 @@
     }
 
     stopPreviewPlayback(preserveErrorStatus = false) {
+      this._clearStallWatchdog();
       if (this._synthPlayer) {
         try { this._synthPlayer.stop(); } catch (_) {}
       }
@@ -1873,10 +1920,17 @@
         this._syncControlPanelUI();
 
         audio._nexPendingPlay = true;
+        this._armStallWatchdog(audio, seq, () => {
+          this.selectedTrack._nexStreamDead = true;
+          this._activateSynthFallback({ fromStart, track: this.selectedTrack }).then((played) => {
+            if (played && !skipVideoSync) this._syncVideoElementPlay(fromStart);
+          });
+        });
         const p = audio.play();
         if (p && typeof p.then === 'function') await p;
         audio._nexPendingPlay = false;
-        if (seq !== this._playSeq) return;
+        if (seq !== this._playSeq || this.usingSynthFallback) return;
+        this._clearStallWatchdog();
 
         if (fromStart && audio.readyState >= 1 && Math.abs(audio.currentTime - this.clipStartSec) > 0.25) {
           try { audio.currentTime = this.clipStartSec; } catch (_) {}
@@ -1923,6 +1977,7 @@
 
     pauseClip() {
       this._playSeq++;
+      this._clearStallWatchdog();
       this.playbackStatus = 'paused';
       if (this.usingSynthFallback && this._synthPlayer) {
         this._synthPlayer.pause();
@@ -1943,6 +1998,7 @@
 
     stopClip() {
       this._playSeq++;
+      this._clearStallWatchdog();
       this.playbackStatus = 'stopped';
       if (this._synthPlayer) {
         this._synthPlayer.stop();
@@ -2167,6 +2223,10 @@
           this.playbackStatus = 'loading';
           try {
             audio._nexPendingPlay = true;
+            this._armStallWatchdog(audio, seq, () => {
+              normalized._nexStreamDead = true;
+              this._activateSynthFallback({ fromStart: true, track: normalized });
+            });
             audioPlayPromise = audio.play();
           } catch (syncErr) {
             audio._nexPendingPlay = false;

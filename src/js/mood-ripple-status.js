@@ -1095,6 +1095,103 @@
       return this.activeAudioCtx;
     }
 
+    async ensureAudioContextReady() {
+      const ctx = this.ensureAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch (_) {}
+      }
+      return ctx;
+    }
+
+    _encodeWavFromFloat32(samples, sampleRate = 22050) {
+      const length = samples.length;
+      const buffer = new ArrayBuffer(44 + length * 2);
+      const view = new DataView(buffer);
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + length * 2, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, length * 2, true);
+      let offset = 44;
+      for (let i = 0; i < length; i++) {
+        const clamped = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7FFF, true);
+        offset += 2;
+      }
+      return new Blob([view], { type: 'audio/wav' });
+    }
+
+    generateSynthMoodRecording(presetKey = null) {
+      this.stopComposerRecording();
+      const targetKey = PALETTES[presetKey] ? presetKey : (this.dominantPalette || 'chill');
+      const chordMap = {
+        chill: [174.61, 220.0, 261.63, 329.63],
+        warm: [196.0, 246.94, 293.66, 392.0],
+        electric: [220.0, 277.18, 329.63, 440.0],
+        hype: [261.63, 329.63, 392.0, 523.25]
+      };
+      const freqs = chordMap[targetKey] || chordMap.chill;
+      const sampleRate = 22050;
+      const durationSec = 6;
+      const totalSamples = sampleRate * durationSec;
+      const samples = new Float32Array(totalSamples);
+      for (let i = 0; i < totalSamples; i++) {
+        const t = i / sampleRate;
+        const env = Math.min(1, t / 0.35) * Math.min(1, (durationSec - t) / 0.45);
+        const pulse = 0.65 + 0.35 * Math.sin(2 * Math.PI * (targetKey === 'hype' ? 2.0 : 1.0) * t);
+        let val = 0;
+        for (let c = 0; c < freqs.length; c++) {
+          val += Math.sin(2 * Math.PI * freqs[c] * t) * (c === 0 ? 0.24 : 0.14);
+        }
+        val += Math.sin(2 * Math.PI * (freqs[2] * 2) * t) * Math.max(0, Math.sin(Math.PI * t * 2)) * 0.08;
+        samples[i] = Math.max(-0.92, Math.min(0.92, val * env * pulse));
+      }
+
+      this.recordedBlob = this._encodeWavFromFloat32(samples, sampleRate);
+      if (this.recordedUrl) {
+        try { URL.revokeObjectURL(this.recordedUrl); } catch (_) {}
+      }
+      this.recordedUrl = URL.createObjectURL(this.recordedBlob);
+      this.recordDuration = durationSec;
+      this.dominantPalette = targetKey;
+      this.moodCounts = { hype: 0, chill: 0, electric: 0, warm: 0, [targetKey]: 12 };
+      this.f0Accum = freqs[0] * 10;
+      this.f0Count = 10;
+      this.peakRms = 0.34;
+      this.moodTimeline = [];
+      for (let s = 0; s < durationSec * 2; s++) {
+        const tm = Number((s * 0.5).toFixed(1));
+        this.moodTimeline.push({
+          t: tm,
+          mood: targetKey,
+          rms: Number((0.18 + 0.12 * Math.abs(Math.sin(s * 0.7))).toFixed(3)),
+          f0: Math.round(freqs[0])
+        });
+      }
+      this.composerState = 'preview';
+      if (this.composerRenderer) {
+        this.composerRenderer.setPalette(targetKey);
+        this.composerRenderer.setVoiceMetrics(0.55, freqs[0], 0.4);
+        this.composerRenderer.triggerBurst(0.7);
+      }
+      this.updateComposerBadge(targetKey, freqs[0], 0.55);
+      this.updateComposerUI();
+      notify(`Synth ${getPalette(targetKey).label} Aura ready — preview or post now!`, 'success');
+    }
+
     injectStyles() {
       if (document.getElementById('nexMoodRippleStyles')) return;
       const style = document.createElement('style');
@@ -1923,6 +2020,10 @@
               </div>
               <input type="text" id="nexMoodCaptionInput" class="nex-mood-caption-input" placeholder="Add a short vibe caption (optional)..." maxlength="140" autocomplete="off" />
               <div class="nex-mood-actions-row">
+                <button type="button" id="nexMoodSynthFallbackBtn" class="nex-mood-btn-secondary" title="Generate Synth Aura without mic">
+                  <i class="fa-solid fa-wave-square"></i>
+                  <span>Synth Aura</span>
+                </button>
                 <button type="button" id="nexMoodRetryBtn" class="nex-mood-btn-secondary" style="display:none;">
                   <i class="fa-solid fa-rotate-left"></i>
                   <span>Reset</span>
@@ -1943,6 +2044,9 @@
       const canvas = backdrop.querySelector('#nexMoodComposerCanvas');
       this.composerRenderer = new MoodAuraCanvasRenderer(canvas, 'chill', this.selectedStyle);
       this.composerRenderer.start((now) => this.tickComposerFrame(now));
+      requestAnimationFrame(() => {
+        try { this.composerRenderer?.syncCanvasSize(); } catch (_) {}
+      });
 
       // Bind controls
       backdrop.querySelector('#nexMoodComposerCloseBtn')?.addEventListener('click', () => this.closeComposer());
@@ -1972,6 +2076,14 @@
         this.resetComposerRecording();
       });
 
+      backdrop.querySelector('#nexMoodSynthFallbackBtn')?.addEventListener('click', async () => {
+        await this.ensureAudioContextReady();
+        const cycle = ['chill', 'warm', 'electric', 'hype'];
+        const curIdx = cycle.indexOf(this.dominantPalette);
+        const nextMood = this.composerState === 'preview' ? cycle[(curIdx + 1) % cycle.length] : (this.dominantPalette || 'chill');
+        this.generateSynthMoodRecording(nextMood);
+      });
+
       backdrop.querySelector('#nexMoodPostBtn')?.addEventListener('click', () => {
         this.publishComposerMood();
       });
@@ -1989,11 +2101,17 @@
 
     async startComposerRecording() {
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-        notify('Microphone recording is unavailable in this browser.', 'error');
+        notify('Mic unavailable — generated Synth Aura mode instead.', 'info');
+        this.generateSynthMoodRecording('chill');
         return;
       }
 
-      this.ensureAudioContext();
+      await this.ensureAudioContextReady();
+      if (!this.activeAudioCtx) {
+        notify('Web Audio recording unavailable — generated Synth Aura instead.', 'info');
+        this.generateSynthMoodRecording('chill');
+        return;
+      }
       this.analyzer.reset();
       this.moodTimeline = [];
       this.moodCounts = { hype: 0, chill: 0, electric: 0, warm: 0 };
@@ -2056,9 +2174,10 @@
           }
         }, 1000);
       } catch (err) {
-        console.warn('[MOOD RIPPLE] Mic error:', err);
+        console.warn('[MOOD RIPPLE] Mic error, switching to Synth Aura:', err);
         this.stopMicStream();
-        notify('Microphone permission required to record Mood Ripple.', 'error');
+        notify('Mic unavailable/blocked — switched to Synth Aura mode!', 'info');
+        this.generateSynthMoodRecording(this.dominantPalette || 'chill');
       }
     }
 
