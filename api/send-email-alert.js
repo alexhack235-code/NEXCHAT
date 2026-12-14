@@ -5,12 +5,18 @@ import {
   handleCors,
   authenticateRequest,
   getClientIp,
-  isAllowedAppUrl
+  isAllowedAppUrl,
+  constantTimeSafeEqual
 } from './_security.js';
+import { deriveDomainSecret } from './_fortress/securityCrypto.js';
+import { DISPOSABLE_EMAIL_DOMAINS, isDisposableEmail } from './_register-guard.js';
 
 // In-memory per-recipient rate limiter to prevent email-bombing (Max 3 emails per recipient per 15 minutes)
 const recipientRateLimitMap = new Map();
 const resetIpRecipientsMap = new Map();
+const otpVerifyRateLimitMap = new Map();
+const usedOtpNonces = new Map();
+const EPHEMERAL_OTP_FALLBACK = crypto.randomBytes(32).toString('hex');
 const STRICT_EMAIL_REGEX = /^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/;
 const SUPPORTED_EMAIL_TYPES = new Set([
   'extension_consent',
@@ -22,7 +28,9 @@ const SUPPORTED_EMAIL_TYPES = new Set([
   'test_email',
   'device_linked',
   'offline_message',
-  'early_access_registration'
+  'early_access_registration',
+  'send_email_otp',
+  'verify_email_otp'
 ]);
 
 function stripHeaderControls(val, maxLen = 200) {
@@ -56,6 +64,37 @@ function checkRecipientRateLimit(email) {
   }
   existing.count++;
   return true;
+}
+
+function pruneMapByExpiry(map, now) {
+  if (map.size < 1000) return;
+  for (const [k, v] of map.entries()) {
+    const exp = typeof v === 'number' ? v : v?.resetAt;
+    if (exp && now > exp) map.delete(k);
+  }
+}
+
+function checkOtpVerifyRateLimit(key) {
+  if (!key) return false;
+  const now = Date.now();
+  pruneMapByExpiry(otpVerifyRateLimitMap, now);
+  pruneMapByExpiry(usedOtpNonces, now);
+  const windowMs = 15 * 60 * 1000;
+  const existing = otpVerifyRateLimitMap.get(key);
+  if (!existing || now > existing.resetAt) {
+    otpVerifyRateLimitMap.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (existing.count >= 8) {
+    return false;
+  }
+  existing.count++;
+  return true;
+}
+
+function getOtpSecret() {
+  const masterSecret = process.env.NEXCHAT_SECRET || process.env.FORTRESS_API_KEY || CONFIG.GMAIL_APP_PASS || '';
+  return deriveDomainSecret(masterSecret, 'nexchat-otp-enclave-v1', EPHEMERAL_OTP_FALLBACK);
 }
 import { createRequire } from 'module';
 
@@ -131,13 +170,22 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Valid recipient email is required.' });
     }
 
-    // Security Gate: Non-reset alerts (extensions, device links, telemetry) require auth or app secret
+    // Security Gate: Non-reset alerts (extensions, device links, telemetry, OTP) require auth or app secret
     const { user: authUser, hasValidSecret } = await authenticateRequest(req);
     const isAuthorizedCaller = Boolean(authUser || hasValidSecret);
     if (type !== 'password_reset' && !isAuthorizedCaller) {
       return res.status(401).json({
         success: false,
         error: 'Unauthorized. Authentication or app signature required to dispatch this email alert type.',
+        code: 'AUTH_REQUIRED'
+      });
+    }
+
+    const callerUid = authUser?.uid || (hasValidSecret ? stripHeaderControls(data.uid || body.uid || '', 128) : '');
+    if ((type === 'send_email_otp' || type === 'verify_email_otp') && !callerUid) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authenticated user session (UID) is required for email OTP verification.',
         code: 'AUTH_REQUIRED'
       });
     }
@@ -164,12 +212,272 @@ export default async function handler(req, res) {
       }
     }
 
-    // Per-recipient anti-bombing guard
-    if (!checkRecipientRateLimit(toEmail)) {
+    // Per-recipient anti-bombing guard (exempt verify_email_otp, which uses dedicated OTP rate limiting)
+    if (type === 'verify_email_otp') {
+      if (!checkOtpVerifyRateLimit(`${callerUid}:${toEmail}`)) {
+        return res.status(429).json({
+          success: false,
+          error: 'Too many verification attempts. Please wait 15 minutes before retrying.',
+          code: 'OTP_RATE_LIMITED'
+        });
+      }
+    } else if (!checkRecipientRateLimit(toEmail)) {
       return res.status(429).json({
         success: false,
         error: 'Too many email dispatches requested for this address. Please wait 15 minutes before requesting again.',
         code: 'RECIPIENT_RATE_LIMITED'
+      });
+    }
+
+    if (type === 'send_email_otp') {
+      const emailDomain = toEmail.split('@')[1] || '';
+      if (isDisposableEmail(toEmail) || DISPOSABLE_EMAIL_DOMAINS.has(emailDomain)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Disposable or temporary email addresses are blocked for security.',
+          code: 'DISPOSABLE_EMAIL_BLOCKED'
+        });
+      }
+
+      const otpKind = stripHeaderControls(data.kind || 'email', 32) || 'email';
+      if (authUser?.email && otpKind !== 'developer_gmail' && toEmail !== authUser.email.toLowerCase()) {
+        return res.status(403).json({
+          success: false,
+          error: 'Recipient email must match your authenticated account email.',
+          code: 'EMAIL_MISMATCH'
+        });
+      }
+
+      const otpSecret = getOtpSecret();
+      const code = String(crypto.randomInt(100000, 1000000));
+      const nonce = crypto.randomBytes(16).toString('hex');
+      const exp = Date.now() + 15 * 60 * 1000;
+      const codeHash = crypto
+        .createHmac('sha256', otpSecret)
+        .update(`${callerUid}:${toEmail}:${nonce}:${code}`)
+        .digest('hex');
+
+      const payload = {
+        uid: callerUid,
+        email: toEmail,
+        kind: otpKind,
+        nonce,
+        codeHash,
+        exp
+      };
+      const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+      const sig = crypto.createHmac('sha256', otpSecret).update(b64).digest('base64url');
+      const challengeToken = `${b64}.${sig}`;
+
+      const rawHandle = stripHeaderControls(data.username || data.handle || toEmail.split('@')[0], 64) || 'Operative';
+      const safeHandle = escapeHtml(rawHandle);
+      const safeCode = escapeHtml(code);
+      const safeKind = escapeHtml(otpKind.toUpperCase());
+      const safeIp = escapeHtml(stripHeaderControls(clientIp, 64));
+      const safeUtc = escapeHtml(new Date().toUTCString());
+      const otpSubject = stripHeaderControls('[NEXCHAT FORTRESS] Email Verification Password (Expires in 15 min)', 160);
+      const safeTitleSubject = escapeHtml(otpSubject);
+
+      const otpHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${safeTitleSubject}</title>
+</head>
+<body style="margin: 0; padding: 24px 12px; background-color: #03060d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #f1f5f9;">
+  <table role="presentation" align="center" width="100%" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background-color: #070c18; border: 1px solid rgba(0, 240, 118, 0.38); border-radius: 16px; overflow: hidden; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.85);">
+    <tr>
+      <td style="padding: 26px 30px; background: linear-gradient(135deg, rgba(6, 16, 30, 0.98), rgba(10, 24, 48, 0.95)); border-bottom: 1px solid rgba(0, 240, 118, 0.25);">
+        <div style="font-family: monospace; font-size: 10px; font-weight: 800; color: #00f076; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 8px;">
+          FORTRESS CRYPTOGRAPHIC CHALLENGE &bull; ${safeKind}
+        </div>
+        <h1 style="margin: 0; font-size: 21px; font-weight: 800; color: #ffffff; letter-spacing: 1px; text-transform: uppercase;">
+          NEXCHAT <span style="color: #00d4ff;">//</span> IDENTITY VERIFICATION
+        </h1>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding: 30px;">
+        <p style="margin: 0 0 14px; font-size: 15px; color: #f8fafc; font-weight: 600;">
+          Operative <span style="color: #00f076;">${safeHandle}</span>,
+        </p>
+        <p style="margin: 0 0 22px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
+          Enter the single-use 6-digit Verification Password below to bind and authenticate this email address inside the NEXCHAT Fortress enclave.
+        </p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin: 20px 0 24px;">
+          <tr>
+            <td align="center" style="background-color: #0b1324; border: 1.5px dashed rgba(0, 212, 255, 0.55); border-radius: 12px; padding: 22px 16px;">
+              <div style="font-family: monospace; font-size: 11px; font-weight: 700; color: #94a3b8; letter-spacing: 1.8px; text-transform: uppercase;">
+                VERIFICATION PASSWORD
+              </div>
+              <div style="font-family: 'Courier New', Courier, monospace; font-size: 36px; font-weight: 900; letter-spacing: 10px; color: #00f076; margin: 10px 0 8px;">
+                ${safeCode}
+              </div>
+              <div style="font-size: 12px; color: #94a3b8;">
+                Expires in <strong style="color: #ffffff;">15 minutes</strong> &bull; Single-use only
+              </div>
+            </td>
+          </tr>
+        </table>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #080d1a; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; font-family: monospace; font-size: 11px; margin-bottom: 20px;">
+          <tr>
+            <td style="padding: 9px 14px; color: #64748b; border-bottom: 1px solid rgba(255, 255, 255, 0.05);">ACCOUNT HANDLE</td>
+            <td style="padding: 9px 14px; color: #00d4ff; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, 0.05);">${safeHandle}</td>
+          </tr>
+          <tr>
+            <td style="padding: 9px 14px; color: #64748b; border-bottom: 1px solid rgba(255, 255, 255, 0.05);">ORIGIN IP</td>
+            <td style="padding: 9px 14px; color: #00f076; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, 0.05);">${safeIp}</td>
+          </tr>
+          <tr>
+            <td style="padding: 9px 14px; color: #64748b;">TIMESTAMP (UTC)</td>
+            <td style="padding: 9px 14px; color: #cbd5e1; text-align: right;">${safeUtc}</td>
+          </tr>
+        </table>
+        <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+          If you did not request this verification challenge, discard this transmission immediately. Never share your Verification Password with anyone.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding: 18px 30px; background-color: #040710; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center; font-family: monospace; font-size: 10px; color: #475569;">
+        NEXCHAT SENTINEL &bull; FORTRESS OTP ENCLAVE &bull; ZERO-TRUST ARCHITECTURE
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+      `;
+
+      const otpText = [
+        `NEXCHAT FORTRESS // IDENTITY VERIFICATION`,
+        `Operative: ${rawHandle}`,
+        `Verification Password: ${code}`,
+        `Expiry: 15 minutes (Single-use only)`,
+        `Purpose: ${otpKind}`,
+        `Origin IP: ${stripHeaderControls(clientIp, 64)}`,
+        `If you did not request this code, ignore this message.`
+      ].join('\n');
+
+      const emailResult = await sendNotificationEmail({
+        to: toEmail,
+        subject: otpSubject,
+        html: otpHtml,
+        text: otpText
+      });
+
+      return res.status(200).json({
+        success: true,
+        challengeToken,
+        expiresAt: exp,
+        email: toEmail,
+        provider: emailResult.provider || 'gmail_smtp'
+      });
+    }
+
+    if (type === 'verify_email_otp') {
+      const challengeToken = String(data.challengeToken || body.challengeToken || '').trim();
+      const candidateCode = String(data.code || body.code || '').trim();
+      if (!challengeToken || !candidateCode || challengeToken.length > 4096) {
+        return res.status(400).json({
+          success: false,
+          error: 'Verification challenge token and 6-digit code are required.',
+          code: 'INVALID_OTP_REQUEST'
+        });
+      }
+
+      const tokenParts = challengeToken.split('.');
+      if (tokenParts.length !== 2 || !tokenParts[0] || !tokenParts[1]) {
+        return res.status(400).json({
+          success: false,
+          error: 'Malformed verification challenge token.',
+          code: 'INVALID_CHALLENGE'
+        });
+      }
+
+      const [b64, sig] = tokenParts;
+      const otpSecret = getOtpSecret();
+      const expectedSig = crypto.createHmac('sha256', otpSecret).update(b64).digest('base64url');
+      if (!constantTimeSafeEqual(sig, expectedSig)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid or tampered verification challenge.',
+          code: 'INVALID_CHALLENGE'
+        });
+      }
+
+      let payload = null;
+      try {
+        payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+      } catch (_) {
+        payload = null;
+      }
+
+      if (!payload || typeof payload !== 'object' || !payload.nonce || !payload.codeHash) {
+        return res.status(400).json({
+          success: false,
+          error: 'Corrupted verification challenge payload.',
+          code: 'INVALID_CHALLENGE'
+        });
+      }
+
+      if (payload.uid !== callerUid || payload.email !== toEmail) {
+        return res.status(403).json({
+          success: false,
+          error: 'Verification challenge does not match the authenticated account or email.',
+          code: 'CHALLENGE_MISMATCH'
+        });
+      }
+
+      if (typeof payload.exp !== 'number' || Date.now() > payload.exp) {
+        return res.status(400).json({
+          success: false,
+          error: 'Verification code has expired. Please request a new code.',
+          code: 'OTP_EXPIRED'
+        });
+      }
+
+      const usedExp = usedOtpNonces.get(payload.nonce);
+      if (usedExp && Date.now() <= usedExp) {
+        return res.status(400).json({
+          success: false,
+          error: 'Verification code has already been used. Please request a new code.',
+          code: 'OTP_ALREADY_USED'
+        });
+      }
+
+      const candidateHash = crypto
+        .createHmac('sha256', otpSecret)
+        .update(`${callerUid}:${toEmail}:${payload.nonce}:${candidateCode}`)
+        .digest('hex');
+
+      if (!constantTimeSafeEqual(candidateHash, String(payload.codeHash))) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid verification code. Please double-check your inbox.',
+          code: 'INVALID_OTP'
+        });
+      }
+
+      usedOtpNonces.set(payload.nonce, payload.exp);
+      const emailVerifiedAt = Date.now();
+      const emailOtpProof = crypto
+        .createHmac('sha256', otpSecret)
+        .update(`verified:${callerUid}:${toEmail}`)
+        .digest('hex');
+      const devOtpProof = payload.kind === 'developer_gmail'
+        ? crypto.createHmac('sha256', otpSecret).update(`dev:${callerUid}:${toEmail}`).digest('hex')
+        : null;
+
+      return res.status(200).json({
+        success: true,
+        verified: true,
+        email: toEmail,
+        kind: payload.kind,
+        emailVerifiedAt,
+        emailOtpProof,
+        ...(devOtpProof ? { devOtpProof } : {})
       });
     }
 

@@ -455,6 +455,7 @@ function scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, expectedGen) {
   }, 180);
 }
 import { app, auth, db, rtdb, secondaryDb } from "./firebase-config.js";
+import { openEmailVerificationOtpDialog } from "./src/js/nex-email-otp-ui.js";
 import { chronexAI } from "./chronex-ai-service.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
@@ -4141,7 +4142,9 @@ if (infoSidebar) infoSidebar.style.display = 'none';
 const _nexQuickProfileCache = new Map();
 const _nexMutualGroupsCache = new Map();
 const _NEX_FALLBACK_TIERS = {
-  TIER_BEGINNER: { key: 'TIER_BEGINNER', title: 'Beginner Verified', subtitle: 'Rising Talent & Verified Identity', icon: 'fa-circle-check', color: '#10b981', glow: 'rgba(16, 185, 129, 0.45)' },
+  EMAIL_VERIFIED_GREEN: { key: 'EMAIL_VERIFIED_GREEN', title: 'Verified Account', subtitle: 'Email Ownership Verified', icon: 'fa-circle-check', color: '#10b981', glow: 'rgba(16, 185, 129, 0.45)' },
+  DEV_GITHUB_FORGE: { key: 'DEV_GITHUB_FORGE', title: 'NEX//FORGE GitHub Developer', subtitle: 'Cryptographic GitHub & Conduit Identity', icon: 'fa-code-branch', color: '#00ffd5', glow: 'rgba(0, 255, 213, 0.72)' },
+  TIER_BEGINNER: { key: 'TIER_BEGINNER', title: 'Verified Account', subtitle: 'Email Ownership Verified', icon: 'fa-circle-check', color: '#10b981', glow: 'rgba(16, 185, 129, 0.45)' },
   TIER_PRO: { key: 'TIER_PRO', title: 'Pro Creator (X Blue)', subtitle: 'Official Blue Checkmark Standard', icon: 'fa-circle-check', color: '#1d9bf0', glow: 'rgba(29, 155, 240, 0.5)' },
   TIER_PRO_MAX: { key: 'TIER_PRO_MAX', title: 'Pro Master (Premium+ Ultra)', subtitle: 'High-Velocity Top Creator', icon: 'fa-certificate', color: '#00f2ff', glow: 'rgba(0, 242, 255, 0.55)' },
   TIER_BUSINESS_GOLD: { key: 'TIER_BUSINESS_GOLD', title: 'Verified Business & Studio (X Gold)', subtitle: 'Official Organization Gold Check', icon: 'fa-certificate', color: '#ffd700', glow: 'rgba(255, 215, 0, 0.55)' },
@@ -4154,13 +4157,15 @@ const _NEX_FALLBACK_TIERS = {
 function _resolveNexVerificationTier(userData = {}, seedData = {}) {
   const rawKey = userData?.verificationBadge || userData?.verificationTier || userData?.verifiedTier ||
     seedData?.verificationBadge || seedData?.verificationTier || null;
+  const isEmailOk = Boolean(userData?.emailVerified || seedData?.emailVerified);
+  const isDevOk = Boolean(userData?.isDeveloper || seedData?.isDeveloper || userData?.authProvider === 'github' || userData?.githubUsername);
   const isTruthVerified = Boolean(
     userData?.isVerified || userData?.verified || userData?.isNexVerified ||
-    seedData?.isVerified || (rawKey && rawKey !== 'NONE' && rawKey !== 'none')
+    seedData?.isVerified || isEmailOk || (rawKey && rawKey !== 'NONE' && rawKey !== 'none')
   );
   const effectiveKey = (rawKey && rawKey !== 'NONE' && rawKey !== 'none')
     ? rawKey
-    : (isTruthVerified ? 'TIER_PRO' : null);
+    : (isDevOk ? 'DEV_GITHUB_FORGE' : (isEmailOk ? 'EMAIL_VERIFIED_GREEN' : (isTruthVerified ? 'TIER_PRO' : null)));
 
   if (effectiveKey) {
     if (window.NexVerificationCatalog && typeof window.NexVerificationCatalog.getVerificationTier === 'function') {
@@ -4754,7 +4759,8 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
       username: String(d.username || initialHandle || '').replace(/^@/, ''),
       avatar: d.profilePic || d.profilePicUrl || d.photoURL || initialAvatar,
       bio: d.bio || d.about || d.statusText || initialBio,
-      isVerified: Boolean(d.isVerified || d.verified || d.isNexVerified || (d.verificationBadge && d.verificationBadge !== 'NONE')),
+      isVerified: Boolean(d.isVerified || d.verified || d.isNexVerified || d.emailVerified || (d.verificationBadge && d.verificationBadge !== 'NONE')),
+      emailVerified: Boolean(d.emailVerified),
       verificationBadge: d.verificationBadge || d.verificationTier || d.verifiedTier || null,
       isDeveloper: Boolean(d.isDeveloper || d.authProvider === 'github' || d.githubUsername),
       authProvider: d.authProvider || '',
@@ -7473,9 +7479,9 @@ const isGroup = !!item.isGroup;
     const targetUid = item.uid || item.id;
     const rawName = item.name || item.username || (isGroup ? 'Unnamed Group' : (isAi ? 'Chronex AI' : 'Cyber User'));
     const displayName = escapeHtml(rawName);
-    const isVerifiedUser = !isGroup && !isAi && Boolean(item.isVerified || (item.verificationBadge && item.verificationBadge !== 'NONE'));
+    const isVerifiedUser = !isGroup && !isAi && Boolean(item.isVerified || item.verified || item.isNexVerified || item.emailVerified || (item.verificationBadge && item.verificationBadge !== 'NONE'));
     const badgeHtml = isVerifiedUser
-? `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User" style="display: inline-flex; align-items: center; margin-left: 4px;"><i class="fa-solid fa-circle-check" style="color: #00ff66; font-size: 12px;"></i></span>`
+? `<span class="nex-verified-badge tg-verified-badge is-email-green" title="Verified NEX User" style="display: inline-flex; align-items: center; margin-left: 4px;"><i class="fa-solid fa-circle-check" style="color: #10b981; font-size: 12px;"></i></span>`
 : '';
     const handle = isGroup
 ? `Group · ${item.members?.length || 0} members`
@@ -10235,6 +10241,7 @@ function renderDeveloperBadgeHtml(userData, compact = false) {
     : (Array.isArray(stats.repositories) ? stats.repositories.reduce((sum, r) => sum + Number(r?.forks || 0), 0) : 0);
   const tier = escapeHtml(stats.tier || 'Developer');
   const ghUser = escapeHtml(userData.githubUsername || stats.username || '');
+  const hasGmailVerified = Boolean(userData.emailVerified);
   const payload = encodeURIComponent(JSON.stringify({
     name: userData.name || userData.displayName || userData.username || ghUser || 'Developer',
     isDeveloper: true,
@@ -10243,10 +10250,11 @@ function renderDeveloperBadgeHtml(userData, compact = false) {
     githubProfileUrl: userData.githubProfileUrl || stats.profileUrl || '',
     githubStats: stats
   }));
+  const crestSvg = `<svg class="nex-dev-crest-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><polygon points="12,1.5 21.5,7 21.5,17 12,22.5 2.5,17 2.5,7" stroke="#00ffd5" stroke-width="1.8" fill="rgba(0,255,213,0.14)"/><path d="M9 9.5L6.5 12L9 14.5M15 9.5L17.5 12L15 14.5M13 8.5L11 15.5" stroke="#00ff88" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   if (compact) {
-    return `<span class="nex-dev-badge nex-dev-badge-mini" data-dev-payload="${payload}" title="Verified GitHub ${tier} (@${ghUser}) · ${repos} repos · ${stars} stars · ${forks} forks" style="display:inline-flex;align-items:center;gap:4px;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> DEV <i class="fa-solid fa-star" style="color:#fbbf24;font-size:9px;"></i> ${stars}</span>`;
+    return `<span class="nex-dev-badge nex-dev-forge-badge is-compact" data-dev-payload="${payload}" title="NEX//FORGE GitHub Developer (@${ghUser})${hasGmailVerified ? ' · Gmail Verified' : ''} · ${repos} repos · ${stars} stars">${crestSvg}<i class="fa-brands fa-github"></i><span>NEX//DEV</span><i class="fa-solid fa-star" style="color:#fbbf24;font-size:8.5px;"></i><span>${stars}</span></span>`;
   }
-  return `<span class="nex-dev-badge" data-dev-payload="${payload}" title="Click to view all GitHub repositories, commits & forks" style="display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;cursor:pointer;vertical-align:middle;"><i class="fa-brands fa-github"></i> ${tier} · <i class="fa-solid fa-star" style="color:#fbbf24;font-size:10px;"></i> ${stars} · ${repos} repos · ${forks} forks</span>`;
+  return `<span class="nex-dev-badge nex-dev-forge-badge" data-dev-payload="${payload}" title="NEX//FORGE GitHub Developer (@${ghUser}) · Click for repositories & commits">${crestSvg}<i class="fa-brands fa-github"></i><span>NEX//FORGE ${tier}</span>${hasGmailVerified ? '<i class="fa-solid fa-circle-check" style="color:#10b981;font-size:10px;" title="Gmail Verified"></i>' : ''}<span>· ${repos}r · ${stars}s · ${forks}f</span></span>`;
 }
 window.renderDeveloperBadgeHtml = renderDeveloperBadgeHtml;
 
@@ -13042,6 +13050,10 @@ tacticalMeshBanner.style.display = 'flex';
 tacticalMeshBanner.style.display = 'none';
     }
   }
+const unverifiedWarnEl = document.getElementById('nexUnverifiedUserWarningBanner');
+if (unverifiedWarnEl) {
+  unverifiedWarnEl.style.display = 'none';
+}
 if (chatType === 'ai' || uid === 'chronex-ai') {
     if (chronexControls) {
       chronexControls.style.setProperty('display', 'flex', 'important');
@@ -13178,10 +13190,25 @@ updateChatProfileDisplay(freshName, freshPic, statusText);
 if (window.NexPresenceEngine && typeof window.NexPresenceEngine.syncActiveChatPartner === 'function') {
             window.NexPresenceEngine.syncActiveChatPartner(uid, freshName);
           }
-const isVerifiedUser = Boolean(userData.isVerified || (userData.verificationBadge && userData.verificationBadge !== 'NONE'));
+const isEmailVerifiedUser = Boolean(userData.emailVerified);
+const isTierVerified = Boolean(userData.isVerified || userData.verified || userData.isNexVerified || (userData.verificationBadge && userData.verificationBadge !== 'NONE'));
+const isDevAccount = Boolean(userData.isDeveloper || userData.authProvider === 'github' || userData.githubUsername);
+const isVerifiedUser = isEmailVerifiedUser || isTierVerified;
 const devBadgeHtml = renderDeveloperBadgeHtml(userData, false);
+const unverifiedBanner = document.getElementById('nexUnverifiedUserWarningBanner');
+const unverifiedText = document.getElementById('nexUnverifiedUserWarningText');
+if (unverifiedBanner) {
+  if (!isVerifiedUser && !isDevAccount) {
+    if (unverifiedText) {
+      unverifiedText.textContent = `Unverified Account Warning: ${freshName} has not verified their email address. Unverified accounts might be automated bots or impersonators/scammers.`;
+    }
+    unverifiedBanner.style.display = 'flex';
+  } else {
+    unverifiedBanner.style.display = 'none';
+  }
+}
 if (isVerifiedUser || devBadgeHtml) {
-            const badgeHtml = isVerifiedUser ? `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User" style="display: inline-flex; align-items: center; margin-left: 6px;"><i class="fa-solid fa-circle-check" style="color: #00ff66; font-size: 13px;"></i></span>` : '';
+            const badgeHtml = isVerifiedUser ? `<span class="nex-verified-badge tg-verified-badge is-email-green" title="${isEmailVerifiedUser ? 'Verified Email Account' : 'Verified NEX User'}" style="display: inline-flex; align-items: center; margin-left: 6px;"><i class="fa-solid fa-circle-check" style="color: #10b981; font-size: 13px;"></i></span>` : '';
             const activeChatName = document.getElementById("activeChatName");
 if (activeChatName) {
               activeChatName.innerHTML = `${escapeHtml(freshName)} ${badgeHtml}${devBadgeHtml}`;
@@ -18199,6 +18226,95 @@ setTimeout(() => {
     });
   }
 }
+function syncSettingsEmailVerificationState(uData = {}) {
+  const emailVerified = Boolean(uData?.emailVerified || uData?.isVerified || uData?.verified || uData?.isNexVerified);
+  const isDev = Boolean(uData?.isDeveloper || uData?.authProvider === 'github' || uData?.githubUsername);
+  const emailAddr = uData?.verifiedEmailAddress || uData?.email || window.myEmail || auth?.currentUser?.email || '';
+  const heroBadge = document.getElementById('settingsHeroAchievementBadge');
+  const heroTick = document.getElementById('settingsHeroVerifiedTick');
+  const heroStatus = document.getElementById('settingsHeroStatusText');
+  const cardIcon = document.getElementById('settingsEmailVerifyIcon');
+  const cardBadge = document.getElementById('settingsEmailVerifyStatusBadge');
+  const cardSub = document.getElementById('settingsEmailVerifySubtitle');
+  const verifyBtn = document.getElementById('btnSettingsVerifyEmailNow');
+
+  if (heroTick) {
+    heroTick.style.display = (emailVerified || isDev) ? 'inline-flex' : 'none';
+  }
+  if (heroBadge) {
+    heroBadge.innerHTML = isDev
+      ? '<i class="fa-brands fa-github"></i> <span>NEX//FORGE Developer</span>'
+      : (emailVerified
+        ? '<i class="fa-solid fa-circle-check" style="color:#10b981;"></i> <span>Verified Account</span>'
+        : '<i class="fa-solid fa-shield-halved" style="color:#f59e0b;"></i> <span>Unverified Account</span>');
+  }
+  if (heroStatus) {
+    heroStatus.innerHTML = emailVerified
+      ? '<span class="status-online-dot"></span> Active · Email Ownership Verified'
+      : (isDev
+        ? '<span class="status-online-dot"></span> Active · NEX//FORGE Developer Crest'
+        : '<span class="status-online-dot"></span> Active · Identity Verification Pending');
+  }
+  if (cardIcon) {
+    cardIcon.classList.toggle('is-verified', emailVerified);
+    cardIcon.innerHTML = emailVerified
+      ? '<i class="fa-solid fa-circle-check"></i>'
+      : '<i class="fa-solid fa-triangle-exclamation"></i>';
+  }
+  if (cardBadge) {
+    cardBadge.classList.toggle('is-verified', emailVerified);
+    cardBadge.classList.toggle('is-unverified', !emailVerified);
+    cardBadge.innerHTML = emailVerified
+      ? '<i class="fa-solid fa-circle-check"></i> Green Verified'
+      : 'Unverified';
+  }
+  if (cardSub) {
+    cardSub.textContent = emailVerified
+      ? `Email ownership verified (${emailAddr || 'Active account'}). Your green verification checkmark is active across NEXCHAT.`
+      : 'You skipped verification or have not verified yet. New contacts see a caution warning until you verify via email code.';
+  }
+  if (verifyBtn) {
+    verifyBtn.style.display = emailVerified ? 'none' : 'inline-flex';
+    if (!verifyBtn.dataset.bound) {
+      verifyBtn.dataset.bound = 'true';
+      verifyBtn.addEventListener('click', async () => {
+        const currentAuthUser = auth?.currentUser;
+        if (!currentAuthUser) {
+          showNotif('Please sign in first to verify your email.', 'error');
+          return;
+        }
+        const targetEmail = (window.currentUserData?.email || window.myEmail || currentAuthUser.email || '').trim().toLowerCase();
+        await openEmailVerificationOtpDialog({
+          user: currentAuthUser,
+          email: targetEmail,
+          username: window.myUsername || currentAuthUser.displayName || 'Operative',
+          mode: 'settings',
+          allowEmailInput: !targetEmail,
+          onVerified: async (otpRes) => {
+            const existingBadge = window.currentUserData?.verificationBadge;
+            const patch = {
+              emailVerified: true,
+              emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
+              emailOtpProof: otpRes.emailOtpProof,
+              verifiedEmailAddress: otpRes.email || targetEmail,
+              emailVerificationSkipped: false,
+              verificationBadge: (existingBadge && existingBadge !== 'NONE') ? existingBadge : 'EMAIL_VERIFIED_GREEN'
+            };
+            await setDoc(doc(db, 'users', currentAuthUser.uid), patch, { merge: true });
+            window.currentUserData = Object.assign({}, window.currentUserData || {}, patch);
+            syncSettingsEmailVerificationState(window.currentUserData);
+            if (typeof loadContacts === 'function') loadContacts().catch(() => {});
+            if (typeof showNotif === 'function') {
+              showNotif('Email verified! Your Green Verification Badge is now active.', 'success', 3500);
+            }
+          }
+        });
+      });
+    }
+  }
+}
+window.syncSettingsEmailVerificationState = syncSettingsEmailVerificationState;
+
 function openSettingsModal() {
   const modal = document.getElementById("settingsModal");
   if (modal) {
@@ -18432,6 +18548,7 @@ function renderSettingsDeveloperSection(containerEl, userData) {
 if (tabPic && currentPic) tabPic.src = currentPic;
 if (tabName) tabName.textContent = currentName;
 if (tabHandle) tabHandle.textContent = currentHandle;
+syncSettingsEmailVerificationState(window.currentUserData || {});
 const settingsDevCard = document.getElementById('settingsDeveloperProfileCard');
 if (settingsDevCard && window.NexGitHubPortfolio) {
   const selfData = window.currentUserData || {};
@@ -18441,6 +18558,7 @@ if (settingsDevCard && window.NexGitHubPortfolio) {
       if (snap && snap.exists()) {
         const d = snap.data() || {};
         window.currentUserData = Object.assign({}, window.currentUserData || {}, d);
+        syncSettingsEmailVerificationState(window.currentUserData);
         const activeInput = settingsDevCard.querySelector('#settingsGithubUsernameInput');
         const userTyping = activeInput && (document.activeElement === activeInput || activeInput.value.trim().length > 0);
         if (window.NexGitHubPortfolio.isDeveloperAccount(window.currentUserData) || !userTyping) {
@@ -20371,6 +20489,79 @@ testImg.onerror = () => {
   };
 testImg.src = profilePic;
 }
+async function _nexResolveCurrentIpHash() {
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 2200);
+    const resp = await fetch('/api/register-guard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'preflight', email: window.myEmail || '' }),
+      signal: controller.signal
+    }).finally(() => clearTimeout(tid));
+    if (resp && resp.ok) {
+      const data = await resp.json().catch(() => null);
+      if (data?.ipHash && /^[a-f0-9]{64}$/.test(data.ipHash)) return data.ipHash;
+    }
+  } catch (_) {}
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 2200);
+    const r = await fetch('https://api.ipify.org?format=json', { signal: controller.signal }).finally(() => clearTimeout(tid));
+    const d = r && r.ok ? await r.json().catch(() => null) : null;
+    if (d?.ip && globalThis.crypto?.subtle) {
+      const buf = new TextEncoder().encode(`nex_signup_v1:${String(d.ip).trim().toLowerCase()}`);
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
+  if (!user || !user.uid || userData?.isSuperAdmin === true || userData?.ipExempt === true) return true;
+  try {
+    const ipHash = await _nexResolveCurrentIpHash();
+    if (!ipHash) return true;
+    const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
+    const snap = await getDoc(quotaRef).catch(() => null);
+    if (snap && snap.exists()) {
+      const q = snap.data() || {};
+      if (q.exempt === true) return true;
+      const ownerUid = q.primaryUid || q.lastUid || '';
+      if (q.blocked === true || (ownerUid && ownerUid !== user.uid)) {
+        console.warn('[SECURITY] Duplicate IP detected for UID:', user.uid, 'owner:', ownerUid);
+        if (typeof showNotif === 'function') {
+          showNotif('Multiple accounts on same IP detected. Logging out...', 'error', 2500);
+        }
+        try {
+          localStorage.removeItem('currentUser');
+          localStorage.removeItem('myUID');
+          localStorage.removeItem('auth_uid');
+        } catch (_) {}
+        await signOut(auth).catch(() => {});
+        window.location.replace('index.html?ipDuplicateLogout=1');
+        return false;
+      }
+    } else {
+      await setDoc(quotaRef, {
+        count: 1,
+        blocked: false,
+        exempt: false,
+        primaryUid: user.uid,
+        lastUid: user.uid,
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+      if (!userData.ipHash) {
+        updateDoc(doc(db, 'users', user.uid), { ipHash }).catch(() => {});
+      }
+    }
+    return true;
+  } catch (_) {
+    return true;
+  }
+}
+
 async function setupInitialization() {
   // Prevent multiple listener setup
 if (authListenersInitialized) {
@@ -20537,7 +20728,10 @@ try {
         const userDoc = await getDoc(doc(db, "users", myUID));
 if (userDoc.exists()) {
           const userData = userDoc.data();
+          window.currentUserData = userData;
           window._nexFreshUserDocCache = { uid: myUID, data: userData, fetchedAt: Date.now(), fromSnapshot: false };
+          const ipAllowed = await _nexEnforceSingleIpOnChatInit(user, userData);
+          if (!ipAllowed) return;
           window.myContacts = userData.contacts || [];
           const freshUsername = userData.username || userData.name || userData.displayName || user.displayName || cachedUsername || "";
           if (freshUsername) {
@@ -20626,13 +20820,35 @@ console.log("? User data loaded. Username:", myUsername, "Tokens:", tokenCount);
 setupIncomingCallListener();
 setupGiftListener();
         } else {
+          const ipHash = await _nexResolveCurrentIpHash();
+          if (ipHash) {
+            const qSnap = await getDoc(doc(db, 'signup_ip_quotas', ipHash)).catch(() => null);
+            const qData = qSnap && qSnap.exists() ? (qSnap.data() || {}) : null;
+            if (qData && !qData.exempt && ((qData.primaryUid || qData.lastUid) && (qData.primaryUid || qData.lastUid) !== myUID)) {
+              await signOut(auth).catch(() => {});
+              window.location.replace('index.html?ipDuplicateLogout=1');
+              return;
+            }
+          }
           console.log("?? User document doesn't exist, creating one with 2000 tokens");
 try {
+            if (ipHash) {
+              await setDoc(doc(db, 'signup_ip_quotas', ipHash), {
+                count: 1,
+                blocked: false,
+                exempt: false,
+                primaryUid: myUID,
+                lastUid: myUID,
+                updatedAt: serverTimestamp()
+              }).catch(() => {});
+            }
             await setDoc(doc(db, "users", myUID), {
               uid: myUID,
 email: user.email || "",
 username: user.displayName || "",
 tokens: 2000,
+emailVerified: Boolean(user.emailVerified),
+...(ipHash ? { ipHash } : {}),
 online: true,
 lastSeen: serverTimestamp(),
 createdAt: serverTimestamp()
@@ -28705,15 +28921,15 @@ function _ensureChronexListItem(existingLi = null) {
 }
 
 function _buildDirectContactDisplayMeta(data) {
-  const { uid, name, pic, latestMsg, latestTime, unreadCount = 0, isVerified, verificationBadge, online, lastSeen } = data;
-  const isUserVerified = Boolean(isVerified || (verificationBadge && verificationBadge !== 'NONE'));
+  const { uid, name, pic, latestMsg, latestTime, unreadCount = 0, isVerified, emailVerified, verificationBadge, online, lastSeen } = data;
+  const isUserVerified = Boolean(isVerified || emailVerified || (verificationBadge && verificationBadge !== 'NONE'));
   let userAvatarBadgeHtml = '';
   let userVerifiedBadgeHtml = '';
   if (isUserVerified) {
-    userAvatarBadgeHtml = `<span class="avatar-verified-tick" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
-    userVerifiedBadgeHtml = `<span class="nex-verified-badge tg-verified-badge" title="Verified NEX User"><i class="fa-solid fa-circle-check"></i></span>`;
+    userAvatarBadgeHtml = `<span class="avatar-verified-tick" title="Verified NEX User" style="background:#10b981;"><i class="fa-solid fa-circle-check"></i></span>`;
+    userVerifiedBadgeHtml = `<span class="nex-verified-badge tg-verified-badge is-email-green" title="${emailVerified ? 'Verified Email Account' : 'Verified NEX User'}"><i class="fa-solid fa-circle-check" style="color:#10b981;"></i></span>`;
   }
-  if (data.isDeveloper) {
+  if (data.isDeveloper || data.authProvider === 'github' || data.githubUsername) {
     userVerifiedBadgeHtml += renderDeveloperBadgeHtml(data, true);
   }
   const isContactOnline = isUserStrictlyOnline({ online, lastSeen });
@@ -29113,8 +29329,9 @@ myContacts.forEach((uid) => {
   if (!user) return;
   const name = user.username || user.name || "User";
   const pic = user.profilePic || null;
-  const isVerified = Boolean(user.isVerified || user.verified || user.isNexVerified || (user.verificationBadge && user.verificationBadge !== 'NONE'));
-  const verificationBadge = user.verificationBadge || (isVerified ? 'VERIFIED' : null);
+  const emailVerified = Boolean(user.emailVerified);
+  const isVerified = Boolean(user.isVerified || user.verified || user.isNexVerified || emailVerified || (user.verificationBadge && user.verificationBadge !== 'NONE'));
+  const verificationBadge = user.verificationBadge || (user.isDeveloper ? 'DEV_GITHUB_FORGE' : (emailVerified ? 'EMAIL_VERIFIED_GREEN' : (isVerified ? 'VERIFIED' : null)));
   let msgInfo = latestByPartner.get(uid);
   if (!msgInfo) {
     const memMsgs = typeof getCachedDirectChatMessages === 'function' ? getCachedDirectChatMessages(myUID, uid) : null;
@@ -29136,6 +29353,7 @@ myContacts.forEach((uid) => {
     latestTime: msgInfo ? msgInfo.latestTime : null,
     unreadCount: unreadByPartner.get(uid) || 0,
     isVerified,
+    emailVerified,
     verificationBadge,
     online: user.online === true,
     lastSeen: user.lastSeen || null

@@ -13,6 +13,7 @@ service cloud.firestore {
     //   - Clans, Clan Invites, Clips, Moderation, Trust Scores, Telemetry & Audit Logs
     //   - Nexbot Configs, Security Scan Logs, Quarantine Vault, Rate Limits, Sessions
     //   - User/App Settings, Gamification, Badges, Rewards, Social Features, Stories & Streams
+    //   - Users & Signup IP Quotas (/users/{uid}, /signup_ip_quotas/{ipHash}) — strict 1 account per IP, Email OTP & Developer Verification
     //   - 5 Interactive Leapfrog Modules: vibe_clashes, beat_chains, meme_rounds, status_moods, group_vibes
     //
     // Collection: calls & callHistory
@@ -246,6 +247,73 @@ service cloud.firestore {
 
     function resourceExists() {
       return resource != null;
+    }
+
+    function isHex64(val) {
+      return val is string && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isOptHex64(field) {
+      let d = request.resource.data;
+      return !(field in d) || d[field] == null || isHex64(d[field]);
+    }
+
+    function isOptTimestampOrNum(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp || data[field] is number;
+    }
+
+    function hasEmailOtpProof(data) {
+      return 'emailOtpProof' in data && isHex64(data.emailOtpProof);
+    }
+
+    function hasGithubAuth(data) {
+      return ('firebase' in request.auth.token &&
+              request.auth.token.firebase is map &&
+              (
+                ('identities' in request.auth.token.firebase &&
+                 request.auth.token.firebase.identities is map &&
+                 'github.com' in request.auth.token.firebase.identities) ||
+                ('sign_in_provider' in request.auth.token.firebase &&
+                 request.auth.token.firebase.sign_in_provider == 'github.com')
+              )) ||
+             ('devOtpProof' in data && isHex64(data.devOtpProof));
+    }
+
+    function isAllowedSelfVerificationBadge(data) {
+      return data.verificationBadge == null ||
+             (
+               data.verificationBadge == 'EMAIL_VERIFIED_GREEN' &&
+               'emailVerified' in data &&
+               data.emailVerified == true &&
+               hasEmailOtpProof(data)
+             ) ||
+             (
+               data.verificationBadge == 'DEV_GITHUB_FORGE' &&
+               'isDeveloper' in data &&
+               data.isDeveloper == true &&
+               hasGithubAuth(data)
+             );
+    }
+
+    function isQuotaDataAllowingCreate(quotaData) {
+      return quotaData != null &&
+             (!('blocked' in quotaData) || quotaData.blocked != true) &&
+             (
+               ('exempt' in quotaData && quotaData.exempt == true) ||
+               (
+                 'count' in quotaData &&
+                 quotaData.count is int &&
+                 quotaData.count == 1 &&
+                 'lastUid' in quotaData &&
+                 quotaData.lastUid == request.auth.uid &&
+                 (!('primaryUid' in quotaData) || quotaData.primaryUid == null || quotaData.primaryUid == request.auth.uid)
+               )
+             );
+    }
+
+    function isValidSignupIpQuotaForUserCreate(ipHash) {
+      return !exists(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)) ||
+             isQuotaDataAllowingCreate(get(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)).data);
     }
 
     // Strict Audio URL validator (http(s), relative path, blob fallback, or data:audio/* up to 950KB)
@@ -846,9 +914,23 @@ service cloud.firestore {
              (!('isVerified' in data) || data.isVerified == false) &&
              (!('verified' in data) || data.verified == false) &&
              (!('isNexVerified' in data) || data.isNexVerified == false) &&
-             (!('verificationBadge' in data) || data.verificationBadge == null) &&
+             (!('verificationBadge' in data) || isAllowedSelfVerificationBadge(data)) &&
              (!('verificationTier' in data) || data.verificationTier == null) &&
              (!('verifiedTier' in data) || data.verifiedTier == null) &&
+             (!('emailVerified' in data) || (
+               data.emailVerified is bool &&
+               (
+                 data.emailVerified == false ||
+                 ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+                 hasEmailOtpProof(data)
+               )
+             )) &&
+             isOptTimestampOrNum(data, 'emailVerifiedAt') &&
+             (!('emailVerificationSkipped' in data) || data.emailVerificationSkipped == null || data.emailVerificationSkipped is bool) &&
+             isOptHex64('emailOtpProof') &&
+             optStr('devBadgeTier', 40) &&
+             isOptHex64('devOtpProof') &&
+             optStr('verifiedEmailAddress', 255) &&
              (!('tokens' in data) || (data.tokens is int && data.tokens >= 0 && data.tokens <= 2000)) &&
              optStr('name', 100) &&
              optStr('username', 100) &&
@@ -915,9 +997,31 @@ service cloud.firestore {
              (!affected.hasAny(['isVerified']) || (!('isVerified' in prev) && data.isVerified == false)) &&
              (!affected.hasAny(['verified']) || (!('verified' in prev) && data.verified == false)) &&
              (!affected.hasAny(['isNexVerified']) || (!('isNexVerified' in prev) && data.isNexVerified == false)) &&
-             (!affected.hasAny(['verificationBadge']) || (!('verificationBadge' in prev) && data.verificationBadge == null)) &&
+             (!affected.hasAny(['verificationBadge']) || (
+               (
+                 !('verificationBadge' in prev) ||
+                 prev.verificationBadge == null ||
+                 prev.verificationBadge in ['EMAIL_VERIFIED_GREEN', 'DEV_GITHUB_FORGE']
+               ) &&
+               (!('verificationBadge' in data) || isAllowedSelfVerificationBadge(data))
+             )) &&
              (!affected.hasAny(['verificationTier']) || (!('verificationTier' in prev) && data.verificationTier == null)) &&
              (!affected.hasAny(['verifiedTier']) || (!('verifiedTier' in prev) && data.verifiedTier == null)) &&
+             (!affected.hasAny(['emailVerified']) || (
+               'emailVerified' in data &&
+               data.emailVerified is bool &&
+               (
+                 data.emailVerified == false ||
+                 hasEmailOtpProof(data) ||
+                 ('email_verified' in request.auth.token && request.auth.token.email_verified == true)
+               )
+             )) &&
+             (!affected.hasAny(['emailVerifiedAt']) || isOptTimestampOrNum(data, 'emailVerifiedAt')) &&
+             (!affected.hasAny(['emailVerificationSkipped']) || !('emailVerificationSkipped' in data) || data.emailVerificationSkipped == null || data.emailVerificationSkipped is bool) &&
+             (!affected.hasAny(['emailOtpProof']) || isOptHex64('emailOtpProof')) &&
+             (!affected.hasAny(['devBadgeTier']) || optStr('devBadgeTier', 40)) &&
+             (!affected.hasAny(['devOtpProof']) || isOptHex64('devOtpProof')) &&
+             (!affected.hasAny(['verifiedEmailAddress']) || optStr('verifiedEmailAddress', 255)) &&
              (!affected.hasAny(['tokens']) || ('tokens' in data && (
                ('tokens' in prev && prev.tokens is number && prev.tokens >= 0 &&
                  ((data.tokens is number && data.tokens >= 0 && data.tokens <= prev.tokens) ||
@@ -2771,7 +2875,11 @@ service cloud.firestore {
     // ===============================================================
     match /users/{uid} {
       allow read: if isAuthenticated();
-      allow create: if isOwner(uid) && isValidUserCreate(request.resource.data);
+      allow create: if isOwner(uid) &&
+                       isValidUserCreate(request.resource.data) &&
+                       'ipHash' in request.resource.data &&
+                       isHex64(request.resource.data.ipHash) &&
+                       isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash);
       allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
                        (
                          isAuthenticated() &&
@@ -2849,6 +2957,63 @@ service cloud.firestore {
         allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']) && isValidStatusReactionWrite(reactionId);
         allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId);
       }
+    }
+
+    // PII-free SHA-256 IP signup quota lock (pre-signup get without enumeration; strict 1 account per IP unless exempt)
+    match /signup_ip_quotas/{ipHash} {
+      allow get: if isHex64(ipHash);
+      allow create: if
+        isAuthenticated() &&
+        isHex64(ipHash) &&
+        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt', 'primaryUid']) &&
+        request.resource.data.keys().hasAll(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
+        request.resource.data.count is int &&
+        request.resource.data.count == 1 &&
+        request.resource.data.blocked is bool &&
+        request.resource.data.blocked == false &&
+        request.resource.data.exempt is bool &&
+        request.resource.data.exempt == false &&
+        request.resource.data.lastUid is string &&
+        request.resource.data.lastUid == request.auth.uid &&
+        (!('primaryUid' in request.resource.data) || request.resource.data.primaryUid == request.auth.uid) &&
+        isValidTimestampOrNumber(request.resource.data.updatedAt);
+      allow update: if
+        isAuthenticated() &&
+        resource != null &&
+        isHex64(ipHash) &&
+        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt', 'primaryUid']) &&
+        request.resource.data.keys().hasAll(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
+        (!('blocked' in resource.data) || resource.data.blocked != true) &&
+        (('blocked' in resource.data && request.resource.data.blocked == resource.data.blocked) || (!('blocked' in resource.data) && request.resource.data.blocked == false)) &&
+        (('exempt' in resource.data && request.resource.data.exempt == resource.data.exempt) || (!('exempt' in resource.data) && request.resource.data.exempt == false)) &&
+        'count' in resource.data &&
+        resource.data.count is int &&
+        request.resource.data.count is int &&
+        request.resource.data.lastUid is string &&
+        request.resource.data.lastUid == request.auth.uid &&
+        isValidTimestampOrNumber(request.resource.data.updatedAt) &&
+        (
+          (
+            'exempt' in resource.data &&
+            resource.data.exempt == true &&
+            resource.data.count >= 0 &&
+            resource.data.count < 1000000 &&
+            request.resource.data.count == resource.data.count + 1 &&
+            (
+              !('primaryUid' in request.resource.data) ||
+              request.resource.data.primaryUid == request.auth.uid ||
+              ('primaryUid' in resource.data && request.resource.data.primaryUid == resource.data.primaryUid)
+            )
+          ) ||
+          (
+            resource.data.count == 1 &&
+            'lastUid' in resource.data &&
+            resource.data.lastUid == request.auth.uid &&
+            request.resource.data.count == 1 &&
+            (!('primaryUid' in resource.data) || resource.data.primaryUid == null || resource.data.primaryUid == request.auth.uid) &&
+            (!('primaryUid' in request.resource.data) || request.resource.data.primaryUid == request.auth.uid)
+          )
+        );
     }
 
     // ===============================================================

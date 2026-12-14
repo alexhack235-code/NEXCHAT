@@ -12,9 +12,9 @@ import {
 const SIGNUP_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const SIGNUP_QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_ATTEMPTS_PER_15M = 5;
-const MAX_ACCOUNTS_PER_IP_24H = 2;
+const MAX_ACCOUNTS_PER_IP_24H = 1;
 
-const DISPOSABLE_EMAIL_DOMAINS = new Set([
+export const DISPOSABLE_EMAIL_DOMAINS = new Set([
   "mailinator.com",
   "guerrillamail.com",
   "guerrillamailblock.com",
@@ -52,7 +52,7 @@ export function computeIpHash(ip) {
   return crypto.createHash("sha256").update(`nex_signup_v1:${normalized}`).digest("hex");
 }
 
-function isDisposableEmail(email) {
+export function isDisposableEmail(email) {
   const parts = String(email || "").toLowerCase().trim().split("@");
   if (parts.length !== 2 || !parts[1]) return false;
   return DISPOSABLE_EMAIL_DOMAINS.has(parts[1]);
@@ -100,6 +100,16 @@ export default async function handleRegisterGuardRequest(req, res) {
       signupCommitsByIp.set(ip, rec);
     }
     if (!rec.uids.has(verifiedUser.uid)) {
+      if (rec.uids.size >= MAX_ACCOUNTS_PER_IP_24H) {
+        return res.status(429).json({
+          allowed: false,
+          code: "IP_REGISTRATION_QUOTA",
+          ipHash,
+          count: rec.count,
+          maxAllowed: MAX_ACCOUNTS_PER_IP_24H,
+          reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} account${MAX_ACCOUNTS_PER_IP_24H === 1 ? "" : "s"} permitted per network within 24 hours.`
+        });
+      }
       rec.uids.add(verifiedUser.uid);
       rec.count = rec.uids.size;
     }
@@ -149,7 +159,7 @@ export default async function handleRegisterGuardRequest(req, res) {
       code: "IP_REGISTRATION_QUOTA",
       ipHash,
       count: committedCount,
-      reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} accounts permitted per network within 24 hours.`
+      reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} account${MAX_ACCOUNTS_PER_IP_24H === 1 ? "" : "s"} permitted per network within 24 hours.`
     });
   }
 

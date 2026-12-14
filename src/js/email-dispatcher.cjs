@@ -1,9 +1,10 @@
 /**
  * NEXCHAT Zero-Dependency Gmail & Security Email Dispatcher
- * Pure Node.js TLS SMTP Client (smtp.gmail.com:465) + Resend / Webhook Fallbacks
+ * Pure Node.js TLS SMTP Client (smtp.gmail.com:465 + 587 STARTTLS fallback) + Resend / Webhook Fallbacks
  * 100% Free Forever • No external npm modules required.
  */
 
+const net = require('net');
 const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
@@ -135,155 +136,329 @@ if (fs.existsSync(localLogoPath)) {
 }
 
 /**
- * Sends an email via pure native TLS SMTP (smtp.gmail.com:465)
+ * Formats a safe MIME payload with CRLF normalization and SMTP dot-stuffing.
  */
-function sendViaGmailSMTP(to, subject, htmlContent) {
+function buildMimePayload({ fromName, fromEmail, toEmail, subject, htmlContent, textContent }) {
+  const safeFromName = String(fromName || 'NEXCHAT Sentinel').replace(/[\r\n\x00"]/g, '').trim();
+  const normalizeAndDotStuff = (raw) =>
+    String(raw || '')
+      .replace(/\r?\n/g, '\r\n')
+      .replace(/^\./gm, '..');
+
+  const safeHtml = normalizeAndDotStuff(htmlContent);
+  const safeText = textContent ? normalizeAndDotStuff(textContent) : '';
+  const altBoundary = `----=_Alt_NexChat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const relBoundary = `----=_Part_NexChat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const bodyPartLines = safeText
+    ? [
+        `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+        '',
+        `--${altBoundary}`,
+        'Content-Type: text/plain; charset=UTF-8',
+        'Content-Transfer-Encoding: 8bit',
+        '',
+        safeText,
+        '',
+        `--${altBoundary}`,
+        'Content-Type: text/html; charset=UTF-8',
+        'Content-Transfer-Encoding: 8bit',
+        '',
+        safeHtml,
+        '',
+        `--${altBoundary}--`,
+      ]
+    : [
+        'Content-Type: text/html; charset=UTF-8',
+        'Content-Transfer-Encoding: 8bit',
+        '',
+        safeHtml,
+      ];
+
+  if (LOGO_BASE64) {
+    return [
+      `From: "${safeFromName}" <${fromEmail}>`,
+      `To: <${toEmail}>`,
+      `Subject: ${subject}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/related; boundary="${relBoundary}"`,
+      '',
+      `--${relBoundary}`,
+      ...bodyPartLines,
+      '',
+      `--${relBoundary}`,
+      'Content-Type: image/jpeg; name="logo.jpg"',
+      'Content-Transfer-Encoding: base64',
+      'Content-ID: <nexchat-logo>',
+      'Content-Disposition: inline; filename="logo.jpg"',
+      '',
+      LOGO_BASE64,
+      '',
+      `--${relBoundary}--`,
+      '\r\n.\r\n',
+    ].join('\r\n');
+  }
+
+  return [
+    `From: "${safeFromName}" <${fromEmail}>`,
+    `To: <${toEmail}>`,
+    `Subject: ${subject}`,
+    'MIME-Version: 1.0',
+    ...bodyPartLines,
+    '\r\n.\r\n',
+  ].join('\r\n');
+}
+
+/**
+ * Attaches an RFC-5321 multi-line SMTP reply parser to a socket.
+ */
+function attachSmtpReplyReader(socket, onReply) {
+  let buffer = '';
+  let currentLines = [];
+
+  const handleData = (chunk) => {
+    buffer += chunk;
+    let idx;
+    while ((idx = buffer.indexOf('\n')) !== -1) {
+      const rawLine = buffer.slice(0, idx).replace(/\r$/, '');
+      buffer = buffer.slice(idx + 1);
+      if (!rawLine) continue;
+      currentLines.push(rawLine);
+
+      const finalMatch = rawLine.match(/^(\d{3})(?:\s(.*))?$/);
+      if (finalMatch) {
+        const code = parseInt(finalMatch[1], 10);
+        const replyText = currentLines.join('\n');
+        currentLines = [];
+        onReply(code, replyText);
+      }
+    }
+  };
+
+  socket.setEncoding('utf8');
+  socket.on('data', handleData);
+  return () => socket.removeListener('data', handleData);
+}
+
+/**
+ * Outbound-only SMTP client supporting direct TLS (465) and STARTTLS (587).
+ * Never opens listening sockets or binds local ports.
+ */
+function sendSmtpSession({ mode, to, subject, htmlContent, textContent = '', timeoutMs = 12000 }) {
   return new Promise((resolve, reject) => {
-    if (!CONFIG.GMAIL_USER || !CONFIG.GMAIL_APP_PASS) {
+    const cleanUser = String(CONFIG.GMAIL_USER || '').replace(/[\r\n\x00]/g, '').trim();
+    const cleanPass = String(CONFIG.GMAIL_APP_PASS || '').replace(/\s+/g, '');
+    if (!cleanUser || !cleanPass) {
       return reject(new Error('GMAIL_USER or GMAIL_APP_PASSWORD is not configured.'));
     }
 
-    // Strip CRLF/NUL to prevent SMTP header injection / command smuggling
     const cleanTo = String(to || '').replace(/[\r\n\x00]/g, '').trim();
     const cleanSubject = String(subject || '').replace(/[\r\n\x00]/g, '').trim();
     if (!cleanTo || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(cleanTo)) {
       return reject(new Error('Invalid recipient email address'));
     }
 
-    const socket = tls.connect({
-      host: 'smtp.gmail.com',
-      port: 465,
-      rejectUnauthorized: true,
-    });
+    let settled = false;
+    let activeSocket = null;
 
-    let step = 0;
-    const cleanPass = CONFIG.GMAIL_APP_PASS.replace(/\s+/g, '');
+    const finishSuccess = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
 
-    socket.setEncoding('utf8');
+    const finishError = (err) => {
+      if (settled) return;
+      settled = true;
+      if (activeSocket && !activeSocket.destroyed) {
+        try {
+          activeSocket.destroy();
+        } catch (_) {}
+      }
+      reject(err);
+    };
 
-    socket.on('data', (data) => {
-      const code = parseInt(data.substring(0, 3), 10);
+    const runAuthenticatedSession = (tlsSock) => {
+      activeSocket = tlsSock;
+      let step = mode === 'starttls587' ? 1 : 0;
 
-      // Step 0: Server Greeting (220)
-      if (step === 0 && code === 220) {
-        socket.write('EHLO localhost\r\n');
-        step = 1;
-      }
-      // Step 1: EHLO Response (250) -> Start AUTH LOGIN
-      else if (step === 1 && code === 250) {
-        socket.write('AUTH LOGIN\r\n');
-        step = 2;
-      }
-      // Step 2: Username prompt (334) -> Send base64 email
-      else if (step === 2 && code === 334) {
-        socket.write(Buffer.from(CONFIG.GMAIL_USER).toString('base64') + '\r\n');
-        step = 3;
-      }
-      // Step 3: Password prompt (334) -> Send base64 app password
-      else if (step === 3 && code === 334) {
-        socket.write(Buffer.from(cleanPass).toString('base64') + '\r\n');
-        step = 4;
-      }
-      // Step 4: Auth Succeeded (235) -> MAIL FROM
-      else if (step === 4 && code === 235) {
-        socket.write(`MAIL FROM:<${CONFIG.GMAIL_USER}>\r\n`);
-        step = 5;
-      }
-      // Step 5: MAIL FROM Accepted (250) -> RCPT TO
-      else if (step === 5 && code === 250) {
-        socket.write(`RCPT TO:<${cleanTo}>\r\n`);
-        step = 6;
-      }
-      // Step 6: RCPT TO Accepted (250) -> DATA
-      else if (step === 6 && code === 250) {
-        socket.write('DATA\r\n');
-        step = 7;
-      }
-      // Step 7: Ready for message (354) -> Send Headers, HTML Body & Inline Attached Logo
-      else if (step === 7 && code === 354) {
-        const boundary = '----=_Part_NexChat_' + Date.now();
-        let emailData = '';
+      tlsSock.setTimeout(timeoutMs, () => {
+        finishError(new Error(`SMTP (${mode}) connection timed out after ${timeoutMs}ms`));
+      });
+      tlsSock.on('error', finishError);
 
-        if (LOGO_BASE64) {
-          emailData = [
-            `From: "${CONFIG.FROM_NAME}" <${CONFIG.GMAIL_USER}>`,
-            `To: <${cleanTo}>`,
-            `Subject: ${cleanSubject}`,
-            'MIME-Version: 1.0',
-            `Content-Type: multipart/related; boundary="${boundary}"`,
-            '',
-            `--${boundary}`,
-            'Content-Type: text/html; charset=UTF-8',
-            'Content-Transfer-Encoding: 7bit',
-            '',
-            htmlContent,
-            '',
-            `--${boundary}`,
-            'Content-Type: image/jpeg; name="logo.jpg"',
-            'Content-Transfer-Encoding: base64',
-            'Content-ID: <nexchat-logo>',
-            'Content-Disposition: inline; filename="logo.jpg"',
-            '',
-            LOGO_BASE64,
-            '',
-            `--${boundary}--`,
-            '\r\n.\r\n',
-          ].join('\r\n');
-        } else {
-          emailData = [
-            `From: "${CONFIG.FROM_NAME}" <${CONFIG.GMAIL_USER}>`,
-            `To: <${cleanTo}>`,
-            `Subject: ${cleanSubject}`,
-            'MIME-Version: 1.0',
-            `Content-Type: text/html; charset=UTF-8`,
-            '',
-            htmlContent,
-            '\r\n.\r\n',
-          ].join('\r\n');
+      attachSmtpReplyReader(tlsSock, (code, replyText) => {
+        if (settled) return;
+
+        if (code >= 400) {
+          try {
+            tlsSock.end();
+          } catch (_) {}
+          const err = new Error(`SMTP Error [${code}]: ${replyText}`);
+          err.smtpCode = code;
+          return finishError(err);
         }
 
-        socket.write(emailData);
-        step = 8;
-      }
-      // Step 8: Email queued/sent (250) -> QUIT
-      else if (step === 8 && code === 250) {
-        socket.write('QUIT\r\n');
-        socket.end();
-        resolve({ success: true, messageId: data.trim() });
-      } else if (code >= 400) {
-        socket.end();
-        reject(new Error(`SMTP Error [${code}]: ${data.trim()}`));
-      }
-    });
+        if (step === 0 && code === 220) {
+          tlsSock.write('EHLO localhost\r\n');
+          step = 1;
+        } else if (step === 1 && code === 250) {
+          tlsSock.write('AUTH LOGIN\r\n');
+          step = 2;
+        } else if (step === 2 && code === 334) {
+          tlsSock.write(Buffer.from(cleanUser).toString('base64') + '\r\n');
+          step = 3;
+        } else if (step === 3 && code === 334) {
+          tlsSock.write(Buffer.from(cleanPass).toString('base64') + '\r\n');
+          step = 4;
+        } else if (step === 4 && code === 235) {
+          tlsSock.write(`MAIL FROM:<${cleanUser}>\r\n`);
+          step = 5;
+        } else if (step === 5 && code === 250) {
+          tlsSock.write(`RCPT TO:<${cleanTo}>\r\n`);
+          step = 6;
+        } else if (step === 6 && code === 250) {
+          tlsSock.write('DATA\r\n');
+          step = 7;
+        } else if (step === 7 && code === 354) {
+          const emailData = buildMimePayload({
+            fromName: CONFIG.FROM_NAME,
+            fromEmail: cleanUser,
+            toEmail: cleanTo,
+            subject: cleanSubject,
+            htmlContent,
+            textContent,
+          });
+          tlsSock.write(emailData);
+          step = 8;
+        } else if (step === 8 && code === 250) {
+          try {
+            tlsSock.write('QUIT\r\n');
+            tlsSock.end();
+          } catch (_) {}
+          finishSuccess({ success: true, messageId: replyText.trim(), transport: mode });
+        }
+      });
 
-    socket.on('error', (err) => {
-      reject(err);
-    });
+      if (mode === 'starttls587') {
+        tlsSock.write('EHLO localhost\r\n');
+      }
+    };
 
-    socket.setTimeout(12000, () => {
-      socket.destroy();
-      reject(new Error('SMTP connection timed out after 12s'));
-    });
+    if (mode === 'starttls587') {
+      const plainSocket = net.connect({
+        host: 'smtp.gmail.com',
+        port: 587,
+      });
+      activeSocket = plainSocket;
+      let preTlsStep = 0;
+
+      const onPlainTimeout = () => {
+        finishError(new Error(`SMTP (starttls587) connection timed out after ${timeoutMs}ms`));
+      };
+      plainSocket.setTimeout(timeoutMs, onPlainTimeout);
+      plainSocket.on('error', finishError);
+
+      const detachPlainReader = attachSmtpReplyReader(plainSocket, (code, replyText) => {
+        if (settled) return;
+
+        if (code >= 400) {
+          const err = new Error(`SMTP STARTTLS Error [${code}]: ${replyText}`);
+          err.smtpCode = code;
+          return finishError(err);
+        }
+
+        if (preTlsStep === 0 && code === 220) {
+          plainSocket.write('EHLO localhost\r\n');
+          preTlsStep = 1;
+        } else if (preTlsStep === 1 && code === 250) {
+          plainSocket.write('STARTTLS\r\n');
+          preTlsStep = 2;
+        } else if (preTlsStep === 2 && code === 220) {
+          detachPlainReader();
+          plainSocket.removeListener('error', finishError);
+          plainSocket.setTimeout(0);
+
+          const upgradedTls = tls.connect({
+            socket: plainSocket,
+            servername: 'smtp.gmail.com',
+            rejectUnauthorized: true,
+          });
+          activeSocket = upgradedTls;
+          upgradedTls.setTimeout(timeoutMs, () => {
+            finishError(new Error(`SMTP (starttls587) TLS handshake timed out after ${timeoutMs}ms`));
+          });
+          upgradedTls.on('error', finishError);
+          upgradedTls.once('secureConnect', () => {
+            if (settled) return;
+            upgradedTls.removeListener('error', finishError);
+            runAuthenticatedSession(upgradedTls);
+          });
+        }
+      });
+    } else {
+      const tlsSocket = tls.connect({
+        host: 'smtp.gmail.com',
+        port: 465,
+        servername: 'smtp.gmail.com',
+        rejectUnauthorized: true,
+      });
+      runAuthenticatedSession(tlsSocket);
+    }
   });
+}
+
+/**
+ * Sends an email via pure native TLS SMTP (smtp.gmail.com:465) with automatic 587 STARTTLS fallback.
+ */
+async function sendViaGmailSMTP(to, subject, htmlContent, textContent = '') {
+  try {
+    return await sendSmtpSession({
+      mode: 'tls465',
+      to,
+      subject,
+      htmlContent,
+      textContent,
+      timeoutMs: 10000,
+    });
+  } catch (err465) {
+    // Do not retry bad credentials over 587
+    if (err465 && (err465.smtpCode === 535 || err465.smtpCode === 534)) {
+      throw err465;
+    }
+    console.warn(`[EMAIL DISPATCHER] Port 465 TLS failed (${err465.message}); trying smtp.gmail.com:587 STARTTLS fallback...`);
+    return await sendSmtpSession({
+      mode: 'starttls587',
+      to,
+      subject,
+      htmlContent,
+      textContent,
+      timeoutMs: 12000,
+    });
+  }
 }
 
 /**
  * High-level email dispatcher with automatic fallback to local sandbox log
  */
-async function sendNotificationEmail({ to, subject, htmlContent }) {
+async function sendNotificationEmail({ to, subject, htmlContent, html, text }) {
   const cleanTo = String(to || '').replace(/[\r\n\x00]/g, '').trim();
   const cleanSubject = String(subject || '').replace(/[\r\n\x00]/g, '').trim();
+  const resolvedHtml = String(htmlContent || html || '');
+  const resolvedText = typeof text === 'string' ? text : '';
+
   if (!cleanTo || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(cleanTo)) {
     throw new Error('Invalid recipient email address');
   }
   console.log(`[EMAIL DISPATCHER] Dispatching alert to: ${cleanTo} | Subject: "${cleanSubject}"`);
 
-  // 1. Try Gmail SMTP if configured
+  // 1. Try Gmail SMTP if configured (465 TLS -> 587 STARTTLS fallback)
   if (CONFIG.GMAIL_USER && CONFIG.GMAIL_APP_PASS) {
     try {
-      const res = await sendViaGmailSMTP(cleanTo, cleanSubject, htmlContent);
-      console.log(`[EMAIL DISPATCHER] Successfully sent via Gmail SMTP to: ${cleanTo}`);
-      return { success: true, provider: 'gmail_smtp', details: res };
+      const res = await sendViaGmailSMTP(cleanTo, cleanSubject, resolvedHtml, resolvedText);
+      const provider = res.transport === 'starttls587' ? 'gmail_smtp_starttls' : 'gmail_smtp';
+      console.log(`[EMAIL DISPATCHER] Successfully sent via ${provider} to: ${cleanTo}`);
+      return { success: true, provider, details: res };
     } catch (err) {
       console.error(`[EMAIL DISPATCHER] Gmail SMTP attempt failed:`, err.message);
     }
@@ -292,24 +467,28 @@ async function sendNotificationEmail({ to, subject, htmlContent }) {
   // 2. Try Resend if configured
   if (CONFIG.RESEND_API_KEY && typeof fetch !== 'undefined') {
     try {
+      const resendBody = {
+        from: `${CONFIG.FROM_NAME} <onboarding@resend.dev>`,
+        to: [cleanTo],
+        subject: cleanSubject,
+        html: resolvedHtml,
+      };
+      if (resolvedText) resendBody.text = resolvedText;
+
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${CONFIG.RESEND_API_KEY}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          from: `${CONFIG.FROM_NAME} <onboarding@resend.dev>`,
-          to: [cleanTo],
-          subject: cleanSubject,
-          html: htmlContent,
-        }),
+        body: JSON.stringify(resendBody),
       });
       const data = await resp.json();
       if (resp.ok) {
         console.log(`[EMAIL DISPATCHER] Successfully sent via Resend API to: ${cleanTo}`);
         return { success: true, provider: 'resend', details: data };
       }
+      console.error(`[EMAIL DISPATCHER] Resend API returned HTTP ${resp.status}`);
     } catch (err) {
       console.error(`[EMAIL DISPATCHER] Resend API attempt failed:`, err.message);
     }
@@ -320,7 +499,7 @@ async function sendNotificationEmail({ to, subject, htmlContent }) {
   console.log(`[SANDBOX EMAIL SIMULATOR] Email queued for: ${cleanTo}`);
   console.log(`SUBJECT: ${cleanSubject}`);
   console.log(`------------------------------------------------------------------------`);
-  console.log(`HTML BODY PREVIEW:\n${htmlContent.substring(0, 300)}...`);
+  console.log(`HTML BODY PREVIEW:\n${resolvedHtml.substring(0, 300)}...`);
   console.log(`NOTE: To send REAL emails to Gmail inboxes, add your Gmail App Password to email-config.json`);
   console.log(`========================================================================`);
 

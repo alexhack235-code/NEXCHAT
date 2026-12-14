@@ -2180,6 +2180,14 @@
             </div>
             <button type="button" class="close-banner-btn" onclick="document.getElementById('attachmentRemovedBanner').style.display='none'"><i class="fa-solid fa-xmark"></i></button>
           </div>
+          <!-- Unverified Account Caution Banner (Automated Bot / Scam Shield) -->
+          <div id="nexUnverifiedUserWarningBanner" class="nex-unverified-chat-banner" role="alert" style="display: none;">
+            <div class="nex-unverified-banner-inner">
+              <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+              <span id="nexUnverifiedUserWarningText">Unverified Account Warning: This user skipped email verification and might be a bot or scammer.</span>
+            </div>
+            <button type="button" class="close-banner-btn" aria-label="Dismiss warning" onclick="document.getElementById('nexUnverifiedUserWarningBanner').style.display='none'"><i class="fa-solid fa-xmark"></i></button>
+          </div>
         </div>
 
         <div class="messages-area chat-messages" id="messages-area" onclick="if(window.closeAttachmentHub) window.closeAttachmentHub();">
@@ -3535,20 +3543,20 @@
                         <i class="fa-solid fa-camera"></i>
                       </button>
                       <input type="file" id="settingsProfilePicInput" accept="image/*" style="display: none;" aria-label="Upload profile photo file">
-                      <div class="avatar-achievement-badge" title="Verified NEX Operative">
-                        <i class="fa-solid fa-shield-halved"></i> <span>Verified NEX User</span>
+                      <div class="avatar-achievement-badge" id="settingsHeroAchievementBadge" title="Account Verification Status">
+                        <i class="fa-solid fa-shield-halved"></i> <span>Unverified Account</span>
                       </div>
                     </div>
                     <div class="settings-profile-info">
                       <div class="settings-profile-name-row">
                         <span class="settings-profile-name" id="tabProfileName">NEX Operative</span>
-                        <span class="tg-verified-badge" title="Cryptographically Verified"><i class="fa-solid fa-circle-check"></i></span>
+                        <span class="tg-verified-badge" id="settingsHeroVerifiedTick" title="Verification Status" style="display: none;"><i class="fa-solid fa-circle-check" style="color: #10b981;"></i></span>
                         <button type="button" class="settings-profile-edit-name-btn" id="btnToggleEditUsername" title="Edit username" aria-label="Edit username">
                           <i class="fa-solid fa-pen-to-square"></i>
                         </button>
                       </div>
                       <div class="settings-profile-handle" id="tabProfileHandle">@nexchat_user</div>
-                      <div class="settings-profile-status"><span class="status-online-dot"></span> Active • Cryptographically Verified</div>
+                      <div class="settings-profile-status" id="settingsHeroStatusText"><span class="status-online-dot"></span> Active • Identity Verification Pending</div>
                     </div>
                   </div>
 
@@ -3595,6 +3603,24 @@
                 </div>
 
                 <div class="settings-card" id="settingsDeveloperProfileCard" style="display: none;"></div>
+
+                <div class="settings-card nex-settings-verify-card" id="settingsEmailVerifyCard">
+                  <div class="nex-verify-card-header">
+                    <div class="nex-verify-card-title-row">
+                      <span class="nex-verify-card-icon" id="settingsEmailVerifyIcon"><i class="fa-solid fa-triangle-exclamation"></i></span>
+                      <div>
+                        <strong>Email Ownership Verification</strong>
+                        <p id="settingsEmailVerifySubtitle" style="margin: 2px 0 0; font-size: 12px; opacity: 0.85;">Verify your email with a one-time password to unlock the Green Verified badge and prevent unverified bot/scam warnings in chats.</p>
+                      </div>
+                    </div>
+                    <span class="nex-verify-status-pill is-unverified" id="settingsEmailVerifyStatusBadge">Unverified</span>
+                  </div>
+                  <div id="settingsEmailVerifyActions" style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" id="btnSettingsVerifyEmailNow" class="btn-primary" style="flex: 1 1 180px; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: none; color: #ffffff; font-weight: 700;">
+                      <i class="fa-solid fa-envelope-circle-check"></i> Verify Now
+                    </button>
+                  </div>
+                </div>
 
                 <div class="settings-card">
                   <label><strong>Account UID</strong></label>

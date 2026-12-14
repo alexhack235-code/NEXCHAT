@@ -1,4 +1,5 @@
 import { auth, db, rtdb } from "./firebase-config.js";
+import { openEmailVerificationOtpDialog } from "./src/js/nex-email-otp-ui.js";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -8,6 +9,8 @@ import {
   signInWithRedirect,
   getRedirectResult,
   signInWithCredential,
+  signOut,
+  deleteUser,
   GoogleAuthProvider,
   GithubAuthProvider,
   setPersistence,
@@ -328,28 +331,9 @@ async function detectIPAndVPN() {
   return null;
 }
 
-async function checkIpRegistrationLimit(ip, email = '') {
-  const emailDomain = String(email || '').toLowerCase().trim().split('@')[1] || '';
-  if (emailDomain && DISPOSABLE_EMAIL_DOMAINS.has(emailDomain)) {
-    return {
-      allowed: false,
-      reason: 'Disposable or temporary email domains are blocked for security. Please use a permanent email address.',
-      count: 0
-    };
-  }
-
-  // Device-level check (persisted globally across emails)
-  const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
-  if (localCount >= 2) {
-    return {
-      allowed: false,
-      reason: 'Registration quota reached (maximum 2 accounts per device/network). Contact SuperAdmin on WhatsApp (+234 905 434 5858) for authorization.',
-      count: localCount
-    };
-  }
-
+async function resolveAuthoritativeIpAndHash(preFetchedIpInfo = null, email = '') {
   let serverIpHash = null;
-  let serverVerified = false;
+  let serverData = null;
   const controller = new AbortController();
   const tid = setTimeout(() => controller.abort(), 2500);
   try {
@@ -361,37 +345,65 @@ async function checkIpRegistrationLimit(ip, email = '') {
     });
     const contentType = guardResp.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
-      const guardData = await guardResp.json().catch(() => null);
-      if (guardData?.ipHash && /^[a-f0-9]{64}$/.test(guardData.ipHash)) {
-        serverIpHash = guardData.ipHash;
+      serverData = await guardResp.json().catch(() => null);
+      if (serverData?.ipHash && /^[a-f0-9]{64}$/.test(serverData.ipHash)) {
+        serverIpHash = serverData.ipHash;
       }
-      if (guardResp.status === 403 || guardResp.status === 429 || guardData?.allowed === false) {
-        return {
-          allowed: false,
-          ipHash: serverIpHash,
-          reason: guardData?.reason || 'Network registration limit exceeded. Please try again later.',
-          count: Number(guardData?.count || 2)
-        };
-      }
-      if (guardResp.ok && guardData?.allowed === true) {
-        serverVerified = true;
-      }
+      serverData = { ...(serverData || {}), _status: guardResp.status, _ok: guardResp.ok };
     }
   } catch (_) {
-    // Same-origin /api/register-guard unavailable on static hosts (Firebase Hosting / Capacitor)
   } finally {
     clearTimeout(tid);
   }
 
-  const ipHash = serverIpHash || (ip && ip !== 'unknown' ? await computeIpHash(ip) : null);
+  let ipInfo = preFetchedIpInfo;
+  if (!serverIpHash && (!ipInfo || !ipInfo.ip || ipInfo.ip === 'unknown')) {
+    try { ipInfo = await detectIPAndVPN(); } catch (_) {}
+  }
+  const ip = ipInfo?.ip && ipInfo.ip !== 'unknown' ? ipInfo.ip : null;
+  const ipHash = serverIpHash || (ip ? await computeIpHash(ip) : null);
+  return { ipHash, ipInfo, serverData };
+}
+
+async function checkIpRegistrationLimit(ip, email = '', currentUid = '') {
+  const emailDomain = String(email || '').toLowerCase().trim().split('@')[1] || '';
+  if (emailDomain && DISPOSABLE_EMAIL_DOMAINS.has(emailDomain)) {
+    return {
+      allowed: false,
+      reason: 'Disposable or temporary email domains are blocked for security. Please use a permanent email address.',
+      count: 0
+    };
+  }
+
+  // Device-level guard (strictly 1 account per device/IP unless same existing owner UID)
+  const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
+  const localPrimaryUid = localStorage.getItem('nex_reg_primary_uid') || '';
+  if (localCount >= 1 && (!currentUid || (localPrimaryUid && localPrimaryUid !== currentUid))) {
+    return {
+      allowed: false,
+      reason: 'Registration limit reached: Only 1 account per IP/network is permitted on NEXCHAT.',
+      count: localCount
+    };
+  }
+
+  const { ipHash, serverData } = await resolveAuthoritativeIpAndHash(
+    ip && ip !== 'unknown' ? { ip } : null,
+    email
+  );
+  if (serverData && (serverData._status === 403 || serverData._status === 429 || serverData.allowed === false)) {
+    return {
+      allowed: false,
+      ipHash,
+      reason: serverData.reason || 'Only 1 account per IP/network is permitted on NEXCHAT.',
+      count: Number(serverData.count || 1)
+    };
+  }
+
   if (!ipHash) {
-    if (serverVerified) {
-      return { allowed: true, ipHash: null, count: localCount };
-    }
     return {
       allowed: false,
       ipHash: null,
-      reason: 'Unable to verify network security quota. Please check your connection and try again.',
+      reason: 'Unable to verify network IP address. Please check your connection and try again.',
       count: localCount
     };
   }
@@ -401,24 +413,26 @@ async function checkIpRegistrationLimit(ip, email = '') {
     const snap = await withTimeout(getDoc(quotaRef), 4500, 'IP check timeout');
 
     if (snap && snap.exists()) {
-      const data = snap.data();
+      const data = snap.data() || {};
       if (data.blocked === true) {
         return {
           allowed: false,
           ipHash,
-          reason: 'Network registration restricted by security policy. Contact SuperAdmin on WhatsApp: +234 905 434 5858.',
-          count: data.count || 2
+          reason: 'Network registration restricted by security policy. Only 1 account per IP is permitted.',
+          count: data.count || 1
         };
       }
       if (data.exempt === true) {
         return { allowed: true, ipHash, count: data.count || 0, exempt: true };
       }
+      const ownerUid = data.primaryUid || data.lastUid || '';
       const count = Number(data.count || 0);
-      if (count >= 2) {
+      if (count >= 1 && (!currentUid || ownerUid !== currentUid)) {
         return {
           allowed: false,
           ipHash,
-          reason: `Registration Limit Exceeded: Maximum 2 accounts permitted per network (${count}/2 registered). Contact SuperAdmin on WhatsApp: +234 905 434 5858 for an exemption.`,
+          ownerUid,
+          reason: 'Duplicate IP Blocked: Only 1 account can be created per IP address.',
           count
         };
       }
@@ -430,15 +444,62 @@ async function checkIpRegistrationLimit(ip, email = '') {
     return {
       allowed: false,
       ipHash,
-      reason: 'Network registration quota verification timed out or failed. Please check your connection and try again.',
+      reason: 'Network IP verification timed out or failed. Please check your connection and try again.',
       count: localCount
     };
   }
 }
 
+async function enforceSingleAccountIpSession(user, userData = null) {
+  if (!user || !user.uid) return { allowed: true };
+  if (userData?.isSuperAdmin === true || userData?.ipExempt === true) return { allowed: true };
+  try {
+    const { ipHash } = await resolveAuthoritativeIpAndHash(null, user.email || '');
+    if (!ipHash) return { allowed: true };
+    const quotaRef = doc(db, 'signup_ip_quotas', ipHash);
+    const snap = await withTimeout(getDoc(quotaRef), 3500, 'IP session check timeout').catch(() => null);
+    if (snap && snap.exists()) {
+      const data = snap.data() || {};
+      if (data.exempt === true) return { allowed: true, ipHash };
+      if (data.blocked === true) {
+        return { allowed: false, ipHash, reason: 'This network/IP is blocked by security policy.' };
+      }
+      const ownerUid = data.primaryUid || data.lastUid || '';
+      if (ownerUid && ownerUid !== user.uid) {
+        return {
+          allowed: false,
+          ipHash,
+          ownerUid,
+          reason: 'Automatically logged out: Multiple accounts detected on this IP address. Only 1 account per IP is permitted.'
+        };
+      }
+    } else {
+      await withTimeout(
+        setDoc(quotaRef, {
+          count: 1,
+          blocked: false,
+          exempt: false,
+          primaryUid: user.uid,
+          lastUid: user.uid,
+          updatedAt: serverTimestamp()
+        }),
+        3000,
+        'IP claim timeout'
+      ).catch(() => {});
+      if (userData && !userData.ipHash) {
+        await updateDoc(doc(db, 'users', user.uid), { ipHash }).catch(() => {});
+      }
+    }
+    return { allowed: true, ipHash };
+  } catch (err) {
+    console.warn('[AUTH] enforceSingleAccountIpSession notice:', err?.message || err);
+    return { allowed: true };
+  }
+}
+
 async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash = null) {
-  const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
-  localStorage.setItem('nex_reg_accounts_count', String(localCount + 1));
+  localStorage.setItem('nex_reg_accounts_count', '1');
+  if (uid) localStorage.setItem('nex_reg_primary_uid', uid);
 
   const ipHash = verifiedIpHash || (ipInfo?.ip && ipInfo.ip !== 'unknown' ? await computeIpHash(ipInfo.ip) : null);
   if (ipHash) {
@@ -456,6 +517,7 @@ async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash
           count: 1,
           blocked: false,
           exempt: false,
+          primaryUid: uid,
           lastUid: uid,
           updatedAt: serverTimestamp()
         }),
@@ -463,19 +525,35 @@ async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash
         'IP quota create timeout'
       );
     } else if (snap && snap.exists()) {
-      const existing = snap.data();
+      const existing = snap.data() || {};
       const currentCount = Number(existing.count || 0);
-      await withTimeout(
-        updateDoc(quotaRef, {
-          count: currentCount + 1,
-          blocked: Boolean(existing.blocked),
-          exempt: Boolean(existing.exempt),
-          lastUid: uid,
-          updatedAt: serverTimestamp()
-        }),
-        3500,
-        'IP quota update timeout'
-      );
+      if (existing.exempt === true) {
+        await withTimeout(
+          updateDoc(quotaRef, {
+            count: currentCount + 1,
+            blocked: Boolean(existing.blocked),
+            exempt: true,
+            lastUid: uid,
+            updatedAt: serverTimestamp()
+          }),
+          3500,
+          'IP quota update timeout'
+        );
+      } else if ((existing.primaryUid || existing.lastUid) === uid && currentCount === 1) {
+        await withTimeout(
+          updateDoc(quotaRef, {
+            count: 1,
+            blocked: Boolean(existing.blocked),
+            exempt: false,
+            lastUid: uid,
+            updatedAt: serverTimestamp()
+          }),
+          3500,
+          'IP quota refresh timeout'
+        );
+      } else {
+        throw new Error('Duplicate IP Blocked: Only 1 account per IP address is allowed.');
+      }
     }
   }
 
@@ -533,16 +611,18 @@ function attachLoginHandler() {
   loginForm.addEventListener('submit', async e => {
     e.preventDefault();
     const emailInput = document.getElementById('loginEmail');
-    const email = emailInput?.value?.trim() || '';
+    const email = (emailInput?.value || '').trim().toLowerCase();
     const pass = document.getElementById('loginPassword')?.value || '';
 
     if (!email) {
       showResult('Please enter your email address.', true);
+      emailInput?.focus();
       return;
     }
 
-    if (!email.includes('@')) {
-      showResult('Please sign in with your registered email address (e.g. name@example.com).', true);
+    if (!/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(email)) {
+      showResult('Please enter a valid email address (e.g. name@example.com).', true);
+      emailInput?.focus();
       return;
     }
 
@@ -560,11 +640,23 @@ function attachLoginHandler() {
     showLoginLoader('Checking credentials...');
 
     try {
+      window._nexRegistrationInProgress = true;
       const rememberEl = document.getElementById('rememberMe');
       const shouldRemember = !rememberEl || rememberEl.checked !== false;
       const targetPersistence = shouldRemember ? indexedDBLocalPersistence : browserSessionPersistence;
       await setPersistence(auth, targetPersistence).catch(() => setPersistence(auth, browserLocalPersistence).catch(() => {}));
       const cred = await signInWithEmailAndPassword(auth, email, pass);
+      const userSnap = await getDoc(doc(db, 'users', cred.user.uid)).catch(() => null);
+      const existingData = userSnap && userSnap.exists() ? (userSnap.data() || {}) : {};
+      const ipSessionCheck = await enforceSingleAccountIpSession(cred.user, existingData);
+      if (!ipSessionCheck.allowed) {
+        await signOut(auth).catch(() => {});
+        window._nexRegistrationInProgress = false;
+        hideLoginLoader();
+        showResult(ipSessionCheck.reason || 'Logged out: Only 1 account per IP address is permitted.', true);
+        return;
+      }
+
       showResult('Successfully signed in!');
 
       // Cache session UID cleanly (purging previous account state if switching users)
@@ -579,7 +671,7 @@ function attachLoginHandler() {
       try {
         const userRef = doc(db, 'users', cred.user.uid);
         Promise.race([
-          setDoc(userRef, { online: true, lastLogin: new Date().toISOString() }, { merge: true }),
+          setDoc(userRef, { online: true, lastLogin: new Date().toISOString(), ...(ipSessionCheck.ipHash && !existingData.ipHash ? { ipHash: ipSessionCheck.ipHash } : {}) }, { merge: true }),
           new Promise(res => setTimeout(res, 2000))
         ]).catch(() => { });
 
@@ -589,11 +681,41 @@ function attachLoginHandler() {
         console.warn('Status update notice:', statusErr);
       }
 
+      if (!existingData.emailVerified && !existingData.emailVerificationSkipped && !existingData.isDeveloper) {
+        hideLoginLoader();
+        await openEmailVerificationOtpDialog({
+          user: cred.user,
+          email,
+          username: existingData.username || cred.user.displayName || email.split('@')[0],
+          mode: 'auth',
+          onVerified: async (otpRes) => {
+            await setDoc(doc(db, 'users', cred.user.uid), {
+              emailVerified: true,
+              emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
+              emailOtpProof: otpRes.emailOtpProof,
+              verificationBadge: existingData.verificationBadge && existingData.verificationBadge !== 'NONE'
+                ? existingData.verificationBadge
+                : 'EMAIL_VERIFIED_GREEN',
+              verifiedEmailAddress: email,
+              emailVerificationSkipped: false
+            }, { merge: true }).catch(() => {});
+          },
+          onSkipped: async () => {
+            await setDoc(doc(db, 'users', cred.user.uid), {
+              emailVerified: false,
+              emailVerificationSkipped: true
+            }, { merge: true }).catch(() => {});
+          }
+        });
+      }
+
+      window._nexRegistrationInProgress = false;
       setTimeout(async () => {
         hideLoginLoader();
         await clearCacheAndRedirectToChat('chat.html', true);
-      }, 300);
+      }, 250);
     } catch (err) {
+      window._nexRegistrationInProgress = false;
       hideLoginLoader();
       let errorMsg = err.message || 'Login failed. Please verify your credentials.';
       if (err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
@@ -614,9 +736,15 @@ function attachRegisterHandler() {
     e.preventDefault();
     const name = document.getElementById('regName')?.value?.trim() || '';
     const username = document.getElementById('regUsername')?.value?.trim() || '';
-    const email = document.getElementById('regEmail')?.value?.trim() || '';
+    const email = (document.getElementById('regEmail')?.value || '').trim().toLowerCase();
     const pass = document.getElementById('regPassword')?.value || '';
     const passConfirm = document.getElementById('regPasswordConfirm')?.value || '';
+
+    if (!email || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(email)) {
+      showResult('Please enter a valid email address.', true);
+      document.getElementById('regEmail')?.focus();
+      return;
+    }
 
     if (pass !== passConfirm) {
       showResult('Passwords do not match!', true);
@@ -660,31 +788,28 @@ function attachRegisterHandler() {
     try {
       showLoginLoader('Verifying Security Quota...', 'Inspecting network authorization and IP registration limits.');
 
-      // 1. IP Rate Limiting Guard (Max 2 accounts per IP)
+      // 1. Strict Single-Account-Per-IP Quota Guard
       let detectedIpData = null;
       try {
         detectedIpData = await detectIPAndVPN();
       } catch (_) { }
 
       const ipLimitCheck = await checkIpRegistrationLimit(detectedIpData ? detectedIpData.ip : null, email);
-      if (!ipLimitCheck.allowed) {
+      if (!ipLimitCheck.allowed || !ipLimitCheck.ipHash) {
         hideLoginLoader();
         showResult(`
           <div style="display:flex; align-items:flex-start; gap:10px; text-align:left;">
             <i class="fa-solid fa-triangle-exclamation" style="color:#ff3366; font-size:18px; margin-top:2px;"></i>
             <div>
-              <strong style="color:#ff3366; display:block; margin-bottom:4px;">Registration Quota Exceeded (Max 2 Accounts per IP)</strong>
-              <span>${escapeHtml(ipLimitCheck.reason)}</span>
-              <div style="margin-top:6px; font-size:11px; opacity:0.85;">
-                Support &amp; Exemption Hotline: <a href="https://wa.me/2349054345858" target="_blank" style="color:#00f3ff; text-decoration:underline;">+234 905 434 5858</a>
-              </div>
+              <strong style="color:#ff3366; display:block; margin-bottom:4px;">Duplicate IP Registration Blocked (1 Account / IP)</strong>
+              <span>${escapeHtml(ipLimitCheck.reason || 'Only 1 account per IP/network is allowed.')}</span>
             </div>
           </div>
         `, true, true);
         return;
       }
 
-      showLoginLoader('Creating Account...', 'Registering credentials and configuring secure workspace.');
+      showLoginLoader('Creating Account...', 'Registering credentials and locking single-IP slot.');
       showResult('Creating your secure NEXCHAT account...', false);
 
       // Non-blocking persistence initialization
@@ -695,14 +820,18 @@ function attachRegisterHandler() {
       syncAuthenticatedIdentityCache(cred.user.uid, { email, name, username, isFreshSignup: true });
       console.log('[AUTH] User created in Auth:', cred.user.uid);
 
-      // Record IP registration quota synchronously with a bounded timeout before writing profile
-      await withTimeout(
-        recordIpRegistration(detectedIpData, cred.user.uid, email, username, ipLimitCheck.ipHash || null),
-        4500,
-        'IP registration record timed out'
-      ).catch(rErr => {
-        console.warn('[AUTH] IP registration record warning:', rErr?.message || rErr);
-      });
+      // Record IP registration quota strictly BEFORE writing profile
+      try {
+        await withTimeout(
+          recordIpRegistration(detectedIpData, cred.user.uid, email, username, ipLimitCheck.ipHash),
+          4500,
+          'IP registration record timed out'
+        );
+      } catch (rErr) {
+        await deleteUser(cred.user).catch(() => {});
+        await signOut(auth).catch(() => {});
+        throw new Error(rErr?.message || 'Only 1 account per IP/network is permitted.');
+      }
 
       const selectedAvatarInput = document.getElementById('selectedAvatarData');
       const customAvatar = selectedAvatarInput && selectedAvatarInput.value ? selectedAvatarInput.value : null;
@@ -722,10 +851,12 @@ function attachRegisterHandler() {
         profilePic: finalProfilePic,
         profilePicUrl: finalProfilePic,
         uid: cred.user.uid,
+        emailVerified: false,
+        emailVerificationSkipped: false,
         registrationTimestamp: new Date().toISOString(),
         registrationIP: detectedIpData?.ip || 'unknown',
         ipKey: sanitizeIpKey(detectedIpData?.ip),
-        ...(ipLimitCheck.ipHash ? { ipHash: ipLimitCheck.ipHash } : {})
+        ipHash: ipLimitCheck.ipHash
       };
 
       // 1. Immediately store to localStorage for zero-latency session continuity
@@ -777,14 +908,42 @@ function attachRegisterHandler() {
         console.warn('[AUTH] RTDB set skipped:', rtdbErr?.message);
       }
 
-      // 5. Instantly notify & redirect
+      // 5. Email Ownership Verification OTP Step (or Skip for now) BEFORE workspace redirect
+      hideLoginLoader();
+      await openEmailVerificationOtpDialog({
+        user: cred.user,
+        email,
+        username,
+        mode: 'auth',
+        onVerified: async (otpRes) => {
+          const patch = {
+            emailVerified: true,
+            emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
+            emailOtpProof: otpRes.emailOtpProof,
+            verificationBadge: 'EMAIL_VERIFIED_GREEN',
+            verifiedEmailAddress: email,
+            emailVerificationSkipped: false
+          };
+          await setDoc(doc(db, 'users', cred.user.uid), patch, { merge: true }).catch(() => {});
+          try {
+            localStorage.setItem('currentUser', JSON.stringify({ ...userData, ...patch }));
+          } catch (_) {}
+        },
+        onSkipped: async () => {
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            emailVerified: false,
+            emailVerificationSkipped: true
+          }, { merge: true }).catch(() => {});
+        }
+      });
+
       window._nexRegistrationInProgress = false;
       showLoginLoader('Registration Complete!', 'Redirecting to your workspace...');
       showResult('Successfully registered! Redirecting...', false);
       setTimeout(() => {
         hideLoginLoader();
         window.location.replace('profile-upload.html');
-      }, 500);
+      }, 400);
     } catch (err) {
       window._nexRegistrationInProgress = false;
       hideLoginLoader();
@@ -1132,14 +1291,28 @@ async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
       const writeOps = [];
 
       if (!userDoc || !userDoc.exists()) {
-        writeOps.push(setDoc(userRef, primaryUserData, { merge: true }).catch(() => {}));
+        let detectedIp = null;
+        try { detectedIp = await detectIPAndVPN(); } catch (_) {}
+        const quota = await checkIpRegistrationLimit(detectedIp?.ip || null, user.email || '', user.uid);
+        if (!quota.allowed || !quota.ipHash) {
+          throw new Error(quota.reason || 'Duplicate IP Blocked: Only 1 account per IP/network is allowed.');
+        }
+        await recordIpRegistration(detectedIp, user.uid, user.email || '', primaryUserData.username || 'User', quota.ipHash);
+        const docWithIp = { ...primaryUserData, ipHash: quota.ipHash };
+        writeOps.push(setDoc(userRef, docWithIp, { merge: true }));
         try {
-          writeOps.push(set(ref(rtdb, 'users/' + user.uid), primaryUserData).catch(() => {}));
+          writeOps.push(set(ref(rtdb, 'users/' + user.uid), docWithIp).catch(() => {}));
         } catch (_) {}
       } else {
+        const existingData = userDoc.data() || {};
+        const ipSessionCheck = await enforceSingleAccountIpSession(user, existingData);
+        if (!ipSessionCheck.allowed) {
+          throw new Error(ipSessionCheck.reason || 'Automatically logged out: Multiple accounts detected on this IP.');
+        }
         const updateData = {
           online: true,
           lastLogin: new Date().toISOString(),
+          ...(ipSessionCheck.ipHash && !existingData.ipHash ? { ipHash: ipSessionCheck.ipHash } : {}),
           ...(extras.firestoreFields || {})
         };
         writeOps.push(setDoc(userRef, updateData, { merge: true }).catch(() => {}));
@@ -1157,17 +1330,20 @@ async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
 
       await Promise.allSettled(writeOps);
     } catch (syncErr) {
+      if (String(syncErr?.message || '').includes('IP') || String(syncErr?.message || '').includes('Duplicate')) {
+        throw syncErr;
+      }
       console.warn('[AUTH] OAuth cloud sync note:', syncErr);
     }
   })();
 
-  await withTimeout(syncPromise, 3500, 'OAuth cloud sync timeout').catch(() => {});
+  await withTimeout(syncPromise, 6500, 'OAuth cloud sync timeout');
 }
 
 async function processGoogleUser(user, credentialResult) {
+  window._nexRegistrationInProgress = true;
   showLoginLoader('Setting up workspace...');
 
-  // 1. Immediately cache session locally for instant authentication
   const baseName = (user.displayName || user.email?.split('@')[0] || 'User')
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(0, 12);
@@ -1183,11 +1359,23 @@ async function processGoogleUser(user, credentialResult) {
     profilePic: avatar,
     profilePicUrl: avatar,
     tokens: 2000,
+    emailVerified: Boolean(user.emailVerified),
+    emailVerificationSkipped: false,
     createdAt: new Date().toISOString(),
     registrationTimestamp: new Date().toISOString(),
     online: true,
     lastLogin: new Date().toISOString()
   };
+
+  try {
+    await syncOAuthUserProfile(user, primaryUserData);
+  } catch (ipErr) {
+    await signOut(auth).catch(() => {});
+    window._nexRegistrationInProgress = false;
+    hideLoginLoader();
+    showResult(ipErr.message || 'Blocked: Only 1 account per IP is permitted.', true);
+    return;
+  }
 
   try {
     syncAuthenticatedIdentityCache(user.uid, {
@@ -1202,7 +1390,6 @@ async function processGoogleUser(user, credentialResult) {
     console.warn('[AUTH] Local storage session notice:', storageErr);
   }
 
-  // Save credential access token if available
   try {
     const credential = GoogleAuthProvider.credentialFromResult(credentialResult);
     if (credential?.accessToken) {
@@ -1213,12 +1400,8 @@ async function processGoogleUser(user, credentialResult) {
     console.warn('[AUTH] Credential token note:', tokenErr);
   }
 
-  // 2. Await bounded Firestore & Realtime Database sync BEFORE redirecting
-  await syncOAuthUserProfile(user, primaryUserData);
-
+  window._nexRegistrationInProgress = false;
   showResult('Google sign-in successful! Redirecting...', false);
-
-  // Redirect to chat.html with one-time clean cache purge
   await clearCacheAndRedirectToChat('chat.html', true);
 }
 
@@ -1549,8 +1732,9 @@ async function fetchGitHubDeveloperStats(username, accessToken = '') {
   };
 }
 
-async function processGitHubUser(user, credentialResult) {
-  showLoginLoader('Detecting Developer Profile...', 'Fetching GitHub repositories, stars & contributions.');
+async function processGitHubUser(user, credentialResult, options = {}) {
+  window._nexRegistrationInProgress = true;
+  showLoginLoader('Detecting Developer Profile...', 'Verifying NEX//FORGE GitHub repositories, stars & cryptographic crest.');
 
   const credential = GithubAuthProvider.credentialFromResult(credentialResult);
   const accessToken = credential?.accessToken || '';
@@ -1579,6 +1763,9 @@ async function processGitHubUser(user, credentialResult) {
   const devFields = {
     isDeveloper: true,
     authProvider: 'github',
+    githubVerified: true,
+    devBadgeTier: 'DEV_GITHUB_FORGE',
+    verificationBadge: 'DEV_GITHUB_FORGE',
     githubUsername: resolvedGhUser,
     githubProfileUrl: githubStats?.profileUrl || `https://github.com/${resolvedGhUser}`,
     githubStats: githubStats || {
@@ -1602,12 +1789,30 @@ async function processGitHubUser(user, credentialResult) {
     profilePic: avatar,
     profilePicUrl: avatar,
     tokens: 2000,
+    emailVerified: Boolean(user.emailVerified),
     createdAt: new Date().toISOString(),
     registrationTimestamp: new Date().toISOString(),
     online: true,
     lastLogin: new Date().toISOString(),
     ...devFields
   };
+
+  try {
+    await syncOAuthUserProfile(user, primaryUserData, {
+      firestoreFields: devFields,
+      rtdbPaths: {
+        isDeveloper: true,
+        devBadgeTier: 'DEV_GITHUB_FORGE',
+        githubStats: devFields.githubStats
+      }
+    });
+  } catch (ipErr) {
+    await signOut(auth).catch(() => {});
+    window._nexRegistrationInProgress = false;
+    hideLoginLoader();
+    showResult(ipErr.message || 'Blocked: Only 1 account per IP is permitted.', true);
+    return;
+  }
 
   try {
     syncAuthenticatedIdentityCache(user.uid, {
@@ -1622,27 +1827,49 @@ async function processGitHubUser(user, credentialResult) {
     console.warn('[AUTH] Local storage session notice:', storageErr);
   }
 
-  await syncOAuthUserProfile(user, primaryUserData, {
-    firestoreFields: devFields,
-    rtdbPaths: {
-      isDeveloper: true,
-      githubStats: devFields.githubStats
-    }
-  });
+  if (options.requireGmailOtp || sessionStorage.getItem('nex_dev_gmail_verify_pending') === 'true') {
+    sessionStorage.removeItem('nex_dev_gmail_verify_pending');
+    hideLoginLoader();
+    await openEmailVerificationOtpDialog({
+      user,
+      email: user.email || '',
+      username,
+      mode: 'developer_gmail',
+      allowEmailInput: true,
+      onVerified: async (otpRes) => {
+        await setDoc(doc(db, 'users', user.uid), {
+          emailVerified: true,
+          emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
+          emailOtpProof: otpRes.emailOtpProof,
+          devOtpProof: otpRes.devOtpProof || otpRes.emailOtpProof,
+          verifiedEmailAddress: otpRes.email || user.email || '',
+          devBadgeTier: 'DEV_GITHUB_FORGE',
+          verificationBadge: 'DEV_GITHUB_FORGE',
+          isDeveloper: true,
+          emailVerificationSkipped: false
+        }, { merge: true }).catch(() => {});
+      }
+    });
+  }
 
-  const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ★ ${githubStats.totalStars})` : '';
-  showResult(`GitHub Developer verified${starsTxt}! Redirecting...`, false);
+  window._nexRegistrationInProgress = false;
+  const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ${githubStats.totalStars} stars)` : '';
+  showResult(`NEX//FORGE GitHub Developer verified${starsTxt}! Redirecting...`, false);
   await clearCacheAndRedirectToChat('chat.html', true);
 }
 
-async function handleGitHubSignIn() {
-  showLoginLoader('Connecting with GitHub...');
+async function handleGitHubSignIn(withGmailVerify = false) {
+  showLoginLoader('Connecting NEX//FORGE Developer Conduit...');
+  if (withGmailVerify) {
+    try { sessionStorage.setItem('nex_dev_gmail_verify_pending', 'true'); } catch (_) {}
+  }
 
   try {
     setPersistence(auth, indexedDBLocalPersistence).catch(() => { });
 
     const provider = new GithubAuthProvider();
     provider.addScope('read:user');
+    provider.addScope('user:email');
 
     let result;
     try {
@@ -1666,7 +1893,7 @@ async function handleGitHubSignIn() {
     }
 
     if (result && result.user) {
-      await processGitHubUser(result.user, result);
+      await processGitHubUser(result.user, result, { requireGmailOtp: withGmailVerify });
     }
   } catch (error) {
     hideLoginLoader();
@@ -1767,8 +1994,20 @@ function initializeGoogleSignIn() {
 
   const githubBtn = document.getElementById('githubLoginBtn');
   if (githubBtn) {
-    githubBtn.addEventListener('click', handleGitHubSignIn);
+    githubBtn.addEventListener('click', () => handleGitHubSignIn(false));
   }
+
+  const githubGmailBtn = document.getElementById('githubGmailVerifyBtn');
+  if (githubGmailBtn) {
+    githubGmailBtn.addEventListener('click', () => handleGitHubSignIn(true));
+  }
+
+  try {
+    const uParams = new URLSearchParams(window.location.search);
+    if (uParams.get('ipDuplicateLogout') === '1') {
+      showResult('Automatically logged out: Multiple accounts detected from this IP address. Only 1 account per IP is allowed.', true);
+    }
+  } catch (_) {}
 
   const googleConnectLink = document.getElementById('googleConnectLink');
   if (googleConnectLink) {

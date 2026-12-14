@@ -2578,3 +2578,82 @@ input[type="password"]:focus {
     white-space: nowrap !important;
   }
 }
+
+/* NEX//FORGE Unique Developer Conduit Auth Card */
+.nex-dev-conduit-card {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(6, 20, 30, 0.96), rgba(10, 15, 29, 0.98));
+  border: 1px solid rgba(0, 255, 213, 0.38);
+  box-shadow: 0 8px 26px rgba(0, 255, 213, 0.1), inset 0 0 18px rgba(0, 255, 136, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nex-dev-conduit-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+.nex-dev-prism-crest {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(0, 255, 213, 0.18) 0%, rgba(15, 23, 42, 0.9) 100%);
+  border: 1px solid rgba(0, 255, 213, 0.5);
+  flex-shrink: 0;
+}
+.nex-dev-conduit-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.nex-dev-conduit-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  color: #00ffd5;
+}
+.nex-dev-conduit-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+.nex-dev-conduit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nex-dev-conduit-btn {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 255, 213, 0.45);
+  background: linear-gradient(135deg, #0b1623 0%, #102a2e 100%);
+  color: #e6fffa;
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.nex-dev-conduit-btn:hover {
+  transform: translateY(-1px);
+  border-color: #00ffd5;
+  box-shadow: 0 0 18px rgba(0, 255, 213, 0.25);
+}
+.nex-dev-conduit-btn.is-gmail-hybrid {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(14, 165, 233, 0.12) 100%);
+  color: #a7f3d0;
+  font-size: 12.2px;
+}

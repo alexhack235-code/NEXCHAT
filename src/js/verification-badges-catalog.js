@@ -19,18 +19,35 @@
   const VERIFICATION_TIERS = {
     TIER_BEGINNER: {
       key: 'TIER_BEGINNER',
-      title: 'Beginner Verified',
-      subtitle: 'Rising Talent & Verified Identity',
+      aliases: ['EMAIL_VERIFIED_GREEN', 'EMAIL_VERIFIED', 'VERIFIED_GREEN'],
+      title: 'Verified Account',
+      subtitle: 'Email Ownership Verified',
       category: 'Individual & Creator',
       level: 1,
       icon: 'fa-circle-check',
       color: '#10b981',
       glow: 'rgba(16, 185, 129, 0.45)',
-      priceUSD: 5,
-      priceNGN: 7500,
-      description: 'Entry-level verified creator status. Proves real human identity, grants basic CamShot feed reach and verified green badge in chat.',
+      priceUSD: 0,
+      priceNGN: 0,
+      description: 'Email ownership confirmed via NEXCHAT verification code. Displays a trusted green checkmark.',
       badgeClass: 'badge-verify-beginner',
-      authority: 'NEXCHAT Creator Onboarding Registry'
+      authority: 'NEXCHAT Identity Verification Enclave'
+    },
+    DEV_GITHUB_FORGE: {
+      key: 'DEV_GITHUB_FORGE',
+      aliases: ['GITHUB_NEX_FORGE', 'NEX_DEV_FORGE'],
+      title: 'NEX//FORGE GitHub Developer',
+      subtitle: 'Cryptographic GitHub & Conduit Identity',
+      category: 'Developers & Engineers',
+      level: 4,
+      icon: 'fa-code-branch',
+      color: '#00ffd5',
+      glow: 'rgba(0, 255, 213, 0.72)',
+      priceUSD: 0,
+      priceNGN: 0,
+      description: 'Exclusive holographic developer insignia earned by authenticating via the NEX//FORGE GitHub Developer Conduit.',
+      badgeClass: 'badge-verify-devforge',
+      authority: 'NEX//FORGE GitHub Cryptographic Registry'
     },
     TIER_PRO: {
       key: 'TIER_PRO',
