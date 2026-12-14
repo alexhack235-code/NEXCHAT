@@ -1286,6 +1286,8 @@ function setupGlobalDropNavigation() {
     if (window.globalDropEngine?.syncTheme) window.globalDropEngine.syncTheme();
   };
 
+  window.showGlobalDropView = showGlobalDrop;
+
   const hideGlobalDrop = () => {
     if (globalDropContainer) {
       globalDropContainer.style.removeProperty('display');
@@ -4584,6 +4586,12 @@ if (typeof window !== 'undefined') {
   if (typeof setupSentinelMailerSettings === 'function') window.setupSentinelMailerSettings = setupSentinelMailerSettings;
   if (typeof setupAiDefenseListeners === 'function') window.setupAiDefenseListeners = setupAiDefenseListeners;
   if (typeof setupGlobalDropNavigation === 'function') window.setupGlobalDropNavigation = setupGlobalDropNavigation;
+  window.hideGlobalDrop = () => {
+    const gd = document.getElementById('globalDropContainer');
+    if (gd) gd.style.setProperty('display', 'none', 'important');
+    const gdf = document.getElementById('globalDropMobileFab');
+    if (gdf) { gdf.style.setProperty('display', 'none', 'important'); gdf.classList.add('hidden'); }
+  };
   if (typeof initGlobalDropEngine === 'function') window.initGlobalDropEngine = initGlobalDropEngine;
   if (typeof globalDropEngine !== 'undefined') window.globalDropEngine = globalDropEngine;
 }

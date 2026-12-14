@@ -1157,6 +1157,14 @@ export function renderMessageBubble(message, container, options = {}) {
 
         mediaWrap.appendChild(img);
 
+        if (att.isUploading) {
+          const uploadOverlay = document.createElement('div');
+          uploadOverlay.className = 'nex-inline-upload-overlay';
+          uploadOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.42);backdrop-filter:blur(2px);z-index:4;pointer-events:none;border-radius:10px;';
+          uploadOverlay.innerHTML = `<div style="position:relative;width:44px;height:44px;border-radius:50%;background:rgba(15,23,42,0.78);display:flex;align-items:center;justify-content:center;"><svg width="40" height="40" viewBox="0 0 40 40" style="transform:rotate(-90deg);"><circle cx="20" cy="20" r="16" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"></circle><circle cx="20" cy="20" r="16" fill="none" stroke="#00ff88" stroke-width="3" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="42"></circle></svg></div>`;
+          mediaWrap.appendChild(uploadOverlay);
+        }
+
         if (isGifAtt) {
           const gifBadge = document.createElement('span');
           gifBadge.className = 'nex-msg-gif-badge';

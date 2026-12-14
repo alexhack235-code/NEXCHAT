@@ -222,6 +222,7 @@ import {
 } from "./src/features/group/components/message-bubble.js";
 import { renderPoll as renderGroupPollComponent } from "./src/features/group/components/poll-component.js";
 import { applyUiTranslations } from "./src/js/i18n.js";
+import "./src/js/nex-device-storage.js";
 
 // Lazy dynamic module loaders for heavy optional studios/modals (keeps boot TBT minimal)
 const _lazyFeatureLoaders = {
@@ -6028,6 +6029,15 @@ document.getElementById("mobileMoreSheet")?.classList.remove("open");
   const m = document.getElementById(id);
   if (m) m.style.display = 'none';
 });
+const _nexNavViewStack = ['chats'];
+function _pushNexViewHistory(sectionName) {
+  const norm = String(sectionName || 'chats').toLowerCase().trim();
+  if (_nexNavViewStack[_nexNavViewStack.length - 1] !== norm) {
+    _nexNavViewStack.push(norm);
+    if (_nexNavViewStack.length > 24) _nexNavViewStack.shift();
+  }
+}
+
 // Clear any active drag transforms cleanly before switching views
 ['chatListView', 'statusContainer', 'globalDropContainer', 'callHistoryContainer', 'groupsContainer', 'announcementsContainer'].forEach((id) => {
   const el = document.getElementById(id);
@@ -6037,6 +6047,17 @@ document.getElementById("mobileMoreSheet")?.classList.remove("open");
     el.style.removeProperty('opacity');
   }
 });
+// Ensure Global Drop is hidden when navigating to any non-global-drop tab
+if (normTarget !== 'global-drop') {
+  if (typeof window.hideGlobalDrop === 'function') {
+    try { window.hideGlobalDrop(); } catch (_) {}
+  } else {
+    const gdHide = document.getElementById('globalDropContainer');
+    if (gdHide) gdHide.style.setProperty('display', 'none', 'important');
+  }
+}
+_pushNexViewHistory(normTarget);
+try { history.pushState({ nexchatSection: normTarget, ts: Date.now() }, ''); } catch (_) {}
 // Cleanly restore layout & unsubscribe active listeners when switching sections
 if (typeof cleanupActiveConversationListeners === 'function') {
   cleanupActiveConversationListeners({ clearSelectedChat: true });
@@ -6176,6 +6197,26 @@ break;
 case "marketplace":
 console.log("[NEXCHAT] Opening Marketplace");
 window.location.href = "advertisement.html";
+break;
+case "global-drop":
+if (typeof window.showGlobalDropView === "function") {
+  window.showGlobalDropView();
+} else {
+  if (typeof window.initGlobalDropEngine === "function") {
+    try { window.initGlobalDropEngine(); } catch (_) {}
+  }
+  const gdEl = document.getElementById("globalDropContainer");
+  if (gdEl) {
+    gdEl.classList.remove("hidden");
+    gdEl.style.removeProperty("display");
+    gdEl.style.setProperty("display", "flex", "important");
+  }
+  const gdFab = document.getElementById("globalDropMobileFab");
+  if (gdFab) {
+    gdFab.style.removeProperty("display");
+    gdFab.classList.remove("hidden");
+  }
+}
 break;
 case "calls":
 console.log("[NEXCHAT] Showing call history");
@@ -7824,10 +7865,52 @@ updateTokenBalanceUI(tokens);
 showNotif("Welcome starter grant: +100 tokens added!", "success");
     }
 let attachment = null;
+let inlineClientMsgId = null;
+let inlineLocalPreviewUrl = null;
+const _updateInlineUploadRing = (msgId, pct) => {
+  if (!msgId) return;
+  const overlay = document.getElementById(`inline-upload-overlay-${msgId}`);
+  if (!overlay) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  const ring = overlay.querySelector('.nex-inline-ring-fg');
+  const txt = overlay.querySelector('.nex-inline-ring-pct');
+  if (ring) {
+    const r = 16;
+    const c = 2 * Math.PI * r;
+    ring.style.strokeDasharray = `${c}`;
+    ring.style.strokeDashoffset = `${c - (c * clamped) / 100}`;
+  }
+  if (txt) txt.textContent = `${clamped}%`;
+};
 if (stagedSendAttachment) {
-      showNotif("[Info] Uploading file...", "info");
+      try {
+        window.NexDeviceStorage?.saveMediaToDeviceStorage?.(
+          `sent_${Date.now()}_${stagedSendAttachment.name || 'media'}`,
+          stagedSendAttachment,
+          { fileName: stagedSendAttachment.name, fileType: stagedSendAttachment.type }
+        ).catch(() => {});
+      } catch (_) {}
+      if (sendTargetType !== 'ai') {
+        inlineClientMsgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        try { inlineLocalPreviewUrl = URL.createObjectURL(stagedSendAttachment); } catch (_) { inlineLocalPreviewUrl = null; }
+        const optimisticAtt = {
+          fileName: stagedSendAttachment.name || 'Attachment',
+          fileType: stagedSendAttachment.type || 'application/octet-stream',
+          fileSize: stagedSendAttachment.size || 0,
+          downloadURL: inlineLocalPreviewUrl || '',
+          isGif: attIsGif,
+          altText: attAltText || undefined,
+          isUploading: true
+        };
+        if (typeof appendLocalSentMessage === 'function') {
+          appendLocalSentMessage(text || '', optimisticAtt, false, 'sending', inlineClientMsgId, null);
+        }
+      }
 try {
-        attachment = await uploadFileToStorage(stagedSendAttachment, sendTargetUser, sendTargetType === 'group');
+        attachment = await uploadFileToStorage(stagedSendAttachment, sendTargetUser, sendTargetType === 'group', {
+          inlineUpload: true,
+          onProgress: (pct) => _updateInlineUploadRing(inlineClientMsgId, pct)
+        });
         if (attachment && typeof attachment === 'object') {
           if (attAltText) attachment.altText = attAltText;
           if (attIsGif) attachment.isGif = true;
@@ -7846,8 +7929,18 @@ if (toggleBtn) toggleBtn.classList.remove('active');
           const pillsRow = document.getElementById('voTimerPillSelect');
 if (pillsRow) pillsRow.style.display = 'none';
         }
-showNotif("[Success] File uploaded successfully!", "success", 2000);
+        const inlineOverlay = inlineClientMsgId ? document.getElementById(`inline-upload-overlay-${inlineClientMsgId}`) : null;
+        if (inlineOverlay) inlineOverlay.remove();
+        if (inlineClientMsgId && attachment?.downloadURL) {
+          const wEl = document.getElementById(`msg-wrapper-${inlineClientMsgId}`);
+          const imgEl = wEl?.querySelector('img');
+          if (imgEl && !inlineLocalPreviewUrl) imgEl.src = attachment.downloadURL;
+        }
       } catch (uploadErr) {
+        const inlineOverlay = inlineClientMsgId ? document.getElementById(`inline-upload-overlay-${inlineClientMsgId}`) : null;
+        if (inlineOverlay) {
+          inlineOverlay.innerHTML = '<i class="fa-solid fa-triangle-exclamation" style="color:#ff5252;font-size:18px;"></i>';
+        }
         console.error("File upload failed:", uploadErr);
 showNotif("[Error] Failed to upload file: " + uploadErr.message, "error");
 throw uploadErr;
@@ -8011,16 +8104,24 @@ showNotif("[Error] AI error: " + aiErr.message, "error");
 return;
       }
     } else if (sendTargetType === 'group') {
+      if (inlineClientMsgId) {
+        const preGroupWrapper = document.getElementById(`msg-wrapper-${inlineClientMsgId}`);
+        if (preGroupWrapper) preGroupWrapper.remove();
+      }
       console.log("?? Sending group message to:", sendTargetUser);
 await sendGroupMessage(sendTargetUser, text, attachment, sendChatGen);
     } else {
       if (!isDirectChatAllowed(sendTargetUser)) {
+        if (inlineClientMsgId) {
+          const preReqWrapper = document.getElementById(`msg-wrapper-${inlineClientMsgId}`);
+          if (preReqWrapper) preReqWrapper.remove();
+        }
         await sendChatRequest(sendTargetUser);
 showNotif(`Chat request sent to ${sendTargetUser} (waiting for approval)`, 'info', 4000);
 return;
       }
 console.log("?? Sending direct message to:", sendTargetUser);
-activeClientMsgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+activeClientMsgId = inlineClientMsgId || `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const clientMsgId = activeClientMsgId;
 // Cryptographic E2EE Envelope Encryption (NIST AES-256-GCM / ECDH P-256)
 let e2eeEnvelope = null;
@@ -9646,6 +9747,14 @@ const overlayBadge = document.createElement("div");
 overlayBadge.className = "media-timestamp-overlay";
 overlayBadge.innerHTML = '<span>' + formattedTime + '</span>' + checkmarkHTML;
 imgWrap.appendChild(overlayBadge);
+if (attachment.isUploading) {
+  const inlineRingOverlay = document.createElement('div');
+  inlineRingOverlay.id = parentMsg?.id ? `inline-upload-overlay-${parentMsg.id}` : '';
+  inlineRingOverlay.className = 'nex-inline-upload-overlay';
+  inlineRingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.42);backdrop-filter:blur(2px);z-index:4;pointer-events:none;border-radius:10px;';
+  inlineRingOverlay.innerHTML = `<div style="position:relative;width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.78);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.45);"><svg width="44" height="44" viewBox="0 0 40 40" style="transform:rotate(-90deg);"><circle cx="20" cy="20" r="16" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"></circle><circle class="nex-inline-ring-fg" cx="20" cy="20" r="16" fill="none" stroke="#00ff88" stroke-width="3" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="92"></circle></svg><span class="nex-inline-ring-pct" style="position:absolute;font-size:10px;font-weight:700;color:#ffffff;">0%</span></div>`;
+  imgWrap.appendChild(inlineRingOverlay);
+}
 container.appendChild(imgWrap);
 // Steganography Enclave Detection Pill
 if (attachment.hasStego || (attachment.fileName && attachment.fileName.includes('stego'))) {
@@ -9766,6 +9875,15 @@ docCard.appendChild(docMeta);
 docCard.appendChild(extIcon);
 container.appendChild(docCard);
   }
+if (attachment.isUploading && !container.querySelector('.nex-inline-upload-overlay')) {
+  container.style.position = 'relative';
+  const inlineRingOverlay = document.createElement('div');
+  inlineRingOverlay.id = parentMsg?.id ? `inline-upload-overlay-${parentMsg.id}` : '';
+  inlineRingOverlay.className = 'nex-inline-upload-overlay';
+  inlineRingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.42);backdrop-filter:blur(2px);z-index:4;pointer-events:none;border-radius:10px;';
+  inlineRingOverlay.innerHTML = `<div style="position:relative;width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.78);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.45);"><svg width="44" height="44" viewBox="0 0 40 40" style="transform:rotate(-90deg);"><circle cx="20" cy="20" r="16" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"></circle><circle class="nex-inline-ring-fg" cx="20" cy="20" r="16" fill="none" stroke="#00ff88" stroke-width="3" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="92"></circle></svg><span class="nex-inline-ring-pct" style="position:absolute;font-size:10px;font-weight:700;color:#ffffff;">0%</span></div>`;
+  container.appendChild(inlineRingOverlay);
+}
 return container;
 }
 // Zero-dependency Web Audio synthesizer for tactile chat pops & clicks
@@ -10276,7 +10394,7 @@ if (isStk && stickerUrl) {
     const stkWrap = createCyberStickerElement(stickerUrl, attachment?.fileName || "Sticker", true, attachment);
 bubble.appendChild(stkWrap);
   } else if (attachment && isRenderableAttachment(attachment)) {
-    const attachNode = renderMessageAttachment(attachment, { time: new Date(), status: 'pending' }, true);
+    const attachNode = renderMessageAttachment(attachment, { id, clientMsgId: id, time: new Date(), status: 'pending' }, true);
 if (attachNode) bubble.appendChild(attachNode);
   }
 if (!isStk && text && text.trim()) {
@@ -14735,11 +14853,9 @@ if (window._realtimePollInterval) { clearInterval(window._realtimePollInterval);
 resetAuthFlags();
 await signOut(auth);
 localStorage.clear();
-localStorage.setItem('nex_explicit_logout', '1');
-sessionStorage.clear();
 showNotif(" See you soon!", "success", 1000);
 setTimeout(() => {
-      window.location.href = "index.html?reauth=1";
+      window.location.href = "index.html";
     }, 500);
   } catch (err) {
     showNotif("Logout error: " + err.message, "error");
@@ -15474,6 +15590,9 @@ async function submitPhotoComposerSend() {
   photoComposerState.isSending = true;
   if (sendBtn) sendBtn.disabled = true;
 
+  // Immediately close modal so user stays in chat without blocking loading screen
+  closePhotoComposer({ restoreFocus: true, clearMainDraft: true });
+
   let preparedFiles;
   try {
     preparedFiles = await Promise.all(
@@ -15482,9 +15601,6 @@ async function submitPhotoComposerSend() {
   } catch (_) {
     preparedFiles = itemsToSend.map((it) => it.file);
   }
-
-  // Clear composer & main input (caption is now owned by this send)
-  closePhotoComposer({ restoreFocus: true, clearMainDraft: true });
 
   for (let i = 0; i < preparedFiles.length; i++) {
     const fileToSend = preparedFiles[i];
@@ -15931,10 +16047,11 @@ try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (e
 if (typeof window !== 'undefined') {
   window.clearAttachmentState = () => removeAttachment(false);
 }
-async function uploadFileToStorage(file, chatId, isGroup = false) {
+async function uploadFileToStorage(file, chatId, isGroup = false, uploadOptions = {}) {
   return new Promise((resolve, reject) => {
     try {
       const timestamp = Date.now();
+      const isInlineUpload = uploadOptions.inlineUpload !== false;
       const safeName = file?.name || (file?.type ? ('media.' + file.type.split('/')[1]) : 'attachment.bin');
       const fileExt = (safeName.split('.').pop() || 'bin').toLowerCase();
       const totalSize = file.size;
@@ -15943,7 +16060,7 @@ console.log(`[STORAGE] Uploading attachment: ${file.name} (${totalSizeMB}MB)`);
 if (window.NexChatFileManager && typeof window.NexChatFileManager.recordUploadAttempt === 'function') {
         window.NexChatFileManager.recordUploadAttempt();
       }
-const modal = document.getElementById('uploadProgressModal');
+const modal = (!isInlineUpload) ? document.getElementById('uploadProgressModal') : null;
       const filenameEl = modal?.querySelector('.progress-filename');
       const sizeEl = modal?.querySelector('.progress-size');
       const percentageEl = modal?.querySelector('.progress-percentage');
@@ -15957,7 +16074,7 @@ const r = circle ? (circle.r?.baseVal?.value || 18) : 18;
         circle.style.strokeDasharray = `${circumference}`;
         circle.style.strokeDashoffset = `${circumference}`;
       }
-if (modal) modal.style.display = 'flex';
+if (modal && !isInlineUpload) modal.style.display = 'flex';
       const isVideo = file.type?.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv'].includes(fileExt);
       const isImg = file.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(fileExt);
       const isGifUpload = isGifFileOrAttachment(file);
@@ -15973,8 +16090,10 @@ if (modal) modal.style.display = 'flex';
         uploadedAt: serverTimestamp()
       });
       const finishAttachmentSuccess = (downloadURL, defaultType, toastMsg, extra = {}) => {
-        if (modal) modal.style.display = 'none';
-        if (toastMsg) showNotif(toastMsg, 'success', 2500);
+        const anyModal = document.getElementById('uploadProgressModal');
+        if (anyModal) anyModal.style.display = 'none';
+        if (toastMsg && !isInlineUpload) showNotif(toastMsg, 'success', 2500);
+        if (typeof uploadOptions.onProgress === 'function') uploadOptions.onProgress(100);
         if (window.broadcastUserAction) window.broadcastUserAction('idle');
         resolve(buildAttachmentPayload(downloadURL, defaultType, extra));
       };
@@ -16014,6 +16133,9 @@ if (modal) modal.style.display = 'flex';
       const updateProgress = (progress, text) => {
         const clamped = Math.max(maxChatUploadPct, Math.min(100, Math.round(Number(progress) || 0)));
         maxChatUploadPct = clamped;
+        if (typeof uploadOptions.onProgress === 'function') {
+          try { uploadOptions.onProgress(clamped, text); } catch (_) {}
+        }
         if (percentageEl) percentageEl.textContent = `${clamped}%`;
         if (sizeEl) sizeEl.textContent = text || `${((totalSize * clamped / 100) / 1024 / 1024).toFixed(2)} / ${totalSizeMB} MB`;
         if (circle) circle.style.strokeDashoffset = `${circumference - (circumference * clamped / 100)}`;
@@ -18831,8 +18953,21 @@ cyberHub.classList.remove('open');
 pushNavHistoryTrap();
 return true;
   }
+// 2b. Check if FAB action sheet is open
+const fabSheetEl = document.getElementById('fabActionSheet');
+if (fabSheetEl && (fabSheetEl.classList.contains('open') || fabSheetEl.classList.contains('active') || fabSheetEl.style.display === 'flex')) {
+    if (typeof closeFabActionSheet === 'function') closeFabActionSheet();
+    else {
+      fabSheetEl.classList.remove('open', 'active');
+      fabSheetEl.style.display = 'none';
+    }
+    pushNavHistoryTrap();
+    return true;
+  }
 // 3. Check and dismiss any open modal/dialog first
 const openModals = [
+    'photoComposerModal',
+    'mediaLightbox',
     'groupInfoModal',
 'createGroupModal',
 'settingsModal',
@@ -18894,33 +19029,44 @@ if (detailView && (detailView.style.display === 'flex' || detailView.classList.c
 pushNavHistoryTrap();
 return true;
   }
-// 5. If inside a sub-container (status, groups, announcements, calls), return to chat list
+// 5. If inside Global Drop or any sub-container (status, groups, announcements, calls), pop back to previous view cleanly
+const globalDropContainerEl = document.getElementById('globalDropContainer');
 const statusContainer = document.getElementById('statusContainer');
   const groupsContainer = document.getElementById('groupsContainer');
   const announcementsContainer = document.getElementById('announcementsContainer');
   const callHistoryContainer = document.getElementById('callHistoryContainer');
-if ((statusContainer && statusContainer.style.display === 'flex') ||
-(groupsContainer && groupsContainer.style.display === 'block') ||
+const isGlobalDropVisible = globalDropContainerEl && globalDropContainerEl.style.display !== 'none' && !globalDropContainerEl.classList.contains('hidden');
+if (isGlobalDropVisible ||
+(statusContainer && statusContainer.style.display === 'flex') ||
+(groupsContainer && (groupsContainer.style.display === 'block' || groupsContainer.style.display === 'flex')) ||
 (announcementsContainer && announcementsContainer.style.display === 'flex') ||
-(callHistoryContainer && callHistoryContainer.style.display === 'block')) {
-    showChatListView();
+(callHistoryContainer && (callHistoryContainer.style.display === 'block' || callHistoryContainer.style.display === 'flex'))) {
+    if (_nexNavViewStack.length > 1) {
+      _nexNavViewStack.pop();
+    }
+    const prevTab = _nexNavViewStack[_nexNavViewStack.length - 1] || 'chats';
+    if (prevTab && prevTab !== 'chats' && typeof handleNavigation === 'function') {
+      handleNavigation(prevTab);
+    } else {
+      showChatListView();
+    }
 pushNavHistoryTrap();
 return true;
   }
-// 6. At root view: WhatsApp-Style Double-Tap Exit Protection
+// 6. At root view: WhatsApp-Style Continuous Double-Tap Back Exit Notification
 const now = Date.now();
 if (now - lastBackPressTimestamp < 2200) {
     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
       window.Capacitor.Plugins.App.exitApp();
+    } else if (document.referrer && document.referrer.startsWith(window.location.origin) && window.history.length > 1) {
+      window.history.back();
     } else {
-      // In web browser mode: maintain smooth SPA experience without abruptly closing or blanking window
-showNotif('Already at main chats overview', 'info', 1500);
-pushNavHistoryTrap();
+      showNotif('Exiting to home screen...', 'info', 1200);
     }
 return false;
   } else {
     lastBackPressTimestamp = now;
-showNotif('Press back again to exit NEXCHAT', 'info', 2200);
+showNotif('Press or swipe back again to exit NEXCHAT', 'info', 2200);
 if (navigator.vibrate) navigator.vibrate(20);
 pushNavHistoryTrap();
 return true;
@@ -20638,14 +20784,16 @@ return;
 // Genuine unauthenticated or expired visitor (never trust stale localStorage.auth_uid without Firebase Auth session)
 console.warn('[AUTH] No authenticated Firebase user detected, purging stale auth cache and redirecting to login...');
 try {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && localStorage.getItem('auth_uid')) {
+    return;
+  }
   localStorage.removeItem('auth_uid');
   localStorage.removeItem('myUID');
   localStorage.removeItem('nexchat_linked_session');
-  localStorage.setItem('nex_explicit_logout', '1');
 } catch (_) {}
 authRedirectInProgress = false;
 authRedirectTimer = null;
-window.location.replace('index.html?reauth=1');
+window.location.replace('index.html');
         }, 10000);
 } else {
         console.log(" Auth redirect already in progress or blocked — ignoring");
@@ -21518,14 +21666,12 @@ if (logoutSettingsBtnPrimary && !logoutSettingsBtnPrimary.dataset.logoutBound) {
         try {
           resetAuthFlags(); // Reset auth flags before clearing storage
           localStorage.clear();
-          localStorage.setItem('nex_explicit_logout', '1');
-          sessionStorage.clear();
         } catch (e) {
           console.warn("Could not clear storage:", e);
         }
         showNotif(" Logged out successfully!", "success", 2000);
         setTimeout(() => {
-          window.location.href = "index.html?reauth=1";
+          window.location.href = "index.html";
         }, 1500);
       })
       .catch((err) => {
@@ -22043,23 +22189,76 @@ if (!profilePicUrl && iconPreview && iconPreview.src) {
         profilePicUrl = iconPreview.src;
       }
     }
+const inviteBytes = new Uint8Array(9);
+if (window.crypto?.getRandomValues) window.crypto.getRandomValues(inviteBytes);
+else for (let i = 0; i < inviteBytes.length; i++) inviteBytes[i] = Math.floor(Math.random() * 256);
+const inviteCode = 'nexgrp_' + Array.from(inviteBytes, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+const effectivePrivacy = privacy || 'public';
+const effectiveApproval = approval || 'auto';
 const groupRef = await addDoc(collection(db, 'groups'), {
       name: name,
 description: description,
 creatorId: myUID,
-privacy: privacy,
-approval: approval,
+privacy: effectivePrivacy,
+approval: effectiveApproval,
+inviteCode: inviteCode,
 members: membersList,
 admins: [myUID], // Creator is default admin
 profilePic: profilePicUrl,
 groupPic: profilePicUrl,
 icon: profilePicUrl,
 createdAt: serverTimestamp(),
+updatedAt: serverTimestamp(),
 lastMessage: '',
 lastMessageTime: serverTimestamp()
     });
-console.log(`[GROUP] Group created with ID: ${groupRef.id}`);
-showNotif(`Group "${name}" created successfully!`, 'success', 3000);
+try {
+      await setDoc(doc(db, 'groupInvites', inviteCode), {
+        groupId: groupRef.id,
+        inviteCode,
+        name,
+        description,
+        profilePic: profilePicUrl || '',
+        privacy: effectivePrivacy,
+        approval: effectiveApproval,
+        memberCount: membersList.length,
+        createdBy: myUID,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    } catch (invErr) {
+      console.warn('[GROUP] Invite directory write notice:', invErr?.message || invErr);
+    }
+const rawOrigin = window.location.origin;
+const publicOrigin = (rawOrigin && !/^(capacitor:|ionic:|file:)|\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(rawOrigin))
+  ? rawOrigin
+  : 'https://nex-chat-nine.vercel.app';
+const uniqueInviteUrl = `${publicOrigin}/chat.html?joinGroup=${encodeURIComponent(groupRef.id)}&code=${encodeURIComponent(inviteCode)}`;
+window._lastCreatedGroupInviteUrl = uniqueInviteUrl;
+try {
+      const existingCached = _getCachedGroupsForUid(myUID).filter((g) => g && g.id !== groupRef.id);
+      _saveCachedGroupsForUid(myUID, [{
+        id: groupRef.id,
+        name,
+        description,
+        creatorId: myUID,
+        privacy: effectivePrivacy,
+        approval: effectiveApproval,
+        inviteCode,
+        members: membersList,
+        admins: [myUID],
+        profilePic: profilePicUrl || '',
+        groupPic: profilePicUrl || '',
+        icon: profilePicUrl || '',
+        lastMessage: '',
+        lastMessageTimeMs: Date.now()
+      }, ...existingCached]);
+    } catch (_) {}
+try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(uniqueInviteUrl);
+    } catch (_) {}
+console.log(`[GROUP] Group created with ID: ${groupRef.id}, Invite URL: ${uniqueInviteUrl}`);
+showNotif(`Group "${name}" created! Unique invite URL copied.`, 'success', 3500);
 document.getElementById('createGroupForm')?.reset();
     const createGroupModal = document.getElementById('createGroupModal');
 if (createGroupModal) createGroupModal.style.display = 'none';
@@ -23026,13 +23225,27 @@ if (membersArr.length >= 100 || (Number(groupData.memberCount) || 0) >= 100) {
 closeGroupJoinModal();
 return;
     }
-if (!isAdminApproval && groupSnap) {
+if (!isAdminApproval) {
       await updateDoc(groupRef, {
-        members: arrayUnion(uid)
+        members: arrayUnion(uid),
+        updatedAt: serverTimestamp()
       });
+try {
+        const cached = _getCachedGroupsForUid(uid).filter((g) => g && g.id !== currentJoinModalGroupId);
+        _saveCachedGroupsForUid(uid, [{
+          id: currentJoinModalGroupId,
+          name: groupData.name || 'Group',
+          description: groupData.description || '',
+          profilePic: groupData.profilePic || groupData.groupPic || groupData.icon || '',
+          members: Array.from(new Set([...membersArr, uid])),
+          lastMessage: groupData.lastMessage || '',
+          lastMessageTimeMs: Date.now()
+        }, ...cached]);
+      } catch (_) {}
 showNotif(`[SUCCESS] Joined "${groupData.name}"`, 'success', 3000);
 closeGroupJoinModal();
-await loadGroups();
+if (typeof loadGroups === 'function') await loadGroups();
+if (typeof loadContacts === 'function') loadContacts().catch(() => {});
 await openChat(currentJoinModalGroupId, groupData.name, groupData.profilePic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg'), 'group');
 return;
     }
@@ -27458,6 +27671,15 @@ if (typeof window.openContactPickerModal === 'function') {
       openSearch();
     }
   });
+document.getElementById('fabSheetNewGroup')?.addEventListener('click', (e) => {
+    e.preventDefault();
+closeFabActionSheet();
+if (typeof window.openCreateGroupModal === 'function') {
+      window.openCreateGroupModal();
+    } else if (typeof openCreateGroupModal === 'function') {
+      openCreateGroupModal();
+    }
+  });
 document.getElementById('fabSheetNewChannel')?.addEventListener('click', (e) => {
     e.preventDefault();
 closeFabActionSheet();
@@ -28669,6 +28891,63 @@ function _reconcileContactListChildren(contactList, desiredDirectNodes) {
   contactList.replaceChildren(frag);
 }
 
+function _getCachedGroupsForUid(uid) {
+  if (!uid) return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem('nex_cached_groups_' + uid) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function _saveCachedGroupsForUid(uid, groups) {
+  if (!uid || !Array.isArray(groups)) return;
+  try {
+    localStorage.setItem('nex_cached_groups_' + uid, JSON.stringify(groups.slice(0, 40)));
+  } catch (_) {}
+}
+
+function _buildGroupListItemEl(groupId, group, existingEl = null) {
+  const rawName = group?.name || 'Group';
+  const cleanName = cleanChatDisplayName(rawName, true);
+  const gInit = (cleanName || 'G').charAt(0).toUpperCase();
+  let lastMessage = group?.lastMessage || 'No messages yet';
+  if (lastMessage.length > 40) lastMessage = lastMessage.substring(0, 40) + '...';
+  const timeSource = group?.lastMessageTime || group?.lastMessageTimeMs || null;
+  const lastMessageTime = timeSource ? formatChatTimestamp(timeSource) : '';
+  const gPic = group?.profilePic || group?.groupPic || group?.icon || group?.photoURL || '';
+  const rowSig = `${cleanName}|${gPic}|${lastMessage}|${lastMessageTime}`;
+  const li = existingEl || document.createElement('li');
+  if (existingEl && li.dataset.rowSig === rowSig && li.dataset.boundGroupItem === 'true') {
+    return li;
+  }
+  li.className = 'chat-list-item chat-item group-item';
+  li.setAttribute('data-chat-id', groupId);
+  li.setAttribute('data-chat-type', 'group');
+  li.setAttribute('data-name', cleanName);
+  li.dataset.boundGroupItem = 'true';
+  li.dataset.rowSig = rowSig;
+  const avatarHtml = _buildSafeAvatarHtml(gPic, gInit, { imgClass: 'chat-avatar group-avatar' });
+  li.innerHTML = `
+<div class="chat-avatar-container" style="position: relative;">
+${avatarHtml}
+<span class="group-avatar-indicator" title="Group"><i class="fa-solid fa-users"></i></span>
+</div>
+<div class="chat-item-content">
+<div class="chat-item-header">
+<span class="chat-name">${escape(cleanName)}</span>
+</div>
+<p class="chat-preview"><span class="preview-text">${escape(lastMessage)}</span></p>
+</div>
+<div class="chat-time-container">
+<span class="chat-item-time">${escape(lastMessageTime)}</span>
+</div>
+<button class="chat-menu-btn" title="Group options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+`;
+  return li;
+}
+
 async function _runLoadContactsImpl() {
   setupGlobalIncomingMessageListener();
   const contactList = document.getElementById("contactList");
@@ -28682,17 +28961,18 @@ try {
   const parsedDeleted = delKey ? JSON.parse(localStorage.getItem(delKey) || '[]') : [];
   localDeleted = Array.isArray(parsedDeleted) ? parsedDeleted : [];
 } catch (_) {}
-// Zero-latency instant hydration: reconcile cached contacts in a single DocumentFragment swap without stacking
-if (!contactList.querySelector('li[data-bound-direct="true"]')) {
+// Zero-latency instant hydration: reconcile cached contacts AND cached groups immediately (no "Chronex AI only" flash)
+if (!contactList.querySelector('li[data-bound-direct="true"]') || !contactList.querySelector('li.group-item[data-chat-id]')) {
   try {
     const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
+    const cachedGroups = _getCachedGroupsForUid(myUID);
     const deletedSet = new Set(localDeleted);
+    const earlyDirectNodes = [chronexLi];
     if (Array.isArray(cached) && cached.length > 0) {
       if (!Array.isArray(window.loadedContactData) || window.loadedContactData.length === 0) {
         window.loadedContactData = cached;
       }
       preWarmRecentChatsFromIndexedDB(cached).catch(() => {});
-      const earlyDirectNodes = [chronexLi];
       const seenCached = new Set();
       cached.forEach(data => {
         if (!data || !data.uid || !data.name || data.uid === myUID || data.uid === 'chronex-ai') return;
@@ -28704,10 +28984,19 @@ if (!contactList.querySelector('li[data-bound-direct="true"]')) {
         _applyDirectContactLi(cachedLi, meta);
         earlyDirectNodes.push(cachedLi);
       });
-      _reconcileContactListChildren(contactList, earlyDirectNodes);
-    } else if (contactList.firstElementChild !== chronexLi) {
-      _reconcileContactListChildren(contactList, [chronexLi]);
     }
+    const seenCachedGroups = new Set();
+    cachedGroups.forEach(grp => {
+      const gId = grp?.id;
+      if (!gId || deletedSet.has(gId) || seenCachedGroups.has(gId)) return;
+      if (window.NexLockedChats && window.NexLockedChats.isChatLocked(gId)) return;
+      if (window.NexArchivedChats && window.NexArchivedChats.isChatArchived(gId)) return;
+      seenCachedGroups.add(gId);
+      const existingGrpEl = contactList.querySelector(`li.group-item[data-chat-id="${CSS.escape(gId)}"]`);
+      const grpLi = _buildGroupListItemEl(gId, grp, existingGrpEl);
+      earlyDirectNodes.push(grpLi);
+    });
+    _reconcileContactListChildren(contactList, earlyDirectNodes);
   } catch (_) {}
 }
 try {
@@ -28911,6 +29200,8 @@ async function loadContacts() {
   if (_loadContactsInFlightPromise) {
     if (_loadContactsLastUid && _loadContactsLastUid !== myUID) {
       ++_loadContactsGen;
+    } else {
+      return _loadContactsInFlightPromise;
     }
     _loadContactsRerunRequested = true;
     return _loadContactsInFlightPromise;
@@ -28932,23 +29223,27 @@ async function appendGroupsToContactList(contactList, expectedLoadGen = null) {
   if (!contactList || !myUID) return 0;
 window._bindChatListDelegation?.(contactList);
 try {
-    let snapshot;
-try {
+    let memberSnap = null;
+    let creatorSnap = null;
+    let querySucceeded = false;
+    try {
       const groupsQuery = query(
         collection(db, "groups"),
 where("members", "array-contains", myUID),
-orderBy("lastMessageTime", "desc"),
-limit(15)
+limit(100)
       );
-snapshot = await getDocs(groupsQuery);
-    } catch (idxErr) {
-      console.warn("Groups ordered query fallback to simple query:", idxErr.message);
-      const simpleQuery = query(
+      const creatorQuery = query(
         collection(db, "groups"),
-where("members", "array-contains", myUID),
-limit(20)
+where("creatorId", "==", myUID),
+limit(50)
       );
-snapshot = await getDocs(simpleQuery);
+      [memberSnap, creatorSnap] = await Promise.all([
+        getDocs(groupsQuery),
+        getDocs(creatorQuery).catch(() => null)
+      ]);
+      querySucceeded = true;
+    } catch (grpErr) {
+      console.warn("Groups query failed, using cached groups fallback:", grpErr?.message || grpErr);
     }
 if (expectedLoadGen !== null && expectedLoadGen !== _loadContactsGen) return 0;
 const existingGroupById = new Map();
@@ -28956,83 +29251,60 @@ contactList.querySelectorAll('li.group-item[data-chat-id]').forEach((el) => {
   const id = el.getAttribute('data-chat-id');
   if (id) existingGroupById.set(id, el);
 });
-if (snapshot.empty) {
-  existingGroupById.forEach((stale) => stale.remove());
+const mergedMap = new Map();
+if (memberSnap) {
+  memberSnap.forEach((docSnap) => {
+    mergedMap.set(docSnap.id, docSnap.data());
+  });
+}
+if (creatorSnap) {
+  creatorSnap.forEach((docSnap) => {
+    if (!mergedMap.has(docSnap.id)) mergedMap.set(docSnap.id, docSnap.data());
+  });
+}
+if (!querySucceeded) {
+  _getCachedGroupsForUid(myUID).forEach((cg) => {
+    if (cg?.id && !mergedMap.has(cg.id)) mergedMap.set(cg.id, cg);
+  });
+}
+if (mergedMap.size === 0) {
+  if (querySucceeded && !memberSnap?.metadata?.fromCache) {
+    _saveCachedGroupsForUid(myUID, []);
+    existingGroupById.forEach((stale) => stale.remove());
+  }
   return 0;
+}
+const sortedGroupEntries = Array.from(mergedMap.entries()).sort((a, b) => {
+  const ta = _resolveListTimestampMs(a[1]?.lastMessageTime || a[1]?.lastMessageTimeMs || a[1]?.updatedAt || a[1]?.createdAt);
+  const tb = _resolveListTimestampMs(b[1]?.lastMessageTime || b[1]?.lastMessageTimeMs || b[1]?.updatedAt || b[1]?.createdAt);
+  return tb - ta;
+});
+if (querySucceeded) {
+  _saveCachedGroupsForUid(
+    myUID,
+    sortedGroupEntries.map(([id, g]) => ({
+      id,
+      name: g?.name || 'Group',
+      profilePic: g?.profilePic || g?.groupPic || g?.icon || g?.photoURL || '',
+      lastMessage: g?.lastMessage || '',
+      lastMessageTimeMs: _resolveListTimestampMs(g?.lastMessageTime || g?.lastMessageTimeMs || g?.updatedAt || g?.createdAt)
+    }))
+  );
 }
 let groupCount = 0;
     const seenGroupIds = new Set();
-    const seenGroupNames = new Set();
     const groupFrag = document.createDocumentFragment();
-snapshot.forEach(docSnap => {
-      const group = docSnap.data();
-      const groupId = docSnap.id;
+sortedGroupEntries.forEach(([groupId, group]) => {
 if (!groupId || seenGroupIds.has(groupId)) return;
 seenGroupIds.add(groupId);
 if (window.NexLockedChats && window.NexLockedChats.isChatLocked(groupId)) return;
 if (window.NexArchivedChats && window.NexArchivedChats.isChatArchived(groupId)) return;
-const rawName = group.name || 'Group';
-      const cleanName = cleanChatDisplayName(rawName, true);
-      const nameKey = cleanName.toLowerCase();
-if (seenGroupNames.has(nameKey)) return;
-seenGroupNames.add(nameKey);
-const gInit = (cleanName || 'G').charAt(0).toUpperCase();
-      let lastMessage = group.lastMessage || 'No messages yet';
-if (lastMessage.length > 40) lastMessage = lastMessage.substring(0, 40) + '...';
-      const lastMessageTime = group.lastMessageTime ? formatChatTimestamp(group.lastMessageTime) : '';
-const gPic = group.profilePic || group.groupPic || group.icon || group.photoURL || '';
-const rowSig = `${cleanName}|${gPic}|${lastMessage}|${lastMessageTime}`;
 let li = existingGroupById.get(groupId);
 if (li) {
   existingGroupById.delete(groupId);
-  if (li.dataset.rowSig !== rowSig || li.dataset.boundGroupItem !== 'true') {
-    li.dataset.rowSig = rowSig;
-    li.dataset.boundGroupItem = 'true';
-    li.setAttribute('data-chat-type', 'group');
-    li.setAttribute('data-name', cleanName);
-    const avatarHtml = _buildSafeAvatarHtml(gPic, gInit, { imgClass: 'chat-avatar group-avatar' });
-    li.innerHTML = `
-<div class="chat-avatar-container" style="position: relative;">
-${avatarHtml}
-<span class="group-avatar-indicator" title="Group"><i class="fa-solid fa-users"></i></span>
-</div>
-<div class="chat-item-content">
-<div class="chat-item-header">
-<span class="chat-name">${escape(cleanName)}</span>
-</div>
-<p class="chat-preview"><span class="preview-text">${escape(lastMessage)}</span></p>
-</div>
-<div class="chat-time-container">
-<span class="chat-item-time">${escape(lastMessageTime)}</span>
-</div>
-<button class="chat-menu-btn" title="Group options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-`;
-  }
+  _buildGroupListItemEl(groupId, group, li);
 } else {
-  const avatarHtml = _buildSafeAvatarHtml(gPic, gInit, { imgClass: 'chat-avatar group-avatar' });
-  li = document.createElement('li');
-  li.className = 'chat-list-item chat-item group-item';
-  li.setAttribute('data-chat-id', groupId);
-  li.setAttribute('data-chat-type', 'group');
-  li.setAttribute('data-name', cleanName);
-  li.dataset.boundGroupItem = 'true';
-  li.dataset.rowSig = rowSig;
-  li.innerHTML = `
-<div class="chat-avatar-container" style="position: relative;">
-${avatarHtml}
-<span class="group-avatar-indicator" title="Group"><i class="fa-solid fa-users"></i></span>
-</div>
-<div class="chat-item-content">
-<div class="chat-item-header">
-<span class="chat-name">${escape(cleanName)}</span>
-</div>
-<p class="chat-preview"><span class="preview-text">${escape(lastMessage)}</span></p>
-</div>
-<div class="chat-time-container">
-<span class="chat-item-time">${escape(lastMessageTime)}</span>
-</div>
-<button class="chat-menu-btn" title="Group options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
-`;
+  li = _buildGroupListItemEl(groupId, group, null);
   groupFrag.appendChild(li);
 }
 groupCount += 1;

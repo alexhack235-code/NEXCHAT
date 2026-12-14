@@ -205,7 +205,9 @@ export async function createGroup(params) {
 
     const groupRef = await addDoc(collection(db, 'groups'), groupData);
     const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
-    const inviteLink = `${window.location.origin}${pathname}chat.html?joinGroup=${encodeURIComponent(groupRef.id)}&code=${encodeURIComponent(inviteCode)}`;
+    const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b)/i.test(window.location.origin || '');
+    const shareBase = isPublicOrigin ? `${window.location.origin}${pathname}` : 'https://nex-chat-nine.vercel.app/';
+    const inviteLink = `${shareBase}chat.html?joinGroup=${encodeURIComponent(groupRef.id)}&code=${encodeURIComponent(inviteCode)}`;
 
     try {
       await setDoc(doc(db, 'groupInvites', inviteCode), {
@@ -1210,7 +1212,9 @@ export async function regenerateInviteLink(groupId) {
     const oldCode = groupData && typeof groupData.inviteCode === 'string' ? groupData.inviteCode : '';
     const newCode = generateCryptographicInviteCode(16);
     const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
-    const inviteLink = `${window.location.origin}${pathname}chat.html?joinGroup=${encodeURIComponent(groupId)}&code=${encodeURIComponent(newCode)}`;
+    const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b)/i.test(window.location.origin || '');
+    const shareBase = isPublicOrigin ? `${window.location.origin}${pathname}` : 'https://nex-chat-nine.vercel.app/';
+    const inviteLink = `${shareBase}chat.html?joinGroup=${encodeURIComponent(groupId)}&code=${encodeURIComponent(newCode)}`;
 
     const groupRef = doc(db, 'groups', groupId);
     await updateDoc(groupRef, {
