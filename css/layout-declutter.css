@@ -8400,19 +8400,32 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-la
 }
 
 /* ==========================================================================
-   DM & GROUP CHAT COMPOSER ICONS: PAPERCLIP + EXTREME-RIGHT STICKER
+   DM & GROUP CHAT COMPOSER ICONS: PAPERCLIP + EXTREME-RIGHT STICKER ONLY
    ========================================================================== */
+#chatDetailView #message-form .message-input-wrapper #gcAutocorrectBtn,
+#chatDetailView #message-form .message-input-wrapper #camera-btn,
+#chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn,
+#chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn,
+#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
 #message-form .message-input-wrapper #btnToggleAttachmentHub,
 #message-form .message-input-wrapper #sticker-btn,
 #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
-#chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn,
 #chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub,
-#chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn,
 #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn,
 #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
-#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub,
-#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
   display: inline-flex !important;
@@ -8441,16 +8454,8 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-la
   touch-action: manipulation !important;
 }
 
-#message-form .message-input-wrapper #gcAutocorrectBtn {
-  order: 10 !important;
-}
-
 #message-form .message-input-wrapper #btnToggleAttachmentHub {
   order: 20 !important;
-}
-
-#message-form .message-input-wrapper #camera-btn {
-  order: 30 !important;
 }
 
 #message-form .message-input-wrapper #sticker-btn,
@@ -8462,14 +8467,10 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-la
   #message-form .message-input-wrapper #btnToggleAttachmentHub,
   #message-form .message-input-wrapper #sticker-btn,
   #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
-  #chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn,
   #chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub,
-  #chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn,
   #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn,
   #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn,
-  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn,
   #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub,
-  #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn,
   #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn,
   #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn {
     width: 36px !important;
@@ -8485,13 +8486,9 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .sticker-gif-tile-la
 #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
 #message-form .message-input-wrapper #sticker-btn:hover,
 #message-form .message-input-wrapper #sticker-btn.sticker-toggle-btn:hover,
-#chatDetailView.group-chat #message-form .message-input-wrapper #gcAutocorrectBtn:hover,
 #chatDetailView.group-chat #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
-#chatDetailView.group-chat #message-form .message-input-wrapper #camera-btn:hover,
 #chatDetailView.group-chat #message-form .message-input-wrapper #sticker-btn:hover,
-#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #gcAutocorrectBtn:hover,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #btnToggleAttachmentHub:hover,
-#chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #camera-btn:hover,
 #chatDetailView[data-chat-type="group"] #message-form .message-input-wrapper #sticker-btn:hover {
   color: #00ff66 !important;
   background: rgba(0, 255, 102, 0.1) !important;

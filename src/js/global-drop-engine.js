@@ -291,6 +291,21 @@ class GlobalDropEngine {
     return auth?.currentUser?.uid || window.myUID || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
   }
 
+  async ensureAuthenticatedUid(forceRefresh = false) {
+    try {
+      if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
+        await Promise.race([
+          auth.authStateReady().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
+      }
+      if (forceRefresh && auth?.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+        await auth.currentUser.getIdToken(true).catch(() => {});
+      }
+    } catch (_) {}
+    return auth?.currentUser?.uid || this.getUID();
+  }
+
   getUsername() {
     return localStorage.getItem('nex_display_name') || auth?.currentUser?.displayName || window.myUsername || localStorage.getItem('myUsername') || 'Transmitter';
   }
@@ -1311,10 +1326,10 @@ class GlobalDropEngine {
     }
     const content = rawContent.slice(0, 5000);
 
-    let uid = this.getUID();
-    if (!uid) {
-      uid = localStorage.getItem('local_guest_uid') || `guest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      localStorage.setItem('local_guest_uid', uid);
+    let uid = await this.ensureAuthenticatedUid();
+    if (!auth?.currentUser?.uid) {
+      if (window.showNotif) window.showNotif('Please wait for sign-in session to finish connecting, then retry.', 'warning');
+      return;
     }
 
     // Code snippet payload
@@ -1515,9 +1530,19 @@ class GlobalDropEngine {
         createdAtMs: now
       };
 
-      // 6. Write to Firestore
+      // 6. Write to Firestore (with automatic ID token refresh retry on permission-denied)
       if (db) {
-        await addDoc(collection(db, 'global_drops'), dropDoc);
+        try {
+          await addDoc(collection(db, 'global_drops'), dropDoc);
+        } catch (dropErr) {
+          const msg = String(dropErr?.message || '').toLowerCase();
+          if (dropErr?.code === 'permission-denied' || msg.includes('permission')) {
+            await this.ensureAuthenticatedUid(true);
+            await addDoc(collection(db, 'global_drops'), dropDoc);
+          } else {
+            throw dropErr;
+          }
+        }
       }
 
       // Reset composer cleanly
@@ -2999,10 +3024,10 @@ class GlobalDropEngine {
 
   async voteOnDropPoll(dropId, optionIndex) {
     if (!dropId || !Number.isInteger(optionIndex) || optionIndex < 0) return;
-    let uid = this.getUID();
-    if (!uid) {
-      uid = localStorage.getItem('local_guest_uid') || `guest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      localStorage.setItem('local_guest_uid', uid);
+    let uid = await this.ensureAuthenticatedUid();
+    if (!auth?.currentUser?.uid) {
+      if (window.showNotif) window.showNotif('Please wait for sign-in session to finish connecting, then retry.', 'warning');
+      return;
     }
     const safeVoterKey = String(uid).replace(/[./[\]*~]/g, '_');
     const drop = this._findDropById(dropId);
@@ -5356,8 +5381,11 @@ class GlobalDropEngine {
   async _saveEditedProfile() {
     const modal = document.getElementById('globalDropEditProfileModal');
     if (!modal) return;
-    const myUid = this.getUID();
-    if (!myUid) return;
+    const myUid = await this.ensureAuthenticatedUid();
+    if (!myUid || !auth?.currentUser?.uid) {
+      if (window.showNotif) window.showNotif('Please wait for sign-in session before saving profile.', 'warning');
+      return;
+    }
 
     const nameInput = modal.querySelector('#globalDropEditNameInput');
     const handleInput = modal.querySelector('#globalDropEditHandleInput');
@@ -5445,7 +5473,17 @@ class GlobalDropEngine {
       }
 
       if (db && myUid !== 'guest') {
-        await setDoc(doc(db, 'users', myUid), payload, { merge: true });
+        try {
+          await setDoc(doc(db, 'users', myUid), payload, { merge: true });
+        } catch (profErr) {
+          const msg = String(profErr?.message || '').toLowerCase();
+          if (profErr?.code === 'permission-denied' || msg.includes('permission')) {
+            await this.ensureAuthenticatedUid(true);
+            await setDoc(doc(db, 'users', myUid), payload, { merge: true });
+          } else {
+            throw profErr;
+          }
+        }
       }
 
       try {

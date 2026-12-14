@@ -1078,12 +1078,25 @@ async function clearCacheAndRedirectToChat(targetUrl = 'chat.html', forceOnce = 
   }
 }
 
-function redirectIfOnAuthPage(user) {
+function _clearFastSessionVeil() {
+  try {
+    if (window.__nexFastSessionSafetyTimer) {
+      clearTimeout(window.__nexFastSessionSafetyTimer);
+      window.__nexFastSessionSafetyTimer = null;
+    }
+    document.documentElement.classList.remove('nex-fast-session-resuming');
+    const veil = document.getElementById('nexFastSessionVeil');
+    if (veil) veil.style.display = 'none';
+  } catch (_) {}
+}
+
+function redirectIfOnAuthPage(user, options = {}) {
   if (!user || !user.uid || window._nexRegistrationInProgress) return;
   const path = (window.location.pathname || '').toLowerCase();
   const isAuthPage = path === '' || path === '/' || path.endsWith('/') || path.endsWith('index.html') || path.includes('login.html');
   if (isAuthPage && !path.includes('profile') && !path.includes('chat') && !path.includes('register') && !path.includes('reset')) {
     try {
+      localStorage.removeItem('nex_explicit_logout');
       syncAuthenticatedIdentityCache(user.uid, {
         email: user.email || undefined,
         name: user.displayName || undefined
@@ -1091,10 +1104,11 @@ function redirectIfOnAuthPage(user) {
     } catch (_) { }
 
     const chatTarget = buildChatRedirectTarget('chat.html');
-    if (sessionStorage.getItem('nex_cache_purged_session') === 'true') {
-      window.location.replace(chatTarget);
-    } else {
+    if (options.interactiveLogin) {
       clearCacheAndRedirectToChat(chatTarget, true);
+    } else {
+      try { sessionStorage.setItem('nex_cache_purged_session', 'true'); } catch (_) {}
+      window.location.replace(chatTarget);
     }
   }
 }
@@ -1102,6 +1116,13 @@ function redirectIfOnAuthPage(user) {
 onAuthStateChanged(auth, user => {
   if (user) {
     redirectIfOnAuthPage(user);
+  } else {
+    try {
+      localStorage.removeItem('auth_uid');
+      localStorage.removeItem('myUID');
+      localStorage.removeItem('userId');
+    } catch (_) {}
+    _clearFastSessionVeil();
   }
 });
 

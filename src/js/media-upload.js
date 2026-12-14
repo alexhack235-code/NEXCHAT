@@ -230,8 +230,11 @@ export async function uploadAnyMedia(file, options = {}) {
     }
   }
 
-  // 3. Last Resort Fallback: Compressed Base64 / Object URL (stays under Firestore 1MB limit)
-  return new Promise((resolve) => {
+  // 3. Last Resort Fallback: Compressed Base64 (images) or small non-image (<700KB); never inline huge video/audio
+  if (!file?.type?.startsWith('image/') && file?.size > 700000) {
+    throw new Error('Cloud media vaults are unavailable and this file exceeds the 700KB inline fallback limit.');
+  }
+  return new Promise((resolve, reject) => {
     if (file && file.type && file.type.startsWith('image/')) {
       const img = new Image();
       const objUrl = URL.createObjectURL(file);

@@ -1626,11 +1626,15 @@ body.nex-low-end [class*="-modal"] {
 
 @media (max-width: 600px) {
   .group-meta-pills-bar {
-    padding: 6px 10px !important;
+    padding: 3px 10px !important;
     gap: 5px !important;
+    min-height: 26px !important;
   }
   .group-announcement-bar {
-    padding: 7px 10px !important;
+    padding: 4px 10px !important;
+  }
+  .nex-group-pinned-bar-host {
+    padding: 3px 10px !important;
   }
   .nex-chat-gif-drawer {
     padding: 8px 10px !important;

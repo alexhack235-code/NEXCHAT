@@ -189,6 +189,79 @@
       }
     })();
   </script>
+  <script>
+    // Pre-paint session resume guard: eliminates 1s login screen flash for already-signed-in users
+    (function() {
+      try {
+        var qs = new URLSearchParams(window.location.search || '');
+        var forceLogin = qs.get('reauth') === '1' || qs.get('logout') === '1' || qs.get('loggedout') === '1' || qs.get('switchAccount') === '1' || qs.get('forceLogin') === '1';
+        var explicitLogout = localStorage.getItem('nex_explicit_logout') === '1';
+        if (forceLogin || explicitLogout) {
+          if (forceLogin) localStorage.removeItem('nex_explicit_logout');
+          return;
+        }
+        var cachedUid = localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || localStorage.getItem('userId');
+        if (!cachedUid) {
+          var rawUser = localStorage.getItem('currentUser');
+          if (rawUser && rawUser.indexOf('"uid"') !== -1) cachedUid = 'cached';
+        }
+        if (cachedUid) {
+          document.documentElement.classList.add('nex-fast-session-resuming');
+          window.__nexFastSessionSafetyTimer = setTimeout(function() {
+            document.documentElement.classList.remove('nex-fast-session-resuming');
+            var veil = document.getElementById('nexFastSessionVeil');
+            if (veil) veil.style.display = 'none';
+          }, 4500);
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <style>
+    html.nex-fast-session-resuming,
+    html.nex-fast-session-resuming body {
+      background: #060913 !important;
+      overflow: hidden !important;
+    }
+    html.nex-fast-session-resuming .login-wrapper,
+    html.nex-fast-session-resuming .ambient-glow,
+    html.nex-fast-session-resuming #nexshotFusionOverlay,
+    html.nex-fast-session-resuming .app-footer {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    #nexFastSessionVeil {
+      display: none;
+    }
+    html.nex-fast-session-resuming #nexFastSessionVeil {
+      display: flex;
+      position: fixed;
+      inset: 0;
+      z-index: 999999;
+      background: radial-gradient(circle at 50% 35%, rgba(0, 255, 102, 0.08), #060913 68%);
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 14px;
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .nex-veil-logo {
+      width: 68px;
+      height: 68px;
+      border-radius: 18px;
+      object-fit: cover;
+      border: 1px solid rgba(0, 255, 102, 0.4);
+      box-shadow: 0 0 28px rgba(0, 255, 102, 0.22);
+    }
+    .nex-veil-sub {
+      font-size: 12px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #00ff66;
+      opacity: 0.9;
+    }
+  </style>
   <link rel="stylesheet" href="login.css?v=10.0">
   <link rel="stylesheet" href="css/christmas-snow.css?v=1.0">
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
@@ -199,6 +272,10 @@
   <link rel="manifest" href="/manifest.json">
 </head>
 <body>
+<div id="nexFastSessionVeil" aria-hidden="true">
+  <img src="logo.jpg" alt="NEXCHAT" class="nex-veil-logo" />
+  <span class="nex-veil-sub">Restoring Session</span>
+</div>
 
 <!-- ============================================================
      NEXSHOT FUSION CINEMATIC INTRO OVERLAY

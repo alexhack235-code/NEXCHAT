@@ -493,7 +493,7 @@
           this.blocked = true;
           if (this.onStateChange) this.onStateChange('blocked');
         }
-      }, 90);
+      }, 420);
 
       return Promise.resolve(resumePromise).then(() => {
         clearTimeout(checkTimeout);
@@ -1739,6 +1739,15 @@
       if (!audio) return;
 
       try {
+        // Warm up fallback synth AudioContext inside the active touch/click gesture for APK WebView
+        const synthWarm = this._ensureSynthPlayer();
+        const warmCtx = synthWarm?._ensureGraph?.();
+        if (warmCtx && warmCtx.state === 'suspended') {
+          warmCtx.resume().catch(() => {});
+        }
+      } catch (_) {}
+
+      try {
         audio.pause();
         const isSameSrc = audio.src === track.previewUrl;
         audio.loop = false;
@@ -1746,6 +1755,7 @@
         audio.volume = this.musicVolume;
         if (!isSameSrc) {
           audio.src = track.previewUrl;
+          try { audio.load(); } catch (_) {}
         } else if (audio.readyState >= 1) {
           try { audio.currentTime = 0; } catch (_) {}
         }
@@ -1754,10 +1764,12 @@
         this.updatePlayStateUI();
         this._syncControlPanelUI();
 
+        audio._nexPendingPlay = true;
         const playPromise = audio.play();
         if (playPromise && typeof playPromise.then === 'function') {
           await playPromise;
         }
+        audio._nexPendingPlay = false;
         if (seq !== this._playSeq) return;
         this.playbackStatus = 'playing';
         if (this.currentlyPlayingId === track.id && !audio.paused) {
@@ -1834,12 +1846,21 @@
       if (!audio) return;
 
       try {
+        const synthWarm = this._ensureSynthPlayer();
+        const warmCtx = synthWarm?._ensureGraph?.();
+        if (warmCtx && warmCtx.state === 'suspended') {
+          warmCtx.resume().catch(() => {});
+        }
+      } catch (_) {}
+
+      try {
         const isSameSrc = audio.src === this.selectedTrack.previewUrl;
         audio.loop = true;
         audio.muted = false;
         audio.volume = this.musicVolume;
         if (!isSameSrc) {
           audio.src = this.selectedTrack.previewUrl;
+          try { audio.load(); } catch (_) {}
         }
         if (fromStart || !isSameSrc || audio.currentTime < this.clipStartSec || audio.currentTime >= this.clipEndSec - 0.1) {
           if (audio.readyState >= 1) {
@@ -1851,8 +1872,10 @@
         this.playbackStatus = 'loading';
         this._syncControlPanelUI();
 
+        audio._nexPendingPlay = true;
         const p = audio.play();
         if (p && typeof p.then === 'function') await p;
+        audio._nexPendingPlay = false;
         if (seq !== this._playSeq) return;
 
         if (fromStart && audio.readyState >= 1 && Math.abs(audio.currentTime - this.clipStartSec) > 0.25) {
@@ -1979,8 +2002,10 @@
 
       const audio = this._ensureAudioPlayer();
       if (!audio) return;
+      if (audio._nexPendingPlay) return;
       if (audio.src !== this.selectedTrack.previewUrl) {
         audio.src = this.selectedTrack.previewUrl;
+        try { audio.load(); } catch (_) {}
       }
       audio.loop = true;
       audio.muted = false;
@@ -2110,6 +2135,15 @@
         this._bindAttachedStickerAndPanel();
       }
 
+      // Warm up fallback synth AudioContext inside the active tap gesture
+      try {
+        const synthWarm = this._ensureSynthPlayer();
+        const warmCtx = synthWarm?._ensureGraph?.();
+        if (warmCtx && warmCtx.state === 'suspended') {
+          warmCtx.resume().catch(() => {});
+        }
+      } catch (_) {}
+
       // Trigger #statusMusicPreviewPlayer.play() SYNCHRONOUSLY inside user gesture before hiding picker modal
       const seq = ++this._playSeq;
       let audioPlayPromise = null;
@@ -2125,14 +2159,17 @@
           audio.volume = this.musicVolume;
           if (!isSameSrc) {
             audio.src = normalized.previewUrl;
+            try { audio.load(); } catch (_) {}
           } else if (audio.readyState >= 1) {
             try { audio.currentTime = this.clipStartSec; } catch (_) {}
           }
           this.currentlyPlayingId = normalized.id;
           this.playbackStatus = 'loading';
           try {
+            audio._nexPendingPlay = true;
             audioPlayPromise = audio.play();
           } catch (syncErr) {
+            audio._nexPendingPlay = false;
             if (syncErr?.name === 'NotAllowedError') {
               this.playbackStatus = 'blocked';
             }
@@ -2162,8 +2199,9 @@
 
       if (audioPlayPromise && typeof audioPlayPromise.then === 'function') {
         audioPlayPromise.then(() => {
-          if (seq !== this._playSeq) return;
           const audio = this.currentPreviewAudio;
+          if (audio) audio._nexPendingPlay = false;
+          if (seq !== this._playSeq) return;
           if (audio && audio.readyState >= 1 && Math.abs(audio.currentTime - this.clipStartSec) > 0.25) {
             try { audio.currentTime = this.clipStartSec; } catch (_) {}
           }
@@ -2171,6 +2209,7 @@
           this._syncControlPanelUI();
           return videoReadyPromise;
         }).catch(async (err) => {
+          if (this.currentPreviewAudio) this.currentPreviewAudio._nexPendingPlay = false;
           if (seq !== this._playSeq || err?.name === 'AbortError') return;
           if (err?.name === 'NotAllowedError') {
             this.playbackStatus = 'blocked';

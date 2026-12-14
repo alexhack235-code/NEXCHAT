@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = webView.getSettings();
             // Permit automated Web Audio, procedural speech, and tactical SFX playback
             settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
             settings.setAllowFileAccess(true);
             settings.setAllowContentAccess(true);
 

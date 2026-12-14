@@ -279,26 +279,22 @@ export async function uploadStatusMedia(file, options = {}) {
     throw lastBlobErr || new Error('Status Blob vaults unavailable');
   };
 
-  const baseOrder = [
-    ['cloudinary', tryCloudinary],
-    ['imagekit', tryImageKit],
-    ['blob', tryBlob],
-    ['gateway', tryGateway],
-  ];
-
-  // Always prioritize Cloudinary (Cold Vault) first for Status uploads; only rotate fallbacks on failure
-  const fallbackOrder = baseOrder.slice(1);
+  // Use ImageKit first for status images (matching working group chat image routing) while keeping Cloudinary (Cold Vault) first for video/audio
+  const primaryProvider = resolvedCategory === 'image' ? ['imagekit', tryImageKit] : ['cloudinary', tryCloudinary];
+  const fallbackPool = (resolvedCategory === 'image'
+    ? [['cloudinary', tryCloudinary], ['blob', tryBlob], ['gateway', tryGateway]]
+    : [['imagekit', tryImageKit], ['blob', tryBlob], ['gateway', tryGateway]]);
   const ordered = [
-    baseOrder[0],
-    ...fallbackOrder.filter(([k]) => k === _lastFastStatusProvider),
-    ...fallbackOrder.filter(([k]) => k !== _lastFastStatusProvider && !isProviderCoolingDown(k)),
-    ...fallbackOrder.filter(([k]) => k !== _lastFastStatusProvider && isProviderCoolingDown(k)),
+    primaryProvider,
+    ...fallbackPool.filter(([k]) => k === _lastFastStatusProvider),
+    ...fallbackPool.filter(([k]) => k !== _lastFastStatusProvider && !isProviderCoolingDown(k)),
+    ...fallbackPool.filter(([k]) => k !== _lastFastStatusProvider && isProviderCoolingDown(k)),
   ];
 
   for (const [key, runner] of ordered) {
     try {
       const result = await runner();
-      if (key !== 'cloudinary') _lastFastStatusProvider = key;
+      if (key !== primaryProvider[0]) _lastFastStatusProvider = key;
       _failedStatusProviders.delete(key);
       return result;
     } catch (err) {

@@ -182,11 +182,28 @@ export function createContactListItem(chat) {
         <span class="avatar-achievement-badge" style="background: linear-gradient(135deg, #00ff66, #00d4ff); color: #041019; box-shadow: 0 0 10px rgba(0,255,102,0.5);"><i class="fa-solid fa-bolt"></i><span>AI</span></span>
       </div>`;
   } else if (chat.pic) {
-    avatarHtml = `
+    const safePic = escapeHtml(chat.pic);
+    const letter = escapeHtml(chat.letter || (chat.name ? chat.name.charAt(0).toUpperCase() : 'U'));
+    const isWarm = typeof window !== 'undefined' && (
+      window.NexLazyMediaWindow?.isWarmAvatarUrl?.(chat.pic) ||
+      String(chat.pic).startsWith('data:image/') ||
+      String(chat.pic).startsWith('blob:')
+    );
+    if (isWarm) {
+      avatarHtml = `
       <div class="chat-avatar-container" style="position: relative;">
-        <img src="${chat.pic}" class="chat-avatar" onerror="this.src='logo.jpg';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">
+        <img src="${safePic}" data-nex-avatar-src="${safePic}" data-nex-avatar-state="loaded" class="chat-avatar nex-lazy-avatar" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">
+        <div class="chat-avatar avatar-placeholder hidden" style="width: 52px; height: 52px; background: #0c1813; color: #00ff9d; display: none !important; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">${letter}</div>
         ${beaconHtml}
       </div>`;
+    } else {
+      avatarHtml = `
+      <div class="chat-avatar-container" style="position: relative;">
+        <img data-nex-avatar-src="${safePic}" class="chat-avatar nex-lazy-avatar" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2); display: none !important;" onerror="this.style.setProperty('display','none','important');const ph=this.parentElement.querySelector('.avatar-placeholder');if(ph){ph.style.setProperty('display','flex','important');ph.classList.remove('hidden');}">
+        <div class="chat-avatar avatar-placeholder" style="width: 52px; height: 52px; background: #0c1813; color: #00ff9d; display: flex !important; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; border-radius: 50%; border: 1.5px solid #00ff9d; box-shadow: 0 0 10px rgba(0, 255, 157, 0.2);">${letter}</div>
+        ${beaconHtml}
+      </div>`;
+    }
   } else {
     const letter = chat.letter || (chat.name ? chat.name.charAt(0).toUpperCase() : 'U');
     avatarHtml = `
@@ -321,6 +338,7 @@ export function syncLocalChatsToDOM() {
   if (frag.childNodes.length > 0) {
     contactList.appendChild(frag);
   }
+  window.NexLazyMediaWindow?.attachAvatarLazyWindow?.(contactList);
 }
 
 /**
@@ -4587,3 +4605,1336 @@ if (typeof window !== 'undefined') {
   if (typeof initGlobalDropEngine === 'function') window.initGlobalDropEngine = initGlobalDropEngine;
   if (typeof globalDropEngine !== 'undefined') window.globalDropEngine = globalDropEngine;
 }
+
+
+// ============================================================================
+// MIGRATED CHRONEX AI & ANNOUNCEMENTS MODULES FROM chat.js
+// ============================================================================
+const __nexRt = () => (typeof window !== 'undefined' && window.__nexChatRuntime) ? window.__nexChatRuntime : {};
+
+const CHRONEX_MODELS = {
+  'nexchat-custom': {
+    name: 'NEX Custom Neural',
+fullName: 'NEXCHAT Custom Neural Model',
+shortName: 'NEX Custom',
+desc: 'Adaptive neural intelligence for complex problem solving & code',
+badge: 'DEFAULT',
+temperature: 0.7,
+maxTokens: 2000,
+topP: 0.9,
+frequencyPenalty: 0.6,
+presencePenalty: 0.6
+  },
+'performance': {
+    name: 'Performance Turbo',
+fullName: 'NEXCHAT Performance Model',
+shortName: 'Turbo',
+desc: 'Low-latency real-time responses with optimized token throughput',
+badge: 'TURBO',
+temperature: 0.2,
+maxTokens: 1200,
+topP: 0.6,
+frequencyPenalty: 0.3,
+presencePenalty: 0.3
+  },
+'creative': {
+    name: 'Creative Synthesizer',
+fullName: 'NEXCHAT Creative Model',
+shortName: 'Creative',
+desc: 'High-divergence model for brainstorms, copywriting & design',
+badge: 'EXPANDED',
+temperature: 0.9,
+maxTokens: 2200,
+topP: 0.95,
+frequencyPenalty: 0.8,
+presencePenalty: 0.8
+  },
+'safe': {
+    name: 'Safe Guard',
+fullName: 'NEXCHAT Safe Guard',
+shortName: 'Safe Guard',
+desc: 'Deterministic outputs with strict factual compliance & safety',
+badge: 'STRICT',
+temperature: 0.4,
+maxTokens: 1500,
+topP: 0.5,
+frequencyPenalty: 0.8,
+presencePenalty: 0.8
+  }
+};
+
+function getActiveChronexModelKey() {
+  return localStorage.getItem('nexchat_ai_model') || 'nexchat-custom';
+}
+
+function syncChronexHeaderModelDisplay(modelKey) {
+  const key = modelKey || getActiveChronexModelKey();
+  const config = CHRONEX_MODELS[key] || CHRONEX_MODELS['nexchat-custom'];
+  const labelEl = document.getElementById('chronexHeaderModelLabel');
+if (labelEl) {
+    labelEl.textContent = config.shortName;
+  }
+document.querySelectorAll('.chronex-model-drop-item').forEach(item => {
+    item.classList.toggle('active', item.getAttribute('data-model') === key);
+  });
+}
+
+function syncSettingsAiModelCards(modelKey) {
+  const key = modelKey || getActiveChronexModelKey();
+document.querySelectorAll('.ai-model-card').forEach(card => {
+    card.classList.toggle('active', card.getAttribute('data-model') === key);
+  });
+}
+
+function syncWelcomeStageModelChips(modelKey) {
+  const key = modelKey || getActiveChronexModelKey();
+document.querySelectorAll('.chronex-mode-chip').forEach(chip => {
+    chip.classList.toggle('active', chip.getAttribute('data-model') === key);
+  });
+}
+
+function switchChronexModel(modelKey, silent = false) {
+  if (!CHRONEX_MODELS[modelKey]) modelKey = 'nexchat-custom';
+  const config = CHRONEX_MODELS[modelKey];
+const savedTemp = localStorage.getItem('nexchat_ai_temp');
+  const temp = savedTemp !== null ? parseFloat(savedTemp) : config.temperature;
+const modelConfig = {
+    name: config.fullName,
+temperature: temp,
+maxTokens: config.maxTokens,
+topP: config.topP,
+frequencyPenalty: config.frequencyPenalty || 0.5,
+presencePenalty: config.presencePenalty || 0.5
+  };
+localStorage.setItem('nexchat_ai_model', modelKey);
+if (typeof __nexRt().chronexAI !== 'undefined' && __nexRt().chronexAI.setModel) {
+    __nexRt().chronexAI.setModel(modelConfig);
+  }
+const modelSelect = document.getElementById('aiModelSelect');
+if (modelSelect) modelSelect.value = modelKey;
+syncChronexHeaderModelDisplay(modelKey);
+syncSettingsAiModelCards(modelKey);
+syncWelcomeStageModelChips(modelKey);
+if (!silent) {
+    if (typeof __nexRt().showNotif === 'function') {
+      __nexRt().showNotif(`Neural Model Switched: ${config.name}`, 'success', 2000);
+    }
+if (typeof __nexRt().playLuxuryPopSound === 'function') {
+      __nexRt().playLuxuryPopSound();
+    }
+  }
+}
+
+function initChronexHeaderControls() {
+  const btn = document.getElementById('chronexHeaderModelBtn');
+  const menu = document.getElementById('chronexHeaderModelMenu');
+if (!btn || !menu || btn.dataset.bound === 'true') return;
+btn.dataset.bound = 'true';
+btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isVisible = menu.style.display === 'flex';
+menu.style.display = isVisible ? 'none' : 'flex';
+  });
+menu.querySelectorAll('.chronex-model-drop-item').forEach(item => {
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetModel = item.getAttribute('data-model');
+if (targetModel) {
+        switchChronexModel(targetModel);
+      }
+menu.style.display = 'none';
+    });
+  });
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('#chronexHeaderControls')) {
+      if (menu) menu.style.display = 'none';
+    }
+  });
+}
+
+function renderChronexWelcomeStage(container) {
+  if (!container) return;
+if (container.querySelector('.chronex-welcome-stage')) return;
+  if (container.querySelector('.message-wrapper')) return; // NEVER wipe existing messages!
+  const activeKey = getActiveChronexModelKey();
+container.innerHTML = `
+<div class="chronex-welcome-stage">
+<div class="chronex-neural-core">
+<div class="neural-core-ring ring-1"></div>
+<div class="neural-core-ring ring-2"></div>
+<div class="neural-core-ring ring-3"></div>
+<div class="neural-core-glow"></div>
+<div class="neural-core-inner">
+<i class="fa-solid fa-brain"></i>
+</div>
+</div>
+<div class="chronex-hero-content">
+<div class="chronex-hero-badge">
+<i class="fa-solid fa-bolt"></i> NEURAL ENGINE v4.2 • ACTIVE
+</div>
+<h2 class="chronex-hero-title">CHRONEX AI ASSISTANT</h2>
+<p class="chronex-hero-desc">
+High-performance cognitive architecture engineered for instantaneous code synthesis, architectural reasoning, and real-time execution.
+</p>
+<div class="chronex-mode-chips" id="chronexHeroChips">
+<button class="chronex-mode-chip ${activeKey === 'nexchat-custom' ? 'active' : ''}" data-model="nexchat-custom">
+<i class="fa-solid fa-microchip"></i> NEX Custom
+</button>
+<button class="chronex-mode-chip ${activeKey === 'performance' ? 'active' : ''}" data-model="performance">
+<i class="fa-solid fa-bolt"></i> Turbo Fast
+</button>
+<button class="chronex-mode-chip ${activeKey === 'creative' ? 'active' : ''}" data-model="creative">
+<i class="fa-solid fa-wand-magic-sparkles"></i> Creative
+</button>
+<button class="chronex-mode-chip ${activeKey === 'safe' ? 'active' : ''}" data-model="safe">
+<i class="fa-solid fa-shield-halved"></i> Safe Guard
+</button>
+</div>
+</div>
+<div class="chronex-sparks-section">
+<div class="chronex-sparks-header">
+<span><i class="fa-solid fa-lightbulb"></i> 1-TAP PROMPT SPARKS</span>
+</div>
+<div class="chronex-spark-grid">
+<div class="chronex-spark-card" data-prompt="Analyze code architecture and provide high-efficiency optimization patterns for web performance.">
+<div class="spark-card-top">
+<div class="spark-card-icon"><i class="fa-solid fa-code"></i></div>
+<span class="spark-badge">CODE ARCHITECTURE</span>
+</div>
+<div class="spark-card-title">Analyze &amp; Optimize Code</div>
+<div class="spark-card-desc">Review memory patterns, reduce render lag, and elevate algorithmic efficiency.</div>
+</div>
+<div class="chronex-spark-card" data-prompt="Help me design a resilient, low-latency client-side architecture for a real-time messaging application.">
+<div class="spark-card-top">
+<div class="spark-card-icon"><i class="fa-solid fa-network-wired"></i></div>
+<span class="spark-badge">SYSTEMS</span>
+</div>
+<div class="spark-card-title">Design Realtime Architecture</div>
+<div class="spark-card-desc">Architect scalable WebSockets, caching strategies, and fallback channels.</div>
+</div>
+<div class="chronex-spark-card" data-prompt="Break down our product roadmap and outline strategic milestones with technical dependencies.">
+<div class="spark-card-top">
+<div class="spark-card-icon"><i class="fa-solid fa-compass"></i></div>
+<span class="spark-badge">STRATEGY</span>
+</div>
+<div class="spark-card-title">Strategic Roadmap Synthesis</div>
+<div class="spark-card-desc">Condense objectives into precise technical milestones and deliverables.</div>
+</div>
+<div class="chronex-spark-card" data-prompt="Generate 5 innovative, addictive feature concepts that would elevate user retention in NEXCHAT.">
+<div class="spark-card-top">
+<div class="spark-card-icon"><i class="fa-solid fa-fire"></i></div>
+<span class="spark-badge">INNOVATION</span>
+</div>
+<div class="spark-card-title">Addictive Feature Brainstorm</div>
+<div class="spark-card-desc">Devise high-engagement mechanics, tactile audio cues, and seamless interactions.</div>
+</div>
+</div>
+</div>
+<div class="chronex-telemetry-strip">
+<div class="telemetry-pill">
+<i class="fa-solid fa-stopwatch"></i> Latency: <strong>14ms</strong>
+</div>
+<div class="telemetry-pill">
+<i class="fa-solid fa-shield-halved"></i> Guard: <strong>Active</strong>
+</div>
+<div class="telemetry-pill">
+<i class="fa-solid fa-gauge-high"></i> Uptime: <strong>99.99%</strong>
+</div>
+<div class="telemetry-pill">
+<i class="fa-solid fa-coins"></i> Tokens: <strong>Daily Active</strong>
+</div>
+</div>
+</div>
+`;
+container.querySelectorAll('.chronex-spark-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const prompt = card.getAttribute('data-prompt');
+if (!prompt) return;
+      const messageInput = document.getElementById('message-input');
+if (messageInput) {
+        messageInput.value = prompt;
+messageInput.focus();
+messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+if (typeof adjustTextareaHeight === 'function') adjustTextareaHeight();
+if (__nexRt().isAndroid && navigator.vibrate) navigator.vibrate(20);
+if (typeof __nexRt().playLuxuryPopSound === 'function') __nexRt().playLuxuryPopSound();
+      }
+    });
+  });
+container.querySelectorAll('.chronex-mode-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const modelKey = chip.getAttribute('data-model');
+if (modelKey) {
+        switchChronexModel(modelKey);
+      }
+    });
+  });
+}
+
+function initAiModelSelection() {
+  const modelSelect = document.getElementById('aiModelSelect');
+  const savedModelKey = getActiveChronexModelKey();
+if (modelSelect) {
+    modelSelect.value = savedModelKey;
+if (!modelSelect.dataset.bound) {
+      modelSelect.dataset.bound = 'true';
+modelSelect.addEventListener('change', () => {
+        switchChronexModel(modelSelect.value);
+      });
+    }
+  }
+switchChronexModel(savedModelKey, true);
+initChronexHeaderControls();
+}
+
+async function generateChronexAIResponse(text, imagePayload = null) {
+  // FORTRESS LLM Guard: Protect against jailbreaks and DAN prompt injections
+if (text && window.fortressShield) {
+    const guard = window.fortressShield.guardAIPrompt(text);
+if (!guard.allowed) {
+      __nexRt().showNotif("Action blocked: Request contains unsupported directives", "error", 4500);
+throw new Error(guard.reason);
+    }
+  }
+// [Daily AI Request Limit Check: 10 requests per 24 hours]
+if (__nexRt().chronexAI && typeof __nexRt().chronexAI.checkDailyQuota === 'function') {
+    const quotaCheck = __nexRt().chronexAI.checkDailyQuota(__nexRt().myUID || 'default');
+if (!quotaCheck.allowed) {
+      __nexRt().showNotif("MODEL QUOTA REACHED ! WILL BE REFRESHED WITHIN 24 HRS", "error", 4500);
+return "MODEL QUOTA REACHED ! WILL BE REFRESHED WITHIN 24 HRS";
+    }
+  }
+// Extract active conversation history from messages-area so Chronex AI is strictly context-aware
+let activeHistory = [];
+// AI Assistant Mode Gatekeeper for In-Chat Context Analysis
+if (typeof window.tryAIFeature === 'function') {
+    const targetChat = (typeof __nexRt().currentChatUser !== 'undefined' && __nexRt().currentChatUser) ? __nexRt().currentChatUser : null;
+if (targetChat && targetChat !== 'chronex-ai') {
+      const isAllowed = window.AIAssistantMode?.isFeatureAllowed('Ask ChronEX AI about this chat', targetChat);
+if (!isAllowed) {
+        return new Promise((resolve) => {
+          window.AIAssistantMode.openEnableModal('Ask ChronEX AI about this chat', targetChat, async () => {
+            try {
+              const res = await generateChronexAIResponse(text, targetLang, imagePayload);
+resolve(res);
+            } catch (e) {
+              resolve("Unable to analyze encrypted chat.");
+            }
+          });
+        });
+      }
+    }
+  }
+try {
+    const messagesDiv = document.getElementById('messages-area');
+if (messagesDiv) {
+      const bubbles = messagesDiv.querySelectorAll('.message-bubble');
+      const recent = Array.from(bubbles).slice(-12);
+recent.forEach(b => {
+        const isSent = b.classList.contains('sent');
+// STRICT GUARD: If bubble is a voice note or contains voice player bar:
+if (b.querySelector('.nex-unified-voice-wrapper, .chronex-voice-player-bar, .custom-audio-player, audio')) {
+          const transcript = b.querySelector('.nex-unified-voice-wrapper')?.dataset?.transcript ||
+b.querySelector('.voice-note-transcript-body')?.textContent || '';
+if (transcript && transcript.trim()) {
+            activeHistory.push({
+              role: isSent ? 'user' : 'assistant',
+content: transcript.trim()
+            });
+          }
+return; // NEVER scrape textContent of audio player controls!
+        }
+const textEl = b.querySelector('.message-text-content, .ai-body-content, .nex-msg-text, p');
+if (textEl) {
+          const msgText = (textEl.textContent || '').trim();
+if (msgText && !msgText.startsWith('Synchronizing') && !msgText.startsWith('Loading')) {
+            activeHistory.push({
+              role: isSent ? 'user' : 'assistant',
+content: msgText
+            });
+          }
+        }
+      });
+    }
+  } catch (_) {}
+try {
+    if (__nexRt().chronexAI && typeof __nexRt().chronexAI.chat === 'function') {
+      return await __nexRt().chronexAI.chat(text, __nexRt().myUID || 'default', null, imagePayload, activeHistory);
+    }
+  } catch (err) {
+    console.warn("Direct chronexAI.chat error:", err);
+throw err;
+  }
+throw new Error("Chronex AI neural service unavailable");
+}
+
+window.generateChronexAIResponse = generateChronexAIResponse;
+
+function formatTimeAgo(date) {
+  if (!date) return 'Just now';
+try {
+    const d = (date instanceof Date) ? date : (date.toDate ? date.toDate() : new Date(date));
+if (isNaN(d.getTime())) return 'Just now';
+    const now = new Date();
+    const diffMs = now - d;
+    const diffMins = Math.floor(diffMs / 60000);
+if (diffMins < 1) return 'Just now';
+if (diffMins < 60) return `${diffMins}m ago`;
+    const diffHours = Math.floor(diffMins / 60);
+if (diffHours < 24) {
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  } catch (_) {
+    return 'Just now';
+  }
+}
+
+window.formatTimeAgo = formatTimeAgo;
+
+function renderWhatsAppCodeCard(rawLang, code) {
+  const lang = (rawLang || '').trim().toLowerCase().replace(/^\./, '');
+  const trimmedCode = (code || '').trim();
+  const escapedCode = __nexRt().escape(trimmedCode);
+let ext = 'txt';
+  let displayTitle = 'Code snippet';
+  let iconClass = 'fa-solid fa-code';
+switch (lang) {
+    case 'css':
+ext = 'css';
+displayTitle = 'Css code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'tsx':
+ext = 'tsx';
+displayTitle = 'Tsx code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'jsx':
+ext = 'jsx';
+displayTitle = 'Jsx code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'ts':
+case 'typescript':
+ext = 'ts';
+displayTitle = 'TypeScript code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'js':
+case 'javascript':
+ext = 'js';
+displayTitle = 'JavaScript code';
+iconClass = 'fa-brands fa-js';
+break;
+case 'py':
+case 'python':
+ext = 'py';
+displayTitle = 'Python code';
+iconClass = 'fa-brands fa-python';
+break;
+case 'rs':
+case 'rust':
+ext = 'rs';
+displayTitle = 'Rust code';
+iconClass = 'fa-solid fa-gear';
+break;
+case 'html':
+ext = 'html';
+displayTitle = 'HTML code';
+iconClass = 'fa-brands fa-html5';
+break;
+case 'sql':
+ext = 'sql';
+displayTitle = 'SQL query';
+iconClass = 'fa-solid fa-database';
+break;
+case 'json':
+ext = 'json';
+displayTitle = 'JSON data';
+iconClass = 'fa-solid fa-brackets-curly';
+break;
+case 'sh':
+case 'bash':
+case 'shell':
+ext = 'sh';
+displayTitle = 'Shell script';
+iconClass = 'fa-solid fa-terminal';
+break;
+case 'c':
+ext = 'c';
+displayTitle = 'C code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'cpp':
+case 'c++':
+ext = 'cpp';
+displayTitle = 'C++ code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'cs':
+case 'csharp':
+case 'c#':
+ext = 'cs';
+displayTitle = 'C# code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'java':
+ext = 'java';
+displayTitle = 'Java code';
+iconClass = 'fa-brands fa-java';
+break;
+case 'go':
+case 'golang':
+ext = 'go';
+displayTitle = 'Go code';
+iconClass = 'fa-solid fa-code';
+break;
+case 'txt':
+case 'text':
+ext = 'txt';
+displayTitle = 'Text document';
+iconClass = 'fa-regular fa-file-lines';
+break;
+default:
+if (lang) {
+        ext = lang.replace(/[^a-z0-9_-]/g, '') || 'txt';
+displayTitle = lang.toUpperCase() + ' code';
+      }
+break;
+  }
+return '<div class="whatsapp-code-card" data-lang="' + __nexRt().escape(lang) + '">' +
+'<div class="whatsapp-code-header">' +
+'<div class="code-header-info">' +
+'<i class="' + iconClass + ' code-lang-icon"></i> ' +
+'<span class="code-header-title">' + displayTitle + '</span> ' +
+'<span class="code-ext-pill">.' + ext + '</span>' +
+'</div>' +
+'<div class="code-header-actions">' +
+'<button type="button" class="code-action-btn code-copy-action" onclick="window.copyCodeSnippet(this)" title="Copy code">' +
+'<i class="fa-regular fa-copy"></i> <span>Copy code</span>' +
+'</button>' +
+'<button type="button" class="code-action-btn code-dl-action" onclick="window.downloadCodeSnippet(this, \'' + ext + '\')" title="Download .' + ext + '">' +
+'<i class="fa-solid fa-download"></i> <span>.' + ext + '</span>' +
+'</button>' +
+'</div>' +
+'</div>' +
+'<pre class="whatsapp-code-body"><code class="language-' + __nexRt().escape(lang) + '">' + escapedCode + '</code></pre>' +
+'</div>';
+}
+
+function renderWhatsAppAiMarkdown(rawText) {
+  if (!rawText) return '';
+  let text = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+// 1. Extract and format code blocks into WhatsApp Meta AI Code Cards
+const codeBlocks = [];
+text = text.replace(/```([a-zA-Z0-9_+#.-]*)[ \t]*\n?([\s\S]*?)(?:```|$)/g, (match, rawLang, code) => {
+    const placeholder = '__WA_CODE_BLOCK_' + codeBlocks.length + '__';
+codeBlocks.push(renderWhatsAppCodeCard(rawLang, code));
+return placeholder;
+  });
+// 2. Escape HTML for non-code text to prevent XSS
+text = __nexRt().escape(text);
+// Re-allow quote indicator for blockquotes
+text = text.replace(/^&gt;/gm, '>');
+// 3. Headers
+text = text.replace(/^#### (.*$)/gim, '<h4 class="chronex-h4 chronex-h">$1</h4>');
+text = text.replace(/^### (.*$)/gim, '<h3 class="chronex-h3 chronex-h">$1</h3>');
+text = text.replace(/^## (.*$)/gim, '<h2 class="chronex-h2 chronex-h">$1</h2>');
+text = text.replace(/^# (.*$)/gim, '<h1 class="chronex-h1 chronex-h">$1</h1>');
+// 4. Horizontal rules
+text = text.replace(/^(?:---|\*\*\*|___)\s*$/gim, '<hr class="chronex-hr">');
+// 5. Lists
+text = text.replace(/^[\*\-]\s+(.+)$/gim, '<li class="chronex-li chronex-bullet-li">$1</li>');
+text = text.replace(/(<li class="chronex-li chronex-bullet-li">[\s\S]*?<\/li>)+/g, '<ul class="chronex-ul">$&</ul>');
+text = text.replace(/^\d+\.\s+(.+)$/gim, '<li class="chronex-li chronex-num-li">$1</li>');
+text = text.replace(/(<li class="chronex-li chronex-num-li">[\s\S]*?<\/li>)+/g, '<ol class="chronex-ol">$&</ol>');
+// 6. Inline code
+text = text.replace(/`([^`\n]+)`/g, '<code class="chronex-inline-code">$1</code>');
+// 7. Bold and Italic
+text = text.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+text = text.replace(/\*\*([^*]+)\*\*/g, '<strong class="ai-bold">$1</strong>');
+text = text.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+// 8. Key-Value Tag Pair Highlights (**Key:** Value)
+text = text.replace(/<strong>([^:<]+):<\/strong>\s+([^<\n]+)/g, '<span class="chronex-kv-pill"><strong class="kv-key">$1:</strong> <span class="kv-val">$2</span></span>');
+// 9. Paragraphs and Line Breaks
+text = text.replace(/\n\n+/g, '</p><p class="ai-para">');
+text = text.replace(/\n/g, '<br>');
+text = '<p class="ai-para">' + text + '</p>';
+// Clean empty paragraphs and wrappers
+text = text.replace(/<p class="ai-para">\s*<\/p>/g, '');
+text = text.replace(/<p class="ai-para">\s*(<h[1-4]|<hr|<ul|<ol|<div)/g, '$1');
+text = text.replace(/(<\/h[1-4]>|<\/div>|<\/hr>|<\/ul>|<\/ol>)\s*<\/p>/g, '$1');
+// 10. Re-inject Protected Code Blocks
+codeBlocks.forEach((blockHtml, idx) => {
+    text = text.replace('__WA_CODE_BLOCK_' + idx + '__', () => blockHtml);
+  });
+return text;
+}
+
+window.copyCodeSnippet = function(btn) {
+  try {
+    const card = btn.closest('.whatsapp-code-card') || btn.closest('.chronex-code-card');
+if (!card) return;
+    const codeEl = card.querySelector('code');
+    const textToCopy = codeEl ? (codeEl.innerText || codeEl.textContent) : '';
+if (!textToCopy) return;
+if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(textToCopy);
+    } else {
+      const ta = document.createElement('textarea');
+ta.value = textToCopy;
+ta.style.position = 'fixed';
+ta.style.opacity = '0';
+document.body.appendChild(ta);
+ta.select();
+document.execCommand('copy');
+ta.remove();
+    }
+const origHtml = btn.innerHTML;
+btn.innerHTML = '<i class="fa-solid fa-check" style="color: #00ff66;"></i> <span style="color: #00ff66;">Copied!</span>';
+if (typeof __nexRt().showNotif === 'function') {
+      __nexRt().showNotif('Code copied to clipboard', 'success', 1500);
+    }
+if (typeof __nexRt().hapticFeedback === 'function') {
+      __nexRt().hapticFeedback('light');
+    }
+setTimeout(() => {
+      btn.innerHTML = origHtml;
+    }, 2000);
+  } catch (err) {
+    console.error('Failed to copy code snippet:', err);
+  }
+};
+
+window.downloadCodeSnippet = function(btn, ext) {
+  try {
+    const card = btn.closest('.whatsapp-code-card') || btn.closest('.chronex-code-card');
+if (!card) return;
+    const codeEl = card.querySelector('code');
+    const textContent = codeEl ? (codeEl.innerText || codeEl.textContent) : '';
+if (!textContent) return;
+const safeExt = (ext || 'txt').replace(/[^a-zA-Z0-9_-]/g, '');
+    const filename = 'nexchat_snippet_' + Date.now() + '.' + safeExt;
+    const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+a.href = url;
+a.download = filename;
+document.body.appendChild(a);
+a.click();
+setTimeout(() => {
+      a.remove();
+URL.revokeObjectURL(url);
+    }, 100);
+if (typeof __nexRt().showNotif === 'function') {
+      __nexRt().showNotif('Downloaded ' + filename, 'success', 2000);
+    }
+if (typeof __nexRt().hapticFeedback === 'function') {
+      __nexRt().hapticFeedback('light');
+    }
+  } catch (err) {
+    console.error('Failed to download code snippet:', err);
+  }
+};
+
+function formatAiMarkdown(rawText) {
+  if (!rawText) return '';
+if (window.ChronexxLayoutEngine && typeof window.ChronexxLayoutEngine.formatMarkdown === 'function') {
+    try {
+      const rendered = window.ChronexxLayoutEngine.formatMarkdown(rawText);
+if (rendered && typeof rendered === 'string' && rendered.trim().length > 0) {
+        return rendered;
+      }
+    } catch (_) {}
+  }
+return renderWhatsAppAiMarkdown(rawText);
+}
+
+function displayChronexAIUserMessage(message, attachment = null) {
+  const userMsgObj = {
+    id: 'ai_user_' + Date.now(),
+    docId: 'ai_user_' + Date.now(),
+    from: (typeof __nexRt().myUID !== 'undefined' && __nexRt().myUID) || 'me',
+    to: 'chronex-ai',
+    text: message,
+    time: Date.now(),
+    status: 'sent',
+    isUser: true
+  };
+  try {
+    const key = 'chronex_history_' + ((typeof __nexRt().myUID !== 'undefined' && __nexRt().myUID) || 'default');
+    const existing = JSON.parse(localStorage.getItem(key) || '[]');
+    existing.push(userMsgObj);
+    localStorage.setItem(key, JSON.stringify(existing.slice(-100)));
+    if (Array.isArray(__nexRt().localAiMessages)) {
+      __nexRt().localAiMessages.push(userMsgObj);
+    }
+  } catch (_) {}
+
+  const messagesContainer = document.getElementById("messages-area");
+if (!messagesContainer) return;
+  const welcomeStage = messagesContainer.querySelector('.chronex-welcome-stage');
+if (welcomeStage) {
+    try {
+      welcomeStage.remove();
+    } catch (_) {}
+  }
+const div = document.createElement("div");
+div.className = "message-wrapper sent chronex-user-msg-wrapper";
+div.style.cssText = "display: flex; justify-content: flex-end; margin: 8px 0; padding: 0 12px; position: relative; width: 100%; box-sizing: border-box; clear: both; content-visibility: visible !important; contain: none !important;";
+let mediaHtml = '';
+if (attachment) {
+    const rawSrc = String(attachment.data ? `data:${attachment.mimeType || 'image/jpeg'};base64,${attachment.data}` : (attachment.url || attachment.fileUrl || attachment.downloadURL || '')).trim();
+    const safeSrc = /^(https?:|blob:|data:image\/|\/(?!\/)|[a-zA-Z0-9._-]+\/)/i.test(rawSrc) ? rawSrc : '';
+if (safeSrc) {
+      mediaHtml = `
+<div style="margin-bottom: 8px; border-radius: 12px; overflow: hidden; max-height: 220px; border: 1px solid rgba(255,255,255,0.2);">
+<img src="${__nexRt().escapeHtml(safeSrc)}" alt="Attached Image" style="width: 100%; height: auto; max-height: 220px; object-fit: contain; display: block;" />
+</div>
+`;
+    }
+  }
+div.innerHTML = `
+<div class="message-bubble chronex-user-bubble" style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); color: #ffffff; padding: 11px 16px; border-radius: 18px 18px 4px 18px; max-width: 75%; word-wrap: break-word; font-family: 'Inter', sans-serif; font-size: 14px; line-height: 1.45; box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25);">
+${mediaHtml}
+${message ? `<p style="margin: 0; white-space: pre-wrap;">${typeof __nexRt().escapeHtml === 'function' ? __nexRt().escapeHtml(message) : String(message).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>` : ''}
+<div style="font-size: 10.5px; margin-top: 5px; opacity: 0.85; text-align: right; color: rgba(255,255,255,0.9);">${formatTimeAgo(new Date())}</div>
+</div>
+`;
+const wasNearBottom = __nexRt()._isMessagesAreaNearBottom(messagesContainer, 120);
+messagesContainer.appendChild(div);
+if (wasNearBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+}
+
+function displayChronexAIResponse(response, stream = true) {
+  const aiMsgObj = {
+    id: 'ai_resp_' + Date.now(),
+    docId: 'ai_resp_' + Date.now(),
+    from: 'chronex-ai',
+    to: (typeof __nexRt().myUID !== 'undefined' && __nexRt().myUID) || 'me',
+    text: response,
+    time: Date.now(),
+    status: 'read',
+    isAiResponse: true
+  };
+  try {
+    const key = 'chronex_history_' + ((typeof __nexRt().myUID !== 'undefined' && __nexRt().myUID) || 'default');
+    const existing = JSON.parse(localStorage.getItem(key) || '[]');
+    existing.push(aiMsgObj);
+    localStorage.setItem(key, JSON.stringify(existing.slice(-100)));
+    if (Array.isArray(__nexRt().localAiMessages)) {
+      __nexRt().localAiMessages.push(aiMsgObj);
+    }
+  } catch (_) {}
+
+  const messagesContainer = document.getElementById("messages-area");
+if (!messagesContainer) return;
+const div = document.createElement("div");
+div.className = "message-wrapper received ai-message-bubble-wrapper";
+div.style.cssText = "display: flex; justify-content: flex-start; align-items: flex-end; margin: 10px 0; padding: 0 12px; gap: 8px; position: relative; width: 100%; box-sizing: border-box; clear: both; content-visibility: visible !important; contain: none !important;";
+const voicePlayerMarkup = window.ChronexxVoiceEngine ? window.ChronexxVoiceEngine.renderVoicePlayerBar(response) : '';
+div.innerHTML = `
+<img src="chronex-ai.jpg" class="message-avatar chronex-avatar" onerror="this.src=(window.NEUTRAL_PERSON_AVATAR||'logo.jpg');" style="width: 34px; height: 34px; border-radius: 50%; object-fit: cover; border: 1.5px solid #00ff66; margin-bottom: 2px; flex-shrink: 0;" alt="ChronEX AI">
+<div class="message-bubble chronex-ai-bubble" style="background: #111722; color: #f0f6fc; padding: 14px 18px; border-radius: 18px 18px 18px 4px; max-width: 85%; word-wrap: break-word; border: 1px solid rgba(0, 255, 102, 0.28); font-family: 'Inter', sans-serif; font-size: 13.5px; line-height: 1.6; box-shadow: 0 8px 24px rgba(0,0,0,0.45);">
+<div style="font-size: 11px; font-weight: 700; color: #00ff66; margin-bottom: 8px; letter-spacing: 0.5px; text-transform: uppercase; display: flex; align-items: center; justify-content: space-between;">
+<span><i class="fa-solid fa-bolt" style="font-size: 10px; margin-right: 4px;"></i> CHRONEX AI • PRO</span>
+<button type="button" class="copy-ai-msg-btn" onclick="navigator.clipboard.writeText(this.closest('.chronex-ai-bubble').querySelector('.ai-body-content').innerText); showNotif('Copied to clipboard', 'success', 1500);" style="background: none; border: none; color: #8b949e; cursor: pointer; font-size: 11px;" title="Copy response"><i class="fa-regular fa-copy"></i></button>
+</div>
+${voicePlayerMarkup}
+<div class="ai-body-content" style="color: #e6edf3; margin-top: 8px;"></div>
+<div style="font-size: 10.5px; margin-top: 10px; opacity: 0.65; color: #8b949e; text-align: right;">${formatTimeAgo(new Date())}</div>
+</div>
+`;
+let lockToBottom = __nexRt()._isMessagesAreaNearBottom(messagesContainer, 120);
+messagesContainer.appendChild(div);
+  const contentEl = div.querySelector('.ai-body-content');
+  const rawText = String(response || '');
+// Instant scroll anchoring when AI bubble mounts (only if user is near bottom)
+if (lockToBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+if (!stream || rawText.length < 20) {
+    if (contentEl) contentEl.innerHTML = formatAiMarkdown(rawText);
+if (lockToBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+return;
+  }
+// Smart Bottom-Lock Observer: detect intentional manual scroll-up
+  let touchStartY = 0;
+const handleWheel = (e) => {
+    if (e.deltaY < 0) {
+      lockToBottom = false;
+    } else {
+      const dist = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
+if (dist < 40) lockToBottom = true;
+    }
+  };
+const handleTouchStart = (e) => {
+    touchStartY = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
+  };
+const handleTouchMove = (e) => {
+    if (e.touches && e.touches[0]) {
+      const currentY = e.touches[0].clientY;
+if (currentY > touchStartY + 8) {
+        lockToBottom = false;
+      } else {
+        const dist = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
+if (dist < 40) lockToBottom = true;
+      }
+    }
+  };
+const handleScroll = __nexRt().rafThrottle(() => {
+    const dist = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
+if (dist > 60) {
+      lockToBottom = false;
+    } else if (dist <= 20) {
+      lockToBottom = true;
+    }
+  });
+messagesContainer.addEventListener('wheel', handleWheel, { passive: true });
+messagesContainer.addEventListener('touchstart', handleTouchStart, { passive: true });
+messagesContainer.addEventListener('touchmove', handleTouchMove, { passive: true });
+messagesContainer.addEventListener('scroll', handleScroll, { passive: true });
+const cleanupListeners = () => {
+    handleScroll.cancel?.();
+    messagesContainer.removeEventListener('wheel', handleWheel);
+messagesContainer.removeEventListener('touchstart', handleTouchStart);
+messagesContainer.removeEventListener('touchmove', handleTouchMove);
+messagesContainer.removeEventListener('scroll', handleScroll);
+  };
+// 60fps RequestAnimationFrame Streamer with throttled markdown rendering
+let charIdx = 0;
+  const cursor = document.createElement('span');
+cursor.className = 'ai-stream-cursor';
+cursor.textContent = '▍';
+cursor.style.cssText = 'color: #00ff66; animation: blink 0.8s infinite; margin-left: 2px;';
+if (contentEl) contentEl.appendChild(cursor);
+const totalLen = rawText.length;
+  const chunkSize = Math.max(2, Math.min(8, Math.ceil(totalLen / 100)));
+  let frameCount = 0;
+  let lastRenderedIdx = 0;
+function streamStep() {
+    if (!div.isConnected) {
+      cleanupListeners();
+return;
+    }
+frameCount++;
+charIdx = Math.min(totalLen, charIdx + chunkSize);
+    const isDone = charIdx >= totalLen;
+// Throttled markdown rendering: update every 3-4 frames or on token boundaries
+const isTokenBoundary = isDone || /\s|[.,;:!?\n]/.test(rawText[charIdx - 1]);
+    const shouldRenderMarkdown = isDone || (frameCount % 3 === 0) || (isTokenBoundary && (charIdx - lastRenderedIdx >= 6));
+if (shouldRenderMarkdown && contentEl) {
+      lastRenderedIdx = charIdx;
+      const partial = rawText.substring(0, charIdx);
+contentEl.innerHTML = formatAiMarkdown(partial);
+if (!isDone) {
+        contentEl.appendChild(cursor);
+      }
+    }
+if (lockToBottom) {
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+if (isDone) {
+      cleanupListeners();
+if (contentEl) {
+        contentEl.innerHTML = formatAiMarkdown(rawText);
+      }
+if (lockToBottom) {
+        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+div.scrollIntoView({ behavior: __nexRt().isLowEndMode() ? 'auto' : 'smooth', block: 'end' });
+      }
+return;
+    }
+requestAnimationFrame(streamStep);
+  }
+requestAnimationFrame(streamStep);
+}
+
+window.displayChronexAIMessage = displayChronexAIResponse;
+
+window.displayChronexAIResponse = displayChronexAIResponse;
+
+window.formatAiMarkdown = formatAiMarkdown;
+
+window.evictMessageFromCache = function(docId) {
+  if (!docId) return;
+try {
+    if (typeof __nexRt().directChatMessageCache !== 'undefined' && __nexRt().directChatMessageCache.entries) {
+      for (const [key, val] of __nexRt().directChatMessageCache.entries()) {
+        if (val && Array.isArray(val.messages)) {
+          val.messages = val.messages.filter(m => m.docId !== docId && m.id !== docId);
+        }
+      }
+    }
+if (typeof __nexRt().groupChatMessageCache !== 'undefined' && __nexRt().groupChatMessageCache.entries) {
+      for (const [key, val] of __nexRt().groupChatMessageCache.entries()) {
+        if (val && Array.isArray(val.messages)) {
+          val.messages = val.messages.filter(m => m.docId !== docId && m.id !== docId);
+        }
+      }
+    }
+  } catch (_) {}
+};
+
+window.hideMessageLocally = function(docId) {
+  if (!docId) return;
+  __nexRt().addHiddenMessageIdToCache(docId);
+};
+
+window.deletedMessageIds = window.deletedMessageIds || new Set();
+
+window.nexDeleteAdvanced = function(targetEl, messageId, onComplete) {
+  if (!targetEl) {
+    if (typeof onComplete === 'function') onComplete();
+return;
+  }
+const wrapper = targetEl.closest('.message-wrapper, .nex-msg-wrapper') || targetEl;
+  const bubble = wrapper.querySelector('.message-bubble, .nex-msg-bubble') || targetEl;
+  const effectiveId = messageId || wrapper.dataset.messageId || wrapper.dataset.docId || targetEl.dataset.messageId || targetEl.dataset.docId;
+if (effectiveId) {
+    window.deletedMessageIds.add(String(effectiveId));
+    __nexRt().addHiddenMessageIdToCache(String(effectiveId));
+if (typeof window.evictMessageFromCache === 'function') {
+      window.evictMessageFromCache(String(effectiveId));
+    }
+  }
+// Prevent multiple animations on same element
+if (bubble.classList.contains('nex-ash-pro')) {
+    return;
+  }
+// 1. Lock initial height of wrapper for smooth collapse
+const startHeight = wrapper.offsetHeight || 60;
+wrapper.style.maxHeight = startHeight + 'px';
+wrapper.style.overflow = 'hidden';
+// 2. Add .nex-ash-pro animation to bubble (260ms total duration)
+bubble.classList.add('nex-ash-pro');
+// 3. Create Fixed Overlay Container for Particles (no DOM clipping)
+const rect = bubble.getBoundingClientRect();
+  const particleContainer = document.createElement('div');
+particleContainer.className = 'nex-ash-particles-overlay';
+particleContainer.style.cssText = 'position:fixed;pointer-events:none;z-index:999999;left:0;top:0;width:100%;height:100%;';
+document.body.appendChild(particleContainer);
+// PHASE 1: 0-60ms IGNITE - Spawn 6 EMBER particles at bottom of bubble
+// Size: 5px, #ff8a00 orange, glow box-shadow 0 0 8px #ff8a00, 0 0 12px #ff3d00, fly up 30px, move X 12px
+for (let i = 0; i < 6; i++) {
+    const ember = document.createElement('div');
+ember.className = 'ash-ember';
+    const xPos = rect.left + 6 + (Math.random() * Math.max(10, rect.width - 12));
+    const yPos = rect.bottom - 4 + ((Math.random() - 0.5) * 4);
+ember.style.left = xPos + 'px';
+ember.style.top = yPos + 'px';
+ember.style.setProperty('--ember-x', ((Math.random() - 0.5) * 20 + 12) + 'px');
+particleContainer.appendChild(ember);
+  }
+// PHASE 2: 250-800ms BURN - Spawn 3 SMOKE particles at bottom rising up
+setTimeout(() => {
+    for (let i = 0; i < 3; i++) {
+      const smoke = document.createElement('div');
+smoke.className = 'ash-smoke';
+      const xPos = rect.left + 10 + (Math.random() * Math.max(10, rect.width - 20));
+smoke.style.left = xPos + 'px';
+smoke.style.top = (rect.bottom - 6) + 'px';
+smoke.style.setProperty('--smoke-x', ((Math.random() - 0.5) * 16 + 4) + 'px');
+particleContainer.appendChild(smoke);
+    }
+  }, 250);
+// MEDIA TWISTS (DM SPECIAL TWISTS PER MEDIA TYPE)
+// AUDIO: Waveform bars disappear one by one left to right
+const waveBars = wrapper.querySelectorAll('.waveform-bars-container span, .audio-waveform-bars span, .audio-waveform-bar');
+if (waveBars.length > 0) {
+    waveBars.forEach((bar, idx) => {
+      setTimeout(() => {
+        bar.style.opacity = '0';
+bar.style.transform = 'scaleY(0)';
+      }, idx * 24);
+    });
+  }
+// IMAGE: Burn from 4 corners inward
+const mediaImages = wrapper.querySelectorAll('img:not(.chat-avatar), .message-media-img');
+mediaImages.forEach(img => {
+    img.style.animation = 'photoBurnCorners 1200ms cubic-bezier(0.2, 0.8, 0.25, 1) forwards';
+  });
+// FILE / DOC: Splits into 3 vertical strips like shredder
+const fileContainers = wrapper.querySelectorAll('.message-attachment-container a, .file-card');
+fileContainers.forEach(fc => {
+    fc.classList.add('nex-ash-file-shred');
+for (let s = 1; s <= 3; s++) {
+      const strip = document.createElement('div');
+strip.className = 'nex-shred-strip';
+fc.appendChild(strip);
+    }
+  });
+// PHASE 3: 750-1200ms ASH FLY + COLLAPSE (Telegram/TGN 1.2s Cinematic Dissolve)
+setTimeout(() => {
+    for (let i = 0; i < 14; i++) {
+      const dust = document.createElement('div');
+dust.className = 'ash-dust';
+      const xPos = rect.left + (Math.random() * rect.width);
+      const yPos = rect.top + (Math.random() * rect.height);
+dust.style.left = xPos + 'px';
+dust.style.top = yPos + 'px';
+dust.style.setProperty('--dust-x', ((Math.random() - 0.5) * 20 - 10) + 'px');
+particleContainer.appendChild(dust);
+    }
+// Collapse height, margin, padding over remaining 450ms (750ms to 1200ms)
+wrapper.classList.add('nex-ash-wrapper-collapse');
+  }, 750);
+// FINALIZE: 1200ms (1.2s Telegram / TGN Standard) - Remove message element completely
+setTimeout(() => {
+    try { wrapper.remove(); } catch (_) {}
+try { particleContainer.remove(); } catch (_) {}
+if (typeof onComplete === 'function') onComplete();
+  }, 1200);
+};
+
+window.nexDeleteGroup = function(targetEl, messageId, onComplete) {
+  if (!targetEl) {
+    if (typeof onComplete === 'function') onComplete();
+return;
+  }
+const wrapper = targetEl.closest('.message-wrapper, .nex-msg-wrapper') || targetEl;
+  const bubble = wrapper.querySelector('.message-bubble, .nex-msg-bubble') || targetEl;
+  const effectiveId = messageId || wrapper.dataset.messageId || wrapper.dataset.docId || targetEl.dataset.messageId || targetEl.dataset.docId;
+if (effectiveId) {
+    window.deletedMessageIds = window.deletedMessageIds || new Set();
+window.deletedMessageIds.add(String(effectiveId));
+    __nexRt().addHiddenMessageIdToCache(String(effectiveId));
+  }
+if (bubble.classList.contains('nex-void-dissolve')) return;
+const startHeight = wrapper.offsetHeight || 55;
+wrapper.style.maxHeight = startHeight + 'px';
+wrapper.style.overflow = 'hidden';
+// PHASE 1 (0-80ms FOCUS): Bubble scales to 0.98, dims, neon blue ring
+bubble.classList.add('nex-void-dissolve');
+// Spawn 8 tiny blue-white dots converging to center
+const rect = bubble.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const radius = Math.max(rect.width, rect.height) / 2 + 10;
+const particleContainer = document.createElement('div');
+particleContainer.className = 'nex-void-particles-overlay';
+particleContainer.style.cssText = 'position:fixed;pointer-events:none;z-index:999999;left:0;top:0;width:100%;height:100%;';
+document.body.appendChild(particleContainer);
+for (let i = 0; i < 8; i++) {
+    const dot = document.createElement('div');
+dot.className = 'void-converge-dot';
+    const angle = i * (Math.PI / 4);
+dot.style.left = centerX + 'px';
+dot.style.top = centerY + 'px';
+dot.style.setProperty('--void-start-x', (Math.cos(angle) * radius) + 'px');
+dot.style.setProperty('--void-start-y', (Math.sin(angle) * radius) + 'px');
+particleContainer.appendChild(dot);
+  }
+// PHASE 3 (750-1200ms): Collapse height (1.2s Dissolve)
+setTimeout(() => {
+    wrapper.classList.add('nex-ash-wrapper-collapse');
+  }, 750);
+// At 1200ms (1.2s): Vanish & Show small system pill
+setTimeout(() => {
+    try {
+      if (particleContainer && particleContainer.parentNode) {
+        particleContainer.parentNode.removeChild(particleContainer);
+      }
+    } catch (_) {}
+const isOwnMsg = wrapper.classList.contains('sent') || wrapper.classList.contains('own');
+    const pill = document.createElement('div');
+pill.className = 'nex-system-deleted-pill';
+pill.innerHTML = '<i class="fa-solid fa-ban" style="font-size:10px;margin-right:4px;"></i> Message deleted by ' + (isOwnMsg ? 'You' : 'Admin');
+if (wrapper.parentNode) {
+      wrapper.parentNode.insertBefore(pill, wrapper.nextSibling);
+wrapper.remove();
+    }
+setTimeout(() => {
+      pill.style.opacity = '0';
+pill.style.maxHeight = '0px';
+setTimeout(() => pill.remove(), 400);
+    }, 3000);
+if (typeof onComplete === 'function') onComplete();
+  }, 1200);
+};
+
+window.nexDeleteUnified = function(targetEl, messageId, onComplete) {
+  if (!targetEl) {
+    if (typeof onComplete === 'function') onComplete();
+return;
+  }
+const isGroup = window.currentChatType === 'group' ||
+document.getElementById('chatDetailView')?.classList.contains('group-chat') ||
+!!targetEl.closest('.group-chat, .group-item') ||
+(typeof __nexRt().GroupChat !== 'undefined' && __nexRt().GroupChat.isOpen);
+if (isGroup && typeof window.nexDeleteGroup === 'function') {
+    return window.nexDeleteGroup(targetEl, messageId, onComplete);
+  }
+return window.nexDeleteAdvanced(targetEl, messageId, onComplete);
+};
+
+window.nexDeleteMessage = window.nexDeleteUnified;
+
+window.triggerAshDeleteAnimation = window.nexDeleteUnified;
+
+window.deleteMessageFromFirestore = async function(collectionName, docId, forEveryone) {
+  if (!docId) return;
+  const targetCol = collectionName || (__nexRt().currentChatType === 'group' ? 'groupMessages' : 'messages');
+  const msgRef = __nexRt().doc(__nexRt().db, targetCol, docId);
+// Evict locally and hide immediately
+window.evictMessageFromCache(docId);
+window.hideMessageLocally(docId);
+// Ash-Fade 180ms deletion from active DOM
+const targets = [
+    document.getElementById(`msg-wrapper-${docId}`),
+document.getElementById(`wrapper-${docId}`),
+document.querySelector(`[data-doc-id="${docId}"]`)
+  ].filter(Boolean);
+targets.forEach(wrapper => {
+    if (typeof window.triggerAshDeleteAnimation === 'function') {
+      window.triggerAshDeleteAnimation(wrapper);
+    } else {
+      wrapper.remove();
+    }
+  });
+try {
+    if (forEveryone) {
+      try {
+        await __nexRt().deleteDoc(msgRef);
+console.log(`[DELETION] Successfully purged message ${docId} from ${targetCol}`);
+      } catch (err) {
+        console.warn(`[DELETION] deleteDoc failed, fallback to updateDoc tombstone:`, err);
+await __nexRt().updateDoc(msgRef, {
+          isDeleted: true,
+deletedForEveryone: true,
+text: "This message was deleted",
+attachment: null,
+deletedAt: __nexRt().serverTimestamp()
+        }).catch(uErr => {
+          console.warn('[DELETION] Tombstone fallback failed:', uErr.message);
+        });
+      }
+    } else {
+      if (__nexRt().myUID) {
+        await __nexRt().updateDoc(msgRef, {
+          deletedFor: __nexRt().arrayUnion(__nexRt().myUID)
+        }).catch(uErr => {
+          console.warn('[DELETION] updateDoc deletedFor failed:', uErr.message);
+        });
+console.log(`[DELETION] Successfully marked message ${docId} deleted for user ${__nexRt().myUID}`);
+      }
+    }
+  } catch (err) {
+    console.error(`[DELETION] Failed to process message deletion:`, err);
+throw err;
+  }
+};
+
+window.saveReportToFirestore = async function(reportPayload) {
+  if (!__nexRt().db) return null;
+try {
+    const reportRef = await __nexRt().addDoc(__nexRt().collection(__nexRt().db, 'reports'), {
+      ...reportPayload,
+timestamp: __nexRt().serverTimestamp()
+    });
+console.log('[REPORT] Successfully saved report to Firestore docId:', reportRef.id);
+return reportRef.id;
+  } catch (err) {
+    console.error('[REPORT] Failed to save report to Firestore:', err);
+throw err;
+  }
+};
+
+document.addEventListener('nexDeleteMessageRequest', async (e) => {
+  const { docId, collectionName, forEveryone } = e.detail || {};
+if (docId && typeof window.deleteMessageFromFirestore === 'function') {
+    await window.deleteMessageFromFirestore(collectionName, docId, forEveryone).catch(() => {});
+  }
+});
+
+function displayChronexAIError(errorMessage) {
+  const messagesContainer = document.getElementById("messages-area");
+if (!messagesContainer) return;
+const div = document.createElement("div");
+div.className = "message-wrapper received error";
+div.style.cssText = "display: flex; justify-content: flex-start; margin: 8px 0; padding: 0 12px;";
+div.innerHTML = `
+<img src="chronex-ai.jpg" class="message-avatar" style="width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid #ff4d4d; margin-right: 8px; flex-shrink: 0;">
+<div class="message-bubble" style="background: rgba(255, 77, 77, 0.1); color: #ff4d4d; padding: 10px 14px; border-radius: 12px; max-width: 70%; word-wrap: break-word; border: 1px solid rgba(255, 77, 77, 0.3);">
+<p style="margin: 0;">?? **NEURAL LINK ERROR**</p>
+<p style="margin: 4px 0 0 0; font-size: 13px;">${__nexRt().escape(errorMessage)}</p>
+<div style="font-size: 11px; margin-top: 4px; opacity: 0.7;">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+</div>
+`;
+const wasNearBottom = __nexRt()._isMessagesAreaNearBottom(messagesContainer, 120);
+messagesContainer.appendChild(div);
+if (wasNearBottom) {
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+}
+
+let announcementsUnsubscribe = null;
+
+async function loadAnnouncements() {
+  try {
+    const announcementsFeed = document.getElementById('announcementsFeed');
+if (!announcementsFeed) return;
+// Detach previous realtime snapshot listener if active
+if (typeof announcementsUnsubscribe === 'function') {
+      announcementsUnsubscribe();
+announcementsUnsubscribe = null;
+    }
+// Real-Time live listener on system_announcements dispatched by SuperAdmin Dashboard
+const qSys = __nexRt().query(
+      __nexRt().collection(__nexRt().db, 'system_announcements'),
+__nexRt().where('active', '==', true),
+__nexRt().limit(25)
+    );
+announcementsUnsubscribe = __nexRt().onSnapshot(qSys, async (snapshot) => {
+      if (snapshot.empty) {
+        // Fallback check legacy announcements collection
+try {
+          const qLeg = __nexRt().query(__nexRt().collection(__nexRt().db, 'announcements'), __nexRt().orderBy('createdAt', 'desc'), __nexRt().limit(15));
+          const legSnap = await __nexRt().getDocs(qLeg);
+if (!legSnap.empty) {
+            renderAnnouncementsFromSnapshot(legSnap, announcementsFeed);
+return;
+          }
+        } catch (_) {}
+if (window.NexTranslator && typeof window.NexTranslator.renderSeedDispatches === 'function') {
+          window.NexTranslator.renderSeedDispatches(announcementsFeed);
+return;
+        }
+announcementsFeed.innerHTML = `
+<div class="announcements-empty-state" id="announcementsEmptyState">
+<i class="fa-solid fa-tower-broadcast" style="font-size: 32px; color: #475569; margin-bottom: 12px;"></i>
+<p>No active system announcements</p>
+<p class="hint">Updates and broadcasts dispatched from the Admin Dashboard will appear here in real-time.</p>
+</div>
+`;
+return;
+      }
+renderAnnouncementsFromSnapshot(snapshot, announcementsFeed);
+    }, (err) => {
+      console.warn('[ANNOUNCEMENTS SNAPSHOT NOTICE]', err.message);
+loadAnnouncementsFallback(announcementsFeed);
+    });
+} catch (error) {
+    console.error('Error loading announcements:', error);
+  }
+}
+
+async function loadAnnouncementsFallback(feed) {
+  try {
+    const snap = await __nexRt().getDocs(__nexRt().query(__nexRt().collection(__nexRt().db, 'system_announcements'), __nexRt().limit(20)));
+renderAnnouncementsFromSnapshot(snap, feed);
+  } catch (_) {
+    if (feed) {
+      if (window.NexTranslator && typeof window.NexTranslator.renderSeedDispatches === 'function') {
+        window.NexTranslator.renderSeedDispatches(feed);
+return;
+      }
+feed.innerHTML = `
+<div class="announcements-empty-state">
+<i class="fa-solid fa-tower-broadcast" style="font-size: 32px; color: #475569; margin-bottom: 12px;"></i>
+<p>No active system announcements</p>
+<p class="hint">Dispatches from the Admin Dashboard will appear here.</p>
+</div>
+`;
+    }
+  }
+}
+
+function renderAnnouncementsFromSnapshot(snapshot, feed) {
+  if (!feed) return;
+feed.innerHTML = '';
+const announcements = [];
+snapshot.forEach(docSnap => {
+    announcements.push({ id: docSnap.id, ...docSnap.data() });
+  });
+// Sort descending by timestamp / createdAt
+announcements.sort((a, b) => {
+    const tA = a.timestamp?.toDate ? a.timestamp.toDate().getTime() : (a.createdAt?.toDate ? a.createdAt.toDate().getTime() : 0);
+    const tB = b.timestamp?.toDate ? b.timestamp.toDate().getTime() : (b.createdAt?.toDate ? b.createdAt.toDate().getTime() : 0);
+return tB - tA;
+  });
+announcements.forEach(item => {
+    if (window.NexTranslator && typeof window.NexTranslator.renderAnnouncementCardHtml === 'function') {
+      const cardHtml = window.NexTranslator.renderAnnouncementCardHtml(item, item.id);
+      const tempDiv = document.createElement('div');
+tempDiv.innerHTML = cardHtml.trim();
+feed.appendChild(tempDiv.firstChild);
+    } else {
+      const announceDiv = document.createElement('div');
+announceDiv.className = 'announcement-item';
+announceDiv.innerHTML = `
+<div class="announcement-header">
+<h4 class="announcement-title">${__nexRt().escape(item.title || 'System Announcement')}</h4>
+<span class="announcement-badge"><i class="fa-solid fa-bullhorn"></i> Admin</span>
+</div>
+<p class="announcement-content">${__nexRt().escape(item.message || item.content || '')}</p>
+`;
+feed.appendChild(announceDiv);
+    }
+  });
+try {
+    const unacknowledged = announcements.filter(item => {
+      return localStorage.getItem('nex_ack_ann_' + item.id) !== 'true';
+    });
+if (typeof __nexRt().updateNavAlertsBeacon === 'function') {
+      __nexRt().updateNavAlertsBeacon(unacknowledged.length > 0);
+    }
+  } catch (_) {}
+if (window.NexTranslator) {
+    if (typeof window.NexTranslator.updateCountBadge === 'function') {
+      window.NexTranslator.updateCountBadge(announcements.length);
+    }
+if (typeof window.NexTranslator.setupControls === 'function') {
+      window.NexTranslator.setupControls();
+    }
+  }
+// If client language is not English, auto-translate!
+if (window.NexTranslator && window.NexTranslator.currentLang && window.NexTranslator.currentLang !== 'en') {
+    setTimeout(() => {
+      window.NexTranslator.translateAllAnnouncementsInFeed(window.NexTranslator.currentLang);
+    }, 200);
+  }
+}
+
+window.loadAnnouncements = loadAnnouncements;
+
+function loadTokenBalance() {
+if (!__nexRt().myUID || !__nexRt().auth?.currentUser) {
+return;
+  }
+const userRef = __nexRt().doc(__nexRt().db, 'users', __nexRt().myUID);
+__nexRt().getDoc(userRef).then((docSnap) => {
+    if (docSnap.exists()) {
+      const userData = docSnap.data();
+__nexRt().tokens = userData.tokens || 0;
+// Update both header balance, modal balance, and mobile badge cleanly
+__nexRt().updateTokenBalanceUI(__nexRt().tokens);
+console.log('Token balance loaded:', __nexRt().tokens);
+    } else {
+      console.log('User document not found for token balance');
+    }
+  }).catch((error) => {
+    console.error('Error loading token balance:', error);
+  });
+}
+
+export {
+  loadAnnouncements,
+  displayChronexAIUserMessage,
+  displayChronexAIResponse,
+  generateChronexAIResponse,
+  renderChronexWelcomeStage,
+  formatAiMarkdown,
+  initChronexHeaderControls,
+  syncChronexHeaderModelDisplay,
+  initAiModelSelection,
+  switchChronexModel,
+  syncSettingsAiModelCards,
+  getActiveChronexModelKey,
+  loadTokenBalance
+};
