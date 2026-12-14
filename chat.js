@@ -456,6 +456,7 @@ function scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, expectedGen) {
 }
 import { app, auth, db, rtdb, secondaryDb } from "./firebase-config.js";
 import { openEmailVerificationOtpDialog } from "./src/js/nex-email-otp-ui.js";
+import { initNexEditionGyroEngine } from "./src/js/nex-edition-gyro.js";
 import { chronexAI } from "./chronex-ai-service.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
@@ -20563,6 +20564,7 @@ async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
 }
 
 async function setupInitialization() {
+  try { initNexEditionGyroEngine(); } catch (_) {}
   // Prevent multiple listener setup
 if (authListenersInitialized) {
     console.log(" Auth listeners already initialized");

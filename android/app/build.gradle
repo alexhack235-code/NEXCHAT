@@ -3,6 +3,9 @@ apply plugin: 'com.android.application'
 android {
     namespace = "com.nexchat.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId "com.nexchat.app"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -14,6 +17,35 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    flavorDimensions "edition"
+    productFlavors {
+        mainEdition {
+            dimension "edition"
+            versionNameSuffix "-main"
+            buildConfigField "String", "NEXCHAT_EDITION", "\"MAIN\""
+            buildConfigField "int", "NEXCHAT_EDITION_LEVEL", "1"
+            buildConfigField "boolean", "NEXCHAT_GYRO_ENABLED", "false"
+            buildConfigField "boolean", "NEXCHAT_SUPER_PRIVILEGES", "false"
+        }
+        ultra {
+            dimension "edition"
+            applicationIdSuffix ".ultra"
+            versionNameSuffix "-ultra"
+            buildConfigField "String", "NEXCHAT_EDITION", "\"ULTRA\""
+            buildConfigField "int", "NEXCHAT_EDITION_LEVEL", "2"
+            buildConfigField "boolean", "NEXCHAT_GYRO_ENABLED", "true"
+            buildConfigField "boolean", "NEXCHAT_SUPER_PRIVILEGES", "false"
+        }
+        superEdition {
+            dimension "edition"
+            applicationIdSuffix ".super"
+            versionNameSuffix "-super"
+            buildConfigField "String", "NEXCHAT_EDITION", "\"SUPER\""
+            buildConfigField "int", "NEXCHAT_EDITION_LEVEL", "3"
+            buildConfigField "boolean", "NEXCHAT_GYRO_ENABLED", "true"
+            buildConfigField "boolean", "NEXCHAT_SUPER_PRIVILEGES", "true"
         }
     }
     buildTypes {

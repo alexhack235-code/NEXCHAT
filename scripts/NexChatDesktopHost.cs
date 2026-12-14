@@ -407,8 +407,17 @@ namespace NexChatDesktopHost
 
         private static void LaunchDesktopWindow()
         {
-            string targetUrl = string.Format("http://127.0.0.1:{0}/chat.html", _port);
-            string userProfile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexChatDesktopProfile");
+#if EDITION_SUPER
+            string targetUrl = string.Format("http://127.0.0.1:{0}/chat.html?edition=SUPER", _port);
+            string profileFolder = "NexChatSuperProfile";
+#elif EDITION_ULTRA
+            string targetUrl = string.Format("http://127.0.0.1:{0}/chat.html?edition=ULTRA", _port);
+            string profileFolder = "NexChatUltraProfile";
+#else
+            string targetUrl = string.Format("http://127.0.0.1:{0}/chat.html?edition=MAIN", _port);
+            string profileFolder = "NexChatDesktopProfile";
+#endif
+            string userProfile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), profileFolder);
 
             // Locate Edge or Chrome for dedicated App Mode
             string browserExe = null;

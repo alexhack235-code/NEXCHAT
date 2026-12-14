@@ -32,10 +32,10 @@ if (-not $javaCmd) {
     exit 0
 }
 
-Write-Host "[4/4] Assembling Debug APK via Gradle wrapper..." -ForegroundColor Yellow
+Write-Host "[4/4] Assembling Main, Ultra, and Super APKs via Gradle wrapper..." -ForegroundColor Yellow
 Push-Location android
 try {
-    .\gradlew.bat assembleDebug
+    .\gradlew.bat assembleMainEditionDebug assembleUltraDebug assembleSuperEditionDebug
     $gradleExit = $LASTEXITCODE
 } finally {
     Pop-Location
@@ -43,12 +43,14 @@ try {
 
 if ($gradleExit -eq 0) {
     Write-Host "===================================================" -ForegroundColor Green
-    Write-Host "[SUCCESS] APK built successfully!" -ForegroundColor Green
+    Write-Host "[SUCCESS] All 3 Android APKs built successfully!" -ForegroundColor Green
     if (-not (Test-Path "dist-apk")) {
         New-Item -ItemType Directory -Path "dist-apk" | Out-Null
     }
-    Copy-Item "android\app\build\outputs\apk\debug\app-debug.apk" -Destination "dist-apk\NEXCHAT-debug.apk" -Force
-    Write-Host "[OUTPUT] APK location: dist-apk\NEXCHAT-debug.apk" -ForegroundColor Green
+    Copy-Item "android\app\build\outputs\apk\mainEdition\debug\app-mainEdition-debug.apk" -Destination "dist-apk\NEXCHAT-debug.apk" -Force
+    Copy-Item "android\app\build\outputs\apk\ultra\debug\app-ultra-debug.apk" -Destination "dist-apk\NEXCHAT-Ultra-debug.apk" -Force
+    Copy-Item "android\app\build\outputs\apk\superEdition\debug\app-superEdition-debug.apk" -Destination "dist-apk\NEXCHAT-Super-debug.apk" -Force
+    Write-Host "[OUTPUT] APKs: dist-apk\NEXCHAT-debug.apk, dist-apk\NEXCHAT-Ultra-debug.apk, dist-apk\NEXCHAT-Super-debug.apk" -ForegroundColor Green
     Write-Host "===================================================" -ForegroundColor Green
 } else {
     Write-Host "[ERROR] Gradle build failed with code $gradleExit." -ForegroundColor Red

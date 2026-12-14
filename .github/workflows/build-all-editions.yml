@@ -1,0 +1,142 @@
+name: Build All NEXCHAT Editions (Android, Windows, Linux, iOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition_set:
+        description: 'Editions to build (all, main, ultra, super)'
+        required: false
+        default: 'all'
+
+jobs:
+  build-web:
+    name: Build Web Bundle (dist)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm install --legacy-peer-deps
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexchat-web-dist
+          path: dist/
+
+  build-android-editions:
+    name: Android APKs (Main, Ultra, Super)
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexchat-web-dist
+          path: dist/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - run: npm install --legacy-peer-deps
+      - run: node ./node_modules/@capacitor/cli/bin/capacitor sync android
+      - name: Assemble Main, Ultra, Super APKs
+        run: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew assembleMainEditionDebug assembleUltraDebug assembleSuperEditionDebug --stacktrace
+          cd ..
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/mainEdition/debug/app-mainEdition-debug.apk dist-apk/NEXCHAT-debug.apk
+          cp android/app/build/outputs/apk/ultra/debug/app-ultra-debug.apk dist-apk/NEXCHAT-Ultra-debug.apk
+          cp android/app/build/outputs/apk/superEdition/debug/app-superEdition-debug.apk dist-apk/NEXCHAT-Super-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexchat-android-apks
+          path: dist-apk/NEXCHAT-*.apk
+
+  build-windows-editions:
+    name: Windows EXEs (Main, Ultra, Super)
+    needs: build-web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexchat-web-dist
+          path: dist/
+      - name: Compile Main, Ultra, Super x64 EXEs
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /platform:x64 /optimize+ /out:dist-desktop\NEXCHAT.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll scripts\NexChatDesktopHost.cs
+          & $csc /nologo /platform:x64 /optimize+ /define:EDITION_ULTRA /out:dist-desktop\NEXCHAT_Ultra.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll scripts\NexChatDesktopHost.cs
+          & $csc /nologo /platform:x64 /optimize+ /define:EDITION_SUPER /out:dist-desktop\NEXCHAT_Super.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll scripts\NexChatDesktopHost.cs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexchat-windows-editions
+          path: dist-desktop/NEXCHAT*.exe
+
+  build-linux-editions:
+    name: Linux Bundles (Main, Ultra, Super)
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexchat-web-dist
+          path: dist/
+      - name: Package Linux Edition Launchers
+        run: |
+          mkdir -p dist-linux
+          for ed in main ultra super; do
+            pkg="dist-linux/nexchat-${ed}-linux"
+            mkdir -p "$pkg"
+            cp -r dist "$pkg/dist"
+            cat <<EOF > "$pkg/launch-nexchat-${ed}.sh"
+          #!/usr/bin/env bash
+          DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+          npx --yes http-server "\$DIR/dist" -p 18492 -o "/?edition=${ed^^}"
+          EOF
+            chmod +x "$pkg/launch-nexchat-${ed}.sh"
+            tar -czf "dist-linux/NEXCHAT-${ed^}-linux-x64.tar.gz" -C dist-linux "nexchat-${ed}-linux"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexchat-linux-bundles
+          path: dist-linux/*.tar.gz
+
+  build-ios-editions:
+    name: iOS Archives (Main, Ultra, Super)
+    needs: build-web
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexchat-web-dist
+          path: dist/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm install --legacy-peer-deps && npm install @capacitor/ios --no-save --legacy-peer-deps
+      - run: |
+          npx cap add ios || true
+          npx cap sync ios
+          for ed in MAIN ULTRA SUPER; do
+            xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -sdk iphoneos CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="build-ios-$ed"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexchat-ios-builds
+          path: ios/App/build-ios-*
