@@ -17,6 +17,8 @@
   if (window.__nexChristmasSnowMounted) return;
   window.__nexChristmasSnowMounted = true;
 
+  var STORAGE_ENABLED_KEY = 'nex_christmas_snow_enabled';
+  var STORAGE_LOW_END_KEY = 'nex_low_end_mode';
   var SCENE_ID = 'nexChristmasScene';
   var CANVAS_ID = 'nexSnowCanvas';
   var SESSION_LEVEL_KEY = 'nex_christmas_snow_level';
@@ -26,6 +28,29 @@
   var MIN_LEVEL = 0;
   var MAX_LEVEL = 8;
   var FPS_THRESHOLD_MS = 25; // ~40 FPS
+  var _mounted = false;
+  var _stopLoopFn = null;
+
+  function isLowEndActive() {
+    try {
+      if (window.NexLowEndPerf && typeof window.NexLowEndPerf.isLowEndMode === 'function') {
+        return window.NexLowEndPerf.isLowEndMode();
+      }
+      if (document.documentElement && document.documentElement.classList.contains('nex-low-end')) return true;
+      if (document.body && document.body.classList.contains('nex-low-end')) return true;
+      return localStorage.getItem(STORAGE_LOW_END_KEY) !== 'false';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function isSnowOptedIn() {
+    try {
+      return localStorage.getItem(STORAGE_ENABLED_KEY) === 'true' && !isLowEndActive();
+    } catch (_) {
+      return false;
+    }
+  }
 
   // Multipliers per level (0 = calm/off, 3 = default 1.0x, 8 = blizzard)
   var LEVEL_PROFILES = [
@@ -714,7 +739,17 @@
       });
     }
 
+    _mounted = true;
+    _stopLoopFn = stopLoop;
     window.NexChristmasSnow = {
+      enabled: true,
+      start: function () { startLoop(); return true; },
+      stop: function () {
+        stopLoop();
+        window.NexChristmasSnow.enabled = false;
+        var sc = document.getElementById(SCENE_ID);
+        if (sc) sc.style.display = 'none';
+      },
       increase: function () { return applySnowLevel(snowLevel + 1, 'up'); },
       decrease: function () { return applySnowLevel(snowLevel - 1, 'down'); },
       setLevel: function (lvl) { return applySnowLevel(Number(lvl) || 0, null); },
@@ -797,9 +832,42 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mount, { once: true });
-  } else {
+  window.NexChristmasSnow = {
+    enabled: false,
+    start: function (forceByUser) {
+      if (forceByUser) {
+        try { localStorage.setItem(STORAGE_ENABLED_KEY, 'true'); } catch (_) {}
+      }
+      if (!forceByUser && !isSnowOptedIn()) return false;
+      if (!_mounted) {
+        mount();
+      } else {
+        var sc = document.getElementById(SCENE_ID);
+        if (sc) sc.style.display = '';
+        window.NexChristmasSnow.enabled = true;
+      }
+      return true;
+    },
+    stop: function () {
+      if (typeof _stopLoopFn === 'function') _stopLoopFn();
+      window.NexChristmasSnow.enabled = false;
+      var sc = document.getElementById(SCENE_ID);
+      if (sc) sc.style.display = 'none';
+    },
+    increase: function () { return 0; },
+    decrease: function () { return 0; },
+    setLevel: function () { return 0; },
+    getLevel: function () { return 0; }
+  };
+
+  function bootIfOptedIn() {
+    if (!isSnowOptedIn()) return;
     mount();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootIfOptedIn, { once: true });
+  } else {
+    bootIfOptedIn();
   }
 })();

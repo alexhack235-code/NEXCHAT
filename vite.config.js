@@ -139,6 +139,14 @@ function resolveManualChunk(id) {
     }
     return 'vendor';
   }
+  if (
+    normalized.includes('/src/js/media-upload.js') ||
+    normalized.includes('/src/js/imagekit-vault.js') ||
+    normalized.includes('/src/js/storage-api-client.js') ||
+    normalized.includes('/src/js/nex-public-links.js')
+  ) {
+    return 'chunk-media-shared';
+  }
   if (normalized.includes('/src/js/global-drop-engine.js') || normalized.includes('/src/js/global-drop-studio.js')) {
     return 'chunk-global-drop';
   }
@@ -171,6 +179,11 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: false,
+    modulePreload: {
+      resolveDependencies: (_filename, deps) => deps.filter(
+        (dep) => !dep.includes('global-drop') && !dep.includes('multilingual-dictionary')
+      )
+    },
     // Prevent Vite from base64-inlining CSS (e.g. css/shredder-core.css) as data: URIs blocked by style-src CSP
     assetsInlineLimit: 0,
     sourcemap: false,

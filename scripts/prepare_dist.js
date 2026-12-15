@@ -6,13 +6,20 @@ if (!fs.existsSync(distDir)) {
   fs.mkdirSync(distDir, { recursive: true });
 }
 
-// Clean stale deep folders in dist to prevent old artifacts from inflating bundle size
+// Clean stale deep folders and legacy obsolete entry bundles in dist to prevent old artifacts from inflating bundle size
 ['src', 'assets'].forEach(f => {
   const p = path.join(distDir, f);
   if (fs.existsSync(p)) {
     try { fs.rmSync(p, { recursive: true, force: true }); } catch (_) {}
   }
 });
+const staleChat2Path = path.join(distDir, 'chat2.js');
+if (fs.existsSync(staleChat2Path)) {
+  try {
+    fs.rmSync(staleChat2Path, { force: true });
+    console.log('[prepare_dist.js] Removed stale legacy dist/chat2.js');
+  } catch (_) {}
+}
 
 function copyRecursive(src, dest) {
   if (!fs.existsSync(src)) return;
@@ -65,7 +72,7 @@ const rootFiles = fs.readdirSync('.').filter(file => {
   if (sensitiveFiles.includes(file) || file.startsWith('.')) return false;
   if (allowedExtraFiles.includes(file)) return true;
   const ext = path.extname(file).toLowerCase();
-  return rootFileExtensions.includes(ext) && file !== 'vite.config.js';
+  return rootFileExtensions.includes(ext) && file !== 'vite.config.js' && file !== 'chat2.js';
 });
 
 const forceOverwriteRootFiles = ['admin-dashboard.html'];

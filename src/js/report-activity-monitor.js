@@ -819,15 +819,23 @@
   // 2. ACTIVITY MONITOR & TELEMETRY LEDGER
   // =========================================================================
 
+  function isHeavyTelemetryEnabled() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('nex_heavy_telemetry_enabled') === 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
   const DEFAULT_TOGGLES = {
-    telemetryLogging: true,
-    groupTelemetry: true,
-    typingPulse: true,
-    screenshotAlert: true,
+    telemetryLogging: false,
+    groupTelemetry: false,
+    typingPulse: false,
+    screenshotAlert: false,
     mediaAutoDownload: 'wifi',
     linkPreview: true,
     ghostMode: false,
-    activityBroadcasting: true
+    activityBroadcasting: false
   };
 
   class ActivityMonitorEngine {
@@ -836,7 +844,10 @@
       this.togglesKeyBase = 'nex_activity_toggles_v2';
       this.maxEntries = 150;
       this.toggles = this.loadToggles();
-      this.initScreenshotSentinel();
+      this._sentinelBound = false;
+      if (isHeavyTelemetryEnabled()) {
+        this.initScreenshotSentinel();
+      }
     }
 
     get storageKey() {
@@ -850,11 +861,15 @@
     }
 
     loadToggles() {
+      const heavy = isHeavyTelemetryEnabled();
+      const base = heavy
+        ? { ...DEFAULT_TOGGLES, telemetryLogging: true, groupTelemetry: true, typingPulse: true, screenshotAlert: true, activityBroadcasting: true }
+        : { ...DEFAULT_TOGGLES };
       try {
         const saved = JSON.parse(localStorage.getItem(this.togglesKey) || '{}');
-        return { ...DEFAULT_TOGGLES, ...saved };
+        return { ...base, ...saved };
       } catch (_) {
-        return { ...DEFAULT_TOGGLES };
+        return base;
       }
     }
 
@@ -924,6 +939,8 @@
     }
 
     initScreenshotSentinel() {
+      if (this._sentinelBound) return;
+      this._sentinelBound = true;
       // Listen to printscreen / keyboard shortcuts
       window.addEventListener('keyup', (e) => {
         if (e.key === 'PrintScreen' && this.getToggle('screenshotAlert')) {
@@ -936,6 +953,7 @@
     }
 
     openActivityAuditModal() {
+      this.initScreenshotSentinel();
       let modal = document.getElementById('nexActivityAuditModal');
       if (!modal) {
         modal = document.createElement('div');

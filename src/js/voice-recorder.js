@@ -148,6 +148,9 @@
         if (!this.isUserGestureActive || !this.isPressedOnMic) return;
         const currentX = (e.clientX || (e.touches && e.touches[0] ? e.touches[0].clientX : 0)) || 0;
         const deltaX = this.startX - currentX;
+        if (this.recordingUI && deltaX > 4 && deltaX <= 45) {
+          this.recordingUI.style.transform = `translateX(${-Math.round(deltaX * 0.45)}px)`;
+        }
         // Slide left > 45px cancels voice note
         if (deltaX > 45) {
           this.isUserGestureActive = false;
@@ -376,8 +379,12 @@
         this.startTime = Date.now();
 
         // UI transitions
+        if (this.recordBtn) this.recordBtn.classList.add('is-recording');
         if (this.messageForm) this.messageForm.style.display = 'none';
-        if (this.recordingUI) this.recordingUI.style.display = 'flex';
+        if (this.recordingUI) {
+          this.recordingUI.style.transform = '';
+          this.recordingUI.style.display = 'flex';
+        }
         if (window.broadcastUserAction) window.broadcastUserAction('recording_audio');
         this.startTimer();
         this.startSpeechRecognition();
@@ -439,13 +446,16 @@
         if (!this.isRecording) return;
         this.analyser.getByteFrequencyData(dataArray);
 
-        // Distribute frequency amplitudes across the 10 waveform bars
-        const step = Math.floor(dataArray.length / this.waveformBars.length) || 1;
+        // Distribute frequency amplitudes cleanly across all waveform bars
+        const count = this.waveformBars.length;
+        const usableBins = Math.max(8, Math.min(dataArray.length, 24));
         this.waveformBars.forEach((bar, i) => {
-          const val = dataArray[i * step] || 0;
-          const scale = Math.max(0.2, (val / 255) * 1.8);
-          bar.style.transform = `scaleY(${scale})`;
-          bar.style.backgroundColor = val > 120 ? '#00f2fe' : '#00ff66';
+          const binIdx = Math.min(usableBins - 1, Math.floor((i / count) * usableBins));
+          const val = dataArray[binIdx] || 0;
+          const norm = Math.min(1, val / 220);
+          const scale = 0.24 + norm * 1.25;
+          bar.style.transform = `scaleY(${scale.toFixed(2)})`;
+          bar.style.backgroundColor = norm > 0.52 ? '#34d399' : (norm > 0.22 ? '#25d366' : 'rgba(148, 163, 184, 0.5)');
         });
 
         this.animFrameId = requestAnimationFrame(renderFrame);
@@ -808,12 +818,16 @@
 
     resetUI() {
       if (window.broadcastUserAction) window.broadcastUserAction('idle');
-      if (this.recordingUI) this.recordingUI.style.display = 'none';
+      if (this.recordBtn) this.recordBtn.classList.remove('is-recording');
+      if (this.recordingUI) {
+        this.recordingUI.style.transform = '';
+        this.recordingUI.style.display = 'none';
+      }
       if (this.messageForm) this.messageForm.style.display = 'flex';
       this.updateTimerDisplay(0);
       this.waveformBars.forEach(b => {
-        b.style.transform = 'scaleY(0.3)';
-        b.style.backgroundColor = '#00ff66';
+        b.style.transform = 'scaleY(0.28)';
+        b.style.backgroundColor = 'rgba(148, 163, 184, 0.45)';
       });
     }
   }

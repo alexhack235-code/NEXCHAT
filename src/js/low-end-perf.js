@@ -1,17 +1,27 @@
 /**
- * NEXCHAT Low-End Hardware Detection & Frame-Budget Runtime Helper
- * Detects budget 8-core Androids, Safari/WebKit (undefined deviceMemory),
- * <=4GB RAM devices, and sustained slow frames via rAF probe, toggling
- * `nex-low-end` on documentElement & body before first render.
+ * NEXCHAT Low-End Hardware Detection & Centralized Default-Lightweight Runtime Helper
+ * Defaults to lightweight performance mode (`nex-low-end`) out of the box when
+ * `nex_low_end_mode` is unset (`null`), while supporting explicit user opt-out
+ * (`nex_low_end_mode === 'false'`) and opt-in visual/heavy feature flags.
  */
 
 const STORAGE_LOW_END = 'nex_low_end_mode';
 const STORAGE_LIQUID_GLASS = 'nex_liquid_glass_fx';
 const STORAGE_GLASS_PRESET = 'nex_glass_preset';
+const STORAGE_MOTION_120HZ = 'nex_120hz_motion';
+const STORAGE_SNOW = 'nex_christmas_snow_enabled';
+const STORAGE_AUTOCORRECT = 'nex_autocorrect_enabled';
+const STORAGE_HEAVY_SUITES = 'nex_heavy_suites_enabled';
+const STORAGE_HEAVY_TELEMETRY = 'nex_heavy_telemetry_enabled';
 const SESSION_PROBE_KEY = 'nex_low_end_probe_hit';
 
-let _probeStarted = false;
-let _lastTierState = { active: false, reason: 'init', glassActive: true, glassPreset: 'material' };
+let _lastTierState = {
+  active: true,
+  reason: 'default-lightweight',
+  glassActive: false,
+  motion120Active: false,
+  glassPreset: 'material'
+};
 
 function safeGetLocal(key) {
   try {
@@ -55,64 +65,87 @@ export function detectLowHardware(options = {}) {
   const ignoreUserPref = Boolean(options && options.ignoreUserPref);
   if (!ignoreUserPref) {
     const savedPref = safeGetLocal(STORAGE_LOW_END);
-    if (savedPref === 'true') return { active: true, reason: 'user-pref' };
-    if (savedPref === 'false') return { active: false, reason: 'user-pref' };
+    if (savedPref === 'false') return { active: false, reason: 'manual-off' };
+    if (savedPref === 'true') return { active: true, reason: 'manual-on' };
   }
 
-  if (safeGetSession(SESSION_PROBE_KEY) === 'true') {
-    return { active: true, reason: 'slow-frame-probe' };
-  }
+  // Centralized Default-Lightweight Contract: unset (`null`) => default-lightweight
+  return { active: true, reason: 'default-lightweight' };
+}
 
-  if (typeof navigator === 'undefined') {
-    return { active: false, reason: 'non-browser' };
-  }
+export function isFeatureOptedIn(storageKey) {
+  return safeGetLocal(storageKey) === 'true';
+}
 
-  const ua = String(navigator.userAgent || '');
-  const mem = typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null;
-  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : null;
-
-  if (mem !== null && mem <= 4) {
-    return { active: true, reason: 'low-memory' };
-  }
-  if (cores !== null && cores <= 4) {
-    return { active: true, reason: 'low-cores' };
-  }
-
-  const isAndroid = /\bAndroid\b/i.test(ua);
-  const isAppleTouch = /\b(iPhone|iPad|iPod)\b/i.test(ua);
-  const isSafari = /\bSafari\b/i.test(ua) && !/\b(Chrome|Chromium|CriOS|FxiOS|Edg|OPR|Android)\b/i.test(ua);
-
-  // Safari / iOS WebKit exposes no deviceMemory and has expensive backdrop-filter compositing
-  if ((isSafari || isAppleTouch) && mem === null) {
-    return { active: true, reason: 'safari-webkit' };
-  }
-
-  if (isAndroid) {
-    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
-    const eff = String(conn?.effectiveType || '').toLowerCase();
-    if (conn?.saveData === true || eff === 'slow-2g' || eff === '2g' || eff === '3g') {
-      return { active: true, reason: 'android-low-bandwidth' };
+export function syncPerformanceCheckboxes(state) {
+  if (typeof document === 'undefined' || !state) return;
+  try {
+    const chkLow = document.getElementById('chkLowEndFastMode');
+    if (chkLow && chkLow.checked !== Boolean(state.active)) {
+      chkLow.checked = Boolean(state.active);
     }
-    // 8-core budget Android WebViews / browsers where deviceMemory is hidden
-    if (mem === null && (cores === null || cores <= 8)) {
-      return { active: true, reason: 'android-budget-8core' };
+    const chkGlass = document.getElementById('chkLiquidGlassFx');
+    if (chkGlass && chkGlass.checked !== Boolean(state.glassActive)) {
+      chkGlass.checked = Boolean(state.glassActive);
     }
-    const minDim = typeof screen !== 'undefined' ? Math.min(screen.width || 999, screen.height || 999) : 999;
-    const dpr = typeof window !== 'undefined' ? (Number(window.devicePixelRatio) || 1) : 1;
-    if ((cores === null || cores <= 8) && minDim <= 420 && dpr <= 2) {
-      return { active: true, reason: 'android-budget-screen' };
+    const chk120 = document.getElementById('chk120HzProMotion');
+    if (chk120 && chk120.checked !== Boolean(state.motion120Active)) {
+      chk120.checked = Boolean(state.motion120Active);
     }
-  }
+    const selGlassPreset = document.getElementById('selLiquidGlassPreset');
+    if (selGlassPreset && state.glassPreset && selGlassPreset.value !== state.glassPreset) {
+      selGlassPreset.value = state.glassPreset;
+    }
+  } catch (_) {}
+}
 
-  return { active: false, reason: 'high-end' };
+function bindSettingsCheckboxesFallback() {
+  if (typeof document === 'undefined') return;
+  const chkLow = document.getElementById('chkLowEndFastMode');
+  if (chkLow && !chkLow.dataset.bound && !chkLow.dataset.perfFallbackBound) {
+    chkLow.dataset.perfFallbackBound = 'true';
+    chkLow.addEventListener('change', () => {
+      if (chkLow.dataset.bound) return;
+      setLowEndPreference(chkLow.checked);
+    });
+  }
+  const chkGlass = document.getElementById('chkLiquidGlassFx');
+  if (chkGlass && !chkGlass.dataset.bound && !chkGlass.dataset.perfFallbackBound) {
+    chkGlass.dataset.perfFallbackBound = 'true';
+    chkGlass.addEventListener('change', () => {
+      if (chkGlass.dataset.bound) return;
+      const enabled = Boolean(chkGlass.checked);
+      safeSetLocal(STORAGE_LIQUID_GLASS, enabled ? 'true' : 'false');
+      if (enabled) {
+        setLowEndPreference(false);
+      } else {
+        applyLowEndTierClasses();
+      }
+    });
+  }
+  const chk120 = document.getElementById('chk120HzProMotion');
+  if (chk120 && !chk120.dataset.bound && !chk120.dataset.perfFallbackBound) {
+    chk120.dataset.perfFallbackBound = 'true';
+    chk120.addEventListener('change', () => {
+      if (chk120.dataset.bound) return;
+      const enabled = Boolean(chk120.checked);
+      safeSetLocal(STORAGE_MOTION_120HZ, enabled ? 'true' : 'false');
+      if (enabled) {
+        setLowEndPreference(false);
+      } else {
+        applyLowEndTierClasses();
+      }
+    });
+  }
 }
 
 export function applyLowEndTierClasses() {
   const detection = detectLowHardware();
-  const savedGlass = safeGetLocal(STORAGE_LIQUID_GLASS);
   const glassPreset = safeGetLocal(STORAGE_GLASS_PRESET) || 'material';
   const lowEndActive = Boolean(detection.active);
-  const glassActive = !lowEndActive && (savedGlass !== 'false');
+  // Opt-in only: require explicit 'true' AND !lowEndActive
+  const glassActive = !lowEndActive && (safeGetLocal(STORAGE_LIQUID_GLASS) === 'true');
+  const motion120Active = !lowEndActive && (safeGetLocal(STORAGE_MOTION_120HZ) === 'true');
 
   if (typeof document !== 'undefined') {
     if (document.documentElement) {
@@ -122,18 +155,38 @@ export function applyLowEndTierClasses() {
     if (document.body) {
       document.body.classList.toggle('nex-low-end', lowEndActive);
       document.body.classList.toggle('nex-liquid-glass', glassActive);
+      document.body.classList.toggle('motion-120hz', motion120Active);
       document.body.dataset.glassPreset = glassPreset;
       document.body.dataset.lowEndReason = detection.reason;
     }
   }
 
-  const changed = _lastTierState.active !== lowEndActive || _lastTierState.reason !== detection.reason || _lastTierState.glassActive !== glassActive;
+  const changed =
+    _lastTierState.active !== lowEndActive ||
+    _lastTierState.reason !== detection.reason ||
+    _lastTierState.glassActive !== glassActive ||
+    _lastTierState.motion120Active !== motion120Active;
+
   _lastTierState = {
     active: lowEndActive,
     reason: detection.reason,
     glassActive,
+    motion120Active,
     glassPreset
   };
+
+  if (typeof window !== 'undefined') {
+    if (!window.__NEX_PREPAINT_STATE__ || typeof window.__NEX_PREPAINT_STATE__ !== 'object') {
+      window.__NEX_PREPAINT_STATE__ = {};
+    }
+    window.__NEX_PREPAINT_STATE__.isLowEnd = lowEndActive;
+    window.__NEX_PREPAINT_STATE__.lowEndReason = detection.reason;
+    window.__NEX_PREPAINT_STATE__.glassActive = glassActive;
+    window.__NEX_PREPAINT_STATE__.motion120Active = motion120Active;
+    window.__NEX_PREPAINT_STATE__.glassPreset = glassPreset;
+  }
+
+  syncPerformanceCheckboxes(_lastTierState);
 
   if (changed && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
     try {
@@ -149,10 +202,11 @@ export function setLowEndPreference(enabled) {
     safeSetLocal(STORAGE_LOW_END, null);
     safeSetSession(SESSION_PROBE_KEY, null);
   } else {
-    const flag = Boolean(enabled);
+    const flag = (enabled === 'off' || enabled === 'false') ? false : Boolean(enabled);
     safeSetLocal(STORAGE_LOW_END, flag ? 'true' : 'false');
     if (flag) {
       safeSetLocal(STORAGE_LIQUID_GLASS, 'false');
+      safeSetLocal(STORAGE_MOTION_120HZ, 'false');
     } else {
       safeSetSession(SESSION_PROBE_KEY, null);
     }
@@ -166,6 +220,22 @@ export function isLowEndMode() {
     if (document.documentElement?.classList.contains('nex-low-end')) return true;
   }
   return Boolean(_lastTierState.active);
+}
+
+export function isSnowEnabled() {
+  return !isLowEndMode() && safeGetLocal(STORAGE_SNOW) === 'true';
+}
+
+export function isAutocorrectEnabled() {
+  return safeGetLocal(STORAGE_AUTOCORRECT) === 'true';
+}
+
+export function isHeavySuitesEnabled() {
+  return safeGetLocal(STORAGE_HEAVY_SUITES) === 'true';
+}
+
+export function isHeavyTelemetryEnabled() {
+  return safeGetLocal(STORAGE_HEAVY_TELEMETRY) === 'true';
 }
 
 export function rafThrottle(fn) {
@@ -248,64 +318,21 @@ export function debounceRaf(fn, waitMs = 40) {
 }
 
 export function startSlowFrameProbe() {
-  if (_probeStarted || typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
-  if (safeGetLocal(STORAGE_LOW_END) !== null) return;
-  if (isLowEndMode()) return;
-
-  _probeStarted = true;
-  const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
-
-  const runProbe = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (safeGetLocal(STORAGE_LOW_END) !== null || isLowEndMode()) return;
-
-    const deltas = [];
-    let lastTs = 0;
-    let frames = 0;
-    const maxFrames = 14;
-
-    const step = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const now = perfNow();
-      if (lastTs > 0) {
-        const dt = now - lastTs;
-        // Ignore tab-switch or debugger pauses (>250ms)
-        if (dt > 0 && dt < 250) {
-          deltas.push(dt);
-        }
-      }
-      lastTs = now;
-      frames++;
-      if (frames < maxFrames) {
-        requestAnimationFrame(step);
-        return;
-      }
-      if (deltas.length < 6) return;
-      const sorted = [...deltas].sort((a, b) => a - b);
-      const median = sorted[Math.floor(sorted.length / 2)];
-      const slowCount = deltas.filter((d) => d > 42).length;
-      if (median > 38 || slowCount >= 5) {
-        safeSetSession(SESSION_PROBE_KEY, 'true');
-        applyLowEndTierClasses();
-      }
-    };
-
-    requestAnimationFrame(step);
-  };
-
-  setTimeout(runProbe, 1400);
+  // No-op when lightweight mode is active (default) or user explicitly selected a tier.
+  // Avoids boot rAF overhead and prevents mutating inconsistent flags.
+  return false;
 }
 
 // Apply synchronously on load (before first paint / before DOM renders)
 const initialState = applyLowEndTierClasses();
 if (typeof document !== 'undefined') {
-  if (!document.body) {
+  if (document.readyState === 'loading' || !document.body) {
     document.addEventListener('DOMContentLoaded', () => {
       applyLowEndTierClasses();
-      startSlowFrameProbe();
+      bindSettingsCheckboxesFallback();
     }, { once: true });
   } else {
-    startSlowFrameProbe();
+    bindSettingsCheckboxesFallback();
   }
 }
 
@@ -314,6 +341,12 @@ const NexLowEndPerf = {
   applyLowEndTierClasses,
   setLowEndPreference,
   isLowEndMode,
+  isFeatureOptedIn,
+  isSnowEnabled,
+  isAutocorrectEnabled,
+  isHeavySuitesEnabled,
+  isHeavyTelemetryEnabled,
+  syncPerformanceCheckboxes,
   rafThrottle,
   debounceRaf,
   startSlowFrameProbe,

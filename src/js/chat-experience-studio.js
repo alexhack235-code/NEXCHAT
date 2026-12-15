@@ -21,8 +21,6 @@ function ensureChatListTemplatesStylesheet() {
   } catch (_) {}
 }
 
-ensureChatListTemplatesStylesheet();
-
 export const CHAT_LIST_TEMPLATES = [
   // 2 Reference Presets
   {
@@ -1311,6 +1309,7 @@ function bindChatListTemplateControls() {
 }
 
 export function openChatListStudioModal() {
+  ensureChatListTemplatesStylesheet();
   let modal = document.getElementById('chatListStudioModal');
   if (!modal) {
     modal = document.createElement('div');

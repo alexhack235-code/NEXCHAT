@@ -35,8 +35,8 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         WebView webView = getBridge().getWebView();
         if (webView != null) {
-            // Force hardware acceleration on the WebView layer
-            webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            // Allow AndroidManifest hardwareAccelerated window compositing without redundant offscreen FBO layer
+            webView.setLayerType(View.LAYER_TYPE_NONE, null);
             webView.addJavascriptInterface(new NexEditionBridge(), "NexAndroidEdition");
 
             WebSettings settings = webView.getSettings();

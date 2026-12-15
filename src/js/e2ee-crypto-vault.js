@@ -163,7 +163,7 @@
     /**
      * Decrypts an AES-256-GCM envelope back to plain text
      */
-    async decryptMessage(envelope, peerId = null) {
+    async decryptMessage(envelope, peerId = null, options = {}) {
       if (!envelope || !envelope.isEncrypted) return envelope;
       if (!this.initialized) await this.init();
 
@@ -176,17 +176,19 @@
           throw new Error('[E2EE_SECURITY] Insecure simulated ciphertext rejected.');
         }
 
-        // Anti-Replay IV validation
-        if (!this.consumedIVs) this.consumedIVs = new Set();
-        const replayKey = `${peerId || 'direct'}:${envelope.iv}`;
-        if (this.consumedIVs.has(replayKey)) {
-          throw new Error('[E2EE_SECURITY] Replay attack detected: IV previously consumed.');
+        // Anti-Replay IV validation (skipped for non-destructive chat-list preview peeks)
+        if (!options?.skipReplayTrack) {
+          if (!this.consumedIVs) this.consumedIVs = new Set();
+          const replayKey = `${peerId || 'direct'}:${envelope.iv}`;
+          if (this.consumedIVs.has(replayKey)) {
+            throw new Error('[E2EE_SECURITY] Replay attack detected: IV previously consumed.');
+          }
+          if (this.consumedIVs.size >= 10000) {
+            const first = this.consumedIVs.values().next().value;
+            this.consumedIVs.delete(first);
+          }
+          this.consumedIVs.add(replayKey);
         }
-        if (this.consumedIVs.size >= 10000) {
-          const first = this.consumedIVs.values().next().value;
-          this.consumedIVs.delete(first);
-        }
-        this.consumedIVs.add(replayKey);
 
         const ivBuffer = this.base64ToBuffer(envelope.iv);
         const cipherBuffer = this.base64ToBuffer(envelope.ciphertext);

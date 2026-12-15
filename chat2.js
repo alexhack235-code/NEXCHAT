@@ -1,6 +1,5 @@
 import { auth, db } from "./firebase-config.js";
 import { chronexAI } from "./chronex-ai-service.js";
-import { initGlobalDropEngine, globalDropEngine } from "./src/js/global-drop-engine.js";
 import "./src/js/low-end-perf.js";
 import {
   savePersistentTranslation,
@@ -713,7 +712,7 @@ export async function askChronexAI(promptText) {
           <i class="fa-solid fa-microchip"></i> CHRONEX AI
         </div>
         <div class="message-text" style="white-space: pre-wrap;">${escapeHtml(replyText)}</div>
-        <button class="nex-msg-translate-btn" type="button" title="Translate via NEX Translation Engine" aria-label="Translate"><i class="fa-solid fa-language"></i></button>
+        <button class="nex-msg-translate-btn" type="button" title="Translate via NEX Translation Engine" aria-label="Translate" style="background:transparent;border:none;padding:0;min-width:0;min-height:0;display:inline-flex;align-items:center;opacity:0.9;cursor:pointer;"><i class="fa-solid fa-language" style="font-size:8px; color:#00FFC6; filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i></button>
       </div>
     `;
     if (shouldStickAfterReply) {
@@ -971,14 +970,23 @@ export function injectTranslateButtons(targetRoot = null) {
     btn.className = 'nex-msg-translate-btn';
     btn.title = 'Translate via NEX Translation Engine';
     btn.setAttribute('aria-label', 'Translate message');
-    btn.innerHTML = `<i class="fa-solid fa-language"></i>`;
+    btn.style.cssText = 'display:inline-flex; align-items:center; justify-content:center; background:transparent; border:none; padding:0; margin:0; min-width:0; min-height:0; opacity:0.9; cursor:pointer; line-height:1;';
+    btn.innerHTML = `<i class="fa-solid fa-language" style="font-size:8px; color:#00FFC6; filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i>`;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       translateMessageElement(b);
     });
-    const timeSpan = b.querySelector('.message-time-row, .message-timestamp-row, div[style*="font-size: 11px"], div[style*="font-size: 10.5px"]');
+    const timeSpan = b.querySelector('.message-time-row, .message-timestamp-row, .nex-msg-meta, div[style*="font-size: 11px"], div[style*="font-size: 10.5px"]');
     if (timeSpan) {
-      b.insertBefore(btn, timeSpan);
+      const e2eeBadge = timeSpan.querySelector('.e2ee-secure-badge');
+      if (e2eeBadge) {
+        e2eeBadge.style.marginRight = '5px';
+        btn.style.marginRight = 'auto';
+        e2eeBadge.insertAdjacentElement('afterend', btn);
+      } else {
+        btn.style.marginRight = 'auto';
+        timeSpan.insertBefore(btn, timeSpan.firstChild);
+      }
     } else {
       b.appendChild(btn);
     }
@@ -1139,8 +1147,70 @@ function runSubsystemOnce(name, fn) {
   }
 }
 
-function ensureGlobalDropInitialized() {
-  runSubsystemOnce('GlobalDropEngine', () => initGlobalDropEngine());
+let _globalDropModulePromise = null;
+let _globalDropCssPromise = null;
+let _globalDropInitialized = false;
+
+function ensureGlobalDropCss() {
+  if (typeof document === 'undefined') return Promise.resolve(false);
+  const href = 'css/global-drop.css?v=14.0';
+  if (window.NexOnDemandLoader && typeof window.NexOnDemandLoader.loadCss === 'function') {
+    return window.NexOnDemandLoader.loadCss(href).catch(() => false);
+  }
+  const existing = document.querySelector('link[rel="stylesheet"][href*="global-drop.css"]');
+  if (existing) {
+    if (existing.media === 'print') existing.media = 'all';
+    return Promise.resolve(true);
+  }
+  if (!_globalDropCssPromise) {
+    _globalDropCssPromise = new Promise((resolve) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      link.onload = () => resolve(true);
+      link.onerror = () => resolve(false);
+      (document.head || document.documentElement).appendChild(link);
+    });
+  }
+  return _globalDropCssPromise;
+}
+
+async function ensureGlobalDropInitialized() {
+  if (_globalDropInitialized && window.globalDropEngine) {
+    ensureGlobalDropCss();
+    return window.globalDropEngine;
+  }
+  if (!_globalDropModulePromise) {
+    _globalDropModulePromise = Promise.all([
+      ensureGlobalDropCss(),
+      import("./src/js/global-drop-engine.js")
+    ])
+      .then(([, mod]) => {
+        const initFn = mod.initGlobalDropEngine || mod.default?.initGlobalDropEngine;
+        const engine = mod.globalDropEngine || window.globalDropEngine || null;
+        if (typeof initFn === 'function') {
+          window.initGlobalDropEngine = initFn;
+        }
+        if (engine) {
+          window.globalDropEngine = engine;
+        }
+        if (!_globalDropInitialized && typeof initFn === 'function') {
+          _globalDropInitialized = true;
+          _bootedSubsystems.add('GlobalDropEngine');
+          initFn();
+        }
+        return window.globalDropEngine || mod.globalDropEngine || null;
+      })
+      .catch((err) => {
+        _globalDropModulePromise = null;
+        console.error('[GLOBAL DROP] Engine lazy load error:', err);
+        return null;
+      });
+  }
+  return _globalDropModulePromise;
+}
+if (typeof window !== 'undefined') {
+  window.ensureGlobalDropInitialized = ensureGlobalDropInitialized;
 }
 
 function scheduleDeferredSubsystemsBoot() {
@@ -1158,8 +1228,7 @@ function scheduleDeferredSubsystemsBoot() {
     ['AudioSpaces', initAudioSpaces],
     ['CyberDrop', initCyberDrop],
     ['CipherVault', initCipherVault],
-    ['MeshSettings', initMeshSettings],
-    ['GlobalDropEngine', initGlobalDropEngine]
+    ['MeshSettings', initMeshSettings]
   ];
 
   const triggerMap = [
@@ -1174,7 +1243,7 @@ function scheduleDeferredSubsystemsBoot() {
     ['#cyberDropBtnHeader, #mobileCyberDropBtn', 'CyberDrop', initCyberDrop],
     ['#cipherVaultBtnHeader, #mobileCipherVaultBtn', 'CipherVault', initCipherVault],
     ['#settingsBtn, #mobileSettingsBtn, #openCipherFromSettingsBtn, #openCyberDropFromSettingsBtn, #openAudioSpacesFromSettingsBtn', 'MeshSettings', initMeshSettings],
-    ['#nav-global-drop, [data-nav="global-drop"]', 'GlobalDropEngine', initGlobalDropEngine]
+    ['#nav-global-drop, [data-nav="global-drop"]', 'GlobalDropEngine', ensureGlobalDropInitialized]
   ];
 
   const onEarlyInteraction = (e) => {
@@ -1239,7 +1308,7 @@ function setupGlobalDropNavigation() {
   const fab = document.getElementById('globalDropMobileFab');
 
   const showGlobalDrop = () => {
-    ensureGlobalDropInitialized();
+    const globalDropInitPromise = ensureGlobalDropInitialized();
     // Cleanly tear down any active DM / Group listeners, composers & presence before switching to Global Drop
     if (typeof window.cleanupActiveConversationListeners === 'function') {
       try { window.cleanupActiveConversationListeners({ clearSelectedChat: true }); } catch (_) {}
@@ -1324,7 +1393,13 @@ function setupGlobalDropNavigation() {
     }
     if (document.body) document.body.dataset.activeSection = 'global-drop';
     window._lastActiveNavSection = 'global-drop';
-    if (window.globalDropEngine?.syncTheme) window.globalDropEngine.syncTheme();
+    if (window.globalDropEngine?.syncTheme) {
+      window.globalDropEngine.syncTheme();
+    } else if (globalDropInitPromise && typeof globalDropInitPromise.then === 'function') {
+      globalDropInitPromise.then((engine) => {
+        try { engine?.syncTheme?.(); } catch (_) {}
+      }).catch(() => {});
+    }
   };
 
   window.showGlobalDropView = showGlobalDrop;
@@ -4633,6 +4708,8 @@ if (typeof window !== 'undefined') {
     const gdf = document.getElementById('globalDropMobileFab');
     if (gdf) { gdf.style.setProperty('display', 'none', 'important'); gdf.classList.add('hidden'); }
   };
-  if (typeof initGlobalDropEngine === 'function') window.initGlobalDropEngine = initGlobalDropEngine;
-  if (typeof globalDropEngine !== 'undefined') window.globalDropEngine = globalDropEngine;
+  window.ensureGlobalDropInitialized = ensureGlobalDropInitialized;
+  if (typeof window.initGlobalDropEngine !== 'function') {
+    window.initGlobalDropEngine = ensureGlobalDropInitialized;
+  }
 }

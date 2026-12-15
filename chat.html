@@ -96,9 +96,8 @@
   <link rel="stylesheet" href="css/nextgen-suite.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-professional-suite.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/layout-declutter.css?v=12.0">
-  <link rel="stylesheet" href="css/status-elite-suite.css?v=13.0">
-  <link rel="stylesheet" href="css/global-drop.css?v=14.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0">
+  <link rel="stylesheet" href="css/status-elite-suite.css?v=13.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0" media="print" onload="this.media='all'">
   <style id="globalDropMobileStyles">
     @media (max-width: 899px) {
       .x-composer {
@@ -170,7 +169,7 @@
   <link rel="stylesheet" href="css/chat-passcode-gate.css" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-vanish.css" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/stealth-sensors.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/nex-status-audio.css?v=1.1">
+  <link rel="stylesheet" href="css/nex-status-audio.css?v=1.1" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/telegram-settings-theme.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
@@ -299,12 +298,17 @@
       0% { background-position: 200% 0; }
       100% { background-position: -200% 0; }
     }
+    html.nex-low-end .chronex-neural-dot,
+    html.nex-low-end .token-balance-skeleton,
+    html.nex-low-end .chronex-voice-waveform.animating span {
+      animation: none !important;
+    }
   </style>
-  <link rel="stylesheet" href="css/app-themes-studio.css?v=1.0">
-  <link rel="stylesheet" href="css/chat-list-templates.css?v=1.0">
+  <link rel="stylesheet" href="css/app-themes-studio.css?v=1.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/chat-list-templates.css?v=1.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/mobile-ux-audit-fixes.css?v=1.0">
-  <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0">
-  <link rel="stylesheet" href="css/photo-composer.css?v=1.0">
+  <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/photo-composer.css?v=1.0" media="print" onload="this.media='all'">
   <style id="nexPrepaintLockStyle">
     html.nex-prepaint-lock *,
     html.nex-prepaint-lock *::before,
@@ -342,49 +346,21 @@
         var chatlistTheme = get('nex_chatlist_theme') || 'telegram-glass';
 
         var savedPref = get('nex_low_end_mode');
-        var probeHit = false;
-        try { probeHit = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('nex_low_end_probe_hit') === 'true'; } catch (_) {}
-        var ua = String(navigator.userAgent || '');
-        var mem = typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null;
-        var cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : null;
-        var isAndroid = /\bAndroid\b/i.test(ua);
-        var isAppleTouch = /\b(iPhone|iPad|iPod)\b/i.test(ua);
-        var isSafari = /\bSafari\b/i.test(ua) && !/\b(Chrome|Chromium|CriOS|FxiOS|Edg|OPR|Android)\b/i.test(ua);
-        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-        var eff = String((conn && conn.effectiveType) || '').toLowerCase();
-        var netConstrained = Boolean(conn && (conn.saveData === true || eff === 'slow-2g' || eff === '2g' || eff === '3g'));
-        var minDim = typeof screen !== 'undefined' ? Math.min(screen.width || 999, screen.height || 999) : 999;
-        var dpr = Number(window.devicePixelRatio) || 1;
-        var isLowEnd = false;
-        var lowEndReason = 'high-end';
-        if (savedPref === 'true' || savedPref === 'false') {
-          isLowEnd = savedPref === 'true';
-          lowEndReason = 'user-pref';
-        } else if (probeHit) {
+        var isLowEnd = true;
+        var lowEndReason = 'default-lightweight';
+        if (savedPref === 'false') {
+          isLowEnd = false;
+          lowEndReason = 'manual-off';
+        } else if (savedPref === 'true') {
           isLowEnd = true;
-          lowEndReason = 'slow-frame-probe';
-        } else if (mem !== null && mem <= 4) {
-          isLowEnd = true;
-          lowEndReason = 'low-memory';
-        } else if (cores !== null && cores <= 4) {
-          isLowEnd = true;
-          lowEndReason = 'low-cores';
-        } else if ((isSafari || isAppleTouch) && mem === null) {
-          isLowEnd = true;
-          lowEndReason = 'safari-webkit';
-        } else if (isAndroid) {
-          if (netConstrained) {
-            isLowEnd = true;
-            lowEndReason = 'android-low-bandwidth';
-          } else if (mem === null && (cores === null || cores <= 8)) {
-            isLowEnd = true;
-            lowEndReason = 'android-budget-8core';
-          } else if ((cores === null || cores <= 8) && minDim <= 420 && dpr <= 2) {
-            isLowEnd = true;
-            lowEndReason = 'android-budget-screen';
-          }
+          lowEndReason = 'manual-on';
         }
-        var glassActive = !isLowEnd && (get('nex_liquid_glass_fx') !== 'false');
+        var glassActive = !isLowEnd && (get('nex_liquid_glass_fx') === 'true');
+        var motion120Active = !isLowEnd && (get('nex_120hz_motion') === 'true');
+        var snowEnabled = !isLowEnd && (get('nex_christmas_snow_enabled') === 'true');
+        var autocorrectEnabled = get('nex_autocorrect_enabled') === 'true';
+        var heavySuitesEnabled = get('nex_heavy_suites_enabled') === 'true';
+        var heavyTelemetryEnabled = get('nex_heavy_telemetry_enabled') === 'true';
         var glassPreset = get('nex_glass_preset') || 'material';
         root.classList.toggle('nex-low-end', isLowEnd);
         root.dataset.lowEndReason = lowEndReason;
@@ -425,6 +401,11 @@
           isLowEnd: isLowEnd,
           lowEndReason: lowEndReason,
           glassActive: glassActive,
+          motion120Active: motion120Active,
+          snowEnabled: snowEnabled,
+          autocorrectEnabled: autocorrectEnabled,
+          heavySuitesEnabled: heavySuitesEnabled,
+          heavyTelemetryEnabled: heavyTelemetryEnabled,
           glassPreset: glassPreset
         };
         var releaseLock = function () { root.classList.remove('nex-prepaint-lock'); };
@@ -458,8 +439,9 @@
       if (s.noRim) b.classList.add('nex-chatlist-no-rim');
       b.classList.toggle('nex-low-end', !!s.isLowEnd);
       b.classList.toggle('nex-liquid-glass', !!s.glassActive);
+      b.classList.toggle('motion-120hz', !!s.motion120Active);
       b.dataset.glassPreset = s.glassPreset || 'material';
-      b.dataset.lowEndReason = s.lowEndReason || 'high-end';
+      b.dataset.lowEndReason = s.lowEndReason || 'default-lightweight';
     })();
   </script>
   <div class="app" data-active-section="chats">
@@ -725,17 +707,17 @@
         <aside class="x-nav-rail">
           <div class="x-nav-rail-inner">
             <!-- Brand Logo -->
-            <div class="x-nav-logo" title="Global Drop Matrix" onclick="window.globalDropEngine?.switchFeedMode('radar')">
+            <div class="x-nav-logo" title="Global Drop Matrix" onclick="(window.ensureGlobalDropInitialized ? Promise.resolve(window.ensureGlobalDropInitialized()) : Promise.resolve()).then(() => window.globalDropEngine?.switchFeedMode('radar'))">
               <i class="fa-solid fa-earth-americas"></i>
             </div>
 
             <!-- Vertical Navigation Menu -->
             <nav class="x-nav-menu">
-              <a class="x-nav-item active" href="javascript:void(0)" onclick="window.globalDropEngine?.switchFeedMode('radar')">
+              <a class="x-nav-item active" href="javascript:void(0)" onclick="(window.ensureGlobalDropInitialized ? Promise.resolve(window.ensureGlobalDropInitialized()) : Promise.resolve()).then(() => window.globalDropEngine?.switchFeedMode('radar'))">
                 <i class="fa-solid fa-house"></i>
                 <span>Home</span>
               </a>
-              <a class="x-nav-item" href="javascript:void(0)" onclick="window.globalDropEngine?.switchTopic('all')">
+              <a class="x-nav-item" href="javascript:void(0)" onclick="(window.ensureGlobalDropInitialized ? Promise.resolve(window.ensureGlobalDropInitialized()) : Promise.resolve()).then(() => window.globalDropEngine?.switchTopic('all'))">
                 <i class="fa-solid fa-hashtag"></i>
                 <span>Explore</span>
               </a>
@@ -780,7 +762,7 @@
           <!-- Sticky Header with Dual 50/50 Sliding Underline Tabs -->
           <header class="x-timeline-header">
             <div class="x-timeline-header-top">
-              <div class="x-mobile-header-avatar" id="globalDropMobileHeaderAvatarWrap" role="button" aria-label="Open Account Navigation" onclick="if(window.globalDropOpenDrawer) window.globalDropOpenDrawer(event); else if(window.globalDropEngine?.openAccountDrawer) window.globalDropEngine.openAccountDrawer(event);">
+              <div class="x-mobile-header-avatar" id="globalDropMobileHeaderAvatarWrap" role="button" aria-label="Open Account Navigation" onclick="if(window.globalDropOpenDrawer) window.globalDropOpenDrawer(event); else (window.ensureGlobalDropInitialized ? Promise.resolve(window.ensureGlobalDropInitialized()) : Promise.resolve()).then(() => window.globalDropEngine?.openAccountDrawer?.(event));">
                 <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="Me" id="globalDropMobileHeaderAvatar" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E'" />
               </div>
               <div class="x-mobile-header-logo">
@@ -2625,7 +2607,7 @@
           <form id="message-form" class="message-form nex-message-form flex items-center justify-between w-full">
             <div class="message-input-wrapper" style="flex: 1 1 0% !important; min-width: 0; width: auto;">
               <button type="button" id="emoji-btn" class="input-inline-btn emoji-btn" title="Emoji" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-regular fa-face-smile"></i></button>
-              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-0 min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Enter a message" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" maxlength="4000"></textarea>
+              <textarea id="message-input" rows="1" class="message-input nex-input nex-message-input flex-1 min-w-0 min-h-[44px] max-h-[120px] px-3 py-2.5 text-[15px] leading-[22px] resize-none overflow-y-auto rounded-2xl outline-none" style="height: 44px; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;" placeholder="Enter a message" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false" maxlength="4000"></textarea>
               <button type="button" id="voiceDictateBtn" class="input-inline-btn voice-dictate-btn" title="Voice to Text &amp; Translate" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-microphone-lines"></i></button>
               <button type="button" id="poll-btn" class="input-inline-btn poll-inline-btn" title="Create Poll" aria-label="Create Poll" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-square-poll-vertical"></i></button>
               <button type="button" id="gcAutocorrectBtn" class="input-inline-btn gc-autocorrect-inline-btn" title="Auto-Correct draft" aria-label="Auto-Correct draft"><i class="fa-solid fa-spell-check"></i></button>
@@ -2649,22 +2631,28 @@
             <button type="button" class="send-btn fab-circle-btn" id="sendBtn" title="Send message" style="display: none;"><i class="fa-solid fa-paper-plane"></i></button>
           </form>
 
-          <!-- Audio Recording UI -->
-          <div id="audioRecordingUI" class="audio-recording-ui" style="display: none;">
+          <!-- Audio Recording UI (Studio Composer Bar) -->
+          <div id="audioRecordingUI" class="audio-recording-ui" style="display: none;" role="region" aria-label="Voice note recorder">
             <div class="audio-record-controls">
               <div class="audio-record-meta">
-                <span class="audio-recording-beacon"></span>
-                <span id="audioTimer" class="audio-timer">0:00</span>
+                <button type="button" id="audioCancelBtn" class="audio-control-btn cancel-btn" title="Discard recording" aria-label="Discard recording"><i class="fa-solid fa-trash-can"></i></button>
+                <span class="audio-rec-pill">
+                  <span class="audio-recording-beacon" aria-hidden="true"></span>
+                  <span id="audioTimer" class="audio-timer">0:00</span>
+                </span>
               </div>
-              <div class="audio-waveform-bars">
-                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              <div class="audio-wave-stage">
+                <div class="audio-waveform-bars" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                </div>
+                <span class="audio-slide-hint"><i class="fa-solid fa-chevron-left"></i> Slide to cancel</span>
               </div>
               <div class="audio-record-actions">
-                <button type="button" id="btnToggleViewOnceAudio" class="audio-control-btn vo-audio-toggle-btn" title="Toggle View-Once Voice Note (Self-destructs)"><span class="vo-circle-one">1</span></button>
-                <button type="button" id="audioTranscribeToInputBtn" class="audio-control-btn transcribe-btn" title="Transcribe &amp; Translate to Message Input"><i class="fa-solid fa-file-lines"></i></button>
-                <button type="button" id="audioCancelBtn" class="audio-control-btn cancel-btn" title="Cancel recording"><i class="fa-solid fa-xmark"></i></button>
-                <button type="button" id="audioStopBtn" class="audio-control-btn stop-btn" title="Stop"><i class="fa-solid fa-stop"></i></button>
-                <button type="button" id="audioSendNowBtn" class="audio-control-btn send-btn" title="Send voice note"><i class="fa-solid fa-paper-plane"></i></button>
+                <button type="button" id="btnToggleViewOnceAudio" class="audio-control-btn vo-audio-toggle-btn" title="Toggle View-Once Voice Note (Self-destructs)" aria-label="Toggle View-Once Voice Note"><span class="vo-circle-one">1</span></button>
+                <button type="button" id="audioTranscribeToInputBtn" class="audio-control-btn transcribe-btn" title="Transcribe &amp; Translate to Message Input" aria-label="Transcribe to message input"><i class="fa-solid fa-file-lines"></i></button>
+                <button type="button" id="audioStopBtn" class="audio-control-btn stop-btn" title="Stop recording" aria-label="Stop recording"><i class="fa-solid fa-stop"></i></button>
+                <button type="button" id="audioSendNowBtn" class="audio-control-btn send-btn" title="Send voice note" aria-label="Send voice note"><i class="fa-solid fa-paper-plane"></i></button>
               </div>
             </div>
           </div>
@@ -4763,6 +4751,17 @@
                   <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 10px;">
                     <div class="luxury-toggle-row">
                       <div>
+                        <strong>Auto-Correct Typing (Replace Words)</strong>
+                        <p>Off by default so your words are never altered without asking. Enable to replace misspelled words on spacebar.</p>
+                      </div>
+                      <label class="luxury-switch">
+                        <input type="checkbox" id="settingsAutoCorrectToggle">
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+
+                    <div class="luxury-toggle-row">
+                      <div>
                         <strong>Multi-Dialect Auto-Switching</strong>
                         <p>Automatically activate language sub-directories when foreign tokens are detected in typing.</p>
                       </div>
@@ -4786,13 +4785,13 @@
                     <div style="margin-top: 4px;">
                       <div style="display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: #f1f5f9; margin-bottom: 6px;">
                         <span>Auto-Correct Sensitivity</span>
-                        <span id="settingsSensitivityLabel" style="color: #00f3ff; font-family: monospace;">Balanced</span>
+                        <span id="settingsSensitivityLabel" style="color: #00f3ff; font-family: monospace;">Off</span>
                       </div>
                       <select id="settingsSensitivitySelect" class="settings-select" style="width: 100%;">
-                        <option value="balanced" selected>Balanced (Contextual N-Gram + Dictionary)</option>
-                        <option value="aggressive">Aggressive (Rapid Fix Single Letter Slips)</option>
+                        <option value="off" selected>Off (Keep Exact Typed Words)</option>
                         <option value="minimal">Minimal (Explicit Typos Only)</option>
-                        <option value="off">Off (Predictions Only, No Replacements)</option>
+                        <option value="balanced">Balanced (Contextual N-Gram + Dictionary)</option>
+                        <option value="aggressive">Aggressive (Rapid Fix Single Letter Slips)</option>
                       </select>
                     </div>
                   </div>
@@ -4836,7 +4835,7 @@
                         <p>Capitalize sentence starts and fix lingering contractions when dispatching messages.</p>
                       </div>
                       <label class="luxury-switch">
-                        <input type="checkbox" id="settingsInstantPolishToggle" checked>
+                        <input type="checkbox" id="settingsInstantPolishToggle">
                         <span class="slider"></span>
                       </label>
                     </div>
@@ -6233,10 +6232,10 @@
                       </p>
                     </div>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                      <button type="button" class="btn-primary" onclick="if(window.NexSentinel) NexSentinel.showDiagnosticDrawer();" style="padding: 6px 14px; font-size: 11.5px; background: #059669; border-color: #10b981;">
+                      <button type="button" class="btn-primary" onclick="if(window.NexSentinel) (NexSentinel.showDiagnosticDrawer || NexSentinel.toggleDiagnosticHUD).call(NexSentinel);" style="padding: 6px 14px; font-size: 11.5px; background: #059669; border-color: #10b981;">
                         <i class="fa-solid fa-stethoscope"></i> Open Sentinel HUD
                       </button>
-                      <button type="button" class="btn-secondary" onclick="if(window.NexSentinel) { NexSentinel.triggerSelfHealing('user_manual_trigger'); if(typeof showNotif==='function') showNotif('Self-Healing sweep completed', 'success'); }" style="padding: 6px 14px; font-size: 11.5px;">
+                      <button type="button" class="btn-secondary" onclick="if(window.NexSentinel) { (NexSentinel.triggerSelfHealing || NexSentinel.runSelfHealingSweep).call(NexSentinel, 'user_manual_trigger'); if(typeof showNotif==='function') showNotif('Self-Healing sweep completed', 'success'); }" style="padding: 6px 14px; font-size: 11.5px;">
                         <i class="fa-solid fa-wand-magic-sparkles"></i> Run Healing Sweep
                       </button>
                     </div>
@@ -6777,7 +6776,7 @@
                       <p>Optimizes CSS transitions, subpixel scrolling, and particle physics for high refresh rate displays.</p>
                     </div>
                     <label class="luxury-switch">
-                      <input type="checkbox" id="chk120HzProMotion" checked>
+                      <input type="checkbox" id="chk120HzProMotion">
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -9686,92 +9685,608 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <!-- NOTIFICATION CONTAINER -->
   <div id="notificationContainer" class="notification-container"></div>
 
-  <script defer src="./src/js/nexchat-auto-heal-client.js"></script>
-  <script defer src="./src/js/nex-sentinel.js"></script>
+  <!-- CORE CHAT SCRIPTS -->
   <script defer src="./src/js/e2ee-crypto-vault.js"></script>
-  <script defer src="./src/js/chronexx-layout-engine.js"></script>
-  <script defer src="./src/js/report-activity-monitor.js"></script>
-  <script defer src="./src/js/chat-file-transfer-manager.js"></script>
-  <script defer src="./src/js/group-chat-addictive-suite.js"></script>
-  <script defer src="./src/js/cyber-scribe-ai.js"></script>
-  <script defer src="./src/js/announcement-translator.js"></script>
-  <script defer src="./src/js/ghost-whisper-engine.js"></script>
-  <script defer src="./src/js/telegram-whatsapp-presence.js"></script>
-  <script defer src="./src/js/decoy-vault.js"></script>
-  <script defer src="./src/js/calculator-lock.js"></script>
-  <script defer src="./src/js/ghost-alias.js"></script>
-  <script defer src="./src/js/vault-backup.js"></script>
-  <script defer src="./src/js/group-audio-stage.js"></script>
-  <script defer src="./src/js/chronexx-summarizer.js"></script>
-  <script defer src="./src/js/ai-assistant-mode.js"></script>
-  <script defer src="./src/js/chronexx-voice-personas.js"></script>
+  <script defer src="./src/js/locked-chats-manager.js"></script>
+  <script defer src="./src/js/archived-chats-engine.js"></script>
+  <script defer src="./src/js/chat-vanish-engine.js"></script>
+  <script defer src="./src/js/chat-passcode-gate.js"></script>
+  <script defer src="./src/js/nex-crashlytics.js"></script>
   <input type="file" id="inputP2PSwarmFile" style="display:none;" onchange="if(this.files[0]) window.NexP2PFileSwarm?.sendFile(this.files[0], 'peer');" />
   <script type="module" src="./src/js/i18n.js"></script>
   <script type="module" src="pwa-install.js?v=10.0"></script>
   <script type="module" src="messaging-features.js"></script>
   <script type="module" src="chat-navigation.js"></script>
-  <script type="module" src="./src/js/ai-security-scanner-api.js"></script>
-  <script defer src="./src/js/elite-slash-commands.js"></script>
-  <script defer src="./src/js/nex-sleep-protocol.js"></script>
-  <script defer src="./src/js/nex-zen-shield.js"></script>
-  <script defer src="./src/js/scheduled-messages.js"></script>
-  <script defer src="./src/js/voice-waveform-engine.js"></script>
-  <script defer src="./src/js/ghost-dissolution-engine.js"></script>
-  <script defer src="./src/js/aegis-privacy-shield.js"></script>
-  <script defer src="./src/js/chat-passcode-gate.js"></script>
-  <script defer src="./src/js/chat-vanish-engine.js"></script>
-  <script defer src="./src/js/stealth-hardware-sensors.js"></script>
   <script type="module" src="button-setup.js"></script>
-  <script defer src="./src/js/status-elite-suite.js"></script>
-  <script defer src="./src/js/sticker-store.js"></script>
-  <script defer src="./src/js/external-sticker-importer.js"></script>
-  <script defer src="./src/js/voice-recorder.js"></script>
-  <script defer src="./src/js/webrtc-call.js"></script>
-  <script defer src="./src/js/github-developer-portfolio.js"></script>
   <script type="module" src="./src/js/fast-translator-core.js"></script>
-  <script type="module" src="js/cyber-features-suite.js"></script>
-  <script defer src="./src/js/biometric-lock.js"></script>
-  <script defer src="./src/js/offline-queue.js"></script>
-  <script defer src="./src/js/voice-transcriber.js"></script>
-  <script defer src="./src/js/ghost-panic-lock.js"></script>
-  <script defer src="./src/js/broadcast-channels.js"></script>
-  <script defer src="./src/js/offline-mesh-sync.js"></script>
-  <script type="module" src="./src/js/anti-forensic-watermark.js"></script>
-  <script type="module" src="./src/js/zk-delivery-receipts.js"></script>
-  <script defer src="./src/js/tactical-war-room.js"></script>
-  <script defer src="./src/js/shredder-core.js"></script>
-  <script type="module" src="./src/js/quantum-airgap.js"></script>
-  <script type="module" src="./src/js/decoy-vault-system.js"></script>
-  <script defer src="./src/js/nex-status-audio-studio.js"></script>
+
   <script>
-    /* LAZY-STAGGERED NON-CRITICAL SUITES & ON-DEMAND AUTOCORRECT LOADER (Eliminates 1.1MB+ boot blocking on low-end CPUs) */
+    /* NEXCHAT ON-DEMAND FEATURE LOADER & OPT-IN HEAVY SUITE CONTROLLER */
     (function() {
-      var predictiveCoreQueue = [
-        './src/js/predictive-input.js'
+      if (typeof window === 'undefined' || typeof document === 'undefined') return;
+      window.CyberFeatures = window.CyberFeatures || {};
+
+      var _scriptPromises = Object.create(null);
+      var _cssPromises = Object.create(null);
+      var _featurePromises = Object.create(null);
+      var _loadedUrls = Object.create(null);
+      var _dclCaptureInstalled = false;
+      var _dclCaptured = [];
+      var _activeLoads = 0;
+      var _origDocAdd = null;
+      var _origWinAdd = null;
+
+      function ensureDclReplayShim() {
+        if (_dclCaptureInstalled || document.readyState === 'loading') return;
+        _dclCaptureInstalled = true;
+        _origDocAdd = document.addEventListener.bind(document);
+        _origWinAdd = window.addEventListener.bind(window);
+        document.addEventListener = function(type, fn, opts) {
+          if (type === 'DOMContentLoaded' && typeof fn === 'function') {
+            _dclCaptured.push(fn);
+            return;
+          }
+          return _origDocAdd(type, fn, opts);
+        };
+        window.addEventListener = function(type, fn, opts) {
+          if (type === 'DOMContentLoaded' && typeof fn === 'function') {
+            _dclCaptured.push(fn);
+            return;
+          }
+          return _origWinAdd(type, fn, opts);
+        };
+      }
+
+      function restoreDclReplayShim() {
+        if (!_dclCaptureInstalled || _activeLoads > 0) return;
+        if (_origDocAdd) document.addEventListener = _origDocAdd;
+        if (_origWinAdd) window.addEventListener = _origWinAdd;
+        _dclCaptureInstalled = false;
+      }
+
+      function flushCapturedDcl() {
+        if (!_dclCaptured.length) return;
+        var pending = _dclCaptured.splice(0, _dclCaptured.length);
+        for (var i = 0; i < pending.length; i++) {
+          try { pending[i](new Event('DOMContentLoaded')); } catch (_) {}
+        }
+      }
+
+      function loadScriptUrl(src, isModule) {
+        if (_scriptPromises[src]) return _scriptPromises[src];
+        _scriptPromises[src] = new Promise(function(resolve) {
+          _activeLoads++;
+          ensureDclReplayShim();
+          var finish = function(ok) {
+            _loadedUrls[src] = Boolean(ok);
+            _activeLoads = Math.max(0, _activeLoads - 1);
+            flushCapturedDcl();
+            restoreDclReplayShim();
+            resolve(Boolean(ok));
+          };
+          if (isModule) {
+            try {
+              var resolvedUrl = new URL(src, document.baseURI).href;
+              import(/* @vite-ignore */ resolvedUrl).then(function() { finish(true); }).catch(function() { finish(false); });
+              return;
+            } catch (_) {}
+          }
+          var s = document.createElement('script');
+          s.src = src;
+          if (isModule) s.type = 'module';
+          else s.async = false;
+          s.onload = function() { finish(true); };
+          s.onerror = function() { finish(false); };
+          (document.body || document.head).appendChild(s);
+        });
+        return _scriptPromises[src];
+      }
+
+      function loadCssUrl(href) {
+        if (_cssPromises[href]) return _cssPromises[href];
+        _cssPromises[href] = new Promise(function(resolve) {
+          var existing = document.querySelector('link[rel="stylesheet"][href*="' + href.split('?')[0] + '"]');
+          if (existing) {
+            if (existing.media === 'print') existing.media = 'all';
+            resolve(true);
+            return;
+          }
+          var l = document.createElement('link');
+          l.rel = 'stylesheet';
+          l.href = href;
+          l.onload = function() { resolve(true); };
+          l.onerror = function() { resolve(false); };
+          document.head.appendChild(l);
+        });
+        return _cssPromises[href];
+      }
+
+      var MODULE_SCRIPTS = {
+        './src/js/ai-security-scanner-api.js': 1,
+        'js/cyber-features-suite.js': 1,
+        './js/cyber-features-suite.js': 1,
+        './src/js/anti-forensic-watermark.js': 1,
+        './src/js/zk-delivery-receipts.js': 1,
+        './src/js/quantum-airgap.js': 1,
+        './src/js/decoy-vault-system.js': 1,
+        './src/js/chronex-ghost-engine.js': 1,
+        './src/js/chronex-smart-escrow.js': 1,
+        './src/js/quantum-stegano-voice.js': 1,
+        './src/js/quantum-stegano-voice-ui.js': 1,
+        './src/js/chronex-live-vc-engine.js': 1,
+        './src/js/chronex-brief-engine.js': 1,
+        './src/js/nexchat-auto-heal-client.js': 0,
+        './src/js/nex-sentinel.js': 0
+      };
+
+      var MANIFEST = {
+        cyberSuite: {
+          scripts: ['./js/cyber-features-suite.js', './src/js/holographic-avatars.js', './src/js/qr-pairing.js', './src/js/cyber-feature-matrix.js', './src/js/creator-escrow-market.js', './src/js/strategic-marketing-suite.js', './src/js/cyber-streaks.js', './src/js/audio-spaces.js', './src/js/p2p-beam.js'],
+          styles: ['css/cyber-suite.css?v=12.0'],
+          globals: ['CyberFeatures', 'holographicAvatarsEngine', 'qrPairingEngine', 'cyberFeatureMatrix', 'NexEscrowMarket', 'NexReferralEngine', 'NexDailyStreakEngine']
+        },
+        cyberFeatures: {
+          scripts: ['./js/cyber-features-suite.js'],
+          styles: ['css/cyber-suite.css?v=12.0'],
+          globals: ['CyberFeatures']
+        },
+        encryptionVault: {
+          scripts: ['./src/js/decoy-vault.js', './src/js/decoy-vault-system.js', './src/js/calculator-lock.js', './src/js/vault-backup.js', './src/js/biometric-lock.js', './src/js/shredder-core.js', './src/js/quantum-airgap.js'],
+          styles: ['css/decoy-vault.css', 'css/quantum-airgap.css', 'css/shredder-core.css?v=12.0'],
+          globals: ['NexDecoyVault', 'decoyVaultSystem', 'NexCalculatorLock', 'NexVaultBackup', 'biometricLockEngine', 'NexDuressVault']
+        },
+        decoyVaultSystem: {
+          scripts: ['./src/js/decoy-vault.js', './src/js/decoy-vault-system.js', './src/js/calculator-lock.js'],
+          styles: ['css/decoy-vault.css'],
+          globals: ['decoyVaultSystem', 'NexDecoyVault', 'NexCalculatorLock']
+        },
+        broadcastChannelsEngine: {
+          scripts: ['./src/js/broadcast-channels.js'],
+          globals: ['broadcastChannelsEngine']
+        },
+        nexStickerStore: {
+          scripts: ['./src/js/sticker-store.js', './src/js/external-sticker-importer.js'],
+          globals: ['nexStickerStore', 'nexExternalStickerImporter']
+        },
+        voiceRecorderController: {
+          scripts: ['./src/js/voice-recorder.js', './src/js/voice-waveform-engine.js', './src/js/voice-transcriber.js', './src/js/quantum-stegano-voice.js', './src/js/quantum-stegano-voice-ui.js'],
+          globals: ['voiceRecorderController', 'voiceTranscriberEngine', 'quantumSteganoVoice']
+        },
+        webrtcCall: {
+          scripts: ['./src/js/webrtc-call.js', './src/js/tactical-screen-share.js', './src/js/screen-share-pip.js'],
+          globals: ['webrtcCallEngine', 'nexCallingEngine']
+        },
+        statusSuite: {
+          scripts: ['./src/js/status-elite-suite.js', './src/js/nex-status-audio-studio.js', './src/js/nex-status-trimmer.js', './src/js/status-music-picker.js', './src/js/broadcast-channels.js'],
+          styles: ['css/status-elite-suite.css?v=13.0', 'css/nex-status-audio.css?v=1.1'],
+          globals: ['NexStatusEliteSuite', 'NexStatusAudioStudio', 'statusMusicPickerEngine', 'broadcastChannelsEngine']
+        },
+        NexStatusAudioStudio: {
+          scripts: ['./src/js/nex-status-audio-studio.js', './src/js/nex-status-trimmer.js', './src/js/status-music-picker.js'],
+          styles: ['css/nex-status-audio.css?v=1.1'],
+          globals: ['NexStatusAudioStudio', 'statusMusicPickerEngine']
+        },
+        statusMusicPickerEngine: {
+          scripts: ['./src/js/status-music-picker.js', './src/js/nex-status-audio-studio.js'],
+          styles: ['css/nex-status-audio.css?v=1.1'],
+          globals: ['statusMusicPickerEngine', 'NexStatusAudioStudio']
+        },
+        NexTranslator: {
+          scripts: ['./src/js/announcement-translator.js'],
+          globals: ['NexTranslator', 'announcementTranslator']
+        },
+        offlineQueueEngine: {
+          scripts: ['./src/js/offline-queue.js', './src/js/offline-mesh-sync.js'],
+          globals: ['offlineQueueEngine', 'NexOfflineMesh']
+        },
+        globalDropEngine: {
+          loader: function() {
+            if (typeof window.ensureGlobalDropInitialized === 'function') {
+              return Promise.resolve(window.ensureGlobalDropInitialized());
+            }
+            return Promise.resolve(window.globalDropEngine || null);
+          },
+          styles: ['css/global-drop.css?v=14.0'],
+          globals: ['globalDropEngine']
+        },
+        ChronexxLayoutEngine: {
+          scripts: ['./src/js/chronexx-layout-engine.js', './src/js/chronexx-summarizer.js', './src/js/chronexx-voice-personas.js'],
+          globals: ['ChronexxLayoutEngine', 'NexChronexxSummarizer', 'NexChronexxVoicePersonas']
+        },
+        AIAssistantMode: {
+          scripts: ['./src/js/ai-assistant-mode.js', './src/js/cyber-scribe-ai.js', './src/js/chronexx-summarizer.js'],
+          globals: ['AIAssistantMode', 'NexCyberScribe']
+        },
+        chronexSmartEscrow: {
+          scripts: ['./src/js/chronex-smart-escrow.js', './src/js/chronex-ghost-engine.js'],
+          globals: ['chronexSmartEscrow', 'chronexGhostEngine']
+        },
+        warRoom: {
+          scripts: ['./src/js/tactical-war-room.js'],
+          styles: ['css/tactical-war-room.css?v=12.0'],
+          globals: ['NexWarRoomEngine']
+        },
+        airDrop: {
+          scripts: ['./src/js/offline-mesh-sync.js', './src/js/p2p-airdrop-engine.js', './src/js/p2p-file-swarm.js'],
+          styles: ['css/p2p-airdrop.css'],
+          globals: ['NexAirDropMesh', 'NexMeshSync', 'NexOfflineMesh', 'NexP2PFileSwarm']
+        },
+        marketingSuite: {
+          scripts: ['./src/js/strategic-marketing-suite.js', './src/js/cyber-streaks.js'],
+          globals: ['NexDailyStreakEngine', 'NexReferralEngine']
+        },
+        gallerySandbox: {
+          scripts: ['./src/js/gallery-sandbox.js'],
+          globals: ['NexGallerySandbox']
+        },
+        chatArcade: {
+          scripts: ['./src/js/chat-arcade.js'],
+          globals: ['ChatArcade']
+        },
+        liveCanvas: {
+          scripts: ['./src/js/live-canvas.js', './js/cyber-features-suite.js'],
+          styles: ['css/cyber-suite.css?v=12.0'],
+          globals: ['liveCanvasEngine', 'CyberFeatures']
+        },
+        predictionPolls: {
+          scripts: ['./src/js/prediction-polls.js'],
+          globals: ['predictionPollEngine']
+        },
+        scheduledBurn: {
+          scripts: ['./src/js/scheduled-burn.js', './src/js/scheduled-messages.js'],
+          globals: ['scheduledBurnEngine']
+        },
+        scratchCards: {
+          scripts: ['./src/js/scratch-cards.js'],
+          globals: ['scratchCardsEngine']
+        },
+        syndicateGuilds: {
+          scripts: ['./src/js/syndicate-guilds.js'],
+          globals: ['syndicateGuildsEngine']
+        },
+        bountyContracts: {
+          scripts: ['./src/js/bounty-contracts.js'],
+          globals: ['bountyContractsEngine']
+        },
+        steganoCloak: {
+          scripts: ['./src/js/stegano-cloak.js', './js/cyber-features-suite.js'],
+          styles: ['css/cyber-suite.css?v=12.0'],
+          globals: ['steganoCloakEngine', 'CyberFeatures']
+        },
+        neuralVoiceSynth: {
+          scripts: ['./src/js/neural-voice-synth.js', './src/js/chronexx-layout-engine.js'],
+          globals: ['neuralVoiceSynthEngine', 'ChronexxVoiceEngine']
+        },
+        quantumSignatures: {
+          scripts: ['./src/js/quantum-signatures.js'],
+          globals: ['quantumSignaturesEngine']
+        },
+        cyberCasino: {
+          scripts: ['./src/js/cyber-casino.js'],
+          globals: ['cyberCasinoEngine']
+        },
+        codeSandbox: {
+          scripts: ['./src/js/code-sandbox.js', './js/cyber-features-suite.js'],
+          styles: ['css/cyber-suite.css?v=12.0'],
+          globals: ['codeSandboxEngine', 'CyberFeatures']
+        },
+        aiDebater: {
+          scripts: ['./src/js/ai-debater.js'],
+          globals: ['aiDebaterEngine']
+        },
+        geofenceBeacon: {
+          scripts: ['./src/js/geofence-beacon.js', './js/cyber-features-suite.js'],
+          styles: ['css/cyber-suite.css?v=12.0'],
+          globals: ['geofenceBeaconEngine', 'CyberFeatures']
+        },
+        kanbanBoard: {
+          scripts: ['./src/js/kanban-board.js'],
+          globals: ['kanbanBoardEngine']
+        },
+        nextgenSuite: {
+          scripts: ['./src/js/audio-spectrum-visualizer.js', './src/js/nextgen-eight-suite.js'],
+          styles: ['css/nextgen-suite.css?v=12.0'],
+          globals: ['audioSpectrumVisualizerEngine', 'NextGenSuite']
+        },
+        groupSuite: {
+          scripts: ['./src/js/group-chat-addictive-suite.js', './src/js/group-audio-stage.js', './src/js/scheduled-messages.js', './src/js/elite-slash-commands.js'],
+          globals: ['NexGroupChatSuite', 'NexGroupAudioStage']
+        },
+        fileTransfer: {
+          scripts: ['./src/js/chat-file-transfer-manager.js', './src/js/ghost-whisper-engine.js'],
+          globals: ['NexChatFileManager', 'NexGhostWhisper']
+        },
+        presenceAndPrivacy: {
+          scripts: ['./src/js/telegram-whatsapp-presence.js', './src/js/aegis-privacy-shield.js', './src/js/ghost-panic-lock.js', './src/js/ghost-dissolution-engine.js', './src/js/stealth-hardware-sensors.js', './src/js/nex-sleep-protocol.js', './src/js/nex-zen-shield.js'],
+          globals: ['NexPresenceEngine', 'ghostPanicLockEngine', 'NexSleepProtocol', 'NexZenShield']
+        },
+        securityScanner: {
+          scripts: ['./src/js/ai-security-scanner-api.js'],
+          globals: ['aiSecurityScanner']
+        },
+        reportActivityMonitor: {
+          scripts: ['./src/js/report-activity-monitor.js'],
+          globals: ['NexActivityMonitor', 'openReportModal']
+        },
+        nexSentinel: {
+          scripts: ['./src/js/nex-sentinel.js'],
+          globals: ['NexSentinel']
+        },
+        chronexSummarizer: {
+          scripts: ['./src/js/chronexx-summarizer.js'],
+          globals: ['NexChronexxSummarizer']
+        },
+        chronexLiveVc: {
+          scripts: ['./src/js/chronex-live-vc-engine.js'],
+          globals: ['ChronexLiveVcEngine', 'chronexLiveVcEngine']
+        },
+        chronexBrief: {
+          scripts: ['./src/js/chronex-brief-engine.js'],
+          globals: ['ChronexBriefEngine', 'chronexBriefEngine']
+        },
+        workflowCompanion: {
+          scripts: ['./src/js/nex-workflow-companion.js'],
+          globals: ['NexWorkflowCompanion']
+        },
+        runtimeProbing: {
+          scripts: ['./src/js/nex-runtime-probing.js'],
+          globals: ['NexRuntimeProbing']
+        },
+        nanoCanvas: {
+          scripts: ['./src/js/nex-nano-canvas.js'],
+          globals: ['NexNanoCanvas']
+        },
+        quantumDeadDrop: {
+          scripts: ['./src/js/nex-quantum-deaddrop.js'],
+          globals: ['NexQuantumDeadDrop']
+        },
+        dualPaneMatrix: {
+          scripts: ['./src/js/elite-dual-pane-matrix.js'],
+          globals: ['EliteDualPaneMatrix', 'eliteDualPaneMatrix']
+        },
+        codeSandboxDrawer: {
+          scripts: ['./src/js/elite-code-sandbox-drawer.js'],
+          globals: ['EliteCodeSandboxDrawer', 'eliteCodeSandboxDrawer']
+        },
+        knowledgeDrawer: {
+          scripts: ['./src/js/elite-knowledge-drawer.js'],
+          globals: ['EliteKnowledgeDrawer', 'eliteKnowledgeDrawer']
+        },
+        safetyNumbers: {
+          scripts: ['./src/js/elite-safety-numbers.js'],
+          globals: ['EliteSafetyNumbers', 'eliteSafetyNumbers']
+        }
+      };
+
+      function loadSequential(list) {
+        var chain = Promise.resolve();
+        list.forEach(function(src) {
+          chain = chain.then(function() {
+            return loadScriptUrl(src, Boolean(MODULE_SCRIPTS[src]));
+          });
+        });
+        return chain;
+      }
+
+      function loadFeature(key) {
+        if (_featurePromises[key]) return _featurePromises[key];
+        var entry = MANIFEST[key];
+        if (!entry) {
+          if (typeof key === 'string' && (key.endsWith('.js') || key.indexOf('/') !== -1)) {
+            return loadScriptUrl(key, Boolean(MODULE_SCRIPTS[key]));
+          }
+          return Promise.resolve(false);
+        }
+        _featurePromises[key] = Promise.all([
+          entry.styles ? Promise.all(entry.styles.map(loadCssUrl)) : Promise.resolve(),
+          entry.loader ? entry.loader() : loadSequential(entry.scripts || [])
+        ]).then(function() { return true; });
+        return _featurePromises[key];
+      }
+
+      function isFeatureLoaded(key) {
+        var entry = MANIFEST[key];
+        if (!entry) return Boolean(_loadedUrls[key]);
+        if (entry.loader) return Boolean(window.globalDropEngine);
+        var scripts = entry.scripts || [];
+        return scripts.length > 0 && scripts.every(function(s) { return Boolean(_loadedUrls[s]); });
+      }
+
+      function resolveTargetMethod(globalName, methodPath) {
+        var obj = window[globalName];
+        if (!obj) return null;
+        if (!methodPath) return typeof obj === 'function' ? obj : null;
+        var parts = String(methodPath).split('.');
+        var ctx = obj;
+        for (var i = 0; i < parts.length - 1; i++) {
+          ctx = ctx && ctx[parts[i]];
+        }
+        var fn = ctx && ctx[parts[parts.length - 1]];
+        return typeof fn === 'function' ? fn.bind(ctx) : null;
+      }
+
+      var STUB_MAP = [
+        'NexTranslator',
+        'broadcastChannelsEngine',
+        'nexStickerStore',
+        'voiceRecorderController',
+        'offlineQueueEngine',
+        'globalDropEngine',
+        'NexStatusAudioStudio',
+        'statusMusicPickerEngine',
+        'ChronexxLayoutEngine',
+        'AIAssistantMode',
+        'chronexSmartEscrow',
+        'decoyVaultSystem'
       ];
-      var autocorrectQueue = [
-        './src/js/autocorrect/dictionary-30k.js',
-        './src/js/autocorrect/dictionary-pidgin.js',
-        './src/js/autocorrect/dictionary-ru.js',
-        './src/js/autocorrect/dictionary-arabic.js',
-        './src/js/autocorrect/dictionary-hinglish.js',
-        './src/js/autocorrect/dictionary-turkish.js',
-        './src/js/autocorrect/dictionary-swahili.js',
-        './src/js/autocorrect/dictionary-tagalog.js',
-        './src/js/autocorrect/dictionary-indonesian.js',
-        './src/js/autocorrect/dictionary-chinese.js',
-        './src/js/autocorrect/dictionary-japanese.js',
-        './src/js/autocorrect/dictionary-korean.js',
-        './src/js/autocorrect/dictionary-multilingual.js',
-        './src/js/autocorrect/dictionary-tech.js',
-        './src/js/autocorrect/asian-middle-eastern-lexicon.js',
-        './src/js/autocorrect/personal-vocab.js',
-        './src/js/autocorrect/ngram-context.js',
-        './src/js/autocorrect/fuzzy-matcher.js',
-        './src/js/autocorrect/prefix-trie-engine.js',
-        './src/js/autocorrect/layout-slip-corrector.js',
-        './src/js/autocorrect/autocorrect-engine.js'
+
+      var stubs = {};
+      STUB_MAP.forEach(function(gName) {
+        stubs[gName] = {
+          ensure: function() { return loadFeature(gName).then(function() { return window[gName]; }); },
+          invoke: function(methodPath) {
+            var args = Array.prototype.slice.call(arguments, 1);
+            return loadFeature(gName).then(function() {
+              var fn = resolveTargetMethod(gName, methodPath);
+              return fn ? fn.apply(null, args) : undefined;
+            });
+          }
+        };
+      });
+
+      var LANG_DICT_MAP = {
+        ru: './src/js/autocorrect/dictionary-ru.js',
+        ar: './src/js/autocorrect/dictionary-arabic.js',
+        hi: './src/js/autocorrect/dictionary-hinglish.js',
+        tr: './src/js/autocorrect/dictionary-turkish.js',
+        sw: './src/js/autocorrect/dictionary-swahili.js',
+        tl: './src/js/autocorrect/dictionary-tagalog.js',
+        fil: './src/js/autocorrect/dictionary-tagalog.js',
+        id: './src/js/autocorrect/dictionary-indonesian.js',
+        zh: './src/js/autocorrect/dictionary-chinese.js',
+        ja: './src/js/autocorrect/dictionary-japanese.js',
+        ko: './src/js/autocorrect/dictionary-korean.js',
+        pcm: './src/js/autocorrect/dictionary-pidgin.js'
+      };
+
+      var _autocorrectPromise = null;
+      function loadAutocorrectForActiveLang(force) {
+        var enabled = force || (function() {
+          try { return localStorage.getItem('nex_autocorrect_enabled') === 'true'; } catch (_) { return false; }
+        })();
+        if (!enabled) return Promise.resolve(false);
+        if (_autocorrectPromise) return _autocorrectPromise;
+        var rawLang = 'en';
+        try {
+          rawLang = (localStorage.getItem('nexchat_language') || navigator.language || 'en').toLowerCase().split(/[-_]/)[0];
+        } catch (_) {}
+        var activeDict = LANG_DICT_MAP[rawLang] || './src/js/autocorrect/dictionary-30k.js';
+        var files = [
+          './src/js/predictive-input.js',
+          activeDict,
+          './src/js/autocorrect/prefix-trie-engine.js',
+          './src/js/autocorrect/fuzzy-matcher.js',
+          './src/js/autocorrect/layout-slip-corrector.js',
+          './src/js/autocorrect/autocorrect-engine.js'
+        ];
+        _autocorrectPromise = loadSequential(files).then(function() { return true; });
+        return _autocorrectPromise;
+      }
+
+      var TRIGGER_RULES = [
+        { selector: '#headerCyberHubBtn, .cyber-hub-card, [onclick*="CyberFeatures"], #locationDiscoveryBtnHeader, #tacticalCanvasBtnHeader, #steganoBtnHeader, #sandboxBtnHeader, #translateBtnHeader, #ghostVaultBtnHeader, #themeStudioBtnHeader, #holoAvatarBtnHeader, #cyberMatrixBtnHeader, #qrPairingBtnHeader, #escrowMarketBtnHeader, #ambassadorBtnHeader, #dailyStreakDropBtnHeader, #radarBtnHeader, #nexbotStudioBtnHeader, #vipVaultBtnHeader, #cyberStreakBtnHeader, #audioSpacesBtnHeader, #cyberDropBtnHeader, #sheetRadarBtn, #sheetNexbotBtn, #sheetVipVaultBtn, #sheetCanvasBtn, #sheetSteganoBtn, #sheetSandboxBtn, #sheetCapsuleBtn, #sheetGhostVaultBtn, #sheetThemeBtn, #searchPeopleNearbyBtn, #hubActionStegano, #hubActionBot, #hubActionCapsule, #hubActionTranslate', features: ['cyberSuite'] },
+        { selector: '#cipherVaultBtnHeader, [onclick*="cipherVaultBtnHeader"], [data-nav="vault"]', features: ['encryptionVault'] },
+        { selector: '#ghostPanicLockBtn, [onclick*="ghostPanicLockBtn"]', features: ['presenceAndPrivacy'] },
+        { selector: '#broadcastChannelsBtnHeader, #channelsExploreBtn, .channels-explore-pill-btn, [onclick*="broadcastChannelsEngine"]', features: ['broadcastChannelsEngine'] },
+        { selector: '#sticker-btn, [onclick*="nexStickerStore"], [onclick*="openStickerPicker"]', features: ['nexStickerStore'] },
+        { selector: '#audio-record-btn, #hubActionVoice, #hubActionVoiceToText, #voiceDictateBtn, #btnToggleViewOnceAudio, #audioTranscribeToInputBtn', features: ['voiceRecorderController'] },
+        { selector: '#callBtn, #videoCallBtn', features: ['webrtcCall'] },
+        { selector: '#nav-status, #status-btn-header, [data-nav="updates"], [data-nav="status"], #myStatusCircleItem, #myStatusAddBadge, #statusFabText, #statusFabCamera, #updatesMoodRippleBtn', features: ['statusSuite'] },
+        { selector: '#mobileAlertsBtn, [data-nav="announcements"]', features: ['NexTranslator'] },
+        { selector: '[onclick*="NexWarRoomEngine"]', features: ['warRoom'] },
+        { selector: '[onclick*="NexMeshSync"], [onclick*="NexAirDropMesh"], #hubActionAirDrop, #btnAirDropBeam', features: ['airDrop'] },
+        { selector: '[onclick*="NexDailyStreakEngine"], [onclick*="NexReferralEngine"]', features: ['marketingSuite'] },
+        { selector: '#hubActionGallerySandbox, #btnGalleryVault, [onclick*="NexGallerySandbox"]', features: ['gallerySandbox'] },
+        { selector: '#hubActionArcade, [onclick*="ChatArcade"]', features: ['chatArcade'] },
+        { selector: '#hubActionCanvas', features: ['liveCanvas'] },
+        { selector: '#hubActionPoll', features: ['predictionPolls'] },
+        { selector: '#hubActionScheduleMsg', features: ['scheduledBurn'] },
+        { selector: '#hubActionScratchCard', features: ['scratchCards'] },
+        { selector: '#hubActionSyndicate', features: ['syndicateGuilds'] },
+        { selector: '#hubActionBounty', features: ['bountyContracts'] },
+        { selector: '#hubActionSteganoCloak', features: ['steganoCloak'] },
+        { selector: '#hubActionVoiceSynth', features: ['neuralVoiceSynth'] },
+        { selector: '#hubActionSignMessage', features: ['quantumSignatures'] },
+        { selector: '#hubActionCasino', features: ['cyberCasino'] },
+        { selector: '#hubActionCodeSandbox', features: ['codeSandbox'] },
+        { selector: '#hubActionAiDebater', features: ['aiDebater'] },
+        { selector: '#hubActionGeofence', features: ['geofenceBeacon'] },
+        { selector: '#hubActionKanban', features: ['kanbanBoard'] },
+        { selector: '#hubActionVoiceSpectrogram, #hubActionP2pMesh, #hubActionSpatialLounge', features: ['nextgenSuite'] },
+        { selector: '#btnOpenUserActivityLog, #btnOpenIncidentReportLauncher, #headerReportBtn, #reportBtn, #infoReportBtn', features: ['reportActivityMonitor'] },
+        { selector: '[onclick*="NexSentinel"]', features: ['nexSentinel'] },
+        { selector: '#btnChronexxCatchUp, #menuChronexxSummaryBtn, #menuChronexxAllSummaryBtn', features: ['chronexSummarizer'] },
+        { selector: '#btnOpenLiveVc, .btn-open-live-vc, .chronex-live-vc-toggle-pill', features: ['chronexLiveVc'] },
+        { selector: '#btnChronexGcBrief, #btnToggleChronexGc, .chronex-gc-brief-btn, .chronex-gc-toggle-btn', features: ['chronexBrief'] },
+        { selector: '#btnTacticalScreenShare, #menuTacticalScreenBtn', features: ['webrtcCall'] },
+        { selector: '#menuGroupStageBtn, #btnOpenGroupStage', features: ['groupSuite'] },
+        { selector: '#menuCompanionToggleBtn, #menuTrackRecordBtn', features: ['workflowCompanion'] },
+        { selector: '#menuProbingBtn', features: ['runtimeProbing'] },
+        { selector: '#menuNanoCanvasBtn', features: ['nanoCanvas'] },
+        { selector: '#menuDeadDropBtn', features: ['quantumDeadDrop'] },
+        { selector: '#menuSleepProtocolBtn, #menuZenShieldBtn', features: ['presenceAndPrivacy'] },
+        { selector: '#menuVoicePersonasBtn', features: ['ChronexxLayoutEngine'] },
+        { selector: '#btnVaultBackup', features: ['encryptionVault'] },
+        { selector: '#btnP2PFileSwarm, #menuP2PTransferBtn', features: ['airDrop'] },
+        { selector: '#headerSplitScreenBtn', features: ['dualPaneMatrix'] },
+        { selector: '#headerCodeSandboxBtn, #btnCodeSandboxComposer', features: ['codeSandboxDrawer'] },
+        { selector: '#headerKnowledgeVaultBtn', features: ['knowledgeDrawer'] },
+        { selector: '#btnVerifySafetyNumbers, .btn-verify-e2ee-keys', features: ['safetyNumbers'] },
+        { selector: '#gcAutocorrectBtn', loaderFn: function() { return loadAutocorrectForActiveLang(true); } }
       ];
+
+      var _replaying = new WeakSet();
+      document.addEventListener('click', function(e) {
+        var target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        var matchedFeatures = [];
+        var matchedLoaders = [];
+        var matchedElements = [];
+        var primaryEl = null;
+
+        for (var i = 0; i < TRIGGER_RULES.length; i++) {
+          var rule = TRIGGER_RULES[i];
+          var el = target.closest(rule.selector);
+          if (!el || _replaying.has(el)) continue;
+          if (!primaryEl) primaryEl = el;
+          matchedElements.push(el);
+          if (rule.loaderFn) {
+            if (!_autocorrectPromise) matchedLoaders.push(rule.loaderFn);
+            continue;
+          }
+          for (var j = 0; j < rule.features.length; j++) {
+            var feat = rule.features[j];
+            if (!isFeatureLoaded(feat) && matchedFeatures.indexOf(feat) === -1) {
+              matchedFeatures.push(feat);
+            }
+          }
+        }
+
+        if (primaryEl && (matchedFeatures.length > 0 || matchedLoaders.length > 0)) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          var jobs = matchedFeatures.map(loadFeature).concat(matchedLoaders.map(function(fn) { return fn(); }));
+          Promise.all(jobs).then(function() {
+            matchedElements.forEach(function(m) { _replaying.add(m); });
+            try {
+              primaryEl.click();
+            } finally {
+              setTimeout(function() {
+                matchedElements.forEach(function(m) { _replaying.delete(m); });
+              }, 50);
+            }
+          });
+        }
+      }, true);
+
+      document.addEventListener('focusin', function(e) {
+        var t = e && e.target;
+        if (t && t.id === 'message-input') {
+          loadAutocorrectForActiveLang(false);
+        }
+      }, { passive: true });
+
+      function scheduleIdle(fn, delayMs) {
+        setTimeout(function() {
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(function() { fn(); }, { timeout: 800 });
+          } else {
+            fn();
+          }
+        }, delayMs);
+      }
+
       var secondarySuites = [
         './src/js/verification-badges-catalog.js',
         './src/js/strategic-marketing-suite.js',
@@ -9844,139 +10359,55 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         './src/js/smart-threads-engine.js',
         './src/js/tactical-pinboard-matrix.js'
       ];
-      var _dclCaptureInstalled = false;
-      var _dclCaptured = [];
-      var _activeQueues = 0;
-      var _origDocAdd = null;
-      var _origWinAdd = null;
-      function ensureDclReplayShim() {
-        if (_dclCaptureInstalled || document.readyState === 'loading') return;
-        _dclCaptureInstalled = true;
-        _origDocAdd = document.addEventListener.bind(document);
-        _origWinAdd = window.addEventListener.bind(window);
-        document.addEventListener = function(type, fn, opts) {
-          if (type === 'DOMContentLoaded' && typeof fn === 'function') {
-            _dclCaptured.push(fn);
-            return;
-          }
-          return _origDocAdd(type, fn, opts);
-        };
-        window.addEventListener = function(type, fn, opts) {
-          if (type === 'DOMContentLoaded' && typeof fn === 'function') {
-            _dclCaptured.push(fn);
-            return;
-          }
-          return _origWinAdd(type, fn, opts);
-        };
-      }
-      function restoreDclReplayShim() {
-        if (!_dclCaptureInstalled || _activeQueues > 0) return;
-        if (_origDocAdd) document.addEventListener = _origDocAdd;
-        if (_origWinAdd) window.addEventListener = _origWinAdd;
-        _dclCaptureInstalled = false;
-      }
-      function flushCapturedDcl() {
-        if (!_dclCaptured.length) return;
-        var pending = _dclCaptured.splice(0, _dclCaptured.length);
-        for (var i = 0; i < pending.length; i++) {
-          try { pending[i](new Event('DOMContentLoaded')); } catch (_) {}
-        }
-      }
-      function scheduleIdle(fn, delayMs) {
-        setTimeout(function() {
-          if (document.hidden) {
-            document.addEventListener('visibilitychange', function onVis() {
-              if (!document.hidden) {
-                document.removeEventListener('visibilitychange', onVis);
-                scheduleIdle(fn, 60);
-              }
-            });
-            return;
-          }
-          if (typeof window.requestIdleCallback === 'function') {
-            window.requestIdleCallback(function() { fn(); }, { timeout: 600 });
-          } else {
-            fn();
-          }
-        }, delayMs);
-      }
-      function loadScriptsSequentially(list, chunkSize, delayMs, idx, onDone) {
-        if (idx === 0) _activeQueues++;
-        if (idx >= list.length) {
-          _activeQueues = Math.max(0, _activeQueues - 1);
-          flushCapturedDcl();
-          restoreDclReplayShim();
-          if (typeof onDone === 'function') onDone();
-          return;
-        }
-        ensureDclReplayShim();
-        var batch = list.slice(idx, idx + chunkSize);
-        var remaining = batch.length;
-        var next = function() {
-          flushCapturedDcl();
-          remaining--;
-          if (remaining <= 0) {
-            scheduleIdle(function() {
-              loadScriptsSequentially(list, chunkSize, delayMs, idx + chunkSize, onDone);
-            }, delayMs);
-          }
-        };
-        batch.forEach(function(src) {
-          var s = document.createElement('script');
-          s.src = src;
-          s.async = false;
-          s.onload = next;
-          s.onerror = next;
-          document.body.appendChild(s);
-        });
-      }
-      var predictiveCoreLoaded = false;
-      function loadPredictiveCoreOnce() {
-        if (predictiveCoreLoaded) return;
-        predictiveCoreLoaded = true;
-        loadScriptsSequentially(predictiveCoreQueue, 1, 0, 0);
-      }
-      var acLoaded = false;
-      function loadAutocorrectOnce() {
-        loadPredictiveCoreOnce();
-        if (acLoaded) return;
-        acLoaded = true;
-        var isLow = document.documentElement.classList.contains('nex-low-end');
-        loadScriptsSequentially(autocorrectQueue, isLow ? 1 : 2, isLow ? 60 : 20, 0);
-      }
-      document.addEventListener('focusin', function(e) {
-        var t = e && e.target;
-        if (t && (t.id === 'message-input' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
-          loadAutocorrectOnce();
-        }
-      }, { passive: true });
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function() {
-          scheduleIdle(loadPredictiveCoreOnce, 120);
-        }, { once: true });
-      } else {
-        scheduleIdle(loadPredictiveCoreOnce, 120);
-      }
+
+      var telemetrySuites = [
+        './src/js/nexchat-auto-heal-client.js',
+        './src/js/nex-sentinel.js',
+        './src/js/report-activity-monitor.js',
+        './src/js/anti-forensic-watermark.js'
+      ];
+
       window.addEventListener('load', function() {
-        var isLow = document.documentElement.classList.contains('nex-low-end');
-        scheduleIdle(function() {
-          loadAutocorrectOnce();
-        }, isLow ? 350 : 120);
-        scheduleIdle(function() {
-          loadScriptsSequentially(secondarySuites, isLow ? 1 : 2, isLow ? 220 : 90, 0);
-        }, isLow ? 2400 : 1200);
+        var heavySuites = false;
+        var heavyTelemetry = false;
+        try {
+          heavySuites = localStorage.getItem('nex_heavy_suites_enabled') === 'true';
+          heavyTelemetry = localStorage.getItem('nex_heavy_telemetry_enabled') === 'true';
+        } catch (_) {}
+        if (heavyTelemetry) {
+          scheduleIdle(function() { loadSequential(telemetrySuites); }, 1500);
+        }
+        if (heavySuites) {
+          scheduleIdle(function() { loadSequential(secondarySuites); }, 2400);
+        }
       }, { once: true });
+
+      window.NexOnDemandLoader = {
+        manifest: MANIFEST,
+        stubs: stubs,
+        load: loadFeature,
+        loadAll: function(list) { return Promise.all((list || []).map(loadFeature)); },
+        loadCss: loadCssUrl,
+        ensure: loadFeature,
+        invoke: function(keyOrGlobal, methodPath) {
+          var args = Array.prototype.slice.call(arguments, 2);
+          return loadFeature(keyOrGlobal).then(function() {
+            var fn = resolveTargetMethod(keyOrGlobal, methodPath);
+            return fn ? fn.apply(null, args) : undefined;
+          });
+        },
+        loadAutocorrectForActiveLang: loadAutocorrectForActiveLang,
+        isLoaded: isFeatureLoaded,
+        getStats: function() {
+          return {
+            loadedScripts: Object.keys(_loadedUrls).filter(function(k) { return _loadedUrls[k]; }),
+            loadedCount: Object.keys(_loadedUrls).filter(function(k) { return _loadedUrls[k]; }).length,
+            activeLoads: _activeLoads
+          };
+        }
+      };
     })();
   </script>
-<script defer src="./src/js/locked-chats-manager.js"></script>
-<script defer src="./src/js/archived-chats-engine.js"></script>
-    <script defer src="./src/js/nex-status-trimmer.js"></script>
-    <script defer src="./src/js/status-music-picker.js"></script>
-    <script defer src="./src/js/nex-crashlytics.js"></script>
-    <script type="module" src="./src/js/chronex-ghost-engine.js"></script>
-    <script type="module" src="./src/js/chronex-smart-escrow.js"></script>
-    <script type="module" src="./src/js/quantum-stegano-voice.js"></script>
-    <script type="module" src="./src/js/quantum-stegano-voice-ui.js"></script>
 
 
         <!-- NEXCHAT CYBER ECOSYSTEM SUITE MODAL -->

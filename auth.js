@@ -1214,17 +1214,34 @@ function stopCinematicTypewriter(finalSeal = true) {
   }
 }
 
+function isLightweightIntroMode() {
+  try {
+    const lowEnd = typeof window.NexLowEndPerf?.isLowEndMode === 'function'
+      ? window.NexLowEndPerf.isLowEndMode()
+      : (localStorage.getItem('nex_low_end_mode') !== 'false');
+    return lowEnd && localStorage.getItem('nex_high_fx_intro') !== 'true';
+  } catch (_) {
+    return true;
+  }
+}
+
 function showLoginLoader(message = 'Preparing secure login...', subtext = 'Authenticating your account and loading your workspace.') {
   if (loaderWatchdog) clearTimeout(loaderWatchdog);
+  const lightweight = isLightweightIntroMode();
   const overlay = document.getElementById('loginLoaderOverlay');
   if (overlay) {
     overlay.classList.add('active');
+    overlay.classList.toggle('lightweight-loader', lightweight);
     const titleEl = overlay.querySelector('.loader-title');
     const textEl = overlay.querySelector('.loader-text');
     if (titleEl) titleEl.textContent = message;
     if (textEl) textEl.textContent = subtext;
   }
-  startCinematicTypewriter();
+  if (lightweight) {
+    stopCinematicTypewriter(true);
+  } else {
+    startCinematicTypewriter();
+  }
   document.body.classList.add('login-loading');
   const activeSubmitBtn = document.querySelector('form button[type="submit"]');
   if (activeSubmitBtn) {
@@ -2141,6 +2158,12 @@ function initNexshotFusionIntro() {
   if (!overlay) return;
 
   const canvas = document.getElementById('fusionCanvas');
+  if (isLightweightIntroMode()) {
+    overlay.classList.add('fusion-completed');
+    overlay.style.display = 'none';
+    if (canvas) canvas.style.display = 'none';
+    return;
+  }
   const skipBtn = document.getElementById('fusionSkipBtn');
   const audioBtn = document.getElementById('fusionAudioBtn');
   const replayBtn = document.getElementById('replayFusionBtn');

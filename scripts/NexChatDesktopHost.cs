@@ -341,15 +341,92 @@ namespace NexChatDesktopHost
                 }
 
                 string ext = Path.GetExtension(filePath).ToLowerInvariant();
+                string fileName = Path.GetFileName(filePath);
+                FileInfo fi = new FileInfo(filePath);
+                DateTime lastModUtc = fi.LastWriteTimeUtc;
+                DateTime lastModSecUtc = new DateTime(
+                    lastModUtc.Year, lastModUtc.Month, lastModUtc.Day,
+                    lastModUtc.Hour, lastModUtc.Minute, lastModUtc.Second,
+                    DateTimeKind.Utc
+                );
+                string etag = "\"" + fi.Length.ToString() + "-" + lastModUtc.Ticks.ToString() + "\"";
+
+                bool isImmutableAsset =
+                    (fileName.StartsWith("chunk-", StringComparison.OrdinalIgnoreCase) &&
+                     (ext == ".js" || ext == ".mjs" || ext == ".css")) ||
+                    ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" ||
+                    ext == ".svg" || ext == ".ico" || ext == ".gif" ||
+                    ext == ".woff" || ext == ".woff2" || ext == ".ttf" || ext == ".wasm" ||
+                    ext == ".glb" || ext == ".gltf" || ext == ".mp3" || ext == ".wav" ||
+                    ext == ".ogg" || ext == ".webm";
+
                 ctx.Response.ContentType = GetMimeType(ext);
                 ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
                 ctx.Response.Headers["Access-Control-Allow-Origin"] = string.Format("http://127.0.0.1:{0}", _port);
-                ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+                ctx.Response.Headers["ETag"] = etag;
+                ctx.Response.Headers["Last-Modified"] = lastModSecUtc.ToString("R");
+                ctx.Response.Headers["Cache-Control"] = isImmutableAsset
+                    ? "public, max-age=31536000, immutable"
+                    : "no-cache, must-revalidate";
 
+                bool notModified = false;
+                string ifNoneMatch = ctx.Request.Headers["If-None-Match"];
+                if (!string.IsNullOrEmpty(ifNoneMatch))
+                {
+                    if (ifNoneMatch.Trim() == "*")
+                    {
+                        notModified = true;
+                    }
+                    else
+                    {
+                        string[] candidates = ifNoneMatch.Split(',');
+                        foreach (string rawTag in candidates)
+                        {
+                            string tag = rawTag.Trim();
+                            if (tag.StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+                            {
+                                tag = tag.Substring(2).Trim();
+                            }
+                            if (string.Equals(tag, etag, StringComparison.Ordinal))
+                            {
+                                notModified = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    string ifModSince = ctx.Request.Headers["If-Modified-Since"];
+                    DateTime imsParsed;
+                    if (!string.IsNullOrEmpty(ifModSince) &&
+                        DateTime.TryParse(ifModSince, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                            out imsParsed))
+                    {
+                        if (lastModSecUtc <= imsParsed)
+                        {
+                            notModified = true;
+                        }
+                    }
+                }
+
+                if (notModified)
+                {
+                    ctx.Response.StatusCode = 304;
+                    ctx.Response.ContentLength64 = 0;
+                    ctx.Response.Close();
+                    return;
+                }
+
+                bool isHead = string.Equals(ctx.Request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase);
                 using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
                 {
                     ctx.Response.ContentLength64 = fs.Length;
-                    fs.CopyTo(ctx.Response.OutputStream, 65536);
+                    if (!isHead)
+                    {
+                        fs.CopyTo(ctx.Response.OutputStream, 65536);
+                    }
                 }
                 ctx.Response.OutputStream.Close();
             }

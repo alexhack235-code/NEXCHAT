@@ -41,45 +41,57 @@
     return headers;
   }
 
+  function isHeavyTelemetryEnabled() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('nex_heavy_telemetry_enabled') === 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
   class NexchatAutoHealClient {
     constructor() {
-      this.enabled = true;
+      this.enabled = isHeavyTelemetryEnabled();
       this.isHealing = false;
       this.initGlobalListeners();
-      this.injectStyles();
+      if (this.enabled) {
+        this.injectStyles();
+      }
     }
 
     initGlobalListeners() {
-      // 1. Uncaught Javascript Runtime Exceptions
-      window.addEventListener('error', (event) => {
-        if (!this.enabled) return;
-        const error = event.error || {};
-        const message = event.message || error.message || 'Unknown runtime error';
-        const filename = event.filename || 'client-app.js';
-        const lineno = event.lineno || 0;
-        const colno = event.colno || 0;
-        const stack = error.stack || `${message} at ${filename}:${lineno}:${colno}`;
+      if (this.enabled) {
+        // 1. Uncaught Javascript Runtime Exceptions
+        window.addEventListener('error', (event) => {
+          if (!this.enabled) return;
+          const error = event.error || {};
+          const message = event.message || error.message || 'Unknown runtime error';
+          const filename = event.filename || 'client-app.js';
+          const lineno = event.lineno || 0;
+          const colno = event.colno || 0;
+          const stack = error.stack || `${message} at ${filename}:${lineno}:${colno}`;
 
-        this.recordIncident({
-          errorLog: `Uncaught Exception: ${message} at ${filename}:${lineno}:${colno}`,
-          stack,
-          fileName: filename
+          this.recordIncident({
+            errorLog: `Uncaught Exception: ${message} at ${filename}:${lineno}:${colno}`,
+            stack,
+            fileName: filename
+          });
         });
-      });
 
-      // 2. Unhandled Promise Rejections
-      window.addEventListener('unhandledrejection', (event) => {
-        if (!this.enabled) return;
-        const reason = event.reason;
-        const message = reason?.message || String(reason) || 'Unhandled promise rejection';
-        const stack = reason?.stack || message;
+        // 2. Unhandled Promise Rejections
+        window.addEventListener('unhandledrejection', (event) => {
+          if (!this.enabled) return;
+          const reason = event.reason;
+          const message = reason?.message || String(reason) || 'Unhandled promise rejection';
+          const stack = reason?.stack || message;
 
-        this.recordIncident({
-          errorLog: `Unhandled Promise Rejection: ${message}`,
-          stack,
-          fileName: 'async-task.js'
+          this.recordIncident({
+            errorLog: `Unhandled Promise Rejection: ${message}`,
+            stack,
+            fileName: 'async-task.js'
+          });
         });
-      });
+      }
 
       // 3. Quick keyboard shortcut: Alt + H or Cmd + H opens Auto-Heal HUD
       window.addEventListener('keydown', (e) => {
@@ -267,6 +279,7 @@
      * Renders the interactive 5-Stage Auto-Healing HUD
      */
     openAutoHealHUD() {
+      this.injectStyles();
       let modal = document.getElementById('nexAutoHealModal');
       if (modal) modal.remove();
 

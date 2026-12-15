@@ -274,6 +274,43 @@ let _loadContactsQueued = false;
 let _loadContactsInFlightPromise = null;
 let _loadContactsRerunRequested = false;
 let _loadContactsLastUid = null;
+let _loadGroupsGen = 0;
+const _contactUserProfileCache = new Map();
+const CONTACT_USER_CACHE_TTL_MS = 45000;
+let globalSupabaseInboxUnsub = null;
+let globalIncomingMessagesUnsub = null;
+let globalIncomingGroupsUnsub = null;
+let globalIncomingInitialLoadDone = false;
+let globalGroupsInitialLoadDone = false;
+let _globalIncomingListenerUID = null;
+let _globalSupabaseInboxStartedForUID = null;
+let _preWarmIdleToken = 0;
+const _FAILED_MSG_ORDER_STORAGE_KEY = 'nex_failed_msg_order_fields_v1';
+const _failedMsgOrderFields = (() => {
+  try {
+    const arr = JSON.parse(localStorage.getItem(_FAILED_MSG_ORDER_STORAGE_KEY) || '[]');
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch (_) {
+    return new Set();
+  }
+})();
+const _volatileChatPreviewCipherCache = new Map();
+const CHAT_LIST_INITIAL_PAGE_SIZE = 15;
+const CHAT_LIST_CHUNK_SIZE = 12;
+
+function _isChatLowEndMode() {
+  try {
+    if (typeof window !== 'undefined' && window.NexLowEndPerf && typeof window.NexLowEndPerf.isLowEndMode === 'function') {
+      return window.NexLowEndPerf.isLowEndMode();
+    }
+    if (typeof isLowEndMode === 'function') {
+      return isLowEndMode();
+    }
+    return typeof localStorage !== 'undefined' && localStorage.getItem('nex_low_end_mode') !== 'false';
+  } catch (_) {
+    return true;
+  }
+}
 
 function _isMessagesAreaNearBottom(el, threshold = 120) {
   if (!el) return false;
@@ -3454,6 +3491,7 @@ if (window._slowModeTimerInterval) {
     clearInterval(window._slowModeTimerInterval);
   }
 const updateTick = () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const now = Date.now();
     const remainingMs = expiry - now;
 if (remainingMs <= 0) {
@@ -3467,6 +3505,7 @@ sendBtn.classList.remove('slow-mode-locked');
       }
 return;
     }
+    if (countdownBar && countdownBar.style.display === 'none') return;
 const remainingSec = Math.ceil(remainingMs / 1000);
 if (secondsLeftEl) secondsLeftEl.textContent = remainingSec;
 if (progressBar && totalSeconds > 0) {
@@ -3476,7 +3515,7 @@ progressBar.style.width = (100 - pct) + '%';
     }
   };
 updateTick();
-window._slowModeTimerInterval = setInterval(updateTick, 250);
+window._slowModeTimerInterval = setInterval(updateTick, _isChatLowEndMode() ? 1000 : 250);
 }
 function setupGroupAdvancedSettingsControls(groupId, groupData) {
   const slowModeToggle = document.getElementById('groupSlowModeToggle');
@@ -7777,8 +7816,10 @@ if (!override?.bypassThrottle) {
     }
   }, 500);
 }
-// Instant 0ms Multilingual Auto-Correct & Typo Synthesizer (Works in Direct & Group Chats)
-if (text && localStorage.getItem('nexchat_instant_polish') !== 'false') {
+// Opt-in 0ms Auto-Correct & Typo Polish on Send (OFF by default unless explicitly enabled in Settings)
+if (text && localStorage.getItem('nexchat_instant_polish') === 'true' &&
+    localStorage.getItem('nex_autocorrect_enabled') === 'true' &&
+    localStorage.getItem('nexchat_autocorrect_sensitivity') !== 'off') {
     if (window.predictiveInputEngine && typeof window.predictiveInputEngine.instantPolish === 'function') {
       text = window.predictiveInputEngine.instantPolish(text);
     } else if (window.autoCorrectEngine && typeof window.autoCorrectEngine.instantPolish === 'function') {
@@ -12261,8 +12302,8 @@ reportMsgBtn.title = "Report Message";
 reportMsgBtn.innerHTML = '<i class="fa-solid fa-flag"></i>';
 reportMsgBtn.addEventListener("click", (e) => {
             e.stopPropagation();
-if (typeof window.openReportModal === 'function') {
-              window.openReportModal({
+if (typeof openReportModal === 'function') {
+              openReportModal({
                 targetUid: m.from || currentChatUser,
 targetUsername: currentChatName || 'User',
 targetType: currentChatType === 'group' ? 'group' : 'user',
@@ -12762,18 +12803,28 @@ beacon.style.setProperty('display', 'none', 'important');
   }
 }
 window.updateNavAiBeacon = updateNavAiBeacon;
-window.toggleCyberHubModal = function() {
-  const modal = document.getElementById('cyberHubModal');
+window.toggleCyberHubModal = function(forceState) {
+  const modal = document.getElementById('nexCyberHubModal') || document.getElementById('cyberHubModal');
 if (!modal) return;
   const isVisible = modal.style.display === 'flex' || modal.classList.contains('open');
-if (isVisible) {
-    modal.style.display = 'none';
-modal.classList.remove('open');
-  } else {
+  const shouldOpen = typeof forceState === 'boolean' ? forceState : !isVisible;
+if (shouldOpen) {
     modal.style.display = 'flex';
 modal.classList.add('open');
+modal.removeAttribute('aria-hidden');
+modal.removeAttribute('data-nex-modal-closed');
+modal.inert = false;
+modal.removeAttribute('inert');
+  } else {
+    modal.style.display = 'none';
+modal.classList.remove('open');
+modal.setAttribute('aria-hidden', 'true');
+modal.setAttribute('data-nex-modal-closed', 'true');
+modal.inert = true;
+modal.setAttribute('inert', '');
   }
 };
+window.toggleCyberHubModal._nexHandlesForceState = true;
 async function resolveGroupParticipantSubtitle(memberIds, groupId) {
   if (!Array.isArray(memberIds) || memberIds.length === 0) return;
   try {
@@ -13507,15 +13558,13 @@ await deleteChat(currentChatUser, currentChatType);
 document.getElementById("reportBtn")?.addEventListener("click", () => {
   if (!currentChatUser || !myUID) return;
 closeChatOptionsMenu();
-if (typeof window.openReportModal === 'function') {
-    window.openReportModal({
+openReportModal({
       targetUid: currentChatUser,
 targetUsername: currentChatName || 'User',
 targetType: currentChatType === 'group' ? 'group' : 'user',
 groupId: currentChatType === 'group' ? currentChatUser : null,
 groupName: currentChatType === 'group' ? currentChatName : null
     });
-  }
 });
 async function requestMediaPermissions(isVideo = false) {
   try {
@@ -14886,15 +14935,13 @@ document.getElementById("infoReportBtn")?.addEventListener("click", () => {
   if (!currentChatUser || !myUID) return;
   const infoSidebarEl = document.getElementById("infoSidebar");
 if (infoSidebarEl) infoSidebarEl.style.display = "none";
-if (typeof window.openReportModal === 'function') {
-    window.openReportModal({
+openReportModal({
       targetUid: currentChatUser,
 targetUsername: currentChatName || 'User',
 targetType: currentChatType === 'group' ? 'group' : 'user',
 groupId: currentChatType === 'group' ? currentChatUser : null,
 groupName: currentChatType === 'group' ? currentChatName : null
     });
-  }
 });
 document.getElementById("settingsBtn")?.addEventListener("click", () => {
   showNotif("Settings - Coming soon!", "info");
@@ -17854,6 +17901,7 @@ setupLanguageSettingsListeners();
 function setupLanguageSettingsListeners() {
   const primarySelect = document.getElementById('settingsPrimaryLangSelect');
   const currentBadge = document.getElementById('settingsCurrentLangBadge');
+  const autoCorrectToggle = document.getElementById('settingsAutoCorrectToggle');
   const autoDetectToggle = document.getElementById('settingsAutoDetectToggle');
   const slangToggle = document.getElementById('settingsSlangExpandToggle');
   const sensitivitySelect = document.getElementById('settingsSensitivitySelect');
@@ -17861,6 +17909,18 @@ function setupLanguageSettingsListeners() {
   const predictiveChipsToggle = document.getElementById('settingsPredictiveChipsToggle');
   const bigramToggle = document.getElementById('settingsBigramPredictToggle');
   const instantPolishToggle = document.getElementById('settingsInstantPolishToggle');
+
+  const syncInputAutoCorrectAttrs = () => {
+    const enabled = localStorage.getItem('nex_autocorrect_enabled') === 'true' &&
+      localStorage.getItem('nexchat_autocorrect_sensitivity') !== 'off';
+    const msgInput = document.getElementById('message-input');
+    if (msgInput) {
+      msgInput.setAttribute('autocomplete', enabled ? 'on' : 'off');
+      msgInput.setAttribute('autocorrect', enabled ? 'on' : 'off');
+      msgInput.setAttribute('spellcheck', enabled ? 'true' : 'false');
+    }
+  };
+  syncInputAutoCorrectAttrs();
 // Load saved preferences
 const savedLang = localStorage.getItem('nexchat_preferred_language') || 'en';
 if (typeof applyUiTranslations === 'function') {
@@ -17914,6 +17974,27 @@ if (currentBadge) {
     const meta = ALL_SUPPORTED_LANGUAGES.find(l => l.code === savedLang);
 if (meta) currentBadge.textContent = `${meta.native} (${meta.badge})`;
   }
+  if (autoCorrectToggle && !autoCorrectToggle.dataset.bound) {
+    autoCorrectToggle.dataset.bound = 'true';
+    const isEnabled = localStorage.getItem('nex_autocorrect_enabled') === 'true';
+    autoCorrectToggle.checked = isEnabled;
+    autoCorrectToggle.addEventListener('change', () => {
+      const next = autoCorrectToggle.checked;
+      localStorage.setItem('nex_autocorrect_enabled', next ? 'true' : 'false');
+      if (next && localStorage.getItem('nexchat_autocorrect_sensitivity') === 'off') {
+        localStorage.setItem('nexchat_autocorrect_sensitivity', 'balanced');
+        if (sensitivitySelect) sensitivitySelect.value = 'balanced';
+        if (sensitivityLabel) sensitivityLabel.textContent = 'Balanced';
+      }
+      if (!next && sensitivitySelect && localStorage.getItem('nexchat_autocorrect_sensitivity') !== 'off') {
+        if (sensitivityLabel) sensitivityLabel.textContent = 'Off';
+      }
+      syncInputAutoCorrectAttrs();
+      if (next && typeof window.loadAutocorrectForActiveLang === 'function') {
+        window.loadAutocorrectForActiveLang(true).catch(() => {});
+      }
+    });
+  }
 if (autoDetectToggle && !autoDetectToggle.dataset.bound) {
     autoDetectToggle.dataset.bound = 'true';
 autoDetectToggle.checked = localStorage.getItem('nexchat_autocorrect_autodetect') !== 'false';
@@ -17930,12 +18011,27 @@ slangToggle.addEventListener('change', () => {
   }
 if (sensitivitySelect && !sensitivitySelect.dataset.bound) {
     sensitivitySelect.dataset.bound = 'true';
-    const savedSens = localStorage.getItem('nexchat_autocorrect_sensitivity') || 'balanced';
-sensitivitySelect.value = savedSens;
-if (sensitivityLabel) sensitivityLabel.textContent = savedSens.charAt(0).toUpperCase() + savedSens.slice(1);
-sensitivitySelect.addEventListener('change', () => {
-      localStorage.setItem('nexchat_autocorrect_sensitivity', sensitivitySelect.value);
-if (sensitivityLabel) sensitivityLabel.textContent = sensitivitySelect.value.charAt(0).toUpperCase() + sensitivitySelect.value.slice(1);
+    const isAcEnabled = localStorage.getItem('nex_autocorrect_enabled') === 'true';
+    const savedSens = isAcEnabled
+      ? (localStorage.getItem('nexchat_autocorrect_sensitivity') || 'balanced')
+      : (localStorage.getItem('nexchat_autocorrect_sensitivity') || 'off');
+    sensitivitySelect.value = savedSens;
+    if (sensitivityLabel) sensitivityLabel.textContent = savedSens.charAt(0).toUpperCase() + savedSens.slice(1);
+    sensitivitySelect.addEventListener('change', () => {
+      const nextSens = sensitivitySelect.value;
+      localStorage.setItem('nexchat_autocorrect_sensitivity', nextSens);
+      if (nextSens === 'off') {
+        localStorage.setItem('nex_autocorrect_enabled', 'false');
+        if (autoCorrectToggle) autoCorrectToggle.checked = false;
+      } else {
+        localStorage.setItem('nex_autocorrect_enabled', 'true');
+        if (autoCorrectToggle) autoCorrectToggle.checked = true;
+        if (typeof window.loadAutocorrectForActiveLang === 'function') {
+          window.loadAutocorrectForActiveLang(true).catch(() => {});
+        }
+      }
+      syncInputAutoCorrectAttrs();
+      if (sensitivityLabel) sensitivityLabel.textContent = nextSens.charAt(0).toUpperCase() + nextSens.slice(1);
     });
   }
 if (predictiveChipsToggle && !predictiveChipsToggle.dataset.bound) {
@@ -17956,7 +18052,7 @@ bigramToggle.addEventListener('change', () => {
   }
 if (instantPolishToggle && !instantPolishToggle.dataset.bound) {
     instantPolishToggle.dataset.bound = 'true';
-instantPolishToggle.checked = localStorage.getItem('nexchat_instant_polish') !== 'false';
+instantPolishToggle.checked = localStorage.getItem('nexchat_instant_polish') === 'true';
 instantPolishToggle.addEventListener('change', () => {
       localStorage.setItem('nexchat_instant_polish', instantPolishToggle.checked ? 'true' : 'false');
     });
@@ -18625,6 +18721,9 @@ setupSettingsProfileIdentityControls();
 if (typeof setupSettingsListeners === "function") {
       setupSettingsListeners();
     }
+if (typeof window.setupCyberLabDisplayPanel === "function") {
+      window.setupCyberLabDisplayPanel();
+    }
 // Realtime Messaging Engine Status
 const statusText = document.getElementById("supabaseEngineStatusText");
 if (statusText) {
@@ -19164,7 +19263,7 @@ pushNavHistoryTrap();
 return true;
   }
 // 2. Check if Cyber Ecosystem Hub modal is open
-const cyberHub = document.getElementById('cyberHubModal');
+const cyberHub = document.getElementById('nexCyberHubModal') || document.getElementById('cyberHubModal');
 if (cyberHub && (cyberHub.style.display === 'flex' || cyberHub.classList.contains('open'))) {
     cyberHub.style.display = 'none';
 cyberHub.classList.remove('open');
@@ -19447,14 +19546,14 @@ function applyBubbleTheme(theme) {
     document.body.classList.add(`bubble-theme-${chosen}`);
   }
   const meta = NEXCHAT_GLASS_THEMES.find(t => t.id === chosen);
-  if (meta && meta.glass && !document.body.classList.contains('nex-low-end')) {
-    document.body.classList.add('nex-liquid-glass');
-    try { localStorage.setItem('nex_liquid_glass_fx', 'true'); } catch (_) {}
-    const mainGlassChk = document.getElementById('chkLiquidGlassFx');
-    const chatGlassChk = document.getElementById('chkChatBubblesLiquidGlass');
-    if (mainGlassChk) mainGlassChk.checked = true;
-    if (chatGlassChk) chatGlassChk.checked = true;
-  }
+  const lowEndActive = _isChatLowEndMode() || document.body.classList.contains('nex-low-end');
+  const explicitGlassEnabled = !lowEndActive && localStorage.getItem('nex_liquid_glass_fx') === 'true';
+  const glassActive = Boolean(meta && meta.glass && explicitGlassEnabled);
+  document.body.classList.toggle('nex-liquid-glass', glassActive);
+  const mainGlassChk = document.getElementById('chkLiquidGlassFx');
+  const chatGlassChk = document.getElementById('chkChatBubblesLiquidGlass');
+  if (mainGlassChk) mainGlassChk.checked = glassActive;
+  if (chatGlassChk) chatGlassChk.checked = glassActive;
   const bubbleSelect = document.getElementById('bubbleStyleSelect');
   if (bubbleSelect && bubbleSelect.value !== chosen) {
     bubbleSelect.value = chosen;
@@ -19750,16 +19849,20 @@ broadcastEl.onchange = () => window.NexActivityMonitor.setToggle("activityBroadc
       }
     }
 document.getElementById("btnOpenUserActivityLog")?.addEventListener("click", () => {
-      if (window.NexActivityMonitor) window.NexActivityMonitor.openActivityAuditModal();
+      if (window.NexActivityMonitor) {
+        window.NexActivityMonitor.openActivityAuditModal();
+      } else {
+        _ensureReportActivityMonitorLoaded().then(() => {
+          window.NexActivityMonitor?.openActivityAuditModal?.();
+        });
+      }
     });
 document.getElementById("btnOpenIncidentReportLauncher")?.addEventListener("click", () => {
-      if (typeof window.openReportModal === 'function') {
-        window.openReportModal({
+      openReportModal({
           targetUid: currentChatUser || 'general_user',
 targetUsername: currentChatName || 'Target User',
 targetType: currentChatType === 'group' ? 'group' : 'user'
         });
-      }
     });
     if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
       console.log("Settings loaded successfully", prefs);
@@ -20723,6 +20826,14 @@ return;
   }
 authListenersInitialized = true;
 initializeBasicUI();
+try {
+  if (window.NexLockedChats?.loadLocalCache) window.NexLockedChats.loadLocalCache();
+  if (window.NexChatVanish?.loadVanishedChats) window.NexChatVanish.loadVanishedChats();
+  if (window.syncLocalChatsToDOM) window.syncLocalChatsToDOM();
+  if (typeof _hydrateContactListFromLocalCacheSync === 'function') {
+    _hydrateContactListFromLocalCacheSync();
+  }
+} catch (_) {}
 setupLinkedDeviceListeners();
 // Default to clean vibrant chat list overview matching Image 2
 onAuthStateChanged(auth, async (user) => {
@@ -21099,15 +21210,14 @@ loadChatApprovalSettings();
           }
           _globalIncomingListenerUID = null;
         };
-try {
-          await updateDoc(doc(db, "users", myUID), {
+updateDoc(doc(db, "users", myUID), {
             online: true,
-lastSeen: serverTimestamp()
+            lastSeen: serverTimestamp()
+          }).then(() => {
+            console.log("?? Marked user as online");
+          }).catch((updateErr) => {
+            console.warn("Could not update online status:", updateErr);
           });
-console.log("?? Marked user as online");
-        } catch (updateErr) {
-          console.warn("Could not update online status:", updateErr);
-        }
 try {
           console.log("?? Loading chat list after authentication...");
 if (window.NexLockedChats?.loadLocalCache) window.NexLockedChats.loadLocalCache();
@@ -21171,11 +21281,12 @@ try {
   }
   localStorage.removeItem('auth_uid');
   localStorage.removeItem('myUID');
+  localStorage.removeItem('currentUser');
   localStorage.removeItem('nexchat_linked_session');
 } catch (_) {}
 authRedirectInProgress = false;
 authRedirectTimer = null;
-window.location.replace('index.html');
+window.location.replace('index.html?forceLogin=1');
         }, 10000);
 } else {
         console.log(" Auth redirect already in progress or blocked — ignoring");
@@ -22257,6 +22368,9 @@ function startStatusTimerUpdates() {
     clearInterval(window.statusTimerInterval);
   }
 window.statusTimerInterval = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const statusContainer = document.getElementById("statusContainer");
+    if (statusContainer && statusContainer.style.display === 'none') return;
     const timers = document.querySelectorAll(".status-expiry-timer");
 timers.forEach(timer => {
       const expiresAt = parseInt(timer.dataset.expires);
@@ -22266,41 +22380,63 @@ timer.innerHTML = `<i class="fa-regular fa-clock"></i> Expires in ${timeRemainin
     });
   }, 60000); // Update every minute
 }
-function openReportModal(opts) {
-  if (typeof window.openReportModal === 'function') {
-    return window.openReportModal(opts || {
-      targetUid: currentChatUser,
-targetUsername: currentChatName || 'User',
-targetType: currentChatType === 'group' ? 'group' : 'user',
-groupId: currentChatType === 'group' ? currentChatUser : null,
-groupName: currentChatType === 'group' ? currentChatName : null
-    });
+function _ensureReportActivityMonitorLoaded() {
+  if (typeof window.openReportModal === 'function' && window.NexActivityMonitor) {
+    return Promise.resolve(true);
   }
+  if (window.NexOnDemandLoader && typeof window.NexOnDemandLoader.load === 'function') {
+    return window.NexOnDemandLoader.load('reportActivityMonitor')
+      .then((ok) => {
+        if (ok && (typeof window.openReportModal === 'function' || window.NexActivityMonitor)) {
+          return true;
+        }
+        return window.NexOnDemandLoader.load('./src/js/report-activity-monitor.js');
+      })
+      .then(() => typeof window.openReportModal === 'function' || Boolean(window.NexActivityMonitor))
+      .catch(() => false);
+  }
+  return Promise.resolve(false);
+}
+function openReportModal(opts) {
+  const payload = opts || {
+    targetUid: currentChatUser,
+    targetUsername: currentChatName || 'User',
+    targetType: currentChatType === 'group' ? 'group' : 'user',
+    groupId: currentChatType === 'group' ? currentChatUser : null,
+    groupName: currentChatType === 'group' ? currentChatName : null
+  };
+  if (typeof window.openReportModal === 'function') {
+    return window.openReportModal(payload);
+  }
+  return _ensureReportActivityMonitorLoaded().then((loaded) => {
+    if (loaded && typeof window.openReportModal === 'function') {
+      return window.openReportModal(payload);
+    }
+    if (typeof showNotif === 'function') {
+      showNotif("Incident reporting system is initializing...", "info");
+    }
+  });
 }
 document.getElementById("reportBtn")?.addEventListener("click", (e) => {
   e.stopPropagation();
 closeChatOptionsMenu();
-if (typeof window.openReportModal === 'function') {
-    window.openReportModal({
+openReportModal({
       targetUid: currentChatUser,
 targetUsername: currentChatName || 'User',
 targetType: currentChatType === 'group' ? 'group' : 'user',
 groupId: currentChatType === 'group' ? currentChatUser : null,
 groupName: currentChatType === 'group' ? currentChatName : null
     });
-  }
 });
 document.getElementById("infoReportBtn")?.addEventListener("click", (e) => {
   e.stopPropagation();
-if (typeof window.openReportModal === 'function') {
-    window.openReportModal({
+openReportModal({
       targetUid: currentChatUser,
 targetUsername: currentChatName || 'User',
 targetType: currentChatType === 'group' ? 'group' : 'user',
 groupId: currentChatType === 'group' ? currentChatUser : null,
 groupName: currentChatType === 'group' ? currentChatName : null
     });
-  }
 });
 // Dedicated Header Report Button
 document.getElementById("headerReportBtn")?.addEventListener("click", (e) => {
@@ -22309,17 +22445,13 @@ if (!currentChatUser) {
     showNotif("Please select a conversation first", "error");
 return;
   }
-if (typeof window.openReportModal === 'function') {
-    window.openReportModal({
+openReportModal({
       targetUid: currentChatUser,
 targetUsername: currentChatName || 'User',
 targetType: currentChatType === 'group' ? 'group' : 'user',
 groupId: currentChatType === 'group' ? currentChatUser : null,
 groupName: currentChatType === 'group' ? currentChatName : null
     });
-  } else {
-    showNotif("Incident reporting system is initializing...", "info");
-  }
 });
 async function openCreateGroupModal() {
   const modal = document.getElementById('createGroupModal');
@@ -28745,9 +28877,6 @@ if (!window.NexTokenRain) {
 if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
   console.log("? Functions exposed to global window");
 }
-let _loadGroupsGen = 0;
-const _contactUserProfileCache = new Map();
-const CONTACT_USER_CACHE_TTL_MS = 45000;
 
 function _resolveListTimestampMs(t) {
   if (!t) return 0;
@@ -28908,15 +29037,9 @@ for (let i = 0; i < desiredNodes.length; i++) {
 if (err?.message?.includes("index")) console.warn("Index missing for groups query");
   }
 }
-// ══════════════════════════════════════════════════════════════════════
+// ======================================================================
 // GLOBAL REALTIME INCOMING MESSAGES LISTENER (Instant Fresh Chat Display)
-// ══════════════════════════════════════════════════════════════════════
-let globalSupabaseInboxUnsub = null;
-let globalIncomingMessagesUnsub = null;
-let globalIncomingGroupsUnsub = null;
-let globalIncomingInitialLoadDone = false;
-let globalGroupsInitialLoadDone = false;
-let _globalIncomingListenerUID = null;
+// ======================================================================
 if (typeof window !== 'undefined' && !window._nexProcessedIncomingIds) {
   window._nexProcessedIncomingIds = new Set();
 }
@@ -29053,7 +29176,6 @@ if (total > 0) {
     }
   } catch (_) {}
 }
-let _globalSupabaseInboxStartedForUID = null;
 function setupGlobalIncomingMessageListener() {
   if (!myUID) return;
 if (globalIncomingMessagesUnsub && _globalIncomingListenerUID === myUID) {
@@ -29185,30 +29307,32 @@ if (!window._realtimePollInterval) {
           window._lastNavChatsBadgeTotal = total;
           updateNavChatsBadge(total);
         }
-      }, 10000);
+      }, _isChatLowEndMode() ? 30000 : 10000);
     }
   } catch (err) {
     console.warn('[GLOBAL INCOMING] Setup notice:', err);
   }
 }
 window.setupGlobalIncomingMessageListener = setupGlobalIncomingMessageListener;
-let _preWarmIdleToken = 0;
-function preWarmRecentChatsFromIndexedDB(chatItems) {
-  if (!myUID || !Array.isArray(chatItems) || chatItems.length === 0) return Promise.resolve();
+function preWarmRecentChatsFromIndexedDB(chatItems, uidOverride = null) {
+  const uidSnapshot = uidOverride || myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID');
+  if (!uidSnapshot || !Array.isArray(chatItems) || chatItems.length === 0) return Promise.resolve();
   if (typeof loadChatHistoryFromIndexedDB !== 'function') return Promise.resolve();
-  const items = chatItems.slice(0, 20);
+  const isLowEnd = _isChatLowEndMode();
+  const items = chatItems.slice(0, isLowEnd ? 5 : 20);
   const runToken = ++_preWarmIdleToken;
-  const uidSnapshot = myUID;
   const BATCH_SIZE = 5;
 
   return new Promise((resolve) => {
     const runNextBatch = (startIdx) => {
-      if (runToken !== _preWarmIdleToken || myUID !== uidSnapshot || startIdx >= items.length) {
+      const currentUid = myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID');
+      if (runToken !== _preWarmIdleToken || currentUid !== uidSnapshot || startIdx >= items.length) {
         resolve();
         return;
       }
       _scheduleIdleTask(async () => {
-        if (runToken !== _preWarmIdleToken || myUID !== uidSnapshot) {
+        const activeUidNow = myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID');
+        if (runToken !== _preWarmIdleToken || activeUidNow !== uidSnapshot) {
           resolve();
           return;
         }
@@ -29222,7 +29346,8 @@ function preWarmRecentChatsFromIndexedDB(chatItems) {
           if (!hasMem) {
             try {
               const msgs = await loadChatHistoryFromIndexedDB(key);
-              if (msgs && msgs.length > 0 && myUID === uidSnapshot) {
+              const latestUid = myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID');
+              if (msgs && msgs.length > 0 && latestUid === uidSnapshot) {
                 if (isGroup) cacheGroupChatMessages(id, msgs);
                 else cacheDirectChatMessages(uidSnapshot, id, msgs);
               }
@@ -29246,7 +29371,13 @@ function _getCachedOrEmptyContactListPrev() {
   return map;
 }
 
-const _failedMsgOrderFields = new Set();
+function _markFailedMsgOrderField(key) {
+  _failedMsgOrderFields.add(key);
+  try {
+    localStorage.setItem(_FAILED_MSG_ORDER_STORAGE_KEY, JSON.stringify(Array.from(_failedMsgOrderFields)));
+  } catch (_) {}
+}
+
 async function _fetchMessagesResilientDirection(messagesRef, fieldName, uid) {
   const tsKey = `${fieldName}:timestamp`;
   const tmKey = `${fieldName}:time`;
@@ -29254,20 +29385,20 @@ async function _fetchMessagesResilientDirection(messagesRef, fieldName, uid) {
     try {
       return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("timestamp", "desc"), limit(50)));
     } catch (_) {
-      _failedMsgOrderFields.add(tsKey);
+      _markFailedMsgOrderField(tsKey);
     }
   }
   if (!_failedMsgOrderFields.has(tmKey)) {
     try {
       return await getDocs(query(messagesRef, where(fieldName, "==", uid), orderBy("time", "desc"), limit(50)));
     } catch (__) {
-      _failedMsgOrderFields.add(tmKey);
+      _markFailedMsgOrderField(tmKey);
     }
   }
   return await getDocs(query(messagesRef, where(fieldName, "==", uid), limit(150)));
 }
 
-async function _fetchContactProfilesBatched(uids, batchSize = 10) {
+async function _fetchContactProfilesBatched(uids, batchSize = 15, timeoutMs = 3500) {
   const now = Date.now();
   const profileMap = new Map();
   const missingUids = [];
@@ -29284,14 +29415,22 @@ async function _fetchContactProfilesBatched(uids, batchSize = 10) {
     const chunk = missingUids.slice(i, i + batchSize);
     const results = await Promise.all(
       chunk.map(async (uid) => {
+        let tid = null;
         try {
-          const userDoc = await getDoc(doc(db, "users", uid));
-          const userData = userDoc.exists() ? (userDoc.data() || null) : null;
+          const userDoc = await Promise.race([
+            getDoc(doc(db, "users", uid)),
+            new Promise((_, reject) => { tid = setTimeout(() => reject(new Error('profile_timeout')), timeoutMs); })
+          ]);
+          const userData = userDoc && userDoc.exists && userDoc.exists() ? (userDoc.data() || null) : null;
           _contactUserProfileCache.set(uid, { data: userData, fetchedAt: Date.now() });
           return [uid, userData];
         } catch (err) {
-          console.error("Error loading contact", uid, err);
+          if (err?.message !== 'profile_timeout') {
+            console.error("Error loading contact", uid, err);
+          }
           return [uid, null];
+        } finally {
+          if (tid) clearTimeout(tid);
         }
       })
     );
@@ -29334,6 +29473,12 @@ function _ensureChronexListItem(existingLi = null) {
   return chronexLi;
 }
 
+function _isEnvelopeCipherPreview(latestMsg) {
+  if (!latestMsg || !latestMsg.envelope || !latestMsg.envelope.isEncrypted) return false;
+  const raw = typeof latestMsg.text === 'string' ? latestMsg.text.trim() : '';
+  return !raw || raw === '[Encrypted]' || raw.startsWith('{"isEncrypted"') || raw.startsWith('[Encrypted Ciphertext');
+}
+
 function _buildDirectContactDisplayMeta(data) {
   const { uid, name, pic, latestMsg, latestTime, unreadCount = 0, isVerified, emailVerified, verificationBadge, online, lastSeen } = data;
   const isUserVerified = Boolean(isVerified || emailVerified || (verificationBadge && verificationBadge !== 'NONE'));
@@ -29354,8 +29499,12 @@ function _buildDirectContactDisplayMeta(data) {
   let lastMessageSnippet = data.lastMessageSnippet ? `<span class="preview-text">${escape(data.lastMessageSnippet)}</span>` : "No messages yet";
   let lastMessageTime = "";
   let deliveryTickHtml = "";
+  let needsAsyncDecrypt = false;
+  let decryptEnvelope = null;
+  let decryptIsFromMe = false;
   if (latestMsg) {
     const isFromMe = Boolean(myUID && (latestMsg.from === myUID || latestMsg.senderId === myUID || isSelfSupabaseUid(latestMsg.from || latestMsg.senderId, myUID)));
+    decryptIsFromMe = isFromMe;
     if (isFromMe) {
       if (latestMsg.read) {
         deliveryTickHtml = `<span class="delivery-tick read" title="Read"><i class="fa-solid fa-check-double"></i></span> `;
@@ -29367,6 +29516,17 @@ function _buildDirectContactDisplayMeta(data) {
       (window.NexLockedChats && typeof window.NexLockedChats.isChatLocked === 'function' && window.NexLockedChats.isChatLocked(uid));
     if (isLockedContact) {
       lastMessageSnippet = `<span class="preview-text" style="color: #00f3ff; font-weight: 600;"><i class="fa-solid fa-lock" style="font-size: 11px; margin-right: 4px;"></i> Locked Conversation</span>`;
+    } else if (_isEnvelopeCipherPreview(latestMsg)) {
+      const ivKey = `${uid}:${latestMsg.envelope.iv || ''}`;
+      const cachedPlain = _volatileChatPreviewCipherCache.get(ivKey);
+      if (cachedPlain) {
+        const textSnippet = cachedPlain.length > 36 ? cachedPlain.substring(0, 36) + "..." : cachedPlain;
+        lastMessageSnippet = `${deliveryTickHtml}<span class="preview-text">${isFromMe ? "You: " : ""}${escape(textSnippet)}</span>`;
+      } else {
+        needsAsyncDecrypt = true;
+        decryptEnvelope = latestMsg.envelope;
+        lastMessageSnippet = `${deliveryTickHtml}<i class="fa-solid fa-lock" style="font-size: 9px; color: #00FFC6; margin-right: 3px;"></i><span class="preview-text">${isFromMe ? "You: " : ""}Encrypted message</span>`;
+      }
     } else if (latestMsg.text) {
       const textSnippet = latestMsg.text.length > 36 ? latestMsg.text.substring(0, 36) + "..." : latestMsg.text;
       const prefix = isFromMe ? "You: " : "";
@@ -29403,8 +29563,139 @@ function _buildDirectContactDisplayMeta(data) {
     lastMessageTime,
     isVanished,
     identitySig,
-    rowSig
+    rowSig,
+    deliveryTickHtml,
+    needsAsyncDecrypt,
+    decryptEnvelope,
+    decryptIsFromMe
   };
+}
+
+function _scheduleChatListPreviewDecryption(tasks, expectedGen = null) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return;
+  if (!window.NexE2EEVault || typeof window.NexE2EEVault.decryptMessage !== 'function') return;
+  const BATCH_SIZE = 4;
+  let idx = 0;
+
+  const processNextBatch = () => {
+    if (expectedGen !== null && expectedGen !== _loadContactsGen) return;
+    if (idx >= tasks.length) return;
+    const chunk = tasks.slice(idx, idx + BATCH_SIZE);
+    idx += BATCH_SIZE;
+    Promise.all(chunk.map(async (task) => {
+      try {
+        const plain = await window.NexE2EEVault.decryptMessage(task.envelope, task.uid, { skipReplayTrack: true });
+        if (!plain || typeof plain !== 'string' || plain.startsWith('[Encrypted Ciphertext')) return;
+        const ivKey = `${task.uid}:${task.envelope.iv || ''}`;
+        if (_volatileChatPreviewCipherCache.size >= 200) {
+          const first = _volatileChatPreviewCipherCache.keys().next().value;
+          _volatileChatPreviewCipherCache.delete(first);
+        }
+        _volatileChatPreviewCipherCache.set(ivKey, plain);
+        if (expectedGen !== null && expectedGen !== _loadContactsGen) return;
+        if (!task.li || !task.li.isConnected) return;
+        const previewEl = task.li.querySelector('.chat-preview');
+        if (!previewEl) return;
+        const snippet = plain.length > 36 ? plain.substring(0, 36) + '...' : plain;
+        const prefix = task.isFromMe ? 'You: ' : '';
+        previewEl.innerHTML = `${task.deliveryTickHtml || ''}<span class="preview-text">${prefix}${escape(snippet)}</span>`;
+      } catch (_) {}
+    })).finally(() => {
+      if (idx < tasks.length && (expectedGen === null || expectedGen === _loadContactsGen)) {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => setTimeout(processNextBatch, 0));
+        } else {
+          setTimeout(processNextBatch, 16);
+        }
+      }
+    });
+  };
+
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => setTimeout(processNextBatch, 0));
+  } else {
+    setTimeout(processNextBatch, 0);
+  }
+}
+
+function _sanitizeContactDataForCache(contactDataList, maxCount = 25) {
+  if (!Array.isArray(contactDataList)) return [];
+  return contactDataList.slice(0, maxCount).map((c) => {
+    const m = c.latestMsg;
+    let lightMsg = null;
+    if (m) {
+      const isCipherOnly = _isEnvelopeCipherPreview(m);
+      lightMsg = {
+        from: m.from || '',
+        senderId: m.senderId || '',
+        read: Boolean(m.read),
+        mediaType: m.mediaType || '',
+        isSticker: Boolean(m.isSticker),
+        imageUrl: m.imageUrl ? '1' : '',
+        audioUrl: m.audioUrl ? '1' : '',
+        fileUrl: m.fileUrl ? '1' : '',
+        attachment: m.attachment ? { fileType: m.attachment.fileType || '' } : null,
+        isEncrypted: Boolean(m.isEncrypted || m.envelope?.isEncrypted),
+        text: isCipherOnly ? '' : (typeof m.text === 'string' ? m.text.slice(0, 120) : '')
+      };
+    }
+    return {
+      uid: c.uid,
+      name: c.name,
+      pic: c.pic || null,
+      latestMsg: lightMsg,
+      latestTime: _resolveListTimestampMs(c.latestTime) || null,
+      unreadCount: c.unreadCount || 0,
+      isVerified: Boolean(c.isVerified),
+      emailVerified: Boolean(c.emailVerified),
+      verificationBadge: c.verificationBadge || null,
+      isDeveloper: Boolean(c.isDeveloper),
+      authProvider: c.authProvider || null,
+      githubUsername: c.githubUsername || null,
+      online: Boolean(c.online),
+      lastSeen: _resolveListTimestampMs(c.lastSeen) || null
+    };
+  });
+}
+
+function _buildContactRecordsFromProfiles(uids, profileMap, latestByPartner, unreadByPartner, prevContactByUid) {
+  const list = [];
+  uids.forEach((uid) => {
+    const user = profileMap.get(uid);
+    if (!user) return;
+    const name = user.username || user.name || "User";
+    const pic = user.profilePic || null;
+    const emailVerified = Boolean(user.emailVerified);
+    const isVerified = Boolean(user.isVerified || user.verified || user.isNexVerified || emailVerified || (user.verificationBadge && user.verificationBadge !== 'NONE'));
+    const verificationBadge = user.verificationBadge || (user.isDeveloper ? 'DEV_GITHUB_FORGE' : (emailVerified ? 'EMAIL_VERIFIED_GREEN' : (isVerified ? 'VERIFIED' : null)));
+    let msgInfo = latestByPartner.get(uid);
+    if (!msgInfo) {
+      const memMsgs = typeof getCachedDirectChatMessages === 'function' ? getCachedDirectChatMessages(myUID, uid) : null;
+      if (Array.isArray(memMsgs) && memMsgs.length > 0) {
+        const m = memMsgs[memMsgs.length - 1];
+        const t = m.timestamp || m.time || m.createdAt;
+        msgInfo = { latestMsg: m, latestTime: t, ts: _resolveListTimestampMs(t) };
+      } else if (prevContactByUid.get(uid)?.latestMsg) {
+        const prev = prevContactByUid.get(uid);
+        msgInfo = { latestMsg: prev.latestMsg, latestTime: prev.latestTime, ts: _resolveListTimestampMs(prev.latestTime) };
+      }
+    }
+    list.push({
+      ...user,
+      uid,
+      name,
+      pic,
+      latestMsg: msgInfo ? msgInfo.latestMsg : null,
+      latestTime: msgInfo ? msgInfo.latestTime : null,
+      unreadCount: unreadByPartner.get(uid) || 0,
+      isVerified,
+      emailVerified,
+      verificationBadge,
+      online: user.online === true,
+      lastSeen: user.lastSeen || null
+    });
+  });
+  return list;
 }
 
 function _applyDirectContactLi(li, meta) {
@@ -29578,6 +29869,157 @@ ${avatarHtml}
   return li;
 }
 
+function _renderProgressiveNodesBatch(nodes, onBatch, doneCb, chunkSize = CHAT_LIST_CHUNK_SIZE, isValid = () => true) {
+  if (!Array.isArray(nodes) || nodes.length === 0) {
+    if (doneCb) doneCb();
+    return;
+  }
+  if (nodes.length <= chunkSize) {
+    if (isValid()) onBatch(nodes);
+    if (isValid() && doneCb) doneCb();
+    return;
+  }
+  let cursor = chunkSize;
+  if (isValid()) onBatch(nodes.slice(0, chunkSize));
+  const step = () => {
+    if (!isValid()) return;
+    if (cursor >= nodes.length) {
+      if (doneCb) doneCb();
+      return;
+    }
+    const slice = nodes.slice(cursor, cursor + chunkSize);
+    cursor += chunkSize;
+    onBatch(slice);
+    if (cursor < nodes.length) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(step);
+      } else {
+        setTimeout(step, 16);
+      }
+    } else if (doneCb) {
+      doneCb();
+    }
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(step);
+  } else {
+    setTimeout(step, 16);
+  }
+}
+
+function _hydrateContactListFromLocalCacheSync(forceUid = null) {
+  const contactList = document.getElementById("contactList");
+  const uid = forceUid || myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID');
+  if (!contactList || !uid) return false;
+  window._bindChatListDelegation?.(contactList);
+  if (!contactList.dataset.ownerUid) {
+    contactList.dataset.ownerUid = uid;
+  }
+  const hasDirect = Boolean(contactList.querySelector('li[data-bound-direct="true"]'));
+  const hasGroup = Boolean(contactList.querySelector('li.group-item[data-chat-id]'));
+  if (hasDirect && hasGroup) return true;
+
+  let hydrated = false;
+  try {
+    const chronexLi = _ensureChronexListItem(contactList.querySelector('li[data-chat-id="chronex-ai"]'));
+    let localDeleted = [];
+    try {
+      const delKey = getDeletedChatsStorageKey(uid);
+      const parsedDeleted = delKey ? JSON.parse(localStorage.getItem(delKey) || '[]') : [];
+      localDeleted = Array.isArray(parsedDeleted) ? parsedDeleted : [];
+    } catch (_) {}
+    const deletedSet = new Set(localDeleted);
+    const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + uid) || '[]');
+    const cachedGroups = _getCachedGroupsForUid(uid);
+    const directNodes = [chronexLi];
+    const groupNodes = [];
+    const decryptTasks = [];
+
+    if (Array.isArray(cached) && cached.length > 0) {
+      if (!Array.isArray(window.loadedContactData) || window.loadedContactData.length === 0) {
+        window.loadedContactData = cached;
+      }
+      const seenCached = new Set();
+      cached.forEach(data => {
+        if (!data || !data.uid || !data.name || data.uid === uid || data.uid === 'chronex-ai') return;
+        if (deletedSet.has(data.uid) || seenCached.has(data.uid)) return;
+        if (window.NexLockedChats && window.NexLockedChats.isChatLocked(data.uid)) return;
+        if (window.NexArchivedChats && window.NexArchivedChats.isChatArchived(data.uid)) return;
+        seenCached.add(data.uid);
+        const existingEl = contactList.querySelector(`li[data-chat-id="${CSS.escape(data.uid)}"]`);
+        const cachedLi = existingEl || document.createElement("li");
+        const meta = _buildDirectContactDisplayMeta(data);
+        _applyDirectContactLi(cachedLi, meta);
+        if (meta.needsAsyncDecrypt && meta.decryptEnvelope) {
+          decryptTasks.push({
+            li: cachedLi,
+            uid: data.uid,
+            envelope: meta.decryptEnvelope,
+            isFromMe: meta.decryptIsFromMe,
+            deliveryTickHtml: meta.deliveryTickHtml
+          });
+        }
+        directNodes.push(cachedLi);
+      });
+    }
+
+    const seenCachedGroups = new Set();
+    cachedGroups.forEach(grp => {
+      const gId = grp?.id;
+      if (!gId || deletedSet.has(gId) || seenCachedGroups.has(gId)) return;
+      if (window.NexLockedChats && window.NexLockedChats.isChatLocked(gId)) return;
+      if (window.NexArchivedChats && window.NexArchivedChats.isChatArchived(gId)) return;
+      seenCachedGroups.add(gId);
+      const existingGrpEl = contactList.querySelector(`li.group-item[data-chat-id="${CSS.escape(gId)}"]`);
+      const grpLi = _buildGroupListItemEl(gId, grp, existingGrpEl);
+      groupNodes.push(grpLi);
+    });
+
+    if (directNodes.length > 1 || groupNodes.length > 0) {
+      const allCachedNodes = [...directNodes, ...groupNodes];
+      const firstPage = allCachedNodes.slice(0, CHAT_LIST_INITIAL_PAGE_SIZE + 1);
+      const deferredNodes = allCachedNodes.slice(CHAT_LIST_INITIAL_PAGE_SIZE + 1);
+      _reconcileContactListChildren(contactList, firstPage);
+      if (deferredNodes.length > 0) {
+        const expectedGen = _loadContactsGen;
+        _renderProgressiveNodesBatch(
+          deferredNodes,
+          (batch) => {
+            const frag = document.createDocumentFragment();
+            batch.forEach((n) => {
+              if (n.parentElement !== contactList) frag.appendChild(n);
+            });
+            if (frag.childNodes.length > 0) contactList.appendChild(frag);
+          },
+          null,
+          CHAT_LIST_CHUNK_SIZE,
+          () => expectedGen === _loadContactsGen
+        );
+      }
+      if (decryptTasks.length > 0) {
+        _scheduleChatListPreviewDecryption(decryptTasks, _loadContactsGen);
+      }
+      if (Array.isArray(cached) && cached.length > 0) {
+        if (_isChatLowEndMode()) {
+          setTimeout(() => {
+            if (typeof requestIdleCallback === 'function') {
+              requestIdleCallback(() => {
+                preWarmRecentChatsFromIndexedDB(cached.slice(0, 5), uid).catch(() => {});
+              }, { timeout: 2500 });
+            } else {
+              preWarmRecentChatsFromIndexedDB(cached.slice(0, 5), uid).catch(() => {});
+            }
+          }, 1500);
+        } else {
+          preWarmRecentChatsFromIndexedDB(cached, uid).catch(() => {});
+        }
+      }
+      hydrated = true;
+    }
+  } catch (_) {}
+  return hydrated;
+}
+
 async function _runLoadContactsImpl() {
   setupGlobalIncomingMessageListener();
   const contactList = document.getElementById("contactList");
@@ -29591,44 +30033,8 @@ try {
   const parsedDeleted = delKey ? JSON.parse(localStorage.getItem(delKey) || '[]') : [];
   localDeleted = Array.isArray(parsedDeleted) ? parsedDeleted : [];
 } catch (_) {}
-// Zero-latency instant hydration: reconcile cached contacts AND cached groups immediately (no "Chronex AI only" flash)
-if (!contactList.querySelector('li[data-bound-direct="true"]') || !contactList.querySelector('li.group-item[data-chat-id]')) {
-  try {
-    const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + myUID) || '[]');
-    const cachedGroups = _getCachedGroupsForUid(myUID);
-    const deletedSet = new Set(localDeleted);
-    const earlyDirectNodes = [chronexLi];
-    if (Array.isArray(cached) && cached.length > 0) {
-      if (!Array.isArray(window.loadedContactData) || window.loadedContactData.length === 0) {
-        window.loadedContactData = cached;
-      }
-      preWarmRecentChatsFromIndexedDB(cached).catch(() => {});
-      const seenCached = new Set();
-      cached.forEach(data => {
-        if (!data || !data.uid || !data.name || data.uid === myUID || data.uid === 'chronex-ai') return;
-        if (deletedSet.has(data.uid) || seenCached.has(data.uid)) return;
-        seenCached.add(data.uid);
-        const existingEl = contactList.querySelector(`li[data-chat-id="${CSS.escape(data.uid)}"]`);
-        const cachedLi = existingEl || document.createElement("li");
-        const meta = _buildDirectContactDisplayMeta(data);
-        _applyDirectContactLi(cachedLi, meta);
-        earlyDirectNodes.push(cachedLi);
-      });
-    }
-    const seenCachedGroups = new Set();
-    cachedGroups.forEach(grp => {
-      const gId = grp?.id;
-      if (!gId || deletedSet.has(gId) || seenCachedGroups.has(gId)) return;
-      if (window.NexLockedChats && window.NexLockedChats.isChatLocked(gId)) return;
-      if (window.NexArchivedChats && window.NexArchivedChats.isChatArchived(gId)) return;
-      seenCachedGroups.add(gId);
-      const existingGrpEl = contactList.querySelector(`li.group-item[data-chat-id="${CSS.escape(gId)}"]`);
-      const grpLi = _buildGroupListItemEl(gId, grp, existingGrpEl);
-      earlyDirectNodes.push(grpLi);
-    });
-    _reconcileContactListChildren(contactList, earlyDirectNodes);
-  } catch (_) {}
-}
+// Zero-latency instant hydration: reconcile cached contacts AND cached groups immediately
+_hydrateContactListFromLocalCacheSync(myUID);
 try {
     if (typeof contactsListener === 'function') {
       try { contactsListener(); } catch (e) {  }
@@ -29734,50 +30140,24 @@ const myContacts = Array.from(new Set(
     .filter(uid => typeof uid === 'string' && uid.trim().length > 0 && uid !== myUID && uid !== 'null' && uid !== 'undefined')
     .map(uid => uid.trim())
 ));
-const profileMap = await _fetchContactProfilesBatched(myContacts, 10);
+const firstPageUids = myContacts.slice(0, CHAT_LIST_INITIAL_PAGE_SIZE);
+const remainingUids = myContacts.slice(CHAT_LIST_INITIAL_PAGE_SIZE);
+
+// Fetch top 15 priority contacts and groups concurrently (never block initial paint on tail contacts)
+const [firstProfileMap] = await Promise.all([
+  _fetchContactProfilesBatched(firstPageUids, CHAT_LIST_INITIAL_PAGE_SIZE, 3500),
+  appendGroupsToContactList(contactList, runGen).catch(() => 0)
+]);
 if (runGen !== _loadContactsGen) return;
+
 const prevContactByUid = _getCachedOrEmptyContactListPrev();
-const contactDataList = [];
-myContacts.forEach((uid) => {
-  const user = profileMap.get(uid);
-  if (!user) return;
-  const name = user.username || user.name || "User";
-  const pic = user.profilePic || null;
-  const emailVerified = Boolean(user.emailVerified);
-  const isVerified = Boolean(user.isVerified || user.verified || user.isNexVerified || emailVerified || (user.verificationBadge && user.verificationBadge !== 'NONE'));
-  const verificationBadge = user.verificationBadge || (user.isDeveloper ? 'DEV_GITHUB_FORGE' : (emailVerified ? 'EMAIL_VERIFIED_GREEN' : (isVerified ? 'VERIFIED' : null)));
-  let msgInfo = latestByPartner.get(uid);
-  if (!msgInfo) {
-    const memMsgs = typeof getCachedDirectChatMessages === 'function' ? getCachedDirectChatMessages(myUID, uid) : null;
-    if (Array.isArray(memMsgs) && memMsgs.length > 0) {
-      const m = memMsgs[memMsgs.length - 1];
-      const t = m.timestamp || m.time || m.createdAt;
-      msgInfo = { latestMsg: m, latestTime: t, ts: _resolveListTimestampMs(t) };
-    } else if (prevContactByUid.get(uid)?.latestMsg) {
-      const prev = prevContactByUid.get(uid);
-      msgInfo = { latestMsg: prev.latestMsg, latestTime: prev.latestTime, ts: _resolveListTimestampMs(prev.latestTime) };
-    }
-  }
-  contactDataList.push({
-    ...user,
-    uid,
-    name,
-    pic,
-    latestMsg: msgInfo ? msgInfo.latestMsg : null,
-    latestTime: msgInfo ? msgInfo.latestTime : null,
-    unreadCount: unreadByPartner.get(uid) || 0,
-    isVerified,
-    emailVerified,
-    verificationBadge,
-    online: user.online === true,
-    lastSeen: user.lastSeen || null
-  });
-});
+let contactDataList = _buildContactRecordsFromProfiles(firstPageUids, firstProfileMap, latestByPartner, unreadByPartner, prevContactByUid);
 contactDataList.sort((a, b) => _resolveListTimestampMs(b.latestTime) - _resolveListTimestampMs(a.latestTime));
 window.loadedContactData = contactDataList;
 try {
-      localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(contactDataList.slice(0, 10)));
-    } catch (_) {}
+  localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(_sanitizeContactDataForCache(contactDataList, 25)));
+} catch (_) {}
+
 const existingDirectById = new Map();
 contactList.querySelectorAll('li[data-chat-id]').forEach((el) => {
   const id = el.getAttribute('data-chat-id');
@@ -29785,31 +30165,135 @@ contactList.querySelectorAll('li[data-chat-id]').forEach((el) => {
   if (el.classList.contains('group-item') || el.getAttribute('data-chat-type') === 'group' || el.classList.contains('local-chat') || el.dataset.localChat === 'true') return;
   existingDirectById.set(id, el);
 });
+
+function _prepareDirectNode(data, existingDirectById, seenContactIds, decryptTasks) {
+  const { uid } = data;
+  if (!uid || seenContactIds.has(uid)) return null;
+  seenContactIds.add(uid);
+  const meta = _buildDirectContactDisplayMeta(data);
+  let li = existingDirectById.get(uid);
+  if (li) {
+    existingDirectById.delete(uid);
+  } else {
+    li = document.createElement("li");
+  }
+  _applyDirectContactLi(li, meta);
+  if (meta.needsAsyncDecrypt && meta.decryptEnvelope) {
+    decryptTasks.push({
+      li,
+      uid,
+      envelope: meta.decryptEnvelope,
+      isFromMe: meta.decryptIsFromMe,
+      deliveryTickHtml: meta.deliveryTickHtml
+    });
+  }
+  return li;
+}
+
 const seenContactIds = new Set();
 const desiredDirectNodes = [chronexLi];
+const decryptTasks = [];
 contactDataList.forEach(data => {
-      const { uid } = data;
-if (!uid || seenContactIds.has(uid)) return;
-seenContactIds.add(uid);
-const meta = _buildDirectContactDisplayMeta(data);
-let li = existingDirectById.get(uid);
-if (li) {
-  existingDirectById.delete(uid);
+  const li = _prepareDirectNode(data, existingDirectById, seenContactIds, decryptTasks);
+  if (li) desiredDirectNodes.push(li);
+});
+
+if (remainingUids.length === 0) {
+  existingDirectById.forEach(staleEl => staleEl.remove());
+  _reconcileContactListChildren(contactList, desiredDirectNodes);
 } else {
-  li = document.createElement("li");
+  const remainingSet = new Set(remainingUids);
+  const preservedCachedNodes = [];
+  existingDirectById.forEach((el, uid) => {
+    if (remainingSet.has(uid)) {
+      preservedCachedNodes.push(el);
+    } else {
+      el.remove();
+      existingDirectById.delete(uid);
+    }
+  });
+  _reconcileContactListChildren(contactList, [...desiredDirectNodes, ...preservedCachedNodes]);
 }
-_applyDirectContactLi(li, meta);
-desiredDirectNodes.push(li);
-    });
-existingDirectById.forEach(staleEl => staleEl.remove());
-_reconcileContactListChildren(contactList, desiredDirectNodes);
+if (decryptTasks.length > 0) {
+  _scheduleChatListPreviewDecryption(decryptTasks, runGen);
+}
+
 // Update Bottom Nav Chats Unread Badge Pill
 const totalUnreadCount = contactDataList.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
 updateNavChatsBadge(totalUnreadCount);
-try {
-      await appendGroupsToContactList(contactList, runGen);
-    } catch (_) {}
-if (runGen !== _loadContactsGen) return;
+
+// Lazy background pagination for remaining contacts (renders progressively in chunks of 12)
+if (remainingUids.length > 0) {
+  let cursor = 0;
+  const loadNextPage = () => {
+    if (runGen !== _loadContactsGen) return;
+    if (cursor >= remainingUids.length) {
+      existingDirectById.forEach(staleEl => staleEl.remove());
+      _reconcileContactListChildren(contactList, desiredDirectNodes);
+      contactDataList.sort((a, b) => _resolveListTimestampMs(b.latestTime) - _resolveListTimestampMs(a.latestTime));
+      window.loadedContactData = contactDataList;
+      try {
+        localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(_sanitizeContactDataForCache(contactDataList, 25)));
+      } catch (_) {}
+      return;
+    }
+    const uidChunk = remainingUids.slice(cursor, cursor + CHAT_LIST_CHUNK_SIZE);
+    cursor += CHAT_LIST_CHUNK_SIZE;
+    _scheduleIdleTask(async () => {
+      if (runGen !== _loadContactsGen) return;
+      try {
+        const chunkMap = await _fetchContactProfilesBatched(uidChunk, CHAT_LIST_CHUNK_SIZE, 3500);
+        if (runGen !== _loadContactsGen) return;
+        const chunkRecords = _buildContactRecordsFromProfiles(uidChunk, chunkMap, latestByPartner, unreadByPartner, prevContactByUid);
+        if (chunkRecords.length > 0) {
+          contactDataList = contactDataList.concat(chunkRecords);
+          const newNodes = [];
+          const chunkDecryptTasks = [];
+          chunkRecords.forEach(data => {
+            const li = _prepareDirectNode(data, existingDirectById, seenContactIds, chunkDecryptTasks);
+            if (!li) return;
+            desiredDirectNodes.push(li);
+            if (li.parentElement !== contactList) {
+              newNodes.push(li);
+            }
+          });
+          if (newNodes.length > 0) {
+            _renderProgressiveNodesBatch(
+              newNodes,
+              (batch) => {
+                const firstGroup = contactList.querySelector('li.group-item, li.local-chat');
+                const frag = document.createDocumentFragment();
+                batch.forEach((n) => frag.appendChild(n));
+                if (firstGroup && firstGroup.parentNode === contactList) {
+                  contactList.insertBefore(frag, firstGroup);
+                } else {
+                  contactList.appendChild(frag);
+                }
+              },
+              () => {
+                if (chunkDecryptTasks.length > 0) {
+                  _scheduleChatListPreviewDecryption(chunkDecryptTasks, runGen);
+                }
+                const runningUnread = contactDataList.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
+                updateNavChatsBadge(runningUnread);
+                loadNextPage();
+              },
+              CHAT_LIST_CHUNK_SIZE,
+              () => runGen === _loadContactsGen
+            );
+            return;
+          }
+          if (chunkDecryptTasks.length > 0) {
+            _scheduleChatListPreviewDecryption(chunkDecryptTasks, runGen);
+          }
+        }
+      } catch (_) {}
+      loadNextPage();
+    }, 300);
+  };
+  loadNextPage();
+}
+
 // Synchronize Archived & Locked Chats UI
 if (window.NexArchivedChats) {
       window.NexArchivedChats.updateBadge();
@@ -31081,13 +31565,15 @@ const runDeferredBootFeatures = () => {
       console.warn(`[NexChat Boot] Deferred subsystem ${name} init skipped:`, err);
     }
   });
-  // Warm optional heavy engines only when the main thread is idle
-  _scheduleIdleTask(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    _loadLazyFeature('chronexBrief').catch(() => {});
-    _loadLazyFeature('chronexLiveVc').catch(() => {});
-    _loadLazyFeature('groupVibeSync').catch(() => {});
-  }, 3000);
+  // Warm optional heavy engines only when opted in and main thread is idle
+  if (localStorage.getItem('nex_heavy_suites_enabled') === 'true') {
+    _scheduleIdleTask(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      _loadLazyFeature('chronexBrief').catch(() => {});
+      _loadLazyFeature('chronexLiveVc').catch(() => {});
+      _loadLazyFeature('groupVibeSync').catch(() => {});
+    }, 3000);
+  }
 };
 const bootAllFeatures = () => {
   try {
@@ -31100,6 +31586,41 @@ const bootAllFeatures = () => {
   if (settingsBtn && !settingsBtn.dataset.deferredBootPreload) {
     settingsBtn.dataset.deferredBootPreload = 'true';
     settingsBtn.addEventListener('click', runDeferredBootFeatures, { once: true, passive: true });
+  }
+  if (!window._nexLazyTriggerDelegateBound) {
+    window._nexLazyTriggerDelegateBound = true;
+    document.addEventListener('click', (e) => {
+      const target = e.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('#btnOpenLiveVc, .btn-open-live-vc, .chronex-live-vc-toggle-pill')) {
+        if (!window.ChronexLiveVcEngine) {
+          e.preventDefault();
+          e.stopPropagation();
+          _loadLazyFeature('chronexLiveVc').then(() => {
+            const gId = window.currentChatUser || 'global_group_vc';
+            const gName = window.currentChatName || document.getElementById('activeChatName')?.textContent?.trim() || 'Group Voice Channel';
+            window.ChronexLiveVcEngine?.openLiveVc?.(gId, gName);
+          }).catch(() => {});
+        }
+      } else if (target.closest('#btnToggleChronexGc, .chronex-gc-toggle-btn, #btnChronexGcBrief, .chronex-gc-brief-btn')) {
+        if (!window.ChronexBriefEngine) {
+          e.preventDefault();
+          e.stopPropagation();
+          const isToggleBtn = Boolean(target.closest('#btnToggleChronexGc, .chronex-gc-toggle-btn'));
+          _loadLazyFeature('chronexBrief').then(() => {
+            if (isToggleBtn) {
+              window.ChronexBriefEngine?.toggleChronex?.();
+            } else {
+              window.ChronexBriefEngine?.triggerBrief?.();
+            }
+          }).catch(() => {});
+        }
+      } else if (target.closest('#settingsTabAppearance, [data-settings-tab="appearance"], #openDisplayStudioBtn')) {
+        _loadLazyFeature('chatExperienceStudio')
+          .then((mod) => mod?.initChatExperienceStudio?.())
+          .catch(() => {});
+      }
+    }, true);
   }
   _scheduleIdleTask(runDeferredBootFeatures, 1800);
 };
@@ -32193,19 +32714,34 @@ chkHaptics.addEventListener('change', () => {
 if (chkHaptics.checked && navigator.vibrate) navigator.vibrate([30, 50, 30]);
     });
   }
-// 7. ProMotion 120Hz Hyper-Smooth Motion (disabled by default on low-end tier)
+// 7. ProMotion 120Hz Hyper-Smooth Motion (opt-in only, disabled on low-end tier)
 const chk120 = document.getElementById('chk120HzProMotion');
-if (chk120 && !chk120.dataset.bound) {
-    chk120.dataset.bound = 'true';
-    const isLowEndMotionTier = document.documentElement.classList.contains('nex-low-end') || document.body.classList.contains('nex-low-end');
-    chk120.checked = isLowEndMotionTier
-      ? localStorage.getItem('nex_120hz_motion') === 'true'
-      : localStorage.getItem('nex_120hz_motion') !== 'false';
-document.body.classList.toggle('motion-120hz', chk120.checked && !isLowEndMotionTier);
-chk120.addEventListener('change', () => {
-      localStorage.setItem('nex_120hz_motion', chk120.checked ? 'true' : 'false');
-document.body.classList.toggle('motion-120hz', chk120.checked);
-    });
+if (chk120) {
+    const isLowEndMotionTier = document.documentElement.classList.contains('nex-low-end') || document.body.classList.contains('nex-low-end') || _isChatLowEndMode();
+    chk120.checked = !isLowEndMotionTier && localStorage.getItem('nex_120hz_motion') === 'true';
+    document.body.classList.toggle('motion-120hz', chk120.checked);
+    if (!chk120.dataset.bound) {
+      chk120.dataset.bound = 'true';
+      chk120.addEventListener('change', () => {
+        const enabled = chk120.checked;
+        localStorage.setItem('nex_120hz_motion', enabled ? 'true' : 'false');
+        if (enabled) {
+          if (typeof setLowEndPreference === 'function') {
+            setLowEndPreference(false);
+          } else {
+            window.NexLowEndPerf?.setLowEndPreference?.(false);
+          }
+          const lowEndToggle = document.getElementById('chkLowEndFastMode');
+          if (lowEndToggle) lowEndToggle.checked = false;
+          document.documentElement.classList.remove('nex-low-end');
+          document.body.classList.remove('nex-low-end');
+          document.body.classList.add('motion-120hz');
+        } else {
+          document.body.classList.remove('motion-120hz');
+        }
+        applyLowEndTierClasses();
+      });
+    }
   }
 // 8. Cosmic Gyro Parallax
 const chkGyro = document.getElementById('chkGyroParallax');
@@ -32258,39 +32794,48 @@ gyroBound = true;
       }
     });
   }
-  if (chkGlass && !chkGlass.dataset.bound) {
-    chkGlass.dataset.bound = 'true';
-    chkGlass.checked = initGlass;
-    chkGlass.addEventListener('change', () => {
-      const enabled = chkGlass.checked;
-      localStorage.setItem('nex_liquid_glass_fx', enabled ? 'true' : 'false');
-      if (enabled && chkLowEnd && chkLowEnd.checked) {
-        chkLowEnd.checked = false;
-        setLowEndPreference(false);
-      } else if (enabled && localStorage.getItem('nex_low_end_mode') === null) {
-        setLowEndPreference(false);
-      }
-      applyDisplayTierClasses();
-      if (typeof showNotif === 'function') {
-        showNotif(enabled ? 'Liquid Glass FX Activated' : 'Liquid Glass FX Disabled', 'success', 2000);
-      }
-    });
+  if (chkGlass) {
+    chkGlass.checked = Boolean(initGlass && !initLowEnd && localStorage.getItem('nex_liquid_glass_fx') === 'true');
+    if (!chkGlass.dataset.bound) {
+      chkGlass.dataset.bound = 'true';
+      chkGlass.addEventListener('change', () => {
+        const enabled = chkGlass.checked;
+        localStorage.setItem('nex_liquid_glass_fx', enabled ? 'true' : 'false');
+        if (enabled && chkLowEnd && chkLowEnd.checked) {
+          chkLowEnd.checked = false;
+          setLowEndPreference(false);
+        } else if (enabled && localStorage.getItem('nex_low_end_mode') === null) {
+          setLowEndPreference(false);
+        }
+        applyDisplayTierClasses();
+        if (typeof showNotif === 'function') {
+          showNotif(enabled ? 'Liquid Glass FX Activated' : 'Liquid Glass FX Disabled', 'success', 2000);
+        }
+      });
+    }
   }
-  if (chkLowEnd && !chkLowEnd.dataset.bound) {
-    chkLowEnd.dataset.bound = 'true';
-    chkLowEnd.checked = initLowEnd;
-    chkLowEnd.addEventListener('change', () => {
-      const enabled = chkLowEnd.checked;
-      setLowEndPreference(enabled);
-      if (enabled && chkGlass && chkGlass.checked) {
-        chkGlass.checked = false;
-        localStorage.setItem('nex_liquid_glass_fx', 'false');
-      }
-      applyDisplayTierClasses();
-      if (typeof showNotif === 'function') {
-        showNotif(enabled ? 'Low-End Turbo Boost (Zero Blur) Enabled' : 'Standard Display Pipeline Active', 'info', 2000);
-      }
-    });
+  if (chkLowEnd) {
+    chkLowEnd.checked = Boolean(initLowEnd);
+    if (!chkLowEnd.dataset.bound) {
+      chkLowEnd.dataset.bound = 'true';
+      chkLowEnd.addEventListener('change', () => {
+        const enabled = chkLowEnd.checked;
+        if (enabled) {
+          localStorage.setItem('nex_120hz_motion', 'false');
+          document.body.classList.remove('motion-120hz');
+          if (chk120 && chk120.checked) chk120.checked = false;
+        }
+        setLowEndPreference(enabled);
+        if (enabled && chkGlass && chkGlass.checked) {
+          chkGlass.checked = false;
+          localStorage.setItem('nex_liquid_glass_fx', 'false');
+        }
+        applyDisplayTierClasses();
+        if (typeof showNotif === 'function') {
+          showNotif(enabled ? 'Low-End Turbo Boost (Zero Blur) Enabled' : 'Standard Display Pipeline Active', 'info', 2000);
+        }
+      });
+    }
   }
 }
 window.setupCyberLabDisplayPanel = setupCyberLabDisplayPanel;
@@ -32299,9 +32844,11 @@ if (typeof document !== 'undefined') {
   const scheduleDisplayStudioInit = () => {
     _scheduleIdleTask(() => {
       try { setupCyberLabDisplayPanel(); } catch (_) {}
-      _loadLazyFeature('chatExperienceStudio')
-        .then((mod) => mod?.initChatExperienceStudio?.())
-        .catch(() => {});
+      if (localStorage.getItem('nex_heavy_suites_enabled') === 'true') {
+        _loadLazyFeature('chatExperienceStudio')
+          .then((mod) => mod?.initChatExperienceStudio?.())
+          .catch(() => {});
+      }
     }, 1800);
   };
   const applyBootTier = () => {

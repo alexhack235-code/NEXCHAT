@@ -24,10 +24,39 @@
       this.activeSchedule = null;
       this.telemetryTimer = null;
       this.schedulerWorkerTimer = null;
+      this.isBooted = false;
       this.init();
     }
 
+    isHeavySuitesEnabled() {
+      try {
+        return typeof localStorage !== 'undefined' && (
+          localStorage.getItem('nex_heavy_suites_enabled') === 'true' ||
+          localStorage.getItem('nex_heavy_telemetry_enabled') === 'true'
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
+    isHeavyTelemetryEnabled() {
+      try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem('nex_heavy_telemetry_enabled') === 'true';
+      } catch (_) {
+        return false;
+      }
+    }
+
+    ensureBooted() {
+      if (!this.isBooted) {
+        this.boot();
+      }
+    }
+
     init() {
+      if (!this.isHeavySuitesEnabled()) {
+        return;
+      }
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => this.boot());
       } else {
@@ -36,7 +65,11 @@
     }
 
     boot() {
-      this.injectTelemetryBar();
+      if (this.isBooted) return;
+      this.isBooted = true;
+      if (this.isHeavyTelemetryEnabled()) {
+        this.injectTelemetryBar();
+      }
       this.injectHeaderActionHub();
       this.injectPinnedMessagesBar();
       this.injectThreadDrawer();
@@ -67,7 +100,9 @@
       this.injectE2eeSafetyModal();
       this.injectAiPromptsModal();
       this.startMessageObserver();
-      this.startTelemetryLoop();
+      if (this.isHeavyTelemetryEnabled()) {
+        this.startTelemetryLoop();
+      }
       this.bindTimerVisibilityGate();
       this.initWelcomeStageObserver();
       this.initErgonomicKeybindings();
@@ -133,6 +168,7 @@
     }
 
     startTelemetryLoop() {
+      if (!this.isHeavyTelemetryEnabled()) return;
       if (this.telemetryTimer) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       const pingEl = document.getElementById('nexTelemetryPingVal');
@@ -154,6 +190,7 @@
     }
 
     showTelemetryDetailsModal() {
+      this.ensureBooted();
       this.openE2eeSafetyModal();
     }
 
@@ -649,6 +686,7 @@
     }
 
     openThreadForMessage(wrapper) {
+      this.ensureBooted();
       const drawer = document.getElementById('nexThreadDrawer');
       if (!drawer) return;
 
@@ -794,11 +832,13 @@
     }
 
     openCodeSnippetModal() {
+      this.ensureBooted();
       const modal = document.getElementById('nexCodeSnippetModal');
       if (modal) modal.classList.add('active');
     }
 
     openAiPromptsModal() {
+      this.ensureBooted();
       if (window.AIAssistantMode) {
         window.AIAssistantMode.tryAIFeature({
           featureName: 'Ask ChronEX AI',
@@ -920,6 +960,7 @@
     }
 
     openScheduleModal() {
+      this.ensureBooted();
       const modal = document.getElementById('nexScheduleModal');
       if (modal) modal.classList.add('active');
     }
@@ -1069,6 +1110,7 @@
     }
 
     openStarredDrawer() {
+      this.ensureBooted();
       const drawer = document.getElementById('nexStarredDrawer');
       if (!drawer) return;
       this.renderStarredList();
@@ -1447,6 +1489,7 @@
     }
 
     openGroupAdminDrawer() {
+      this.ensureBooted();
       const drawer = document.getElementById('nexGroupAdminDrawer');
       if (drawer) drawer.classList.add('open');
     }
@@ -1627,6 +1670,7 @@
     }
 
     openSharedMediaDrawer() {
+      this.ensureBooted();
       const drawer = document.getElementById('nexSharedMediaDrawer');
       if (!drawer) return;
       this.renderSharedMediaTab('media');
@@ -1808,6 +1852,7 @@ ${text}`;
     }
 
     openForwardModal(wrapper) {
+      this.ensureBooted();
       const modal = document.getElementById('nexForwardMessageModal');
       if (!modal) return;
 
@@ -2218,6 +2263,7 @@ ${text}`;
     }
 
     openStandardPollModal() {
+      this.ensureBooted();
       const modal = document.getElementById('nexStandardPollModal');
       if (modal) modal.classList.add('active');
     }
@@ -3417,6 +3463,7 @@ ${text}`;
     }
 
     openE2eeSafetyModal() {
+      this.ensureBooted();
       const modal = document.getElementById('nexE2eeVerifyModal');
       if (!modal) return;
 

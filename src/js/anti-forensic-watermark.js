@@ -38,17 +38,33 @@
       if (typeof global !== 'undefined' && global.NexLowEndPerf && typeof global.NexLowEndPerf.isLowEndMode === 'function') {
         return global.NexLowEndPerf.isLowEndMode();
       }
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem('nex_low_end_mode') !== 'false') {
+          return true;
+        }
+      } catch (_) {}
       return typeof document !== 'undefined' && Boolean(
         document.documentElement?.classList.contains('nex-low-end') ||
         document.body?.classList.contains('nex-low-end')
       );
     }
 
+    isHeavyWatermarkEnabled() {
+      try {
+        return typeof localStorage !== 'undefined' && (
+          localStorage.getItem('nex_heavy_suites_enabled') === 'true' ||
+          localStorage.getItem('nex_heavy_telemetry_enabled') === 'true'
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
     init() {
       this.resolveViewerIdentity();
       this.bindDuressWipe();
       this.bindLifecycleListeners();
-      if (this.isLowEndMode()) {
+      if (this.isLowEndMode() || !this.isHeavyWatermarkEnabled()) {
         this.teardownOverlay();
         return;
       }
@@ -59,7 +75,7 @@
     }
 
     activateOverlay() {
-      if (this.wiped || this.isLowEndMode()) return;
+      if (this.wiped || this.isLowEndMode() || !this.isHeavyWatermarkEnabled()) return;
       if (!this.canvasPattern) this.createProceduralPattern();
       this.injectGlobalOverlay();
       this.startDynamicPhaseShift();
@@ -169,7 +185,7 @@
         clearInterval(this.phaseTimer);
         this.phaseTimer = null;
       }
-      if (this.wiped || this.isLowEndMode() || (typeof document !== 'undefined' && document.hidden)) return;
+      if (this.wiped || this.isLowEndMode() || !this.isHeavyWatermarkEnabled() || (typeof document !== 'undefined' && document.hidden)) return;
       this.phaseTimer = setInterval(() => {
         if (this.wiped || this.isLowEndMode()) {
           this.teardownOverlay();

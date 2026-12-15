@@ -140,8 +140,9 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
     <script>
     // NEXCHAT INSTANT CACHE BUSTER & BUILD GUARD (STRICTLY ONCE PER LOGIN SESSION)
     (function() {
@@ -190,7 +191,21 @@
     })();
   </script>
   <link rel="stylesheet" href="login.css?v=10.0">
-  <link rel="stylesheet" href="css/christmas-snow.css?v=1.0">
+  <style id="nexLowEndIndexStyles">
+    html.nex-low-end .ambient-glow,
+    html.nex-low-end .fusion-radial-nebula,
+    html.nex-low-end .fusion-scanline {
+      display: none !important;
+      animation: none !important;
+    }
+    html.nex-low-end .login-container {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    html.nex-low-end .brand-pill .status-dot {
+      animation: none !important;
+    }
+  </style>
   <style id="nexFastSplashStyles">
     html.nex-fast-splash-active body {
       overflow: hidden;
@@ -246,17 +261,86 @@
     (function() {
       try {
         const qs = new URLSearchParams(window.location.search);
-        const blockedOut = qs.has('logout') || qs.has('ipDuplicateLogout') || qs.has('forceLogin');
+        const blockedOut = qs.has('logout') || qs.has('ipDuplicateLogout') || qs.has('forceLogin') || qs.has('noRedirect');
         const hasHint = Boolean(
-          localStorage.getItem('currentUser') ||
+          localStorage.getItem('auth_uid') ||
           localStorage.getItem('myUID') ||
-          localStorage.getItem('auth_uid')
+          localStorage.getItem('currentUser')
         );
         if (hasHint && !blockedOut) {
           document.documentElement.classList.add('nex-fast-splash-active');
+          let chatTarget = 'chat.html';
+          try {
+            const joinGroup = qs.get('joinGroup');
+            const code = qs.get('code');
+            if (joinGroup) {
+              const targetQs = new URLSearchParams();
+              targetQs.set('joinGroup', joinGroup);
+              if (code) targetQs.set('code', code);
+              chatTarget = 'chat.html?' + targetQs.toString();
+            } else {
+              const storedRaw = localStorage.getItem('nex_pending_join_group');
+              if (storedRaw) {
+                const stored = JSON.parse(storedRaw);
+                if (stored && stored.groupId && (!stored.ts || Date.now() - stored.ts < 3600000)) {
+                  const targetQs = new URLSearchParams();
+                  targetQs.set('joinGroup', stored.groupId);
+                  if (stored.code) targetQs.set('code', stored.code);
+                  chatTarget = 'chat.html?' + targetQs.toString();
+                }
+              }
+            }
+          } catch (_) {}
+          try { sessionStorage.setItem('nex_cache_purged_session', 'true'); } catch (_) {}
+          window.location.replace(chatTarget);
           window.__nexLaunchSplashRevealTimer = setTimeout(function() {
             document.documentElement.classList.remove('nex-fast-splash-active');
-          }, 3200);
+          }, 1800);
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <script>
+    (function() {
+      try {
+        var root = document.documentElement;
+        var get = function(k) { try { return localStorage.getItem(k); } catch (_) { return null; } };
+        var savedPref = get('nex_low_end_mode');
+        var isLowEnd = true;
+        var lowEndReason = 'default-lightweight';
+        if (savedPref === 'false') {
+          isLowEnd = false;
+          lowEndReason = 'manual-off';
+        } else if (savedPref === 'true') {
+          isLowEnd = true;
+          lowEndReason = 'manual-on';
+        }
+        var glassActive = !isLowEnd && (get('nex_liquid_glass_fx') === 'true');
+        var motion120Active = !isLowEnd && (get('nex_120hz_motion') === 'true');
+        var snowEnabled = !isLowEnd && (get('nex_christmas_snow_enabled') === 'true');
+        var autocorrectEnabled = get('nex_autocorrect_enabled') === 'true';
+        var heavySuitesEnabled = get('nex_heavy_suites_enabled') === 'true';
+        var heavyTelemetryEnabled = get('nex_heavy_telemetry_enabled') === 'true';
+
+        root.classList.toggle('nex-low-end', isLowEnd);
+        root.dataset.lowEndReason = lowEndReason;
+
+        window.__NEX_PREPAINT_STATE__ = {
+          isLowEnd: isLowEnd,
+          lowEndReason: lowEndReason,
+          glassActive: glassActive,
+          motion120Active: motion120Active,
+          snowEnabled: snowEnabled,
+          autocorrectEnabled: autocorrectEnabled,
+          heavySuitesEnabled: heavySuitesEnabled,
+          heavyTelemetryEnabled: heavyTelemetryEnabled
+        };
+
+        if (snowEnabled) {
+          var snowLink = document.createElement('link');
+          snowLink.rel = 'stylesheet';
+          snowLink.href = 'css/christmas-snow.css?v=1.0';
+          document.head.appendChild(snowLink);
         }
       } catch (_) {}
     })();
@@ -268,13 +352,24 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/favicons/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.json">
 </head>
-<body>
+<body class="login-page">
+<script>
+  (function() {
+    var s = window.__NEX_PREPAINT_STATE__;
+    var b = document.body;
+    if (!s || !b) return;
+    b.classList.toggle('nex-low-end', !!s.isLowEnd);
+    b.classList.toggle('nex-liquid-glass', !!s.glassActive);
+    b.classList.toggle('motion-120hz', !!s.motion120Active);
+    b.dataset.lowEndReason = s.lowEndReason || 'default-lightweight';
+  })();
+</script>
 <div id="nexLaunchSplash" aria-label="Restoring NEXCHAT session">
   <img src="logo.jpg" alt="NEXCHAT" class="nex-splash-logo" onerror="this.style.display='none'">
   <div class="nex-splash-title">NEXCHAT</div>
   <div class="nex-splash-sub">
     <i class="fa-solid fa-circle-notch fa-spin" style="color:#00ff88;"></i>
-    <span>Processing chat list in background...</span>
+    <span>Opening encrypted chats...</span>
   </div>
 </div>
 
@@ -283,7 +378,7 @@
      NEXCHAT (Cyan/Emerald) × CAMSHOT (Gold/Iris) => NEXSHOT
      "THE FUTURE IS RIGHT HERE"
      ============================================================ -->
-<div id="nexshotFusionOverlay" class="nexshot-fusion-overlay" style="display: none;" aria-label="NEXCHAT Quantum Cinematic Intro">
+<div id="nexshotFusionOverlay" class="nexshot-fusion-overlay fusion-completed" style="display: none;" aria-label="NEXCHAT Quantum Cinematic Intro">
   <canvas id="fusionCanvas" class="fusion-canvas"></canvas>
   <div class="fusion-radial-nebula"></div>
   <div class="fusion-scanline"></div>
@@ -508,11 +603,11 @@
       </a>
     </nav>
 
-    <footer class="login-legal-footer" style="margin-top: 10px; text-align: center; font-size: 11.5px; color: #64748b;">
+    <footer class="login-legal-footer" style="margin-top: 10px; text-align: center; font-size: 11.5px; color: #94a3b8;">
       <span>By accessing NEXCHAT, you agree to our </span>
-      <a href="terms.html" style="color: #00f3ff; text-decoration: none; font-weight: 600;">Terms</a>
+      <a href="terms.html" style="color: #e2e8f0; text-decoration: underline; text-underline-offset: 2px; font-weight: 600;">Terms</a>
       <span> • </span>
-      <a href="privacy.html" style="color: #00ff66; text-decoration: none; font-weight: 600;">Privacy Policy</a>
+      <a href="privacy.html" style="color: #e2e8f0; text-decoration: underline; text-underline-offset: 2px; font-weight: 600;">Privacy Policy</a>
     </footer>
 
     <div id="result"  class="result-box" role="status" aria-live="polite"></div>
@@ -600,34 +695,58 @@
 </footer>
 
 <script defer src="./src/js/nex-crashlytics.js"></script>
-<script defer src="./src/js/christmas-snow.js?v=1.0"></script>
-<script type="module" src="./src/js/nexchat-auto-heal-client.js"></script>
-<script type="module" src="./src/js/nex-sentinel.js"></script>
 <script>window.__NEX_BUILD_ID__='__NEX_BUILD_ID_TOKEN__';</script>
 <script type="module" src="pwa-install.js?v=10.0"></script>
 <script type="module" src="firebase-config.js"></script>
 <script type="module" src="auth.js?v=10.0"></script>
-  <script>
-    (function initIndexCountdown() {
-      const targetTimestamp = new Date('2026-11-23T00:00:00+01:00').getTime();
-      const el = document.getElementById('indexConsoleCountdown');
+<script>
+  (function() {
+    var state = window.__NEX_PREPAINT_STATE__ || {};
+    function injectOptInScript(src, isModule) {
+      var s = document.createElement('script');
+      s.src = src;
+      if (isModule) s.type = 'module';
+      else s.defer = true;
+      document.body.appendChild(s);
+    }
+    if (state.snowEnabled) {
+      injectOptInScript('./src/js/christmas-snow.js?v=1.0', false);
+    }
+    if (state.heavyTelemetryEnabled) {
+      injectOptInScript('./src/js/nexchat-auto-heal-client.js', true);
+      injectOptInScript('./src/js/nex-sentinel.js', true);
+    }
+
+    var countdownStarted = false;
+    function startIndexCountdownOnce() {
+      if (countdownStarted) return;
+      var el = document.getElementById('indexConsoleCountdown');
       if (!el) return;
+      countdownStarted = true;
+      var targetTimestamp = new Date('2026-11-23T00:00:00+01:00').getTime();
       function tick() {
-        const diff = Math.max(0, targetTimestamp - Date.now());
-        const hours = Math.floor(diff / (1000 * 60 * 60));
-        const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-        const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-        const pad = n => String(n).padStart(2, '0');
-        if (diff <= 0) {
-          el.textContent = '🚀 PRE-LAUNCH ACTIVE';
-        } else {
-          el.textContent = `T-MINUS ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
-        }
+        var overlay = document.getElementById('nexshotFusionOverlay');
+        if (overlay && overlay.style.display === 'none') return;
+        var diff = Math.max(0, targetTimestamp - Date.now());
+        var hours = Math.floor(diff / (1000 * 60 * 60));
+        var minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+        var seconds = Math.floor((diff % (1000 * 60)) / 1000);
+        var pad = function(n) { return String(n).padStart(2, '0'); };
+        el.textContent = diff <= 0 ? '🚀 PRE-LAUNCH ACTIVE' : 'T-MINUS ' + pad(hours) + ':' + pad(minutes) + ':' + pad(seconds);
       }
       setInterval(tick, 1000);
       tick();
-    })();
-  </script>
+    }
+    if (window.location.search.indexOf('intro=true') !== -1) {
+      startIndexCountdownOnce();
+    } else {
+      var replayBtn = document.getElementById('replayFusionBtn');
+      if (replayBtn) {
+        replayBtn.addEventListener('click', startIndexCountdownOnce, { once: true });
+      }
+    }
+  })();
+</script>
 </body>
 </html>
 

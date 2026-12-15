@@ -7498,17 +7498,30 @@ body.bubble-theme-minimal-slate .message-bubble.received, body.bubble-theme-mini
 .msg-translate-btn,
 .reaction-quick-btn.msg-translate-btn,
 .nex-msg-translate-btn {
-  font-size: 6px !important;
-  padding: 0 2px !important;
-  min-width: 10px !important;
-  min-height: 10px !important;
-  width: 11px !important;
-  height: 10px !important;
+  font-size: 8px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  width: auto !important;
+  height: auto !important;
   line-height: 1 !important;
-  border-radius: 2px !important;
+  border-radius: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  color: #00FFC6 !important;
+  opacity: 0.9 !important;
+  filter: drop-shadow(0 0 2px rgba(0, 255, 198, 0.5)) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
+}
+
+.msg-translate-btn i,
+.reaction-quick-btn.msg-translate-btn i,
+.nex-msg-translate-btn i {
+  font-size: 8px !important;
+  line-height: 1 !important;
 }
 
 /* Chat text size options (Pixel-perfect scale & zero-overlay geometry) */
@@ -20925,13 +20938,88 @@ textarea {
   contain: layout style;
 }
 
-/* Low-End Turbo Boost (Zero Blur, Zero Infinite GPU Loops) + Default Zero-Blur Scroll Protection */
-html.nex-low-end *,
-html.nex-low-end *::before,
-html.nex-low-end *::after,
-body.nex-low-end *,
-body.nex-low-end *::before,
-body.nex-low-end *::after,
+/* Low-End Turbo Boost (Zero Blur, Zero Ambient Infinite GPU Loops) + Default Zero-Blur Scroll Protection */
+html.nex-low-end .top-header,
+html.nex-low-end .chat-detail-header,
+html.nex-low-end .active-chat-header,
+html.nex-low-end .whatsapp-channel-header,
+html.nex-low-end .chat-options-dropdown,
+html.nex-low-end .chat-scroll-down-btn,
+html.nex-low-end .message-input-area,
+html.nex-low-end .message-form,
+html.nex-low-end .bottom-nav,
+html.nex-low-end .modal,
+html.nex-low-end .modal-content,
+html.nex-low-end .cyber-hub-modal,
+html.nex-low-end .cyber-hub-modal-content,
+html.nex-low-end .fab-action-sheet-panel,
+html.nex-low-end .more-sheet-panel,
+html.nex-low-end .mobile-more-sheet,
+html.nex-low-end .mobile-dropdown-menu,
+html.nex-low-end .search-overlay,
+html.nex-low-end .search-modal,
+html.nex-low-end .emoji-picker-popup,
+html.nex-low-end .slash-command-palette,
+html.nex-low-end .nex-quick-profile-card,
+html.nex-low-end .whatsapp-channel-card,
+html.nex-low-end .channel-spotlight-card,
+html.nex-low-end .status-preview-tool-btn,
+html.nex-low-end .status-attached-music-sticker,
+html.nex-low-end .message-bubble,
+html.nex-low-end .nex-msg-bubble,
+html.nex-low-end .group-msg-bubble,
+html.nex-low-end .nex-glass-preview-bubble,
+html.nex-low-end .chat-list-item,
+html.nex-low-end .messages-area,
+html.nex-low-end .status-story-card,
+html.nex-low-end .status-row-item,
+html.nex-low-end [class*="card"],
+html.nex-low-end [class*="dock"],
+html.nex-low-end [class*="pill"],
+html.nex-low-end [class*="drawer"],
+html.nex-low-end [class*="sheet"],
+html.nex-low-end [class*="header"],
+html.nex-low-end [class*="nav"],
+html.nex-low-end [class*="bar"],
+html.nex-low-end [class*="modal"],
+html.nex-low-end [class*="overlay"]:not(#nexLaunchSplash),
+html.nex-low-end [class*="popup"],
+html.nex-low-end [class*="popover"],
+html.nex-low-end [class*="panel"],
+body.nex-low-end .top-header,
+body.nex-low-end .chat-detail-header,
+body.nex-low-end .active-chat-header,
+body.nex-low-end .whatsapp-channel-header,
+body.nex-low-end .chat-options-dropdown,
+body.nex-low-end .chat-scroll-down-btn,
+body.nex-low-end .message-input-area,
+body.nex-low-end .message-form,
+body.nex-low-end .bottom-nav,
+body.nex-low-end .modal,
+body.nex-low-end .modal-content,
+body.nex-low-end .cyber-hub-modal,
+body.nex-low-end .cyber-hub-modal-content,
+body.nex-low-end .fab-action-sheet-panel,
+body.nex-low-end .more-sheet-panel,
+body.nex-low-end .mobile-more-sheet,
+body.nex-low-end .mobile-dropdown-menu,
+body.nex-low-end .search-overlay,
+body.nex-low-end .search-modal,
+body.nex-low-end .emoji-picker-popup,
+body.nex-low-end .slash-command-palette,
+body.nex-low-end .nex-quick-profile-card,
+body.nex-low-end .whatsapp-channel-card,
+body.nex-low-end .channel-spotlight-card,
+body.nex-low-end .status-preview-tool-btn,
+body.nex-low-end .status-attached-music-sticker,
+body.nex-low-end .message-bubble,
+body.nex-low-end .nex-msg-bubble,
+body.nex-low-end .group-msg-bubble,
+body.nex-low-end .nex-glass-preview-bubble,
+body.nex-low-end .chat-list-item,
+body.nex-low-end .messages-area,
+body.nex-low-end .status-story-card,
+body.nex-low-end .status-row-item,
 body:not(.nex-liquid-glass) [class*="card"],
 body:not(.nex-liquid-glass) [class*="dock"],
 body:not(.nex-liquid-glass) [class*="pill"],
@@ -20962,13 +21050,13 @@ body.nex-low-end #contactList li {
   contain: layout style;
 }
 
+/* Disable ambient/decorative infinite animations while preserving #nexLaunchSplash spinner, active recording/call indicators & modal transitions */
 html.nex-low-end .nex-msg-enter,
 html.nex-low-end .status-dot::before,
 html.nex-low-end .typing-dot,
-html.nex-low-end .audio-recording-beacon,
-html.nex-low-end .audio-timer,
-html.nex-low-end .audio-waveform-bars span,
 html.nex-low-end .nex-online-pulse,
+html.nex-low-end .extension-pulse-dot,
+html.nex-low-end .nex-dev-crest-ring,
 html.nex-low-end #chronex-ai-loading .ai-avatar i,
 html.nex-low-end #chronex-ai-loading .ai-typing-indicator span,
 html.nex-low-end .tick-pending,
@@ -20987,12 +21075,9 @@ html.nex-low-end .group-meta-pill.group-online-pill i,
 html.nex-low-end .chronex-scanline-fx,
 html.nex-low-end .chronex-progress-bar-fill,
 html.nex-low-end .chronex-pulse-dot,
-html.nex-low-end .live-vc-speaking-ring,
-html.nex-low-end .live-vc-active-beacon,
 html.nex-low-end .chronex-brief-refresh-pill,
 html.nex-low-end .chronex-brief-refresh-dot,
 html.nex-low-end .fa-spin-slow,
-html.nex-low-end .btn-stegano-record.recording,
 html.nex-low-end .nex-typing-indicator .hash-dot,
 html.nex-low-end .chronex-neural-dot,
 html.nex-low-end .chronex-voice-waveform.animating span,
@@ -21000,10 +21085,9 @@ html.nex-low-end .token-balance-skeleton,
 body.nex-low-end .nex-msg-enter,
 body.nex-low-end .status-dot::before,
 body.nex-low-end .typing-dot,
-body.nex-low-end .audio-recording-beacon,
-body.nex-low-end .audio-timer,
-body.nex-low-end .audio-waveform-bars span,
 body.nex-low-end .nex-online-pulse,
+body.nex-low-end .extension-pulse-dot,
+body.nex-low-end .nex-dev-crest-ring,
 body.nex-low-end #chronex-ai-loading .ai-avatar i,
 body.nex-low-end #chronex-ai-loading .ai-typing-indicator span,
 body.nex-low-end .tick-pending,
@@ -21022,12 +21106,9 @@ body.nex-low-end .group-meta-pill.group-online-pill i,
 body.nex-low-end .chronex-scanline-fx,
 body.nex-low-end .chronex-progress-bar-fill,
 body.nex-low-end .chronex-pulse-dot,
-body.nex-low-end .live-vc-speaking-ring,
-body.nex-low-end .live-vc-active-beacon,
 body.nex-low-end .chronex-brief-refresh-pill,
 body.nex-low-end .chronex-brief-refresh-dot,
 body.nex-low-end .fa-spin-slow,
-body.nex-low-end .btn-stegano-record.recording,
 body.nex-low-end .nex-typing-indicator .hash-dot,
 body.nex-low-end .chronex-neural-dot,
 body.nex-low-end .chronex-voice-waveform.animating span,

@@ -10238,31 +10238,38 @@ body.bubble-theme-neon-onyx .message-bubble.received {
   opacity: 0.9;
 }
 
-/* TRANSLATION BUTTON & BOX IN CHATS (ULTRA-COMPACT 1/8TH SCALE) */
+/* TRANSLATION BUTTON & BOX IN CHATS (MATCHING 8PX ENCRYPTION ICON SCALE) */
 .nex-msg-translate-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(0, 255, 157, 0.2);
-  color: #00ff9d;
-  font-size: 7px;
+  background: transparent;
+  border: none;
+  color: #00FFC6;
+  font-size: 8px;
   line-height: 1;
-  padding: 1px 2px;
-  min-width: 13px;
-  min-height: 11px;
-  border-radius: 3px;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-top: 1px;
-  opacity: 0.72;
-  transition: opacity 0.15s, background-color 0.15s, border-color 0.15s;
+  margin: 0;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 2px rgba(0, 255, 198, 0.5));
+  transition: opacity 0.15s ease;
   user-select: none;
+}
+
+.nex-msg-translate-btn i {
+  font-size: 8px;
+  line-height: 1;
 }
 
 .nex-msg-translate-btn:hover {
   opacity: 1;
-  background: rgba(0, 255, 157, 0.16);
-  border-color: #00ff9d;
+  background: transparent;
 }
 
 .nex-translated-box {
@@ -10498,39 +10505,124 @@ body.bubble-theme-neon-onyx .message-bubble.received {
 
 /* ==========================================================================
    LOW-END PERFORMANCE MODE OVERRIDES (chat2.css)
+   Targeted zero-blur & decorative infinite animation guardrails.
+   Preserves active call/recording indicators, modal transitions, and R3 8px #00FFC6 translate icons.
    ========================================================================== */
+html.nex-low-end .live-dot,
+html.nex-low-end .spectrum-bar,
+html.nex-low-end .speaker-card.active-speaker .speaker-live-ring,
+html.nex-low-end .radar-sweep-hand,
+html.nex-low-end .radar-peer-blip .blip-dot,
+html.nex-low-end .chat-reload-dot,
+html.nex-low-end .cyber-clip-live-badge .live-dot,
+html.nex-low-end .daily-lootbox-btn,
+html.nex-low-end .lootbox-ready-dot,
+html.nex-low-end .lootbox-crate-graphic.opening .crate-cube,
+html.nex-low-end .lootbox-crate-graphic:hover .crate-cube,
+html.nex-low-end .token-rain-crate-icon.active-pulsing,
+html.nex-low-end .biometric-scanner-orb.scanning .scanner-laser-line,
+html.nex-low-end .stage-speaker-card.speaking-active .speaker-speaking-ring,
+html.nex-low-end .radar-sweep-beam,
+html.nex-low-end .radar-proximity-ring,
+html.nex-low-end .synth-preview-stage.auditioning .synth-wave-bar,
 body.nex-low-end .live-dot,
 body.nex-low-end .spectrum-bar,
 body.nex-low-end .speaker-card.active-speaker .speaker-live-ring,
 body.nex-low-end .radar-sweep-hand,
 body.nex-low-end .radar-peer-blip .blip-dot,
 body.nex-low-end .chat-reload-dot,
-body.nex-low-end .audio-recording-beacon,
-body.nex-low-end .incoming-btn.accept-btn,
 body.nex-low-end .cyber-clip-live-badge .live-dot,
 body.nex-low-end .daily-lootbox-btn,
+body.nex-low-end .lootbox-ready-dot,
+body.nex-low-end .lootbox-crate-graphic.opening .crate-cube,
 body.nex-low-end .lootbox-crate-graphic:hover .crate-cube,
 body.nex-low-end .token-rain-crate-icon.active-pulsing,
 body.nex-low-end .biometric-scanner-orb.scanning .scanner-laser-line,
-body.nex-low-end .call-dock-btn.sharing,
-body.nex-low-end .voice-dictate-btn:hover,
 body.nex-low-end .stage-speaker-card.speaking-active .speaker-speaking-ring,
 body.nex-low-end .radar-sweep-beam,
 body.nex-low-end .radar-proximity-ring,
-body.nex-low-end .synth-preview-stage.auditioning .synth-wave-bar,
-body.nex-low-end .nex-floating-call-dock .mini-dock-live-dot,
-body.nex-low-end .speaking-halo {
+body.nex-low-end .synth-preview-stage.auditioning .synth-wave-bar {
   animation: none !important;
 }
 
+html.nex-low-end .streak-modal-backdrop,
+html.nex-low-end .streak-modal-overlay,
+html.nex-low-end .ghost-dropdown-menu,
+html.nex-low-end .soundboard-dock,
+html.nex-low-end .soundboard-modal,
+html.nex-low-end .audio-modal-backdrop,
+html.nex-low-end .spaces-modal-backdrop,
+html.nex-low-end .audio-studio-modal,
+html.nex-low-end .cyberdrop-modal-backdrop,
+html.nex-low-end .cyber-drop-modal,
+html.nex-low-end .cipher-modal-backdrop,
+html.nex-low-end .cipher-modal,
+html.nex-low-end .chat-reload-pill,
+html.nex-low-end .predictive-word-bar,
+html.nex-low-end .sticker-store-modal,
+html.nex-low-end .sticker-studio-modal,
+html.nex-low-end .call-choice-modal,
+html.nex-low-end .incoming-call-modal,
+html.nex-low-end .active-call-dock,
+html.nex-low-end .cyber-clip-hud-backdrop,
+html.nex-low-end .clip-mute-badge,
+html.nex-low-end .cyber-modal-backdrop,
+html.nex-low-end .biometric-lock-overlay,
+html.nex-low-end .live-call-subtitles-box,
+html.nex-low-end .ar-mask-selector-menu,
+html.nex-low-end .call-spectrum-wrap,
+html.nex-low-end .message-hover-actions,
+html.nex-low-end .message-input-area,
+html.nex-low-end .nex-floating-call-dock,
+html.nex-low-end .nex-locked-auth-overlay,
+html.nex-low-end .nex-modal-backdrop,
+html.nex-low-end .stage-modal-content,
+html.nex-low-end .nex-auth-card,
+body.nex-low-end .streak-modal-backdrop,
 body.nex-low-end .streak-modal-overlay,
+body.nex-low-end .ghost-dropdown-menu,
+body.nex-low-end .soundboard-dock,
 body.nex-low-end .soundboard-modal,
+body.nex-low-end .audio-modal-backdrop,
+body.nex-low-end .spaces-modal-backdrop,
 body.nex-low-end .audio-studio-modal,
+body.nex-low-end .cyberdrop-modal-backdrop,
 body.nex-low-end .cyber-drop-modal,
+body.nex-low-end .cipher-modal-backdrop,
 body.nex-low-end .cipher-modal,
+body.nex-low-end .chat-reload-pill,
+body.nex-low-end .predictive-word-bar,
+body.nex-low-end .sticker-store-modal,
+body.nex-low-end .sticker-studio-modal,
+body.nex-low-end .call-choice-modal,
+body.nex-low-end .incoming-call-modal,
+body.nex-low-end .active-call-dock,
+body.nex-low-end .cyber-clip-hud-backdrop,
+body.nex-low-end .clip-mute-badge,
+body.nex-low-end .cyber-modal-backdrop,
+body.nex-low-end .biometric-lock-overlay,
+body.nex-low-end .live-call-subtitles-box,
+body.nex-low-end .ar-mask-selector-menu,
+body.nex-low-end .call-spectrum-wrap,
+body.nex-low-end .message-hover-actions,
+body.nex-low-end .message-input-area,
 body.nex-low-end .nex-floating-call-dock,
+body.nex-low-end .nex-locked-auth-overlay,
+body.nex-low-end .nex-modal-backdrop,
 body.nex-low-end .stage-modal-content,
-body.nex-low-end .nex-auth-card {
+body.nex-low-end .nex-auth-card,
+body:not(.nex-liquid-glass) .streak-modal-backdrop,
+body:not(.nex-liquid-glass) .ghost-dropdown-menu,
+body:not(.nex-liquid-glass) .soundboard-dock,
+body:not(.nex-liquid-glass) .audio-modal-backdrop,
+body:not(.nex-liquid-glass) .spaces-modal-backdrop,
+body:not(.nex-liquid-glass) .cyberdrop-modal-backdrop,
+body:not(.nex-liquid-glass) .cipher-modal-backdrop,
+body:not(.nex-liquid-glass) .chat-reload-pill,
+body:not(.nex-liquid-glass) .predictive-word-bar,
+body:not(.nex-liquid-glass) .cyber-modal-backdrop,
+body:not(.nex-liquid-glass) .message-input-area,
+body:not(.nex-liquid-glass) .nex-floating-call-dock {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: none !important;

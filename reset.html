@@ -14,17 +14,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="login.css">
-  <link rel="stylesheet" href="css/christmas-snow.css?v=1.0">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
   <link rel="apple-touch-icon" href="/favicons/apple-touch-icon.png">
   <style>
     .verified-email-card {
-      background: rgba(0, 240, 118, 0.08);
-      border: 1px solid rgba(0, 240, 118, 0.3);
+      background: #141821;
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 12px;
       padding: 12px 16px;
-      margin-bottom: 20px;
+      margin-bottom: 16px;
       display: flex;
       align-items: center;
       gap: 12px;
@@ -32,17 +31,17 @@
       color: #cbd5e1;
     }
     .verified-email-card i {
-      color: #00f076;
-      font-size: 18px;
+      color: #cbd5e1;
+      font-size: 17px;
     }
     .verified-email-card strong {
-      color: #ffffff;
-      font-family: monospace;
+      color: #f8fafc;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 13.5px;
     }
     .pass-toggle-btn {
       position: absolute;
-      right: 14px;
+      right: 12px;
       top: 50%;
       transform: translateY(-50%);
       background: none;
@@ -50,13 +49,15 @@
       color: #64748b;
       cursor: pointer;
       padding: 6px;
-      transition: color 0.2s ease;
+      border-radius: 6px;
+      transition: color 0.16s ease, background-color 0.16s ease;
     }
     .pass-toggle-btn:hover {
-      color: #00f076;
+      color: #f8fafc;
+      background: rgba(255, 255, 255, 0.06);
     }
     .strength-wrapper {
-      margin: -6px 0 18px;
+      margin: -2px 0 12px;
     }
     .strength-labels {
       display: flex;
@@ -75,7 +76,7 @@
     .strength-bar-fill {
       height: 100%;
       width: 0%;
-      background: #fe2c55;
+      background: #ef4444;
       transition: width 0.3s ease, background 0.3s ease;
     }
     .code-input-field {
@@ -84,35 +85,36 @@
       font-size: 20px !important;
       font-weight: 800 !important;
       text-align: center !important;
-      color: #00ff88 !important;
+      color: #f8fafc !important;
     }
     .code-input-field::placeholder {
       letter-spacing: 6px;
       font-family: monospace;
-      color: #334155;
+      color: #475569;
     }
     .code-actions-cluster {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-top: 14px;
+      margin-top: 12px;
       font-size: 12px;
     }
     .code-action-link {
       background: none;
       border: none;
-      color: #00d4ff;
+      color: #cbd5e1;
       cursor: pointer;
       text-decoration: underline;
+      text-underline-offset: 2px;
       padding: 4px;
       font-size: 12px;
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      transition: opacity 0.2s;
+      transition: color 0.16s ease;
     }
     .code-action-link:hover {
-      opacity: 0.8;
+      color: #ffffff;
     }
     .code-action-link.secondary {
       color: #94a3b8;
@@ -124,7 +126,7 @@
     }
   </style>
 </head>
-<body>
+<body class="reset-page">
 
 <div class="ambient-glow ambient-glow-1"></div>
 <div class="ambient-glow ambient-glow-2"></div>
@@ -142,7 +144,7 @@
           <img src="logo.jpg" class="brand-logo" alt="NEXCHAT Logo">
         </a>
       </div>
-      <h1 class="brand-title" id="pageTitle">RESET PASSWORD</h1>
+      <h1 class="brand-title" id="pageTitle">Reset Password</h1>
       <p class="brand-subtitle" id="pageSubtitle">Enter your registered email to receive a secure password reset link.</p>
     </div>
 
@@ -270,7 +272,6 @@
   <p>CREATED BY <span class="dev-name">NEXO-TECH</span> | POWERED BY <span class="dev-team">NEXCHAT_DEV TEAMS</span></p>
 </footer>
 
-<script defer src="./src/js/christmas-snow.js?v=1.0"></script>
 <script type="module" src="pwa-install.js"></script>
 <script type="module" src="firebase-config.js"></script>
 
@@ -393,9 +394,9 @@
 
       if (val.length < 6) {
         strengthBar.style.width = '15%';
-        strengthBar.style.background = '#fe2c55';
+        strengthBar.style.background = '#ef4444';
         strengthText.textContent = 'Too Short';
-        strengthText.style.color = '#fe2c55';
+        strengthText.style.color = '#ef4444';
       } else if (score <= 2) {
         strengthBar.style.width = '35%';
         strengthBar.style.background = '#f59e0b';
@@ -403,14 +404,14 @@
         strengthText.style.color = '#f59e0b';
       } else if (score <= 4) {
         strengthBar.style.width = '70%';
-        strengthBar.style.background = '#00d4ff';
+        strengthBar.style.background = '#94a3b8';
         strengthText.textContent = 'Good';
-        strengthText.style.color = '#00d4ff';
+        strengthText.style.color = '#cbd5e1';
       } else {
         strengthBar.style.width = '100%';
-        strengthBar.style.background = '#00f076';
+        strengthBar.style.background = '#157f4b';
         strengthText.textContent = 'Strong & Secure';
-        strengthText.style.color = '#00f076';
+        strengthText.style.color = '#4ade80';
       }
     });
   }

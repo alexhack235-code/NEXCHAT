@@ -29,9 +29,18 @@
   const MAX_LOG_ENTRIES = 50;
   const REPORT_THROTTLE_MS = 8000;
 
+  const __isHeavyTelemetryEnabled = () => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('nex_heavy_telemetry_enabled') === 'true';
+    } catch (_) {
+      return false;
+    }
+  };
+
   class NexSentinelEngine {
     constructor() {
       this.isInitialized = false;
+      this.telemetryActive = false;
       this.ringBuffer = [];
       this.lastReportTime = 0;
       this.recentSignatures = new Set();
@@ -44,6 +53,25 @@
     init() {
       if (this.isInitialized) return;
       this.isInitialized = true;
+
+      // Always bind Ctrl + Shift + S to toggle Diagnostic HUD on demand
+      window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'S' || e.key === 's')) {
+          e.preventDefault();
+          this.toggleDiagnosticHUD();
+        }
+      });
+
+      if (!__isHeavyTelemetryEnabled()) {
+        return;
+      }
+
+      this.enableHeavyTelemetry();
+    }
+
+    enableHeavyTelemetry() {
+      if (this.telemetryActive) return;
+      this.telemetryActive = true;
 
       // Load cached logs
       this.loadCachedLogs();
@@ -97,14 +125,6 @@
         } catch (_) {}
         origConsoleError.apply(console, args);
       };
-
-      // 4. Keyboard Shortcut: Ctrl + Shift + S to toggle Diagnostic HUD
-      window.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'S' || e.key === 's')) {
-          e.preventDefault();
-          this.toggleDiagnosticHUD();
-        }
-      });
 
       this.init24x7Guardian();
       if (__isNexDebug()) console.log('[NEX-SENTINEL] Autonomous Crash Guardian & Telemetry Engine Online.');
@@ -268,7 +288,11 @@
       this.refreshHUDDisplay();
     }
 
-    runSelfHealingSweep() {
+    triggerSelfHealing(reason) {
+      return this.runSelfHealingSweep(reason);
+    }
+
+    runSelfHealingSweep(reason) {
       try {
         let sweepActions = 0;
 
@@ -354,6 +378,9 @@
     }
 
     toggleDiagnosticHUD() {
+      if (this.ringBuffer.length === 0) {
+        this.loadCachedLogs();
+      }
       let hud = document.getElementById('nexSentinelHUD');
       if (hud) {
         hud.style.display = (hud.style.display === 'none' || !hud.style.display) ? 'flex' : 'none';

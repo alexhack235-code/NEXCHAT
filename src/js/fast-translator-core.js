@@ -91,10 +91,40 @@ class FastTranslationLRUCache {
 export const translationLRU = new FastTranslationLRUCache(5000);
 
 // ---------------------------------------------------------------------------
-// TIER 1: HIGH-FREQUENCY MULTI-LANGUAGE PHRASE DICTIONARY (O(1) 0ms MATCH)
+// TIER 1: HIGH-FREQUENCY MULTI-LANGUAGE PHRASE DICTIONARY (LAZY-LOADED ON DEMAND)
 // ---------------------------------------------------------------------------
-import { EXPANDED_MULTILINGUAL_DICTIONARY, resolveCountryToLanguage } from './multilingual-dictionary.js';
-export { EXPANDED_MULTILINGUAL_DICTIONARY, resolveCountryToLanguage };
+export let EXPANDED_MULTILINGUAL_DICTIONARY = {};
+let _loadedDict = null;
+let _resolveCountryToLanguage = null;
+let _dictLoadPromise = null;
+
+export function resolveCountryToLanguage(country) {
+  return typeof _resolveCountryToLanguage === 'function' ? _resolveCountryToLanguage(country) : null;
+}
+
+export async function loadMultilingualDictionary() {
+  if (_loadedDict) return _loadedDict;
+  if (!_dictLoadPromise) {
+    _dictLoadPromise = import('./multilingual-dictionary.js')
+      .then((mod) => {
+        const dict = mod.EXPANDED_MULTILINGUAL_DICTIONARY || mod.default || {};
+        _loadedDict = dict;
+        _resolveCountryToLanguage = typeof mod.resolveCountryToLanguage === 'function'
+          ? mod.resolveCountryToLanguage
+          : null;
+        EXPANDED_MULTILINGUAL_DICTIONARY = dict;
+        if (typeof window !== 'undefined') {
+          window.EXPANDED_MULTILINGUAL_DICTIONARY = dict;
+        }
+        return dict;
+      })
+      .catch((err) => {
+        _dictLoadPromise = null;
+        return null;
+      });
+  }
+  return _dictLoadPromise;
+}
 
 // ---------------------------------------------------------------------------
 // LANGUAGE CODE NORMALIZER (< 0.001ms) - RESOLVES ALL 195 WORLD COUNTRIES
@@ -226,50 +256,56 @@ export function fastTranslateSync(rawText, targetLang = 'es') {
   const cached = translationLRU.get(cacheKey) || translationLRU.get(`${targetLang}:${lower}`);
   if (cached) return cached;
 
-  const langKey = EXPANDED_MULTILINGUAL_DICTIONARY[normLang] ? normLang : targetLang;
-  const dict = EXPANDED_MULTILINGUAL_DICTIONARY[langKey];
-  if (dict) {
-    const dictMap = getLangDictMap(langKey, dict);
-    const stripped = lower.replace(punctStripRegex, '').trim();
+  const dictSource = _loadedDict;
+  if (dictSource) {
+    const langKey = dictSource[normLang] ? normLang : targetLang;
+    const dict = dictSource[langKey];
+    if (dict) {
+      const dictMap = getLangDictMap(langKey, dict);
+      const stripped = lower.replace(punctStripRegex, '').trim();
 
-    // 1. Direct O(1) whole-phrase or sentence match (< 0.005ms)
-    const directHit = dictMap.get(lower) || (stripped ? dictMap.get(stripped) : undefined);
-    if (directHit) {
-      translationLRU.set(cacheKey, directHit);
-      return directHit;
-    }
+      // 1. Direct O(1) whole-phrase or sentence match (< 0.005ms)
+      const directHit = dictMap.get(lower) || (stripped ? dictMap.get(stripped) : undefined);
+      if (directHit) {
+        translationLRU.set(cacheKey, directHit);
+        return directHit;
+      }
 
-    // 2. Greedy bigram + unigram tokenized assembly for short phrases (<= 8 words)
-    if (stripped) {
-      const tokens = stripped.split(tokenRegexSplit);
-      if (tokens.length >= 2 && tokens.length <= 8) {
-        const parts = [];
-        let ok = true;
-        for (let i = 0; i < tokens.length;) {
-          if (i + 1 < tokens.length) {
-            const bigram = `${tokens[i]} ${tokens[i + 1]}`;
-            const biHit = dictMap.get(bigram);
-            if (biHit) {
-              parts.push(biHit);
-              i += 2;
-              continue;
+      // 2. Greedy bigram + unigram tokenized assembly for short phrases (<= 8 words)
+      if (stripped) {
+        const tokens = stripped.split(tokenRegexSplit);
+        if (tokens.length >= 2 && tokens.length <= 8) {
+          const parts = [];
+          let ok = true;
+          for (let i = 0; i < tokens.length;) {
+            if (i + 1 < tokens.length) {
+              const bigram = `${tokens[i]} ${tokens[i + 1]}`;
+              const biHit = dictMap.get(bigram);
+              if (biHit) {
+                parts.push(biHit);
+                i += 2;
+                continue;
+              }
             }
+            const uniHit = dictMap.get(tokens[i]);
+            if (!uniHit) {
+              ok = false;
+              break;
+            }
+            parts.push(uniHit);
+            i += 1;
           }
-          const uniHit = dictMap.get(tokens[i]);
-          if (!uniHit) {
-            ok = false;
-            break;
+          if (ok && parts.length > 0) {
+            const assembled = parts.join(' ');
+            translationLRU.set(cacheKey, assembled);
+            return assembled;
           }
-          parts.push(uniHit);
-          i += 1;
-        }
-        if (ok && parts.length > 0) {
-          const assembled = parts.join(' ');
-          translationLRU.set(cacheKey, assembled);
-          return assembled;
         }
       }
     }
+  } else {
+    // Trigger background lazy load for subsequent sync calls without blocking boot
+    loadMultilingualDictionary().catch(() => {});
   }
 
   // Instant fallback to parallel fast translation (< 300ms)
@@ -286,9 +322,16 @@ export async function fastTranslateAsync(rawText, targetLang = 'es') {
   const clean = rawText.trim();
   const normLang = normalizeLangCode(targetLang);
 
-  // Step 1: Check 0ms Instant Cache & Lexicon
-  const syncMatch = fastTranslateSync(clean, normLang);
+  // Step 1: Check 0ms Instant Cache & Lexicon (lazy-load dictionary on first translation call)
+  let syncMatch = fastTranslateSync(clean, normLang);
   if (syncMatch) return syncMatch;
+
+  if (!_loadedDict) {
+    await loadMultilingualDictionary();
+    const normAfterLoad = normalizeLangCode(targetLang);
+    syncMatch = fastTranslateSync(clean, normAfterLoad);
+    if (syncMatch) return syncMatch;
+  }
 
   const cacheKey = `${normLang}:${clean.toLowerCase()}`;
   const existingInFlight = inFlightTranslations.get(cacheKey);
@@ -431,5 +474,14 @@ if (typeof window !== 'undefined') {
   window.normalizeLangCode = normalizeLangCode;
   window.detectSourceLangCode = detectSourceLangCode;
   window.translationLRU = translationLRU;
+  window.loadMultilingualDictionary = loadMultilingualDictionary;
   window.EXPANDED_MULTILINGUAL_DICTIONARY = EXPANDED_MULTILINGUAL_DICTIONARY;
+  window.NexFastTranslator = {
+    translateText: fastTranslateAsync,
+    fastTranslateSync,
+    fastTranslateAsync,
+    loadMultilingualDictionary,
+    normalizeLangCode,
+    detectSourceLangCode
+  };
 }

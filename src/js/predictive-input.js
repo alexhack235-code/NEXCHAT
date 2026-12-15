@@ -665,11 +665,12 @@
       this._mounted = true;
       this.input.dataset.predictiveBound = 'true';
 
-      // 1. Enable standard keyboard autocomplete, autocorrect & spellcheck
-      this.input.setAttribute('autocomplete', 'on');
-      this.input.setAttribute('autocorrect', 'on');
+      // Respect user opt-in setting for auto-correction (OFF by default so typed words are never altered unexpectedly)
+      const acEnabled = this.isAutoCorrectEnabled();
+      this.input.setAttribute('autocomplete', acEnabled ? 'on' : 'off');
+      this.input.setAttribute('autocorrect', acEnabled ? 'on' : 'off');
       this.input.setAttribute('autocapitalize', 'sentences');
-      this.input.setAttribute('spellcheck', 'true');
+      this.input.setAttribute('spellcheck', acEnabled ? 'true' : 'false');
 
       // 2. Bind or build Predictive Word Bar
       let bar = document.getElementById('predictiveWordBar');
@@ -795,10 +796,22 @@
     }
 
     /**
+     * Checks whether inline auto-correction is explicitly enabled in Settings (OFF by default).
+     */
+    isAutoCorrectEnabled() {
+      try {
+        return localStorage.getItem('nex_autocorrect_enabled') === 'true' &&
+          localStorage.getItem('nexchat_autocorrect_sensitivity') !== 'off';
+      } catch (_) {
+        return false;
+      }
+    }
+
+    /**
      * Replaces misspelled word inline in 0ms upon Spacebar / Punctuation
      */
     tryInlineAutoCorrect(triggerChar) {
-      if (!this.input) return false;
+      if (!this.input || !this.isAutoCorrectEnabled()) return false;
       const val = this.input.value;
       const cursorPos = this.input.selectionStart;
       if (cursorPos === null || cursorPos === undefined || cursorPos === 0) return false;

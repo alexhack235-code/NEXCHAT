@@ -23,7 +23,34 @@ const MODAL_ROOT_SELECTOR = [
   '.nex-ext-modal-backdrop',
   '.channels-modal-overlay',
   '.whatsapp-channel-route',
-  '[class*="-modal"]',
+  '.vc-modal-backdrop',
+  '.nex-bc-modal-backdrop',
+  '.nex-cr-modal-backdrop',
+  '.nex-poll-modal',
+  '.nex-mood-modal-backdrop',
+  '.nex-gv-picker-backdrop',
+  '.calls-modal-backdrop',
+  '.chronex-brief-modal-backdrop',
+  '.cipher-modal-backdrop',
+  '.cipher-vault-modal-backdrop',
+  '.cyberdrop-modal-backdrop',
+  '.live-vc-transcript-modal-backdrop',
+  '.nexbot-modal-backdrop',
+  '.radar-modal-backdrop',
+  '.spaces-modal-backdrop',
+  '.streak-modal-backdrop',
+  '.ghost-vault-modal',
+  '.media-lightbox-modal',
+  '.search-modal',
+  '.photo-composer-modal',
+  '.status-music-picker-modal',
+  '.status-viewer-modal',
+  '.cyber-drop-modal',
+  '.cyber-streak-modal',
+  '.neural-radar-modal',
+  '.nexbot-studio-modal',
+  '.audio-spaces-modal',
+  '.cipher-vault-modal',
   '#nexExtensionHubModal',
   '#nexConsentModal',
   '#extensionsDrawer',
@@ -354,7 +381,8 @@ class NexMobileAuditRuntimeController {
       if (el.classList.contains(cls)) return false;
     }
 
-    const matchesKnown = el.matches(MODAL_ROOT_SELECTOR);
+    const hasModalSuffix = typeof el.className === 'string' && el.className.includes('-modal');
+    const matchesKnown = hasModalSuffix || el.matches(MODAL_ROOT_SELECTOR);
     if (!matchesKnown && el.getAttribute('aria-modal') !== 'true') return false;
 
     // Exclude decorative/non-overlay sub-elements inside another modal
@@ -509,6 +537,25 @@ class NexMobileAuditRuntimeController {
     this.openModalOrder.push(el);
   }
 
+  collectModalCandidates(root = document) {
+    const out = new Set();
+    if (!root || typeof root.querySelectorAll !== 'function') return out;
+    const matched = root.querySelectorAll(MODAL_ROOT_SELECTOR);
+    for (let i = 0; i < matched.length; i++) {
+      out.add(matched[i]);
+    }
+    if (root === document && document.body) {
+      const topChildren = document.body.children;
+      for (let i = 0; i < topChildren.length; i++) {
+        const child = topChildren[i];
+        if (child && !out.has(child) && ((typeof child.className === 'string' && child.className.includes('-modal')) || child.getAttribute?.('aria-modal') === 'true')) {
+          out.add(child);
+        }
+      }
+    }
+    return out;
+  }
+
   enforceSingleModalFor(activeModal) {
     if (!activeModal || this.isCoordinatingModals) return;
     this.runWithModalCoordination(() => {
@@ -521,7 +568,7 @@ class NexMobileAuditRuntimeController {
         }
       }
 
-      document.querySelectorAll(MODAL_ROOT_SELECTOR).forEach((candidate) => {
+      this.collectModalCandidates(document).forEach((candidate) => {
         if (!this.isModalRoot(candidate) || candidate === activeModal) return;
         if (activeModal.contains(candidate) || candidate.contains(activeModal)) return;
         if (this.isModalVisuallyOpen(candidate)) {
@@ -537,7 +584,7 @@ class NexMobileAuditRuntimeController {
     if (this.isCoordinatingModals) return;
     this.runWithModalCoordination(() => {
       const openModals = [];
-      document.querySelectorAll(MODAL_ROOT_SELECTOR).forEach((el) => {
+      this.collectModalCandidates(document).forEach((el) => {
         if (!this.isModalRoot(el)) return;
         if (this.isModalVisuallyOpen(el)) {
           openModals.push(el);
@@ -600,16 +647,18 @@ class NexMobileAuditRuntimeController {
   }
 
   installModalCoordinator() {
-    this.sweepAllModals();
-    const isLowEnd = document.documentElement?.classList.contains('nex-low-end');
-    if (isLowEnd && document.readyState !== 'complete') {
-      window.addEventListener('load', () => {
-        if (typeof window.requestIdleCallback === 'function') {
-          window.requestIdleCallback(() => this.sweepAllModals(), { timeout: 1200 });
-        } else {
-          setTimeout(() => this.sweepAllModals(), 400);
-        }
-      }, { once: true });
+    const isLowEnd = () => Boolean(
+      window.NexLowEndPerf?.isLowEndMode?.() ||
+      document.documentElement?.classList.contains('nex-low-end')
+    );
+    if (isLowEnd()) {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => this.sweepAllModals(), { timeout: 1200 });
+      } else {
+        setTimeout(() => this.sweepAllModals(), 180);
+      }
+    } else {
+      this.sweepAllModals();
     }
 
     const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll';
@@ -661,6 +710,7 @@ class NexMobileAuditRuntimeController {
       if (pendingSubtreeNodes.size > 0) {
         const nodes = Array.from(pendingSubtreeNodes);
         pendingSubtreeNodes.clear();
+        const lowEndActive = isLowEnd();
         for (let i = 0; i < nodes.length; i++) {
           const node = nodes[i];
           if (!node || !node.isConnected || node.nodeType !== 1) continue;
@@ -669,6 +719,13 @@ class NexMobileAuditRuntimeController {
             continue;
           }
           if (!node.firstElementChild) continue;
+          if (lowEndActive) {
+            const kids = node.children;
+            for (let j = 0; j < kids.length; j++) {
+              if (this.isModalRoot(kids[j])) handleModalCandidate(kids[j]);
+            }
+            continue;
+          }
           const nested = node.querySelectorAll(MODAL_ROOT_SELECTOR);
           for (let j = 0; j < nested.length; j++) {
             handleModalCandidate(nested[j]);
@@ -708,12 +765,13 @@ class NexMobileAuditRuntimeController {
         return;
       }
       if (flushRafId || subtreeDebounceTimer) return;
+      const delayMs = isLowEnd() ? 180 : 60;
       subtreeDebounceTimer = setTimeout(() => {
         subtreeDebounceTimer = 0;
         if (!flushRafId) {
           flushRafId = requestAnimationFrame(flushPendingModalMutations);
         }
-      }, 60);
+      }, delayMs);
     };
 
     const observer = new MutationObserver((mutations) => {
@@ -763,7 +821,8 @@ class NexMobileAuditRuntimeController {
         if (m.type === 'attributes') {
           if (!target || target.nodeType !== 1 || NON_MODAL_TAGS.has(target.tagName)) continue;
           if (ignoredContainerCache.has(target) || (target.id && FAST_IGNORE_IDS.has(target.id))) continue;
-          if (!target.matches?.(MODAL_ROOT_SELECTOR) && target.getAttribute?.('aria-modal') !== 'true') continue;
+          const targetClass = typeof target.className === 'string' ? target.className : '';
+          if (!targetClass.includes('-modal') && !target.matches?.(MODAL_ROOT_SELECTOR) && target.getAttribute?.('aria-modal') !== 'true') continue;
           if (isIgnoredTarget(target)) continue;
           if (!this.isModalRoot(target)) continue;
           const el = target;
@@ -825,22 +884,25 @@ class NexMobileAuditRuntimeController {
 
   patchCyberHubMismatch() {
     const attemptPatch = () => {
-      if (typeof window.toggleCyberHubModal !== 'function' || window.toggleCyberHubModal._nexPatched) return;
-      const orig = window.toggleCyberHubModal;
+      const fn = window.toggleCyberHubModal;
+      if (typeof fn !== 'function' || fn._nexPatched) return;
+      const orig = fn;
       const wrapped = (...args) => {
         const res = orig.apply(window, args);
-        const hub = document.getElementById('cyberHubModal') || document.getElementById('nexCyberHubModal');
-        if (hub && !document.getElementById('cyberHubModal')) {
-          const isOpen = this.isModalVisuallyOpen(hub);
+        const hub = document.getElementById('nexCyberHubModal') || document.getElementById('cyberHubModal');
+        if (hub) {
+          const forceState = typeof args[0] === 'boolean' ? args[0] : null;
+          const isOpen = forceState !== null ? forceState : this.isModalVisuallyOpen(hub);
           if (isOpen) {
-            this.runWithModalCoordination(() => this.markModalClosed(hub));
-          } else {
             this.enforceSingleModalFor(hub);
+          } else {
+            this.runWithModalCoordination(() => this.markModalClosed(hub));
           }
         }
         return res;
       };
       wrapped._nexPatched = true;
+      wrapped._nexHandlesForceState = Boolean(orig._nexHandlesForceState);
       window.toggleCyberHubModal = wrapped;
     };
 
