@@ -202,6 +202,26 @@
       "destination": "/chat.html"
     },
     {
+      "source": "/share",
+      "destination": "/share.html"
+    },
+    {
+      "source": "/channel/(.*)",
+      "destination": "/share.html"
+    },
+    {
+      "source": "/join/(.*)",
+      "destination": "/share.html"
+    },
+    {
+      "source": "/drop/(.*)",
+      "destination": "/share.html"
+    },
+    {
+      "source": "/s/(.*)",
+      "destination": "/share.html"
+    },
+    {
       "source": "/privacy",
       "destination": "/privacy.html"
     },

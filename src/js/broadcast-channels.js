@@ -3333,6 +3333,15 @@
         }
       });
 
+      if (!window._nexChannelPopstateBound) {
+        window._nexChannelPopstateBound = true;
+        window.addEventListener('popstate', () => {
+          if (this.activeFeedChannelId && !(window.history.state && window.history.state.channelRoute)) {
+            this.closeFeedModal();
+          }
+        });
+      }
+
       // 3-dots Menu Toggle
       document.getElementById('feedMenuBtn')?.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -4174,6 +4183,8 @@
       const channel = this.channels.find(c => c.id === channelId);
       if (!channel) return;
 
+      this._preChannelSection = document.querySelector('.nav-item.active')?.getAttribute('data-section')
+        || (document.getElementById('statusContainer')?.style.display !== 'none' ? 'updates' : 'chats');
       this.activeFeedChannelId = channelId;
       const modal = document.getElementById('channelFeedModal');
       if (!modal) return;
@@ -4439,7 +4450,8 @@
           const postId = btn.getAttribute('data-post-share');
           const post = posts.find(p => p.id === postId);
           if (post) {
-            const shareText = `Check out this update from ${channel.name} on NEXCHAT:\n\n"${post.text || 'Channel Media'}"\n\nhttps://nexchat-drab.vercel.app/channel/${channel.id}`;
+            const shareLink = this.getChannelShareLink(channel);
+            const shareText = `Check out this update from ${channel.name} on NEXCHAT:\n\n"${post.text || 'Channel Media'}"\n\n${shareLink}`;
             if (navigator.clipboard) {
               navigator.clipboard.writeText(shareText);
               if (window.showNotif) window.showNotif('Update link copied to clipboard', 'success');
@@ -4535,11 +4547,29 @@
       }
     }
 
+    getChannelShareLink(channel) {
+      if (!channel || !channel.id) return 'https://nexchat-47326.web.app/share';
+      if (window.NexPublicLinks && typeof window.NexPublicLinks.buildNexPublicLink === 'function') {
+        return window.NexPublicLinks.buildNexPublicLink({
+          type: 'channel',
+          id: channel.id,
+          name: channel.name,
+          handle: channel.handle,
+          description: channel.description,
+          privacy: channel.isPublic === false ? 'private' : 'public',
+          verified: Boolean(channel.isVerified),
+          count: Number(channel.followerCount || 0),
+          avatar: channel.avatar || ''
+        });
+      }
+      return `https://nexchat-47326.web.app/share?t=channel&id=${encodeURIComponent(channel.id)}`;
+    }
+
     handleCopyChannelLink() {
       if (!this.activeFeedChannelId) return;
       const channel = this.channels.find(c => c.id === this.activeFeedChannelId);
       if (!channel) return;
-      const link = `https://nexchat-drab.vercel.app/channel/${channel.id}`;
+      const link = this.getChannelShareLink(channel);
       if (navigator.clipboard) {
         navigator.clipboard.writeText(link).then(() => {
           if (window.showNotif) window.showNotif(`Channel link copied: ${channel.name}`, 'success');
@@ -4556,7 +4586,7 @@
       const shareData = {
         title: `${channel.name} on NEXCHAT`,
         text: `Follow the official ${channel.name} broadcast channel for updates!`,
-        url: `https://nexchat-drab.vercel.app/channel/${channel.id}`
+        url: this.getChannelShareLink(channel)
       };
       if (navigator.share) {
         navigator.share(shareData).catch(() => {});
@@ -4730,7 +4760,7 @@
       if (creatorEl) creatorEl.textContent = channel.creatorName || 'Official';
       const isPublic = channel.isPublic !== false;
       if (privLabel) privLabel.textContent = isPublic ? 'Public Channel' : 'Private Invite-Only';
-      if (linkEl) linkEl.textContent = `https://nexchat-drab.vercel.app/channel/${channel.id}`;
+      if (linkEl) linkEl.textContent = this.getChannelShareLink(channel);
 
       const isFollowing = this.followedChannelIds.has(channel.id);
       if (fBtn) fBtn.classList.toggle('following', isFollowing);
@@ -4943,8 +4973,10 @@
         modal.style.setProperty('display', 'none', 'important');
       }
 
-      // Restore Updates list and bottom nav
+      // Restore Updates / previous section and bottom nav cleanly (prevent black screen)
       document.body.classList.remove('channel-route-active');
+      const targetSection = this._preChannelSection || 'updates';
+      this._preChannelSection = null;
       const bottomNav = document.querySelector('.bottom-nav');
       if (bottomNav) bottomNav.style.removeProperty('display');
       const statusContainer = document.getElementById('statusContainer');
@@ -4952,11 +4984,55 @@
       const mainHeader = document.getElementById('mainHeader') || document.querySelector('.top-header') || document.querySelector('.chat-header');
       if (mainHeader) mainHeader.style.removeProperty('display');
 
+      if (typeof window.handleNavigation === 'function') {
+        try {
+          window.handleNavigation(targetSection);
+        } catch (navErr) {
+          console.warn('[Channels] handleNavigation restore fallback:', navErr);
+        }
+      } else if (statusContainer) {
+        statusContainer.style.setProperty('display', 'flex', 'important');
+      }
+
       const menu = document.getElementById('feedOptionsMenu');
       if (menu) menu.style.display = 'none';
 
       this.activeFeedChannelId = null;
       this.pendingMediaAttachment = null;
+
+      if (window.history.state && window.history.state.channelRoute) {
+        try {
+          window.history.replaceState({ ...(window.history.state || {}), channelRoute: false }, '', window.location.pathname + window.location.search);
+        } catch (_) {}
+      }
+    }
+
+    async openChannelById(channelId) {
+      if (!channelId) return false;
+      let existing = this.channels.find(c => c.id === channelId);
+      if (!existing) {
+        try {
+          const fs = window.nexFirestore || {};
+          const db = fs.db || window.db;
+          const docFn = fs.doc || window.doc;
+          const getDocFn = fs.getDoc || window.getDoc;
+          if (db && typeof docFn === 'function' && typeof getDocFn === 'function') {
+            const snap = await getDocFn(docFn(db, 'channels', channelId));
+            if (snap && snap.exists && snap.exists()) {
+              existing = { id: snap.id, ...snap.data(), posts: [] };
+              this.channels.push(existing);
+            }
+          }
+        } catch (err) {
+          console.warn('[Channels] Remote channel lookup notice:', err);
+        }
+      }
+      if (!existing) {
+        if (window.showNotif) window.showNotif('Channel not found or private', 'warning');
+        return false;
+      }
+      this.openChannelFeed(existing.id);
+      return true;
     }
 
   }

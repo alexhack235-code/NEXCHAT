@@ -10238,22 +10238,22 @@ body.bubble-theme-neon-onyx .message-bubble.received {
   opacity: 0.9;
 }
 
-/* TRANSLATION BUTTON & BOX IN CHATS */
+/* TRANSLATION BUTTON & BOX IN CHATS (ULTRA-COMPACT 1/8TH SCALE) */
 .nex-msg-translate-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(0, 255, 157, 0.22);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(0, 255, 157, 0.2);
   color: #00ff9d;
-  font-size: 10.5px;
+  font-size: 7px;
   line-height: 1;
-  padding: 2px 5px;
-  min-width: 22px;
-  min-height: 18px;
-  border-radius: 5px;
+  padding: 1px 2px;
+  min-width: 13px;
+  min-height: 11px;
+  border-radius: 3px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-top: 3px;
+  margin-top: 1px;
   opacity: 0.72;
   transition: opacity 0.15s, background-color 0.15s, border-color 0.15s;
   user-select: none;
@@ -10266,30 +10266,32 @@ body.bubble-theme-neon-onyx .message-bubble.received {
 }
 
 .nex-translated-box {
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  margin-top: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
   background: rgba(0, 255, 157, 0.06);
-  border-left: 3px solid #00ff9d;
-  font-size: 12.5px;
+  border-left: 1.5px solid #00ff9d;
+  font-size: 8px;
   color: #e6edf3;
-  line-height: 1.45;
+  line-height: 1.2;
   animation: nexFadeIn 0.2s ease-out;
 }
 
 .nex-trans-label {
-  font-size: 10px;
+  font-size: 6.5px;
   font-weight: 700;
   text-transform: uppercase;
   color: #00ff9d;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 3px;
-  letter-spacing: 0.5px;
+  gap: 3px;
+  margin-bottom: 1px;
+  letter-spacing: 0.3px;
 }
 
 .nex-trans-content {
+  font-size: 8px;
+  line-height: 1.2;
   color: #f0f6fc;
 }
 

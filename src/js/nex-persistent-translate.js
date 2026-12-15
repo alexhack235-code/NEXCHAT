@@ -132,29 +132,30 @@ export function restorePersistedTranslationsInDom(scopeEl) {
     if (saved.auto) {
       const showOrig = localStorage.getItem('nex_auto_translate_show_original') !== 'false';
       card.className = 'auto-translated-card';
+      card.style.cssText = 'margin-top:2px;padding:2px 5px;background:rgba(0,242,255,0.06);border-left:1.5px solid #00f2ff;border-radius:4px;font-size:7.5px;line-height:1.2;color:#e2e8f0;max-width:100%;box-sizing:border-box;';
       card.innerHTML = `
-        <div class="auto-trans-badge">
-          <i class="fa-solid fa-language"></i> NEX TRANSLATE (${escapeHtmlSafe(String(saved.target || 'EN').toUpperCase())})
+        <div class="auto-trans-badge" style="font-size:6.5px;padding:0;margin-bottom:1px;line-height:1.1;color:#00f2ff;font-weight:700;display:inline-flex;align-items:center;gap:3px;">
+          <i class="fa-solid fa-language" style="font-size:7px;"></i> ${escapeHtmlSafe(String(saved.target || 'EN').toUpperCase())}
         </div>
-        <div class="auto-trans-text" style="color: #f8fafc; font-size: 13.5px; line-height: 1.45;">${escapeHtmlSafe(saved.translated)}</div>
-        ${saved.rawText ? `<div class="auto-trans-original" style="display: ${showOrig ? 'block' : 'none'};">Original: "${escapeHtmlSafe(saved.rawText)}"</div>` : ''}
+        <div class="auto-trans-text" style="color:#f8fafc;font-size:8px;line-height:1.2;">${escapeHtmlSafe(saved.translated)}</div>
+        ${saved.rawText ? `<div class="auto-trans-original" style="display:${showOrig ? 'block' : 'none'};font-size:6.5px;line-height:1.15;opacity:0.7;">"${escapeHtmlSafe(saved.rawText)}"</div>` : ''}
       `;
       bubble.dataset.autoTranslated = 'true';
       bubble.dataset.isTranslated = 'true';
     } else {
       card.className = 'inline-msg-translation-card';
-      card.style.cssText = 'margin-top: 6px; padding: 7px 10px; background: rgba(0, 242, 255, 0.08); border-left: 2px solid #00f2ff; border-radius: 6px; font-size: 12px; color: #e2e8f0; max-width: 100%; box-sizing: border-box;';
+      card.style.cssText = 'margin-top:2px;padding:2px 5px;background:rgba(0,242,255,0.06);border-left:1.5px solid #00f2ff;border-radius:4px;font-size:7.5px;line-height:1.2;color:#e2e8f0;max-width:100%;box-sizing:border-box;';
       card.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;font-size:10.5px;font-weight:700;color:#00f2ff;text-transform:uppercase;">
-          <div style="display:flex;align-items:center;gap:4px;">
-            <i class="fa-solid fa-language"></i>
-            <span class="inline-trans-label">NEX Engine (${escapeHtmlSafe(String(saved.target || 'EN').toUpperCase())})</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:1px;font-size:6.5px;line-height:1.1;font-weight:700;color:#00f2ff;text-transform:uppercase;">
+          <div style="display:flex;align-items:center;gap:2px;">
+            <i class="fa-solid fa-language" style="font-size:7px;"></i>
+            <span class="inline-trans-label">${escapeHtmlSafe(String(saved.target || 'EN').toUpperCase())}</span>
           </div>
-          <button type="button" class="inline-trans-close-btn" title="Dismiss" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:#94a3b8;cursor:pointer;min-width:26px;min-height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;">
+          <button type="button" class="inline-trans-close-btn" title="Dismiss" style="background:transparent;border:none;color:#94a3b8;cursor:pointer;padding:0 2px;min-width:12px;min-height:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;font-size:7px;">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
-        <div class="inline-trans-content" style="font-size:12.5px;line-height:1.45;color:#f8fafc;word-break:normal;">${escapeHtmlSafe(saved.translated)}</div>
+        <div class="inline-trans-content" style="font-size:8px;line-height:1.2;color:#f8fafc;word-break:normal;">${escapeHtmlSafe(saved.translated)}</div>
       `;
       card.querySelector('.inline-trans-close-btn')?.addEventListener('click', (ev) => {
         ev.stopPropagation();

@@ -13,7 +13,7 @@ service cloud.firestore {
     //   - Clans, Clan Invites, Clips, Moderation, Trust Scores, Telemetry & Audit Logs
     //   - Nexbot Configs, Security Scan Logs, Quarantine Vault, Rate Limits, Sessions
     //   - User/App Settings, Gamification, Badges, Rewards, Social Features, Stories & Streams
-    //   - Users & Signup IP Quotas (/users/{uid}, /signup_ip_quotas/{ipHash}) — strict 1 account per IP, Email OTP & Developer Verification
+    //   - Users & Signup IP Quotas (/users/{uid}, /signup_ip_quotas/{ipHash}) — up to 3 accounts per IP, Email OTP & Developer Verification
     //   - 5 Interactive Leapfrog Modules: vibe_clashes, beat_chains, meme_rounds, status_moods, group_vibes
     //
     // Collection: calls & callHistory
@@ -297,16 +297,19 @@ service cloud.firestore {
 
     function isQuotaDataAllowingCreate(quotaData) {
       return quotaData != null &&
-             (!('blocked' in quotaData) || quotaData.blocked != true) &&
+             quotaData.get('blocked', false) != true &&
              (
-               ('exempt' in quotaData && quotaData.exempt == true) ||
+               quotaData.get('exempt', false) == true ||
                (
                  'count' in quotaData &&
                  quotaData.count is int &&
-                 quotaData.count == 1 &&
-                 'lastUid' in quotaData &&
-                 quotaData.lastUid == request.auth.uid &&
-                 (!('primaryUid' in quotaData) || quotaData.primaryUid == null || quotaData.primaryUid == request.auth.uid)
+                 quotaData.count >= 1 &&
+                 quotaData.count <= 3 &&
+                 (
+                   ('uids' in quotaData && quotaData.uids is list && request.auth.uid in quotaData.uids) ||
+                   quotaData.get('lastUid', '') == request.auth.uid ||
+                   quotaData.get('primaryUid', '') == request.auth.uid
+                 )
                )
              );
     }
@@ -2959,59 +2962,67 @@ service cloud.firestore {
       }
     }
 
-    // PII-free SHA-256 IP signup quota lock (pre-signup get without enumeration; strict 1 account per IP unless exempt)
+    // PII-free SHA-256 IP signup quota lock (pre-signup get without enumeration; up to 3 accounts per IP unless exempt)
     match /signup_ip_quotas/{ipHash} {
       allow get: if isHex64(ipHash);
       allow create: if
         isAuthenticated() &&
         isHex64(ipHash) &&
-        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt', 'primaryUid']) &&
+        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt', 'primaryUid', 'uids']) &&
         request.resource.data.keys().hasAll(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
-        request.resource.data.count is int &&
         request.resource.data.count == 1 &&
-        request.resource.data.blocked is bool &&
         request.resource.data.blocked == false &&
-        request.resource.data.exempt is bool &&
         request.resource.data.exempt == false &&
-        request.resource.data.lastUid is string &&
         request.resource.data.lastUid == request.auth.uid &&
         (!('primaryUid' in request.resource.data) || request.resource.data.primaryUid == request.auth.uid) &&
+        (!('uids' in request.resource.data) || (request.resource.data.uids is list && request.resource.data.uids.size() == 1 && request.auth.uid in request.resource.data.uids)) &&
         isValidTimestampOrNumber(request.resource.data.updatedAt);
       allow update: if
         isAuthenticated() &&
         resource != null &&
         isHex64(ipHash) &&
-        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt', 'primaryUid']) &&
+        request.resource.data.keys().hasOnly(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt', 'primaryUid', 'uids']) &&
         request.resource.data.keys().hasAll(['count', 'blocked', 'exempt', 'lastUid', 'updatedAt']) &&
-        (!('blocked' in resource.data) || resource.data.blocked != true) &&
-        (('blocked' in resource.data && request.resource.data.blocked == resource.data.blocked) || (!('blocked' in resource.data) && request.resource.data.blocked == false)) &&
-        (('exempt' in resource.data && request.resource.data.exempt == resource.data.exempt) || (!('exempt' in resource.data) && request.resource.data.exempt == false)) &&
-        'count' in resource.data &&
-        resource.data.count is int &&
+        resource.data.get('blocked', false) == false &&
+        request.resource.data.blocked == false &&
+        request.resource.data.exempt == resource.data.get('exempt', false) &&
+        resource.data.get('count', null) is int &&
         request.resource.data.count is int &&
-        request.resource.data.lastUid is string &&
         request.resource.data.lastUid == request.auth.uid &&
         isValidTimestampOrNumber(request.resource.data.updatedAt) &&
         (
           (
-            'exempt' in resource.data &&
-            resource.data.exempt == true &&
+            request.resource.data.exempt == true &&
             resource.data.count >= 0 &&
-            resource.data.count < 1000000 &&
-            request.resource.data.count == resource.data.count + 1 &&
-            (
-              !('primaryUid' in request.resource.data) ||
-              request.resource.data.primaryUid == request.auth.uid ||
-              ('primaryUid' in resource.data && request.resource.data.primaryUid == resource.data.primaryUid)
-            )
+            request.resource.data.count >= resource.data.count &&
+            request.resource.data.count < 1000000 &&
+            (!('primaryUid' in request.resource.data) || request.resource.data.primaryUid == request.auth.uid || request.resource.data.primaryUid == resource.data.get('primaryUid', '')) &&
+            (!('uids' in request.resource.data) || (request.resource.data.uids is list && request.resource.data.uids.size() <= 1000 && request.auth.uid in request.resource.data.uids))
           ) ||
           (
-            resource.data.count == 1 &&
-            'lastUid' in resource.data &&
-            resource.data.lastUid == request.auth.uid &&
-            request.resource.data.count == 1 &&
-            (!('primaryUid' in resource.data) || resource.data.primaryUid == null || resource.data.primaryUid == request.auth.uid) &&
-            (!('primaryUid' in request.resource.data) || request.resource.data.primaryUid == request.auth.uid)
+            (!('primaryUid' in request.resource.data) || request.resource.data.primaryUid == resource.data.get('primaryUid', request.auth.uid)) &&
+            (!('uids' in request.resource.data) || (request.resource.data.uids is list && request.resource.data.uids.size() >= 1 && request.resource.data.uids.size() <= 3 && request.auth.uid in request.resource.data.uids && request.resource.data.uids[0] is string && request.resource.data.uids[0].size() <= 128)) &&
+            request.resource.data.count <= 3 &&
+            (
+              (
+                resource.data.count >= 0 &&
+                resource.data.count < 3 &&
+                request.resource.data.count > resource.data.count &&
+                'uids' in request.resource.data &&
+                (
+                  ('uids' in resource.data && resource.data.uids is list && resource.data.uids.size() < 3 && request.resource.data.uids.hasAll(resource.data.uids) && request.resource.data.uids.size() <= resource.data.uids.size() + 1) ||
+                  (!('uids' in resource.data) && (resource.data.get('primaryUid', request.auth.uid) in request.resource.data.uids) && (resource.data.get('lastUid', request.auth.uid) in request.resource.data.uids))
+                )
+              ) ||
+              (
+                resource.data.count >= 1 &&
+                request.resource.data.count >= resource.data.count &&
+                (
+                  ('uids' in resource.data && resource.data.uids is list && request.auth.uid in resource.data.uids && 'uids' in request.resource.data && request.resource.data.uids.hasAll(resource.data.uids) && resource.data.uids.hasAll(request.resource.data.uids)) ||
+                  (!('uids' in resource.data) && (resource.data.get('primaryUid', '') == request.auth.uid || resource.data.get('lastUid', '') == request.auth.uid))
+                )
+              )
+            )
           )
         );
     }

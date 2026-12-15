@@ -6,17 +6,22 @@
  */
 
 import QRCode from 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm';
+import { buildNexPublicLink } from '../../../js/nex-public-links.js';
 
 /**
  * Generate a group invite link
  * @param {string} groupId - The Firestore group document ID
- * @returns {string} Full invite URL
+ * @param {string} [groupName] - Optional display name
+ * @returns {string} Full independent invite URL
  */
-export function generateInviteLink(groupId) {
+export function generateInviteLink(groupId, groupName = '') {
   if (!groupId) throw new Error('Group ID is required');
-  const origin = window.location.origin;
-  const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
-  return `${origin}${pathname}chat.html?joinGroup=${encodeURIComponent(groupId)}`;
+  return buildNexPublicLink({
+    type: 'group',
+    id: groupId,
+    name: groupName || 'NEXCHAT Group',
+    privacy: 'invite'
+  });
 }
 
 /**
@@ -104,7 +109,7 @@ export async function renderQRCode(data, container, options = {}) {
  * @returns {HTMLElement} The modal element
  */
 export function createInviteModal(groupId, groupName, callbacks = {}) {
-  const inviteLink = generateInviteLink(groupId);
+  const inviteLink = generateInviteLink(groupId, groupName);
 
   const modal = document.createElement('div');
   modal.classList.add('nex-invite-modal');

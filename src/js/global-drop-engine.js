@@ -27,6 +27,7 @@ import {
   runTransaction
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 import { uploadAnyMedia } from './media-upload.js';
+import { buildNexPublicLink } from './nex-public-links.js';
 import {
   GlobalDropPhotoStudio,
   GlobalDropLightbox,
@@ -3368,10 +3369,19 @@ class GlobalDropEngine {
   }
 
   shareDropToChat(drop) {
-    const link = `${window.location.origin}/chat?drop=${drop.id}`;
+    const link = buildNexPublicLink({
+      type: 'drop',
+      id: drop.id,
+      name: drop.authorName || 'Global Drop',
+      handle: drop.authorHandle || '',
+      text: drop.text || '',
+      verified: Boolean(drop.authorVerified),
+      count: Number(drop.likesCount || 0),
+      avatar: drop.authorAvatar || ''
+    });
     if (navigator.clipboard) {
       navigator.clipboard.writeText(link);
-      if (window.showNotif) window.showNotif('Drop link copied! Share directly in chats.', 'success');
+      if (window.showNotif) window.showNotif('Independent Drop link copied! Share anywhere.', 'success');
     }
   }
 
@@ -3421,7 +3431,17 @@ class GlobalDropEngine {
         })
         .catch(err => console.error('[GLOBAL DROP] Delete error:', err));
     } else {
-      navigator.clipboard.writeText(`${window.location.origin}/chat?drop=${drop.id}`);
+      const dropLink = buildNexPublicLink({
+        type: 'drop',
+        id: drop.id,
+        name: drop.authorName || 'Global Drop',
+        handle: drop.authorHandle || '',
+        text: drop.text || '',
+        verified: Boolean(drop.authorVerified),
+        count: Number(drop.likesCount || 0),
+        avatar: drop.authorAvatar || ''
+      });
+      navigator.clipboard.writeText(dropLink);
       if (window.showNotif) window.showNotif('Drop link copied to clipboard', 'success');
     }
   }
@@ -4341,7 +4361,14 @@ class GlobalDropEngine {
 
     shareBtn?.addEventListener('click', () => {
       if (!this.currentProfileUid) return;
-      const url = `${window.location.origin}/chat?profile=${this.currentProfileUid}`;
+      const nameEl = document.getElementById('globalDropProfileName');
+      const handleEl = document.getElementById('globalDropProfileHandle');
+      const url = buildNexPublicLink({
+        type: 'profile',
+        id: this.currentProfileUid,
+        name: nameEl?.textContent || 'Creator',
+        handle: handleEl?.textContent || ''
+      });
       if (navigator.clipboard) {
         navigator.clipboard.writeText(url);
         if (window.showNotif) window.showNotif('Profile link copied to clipboard', 'success');

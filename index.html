@@ -191,6 +191,76 @@
   </script>
   <link rel="stylesheet" href="login.css?v=10.0">
   <link rel="stylesheet" href="css/christmas-snow.css?v=1.0">
+  <style id="nexFastSplashStyles">
+    html.nex-fast-splash-active body {
+      overflow: hidden;
+      background: #060913;
+    }
+    html.nex-fast-splash-active .login-wrapper,
+    html.nex-fast-splash-active .app-footer,
+    html.nex-fast-splash-active #nexshotFusionOverlay {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
+    }
+    #nexLaunchSplash {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 999999;
+      background: radial-gradient(circle at 50% 40%, #0d1b2a 0%, #060913 100%);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      color: #f8fafc;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    html.nex-fast-splash-active #nexLaunchSplash {
+      display: flex;
+    }
+    .nex-splash-logo {
+      width: 76px;
+      height: 76px;
+      border-radius: 22px;
+      box-shadow: 0 0 28px rgba(0, 255, 136, 0.25);
+      border: 1.5px solid rgba(0, 255, 136, 0.4);
+      object-fit: cover;
+    }
+    .nex-splash-title {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #00ff88;
+    }
+    .nex-splash-sub {
+      font-size: 12.5px;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+  </style>
+  <script>
+    (function() {
+      try {
+        const qs = new URLSearchParams(window.location.search);
+        const blockedOut = qs.has('logout') || qs.has('ipDuplicateLogout') || qs.has('forceLogin');
+        const hasHint = Boolean(
+          localStorage.getItem('currentUser') ||
+          localStorage.getItem('myUID') ||
+          localStorage.getItem('auth_uid')
+        );
+        if (hasHint && !blockedOut) {
+          document.documentElement.classList.add('nex-fast-splash-active');
+          window.__nexLaunchSplashRevealTimer = setTimeout(function() {
+            document.documentElement.classList.remove('nex-fast-splash-active');
+          }, 3200);
+        }
+      } catch (_) {}
+    })();
+  </script>
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/favicons/icon-192.png">
@@ -199,6 +269,14 @@
   <link rel="manifest" href="/manifest.json">
 </head>
 <body>
+<div id="nexLaunchSplash" aria-label="Restoring NEXCHAT session">
+  <img src="logo.jpg" alt="NEXCHAT" class="nex-splash-logo" onerror="this.style.display='none'">
+  <div class="nex-splash-title">NEXCHAT</div>
+  <div class="nex-splash-sub">
+    <i class="fa-solid fa-circle-notch fa-spin" style="color:#00ff88;"></i>
+    <span>Processing chat list in background...</span>
+  </div>
+</div>
 
 <!-- ============================================================
      NEXSHOT FUSION CINEMATIC INTRO OVERLAY

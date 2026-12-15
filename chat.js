@@ -223,6 +223,7 @@ import {
 import { renderPoll as renderGroupPollComponent } from "./src/features/group/components/poll-component.js";
 import { applyUiTranslations } from "./src/js/i18n.js";
 import "./src/js/nex-device-storage.js";
+import { buildNexPublicLink } from "./src/js/nex-public-links.js";
 
 // Lazy dynamic module loaders for heavy optional studios/modals (keeps boot TBT minimal)
 const _lazyFeatureLoaders = {
@@ -10118,38 +10119,38 @@ return;
   }
 card = document.createElement("div");
 card.className = "inline-msg-translation-card";
-card.style.cssText = "margin-top: 6px; padding: 7px 10px; background: rgba(0, 242, 255, 0.08); border-left: 2px solid #00f2ff; border-radius: 6px; font-size: 12px; color: #e2e8f0; max-width: 100%; box-sizing: border-box;";
+card.style.cssText = "margin-top: 2px; padding: 2px 5px; background: rgba(0, 242, 255, 0.06); border-left: 1.5px solid #00f2ff; border-radius: 4px; font-size: 7.5px; line-height: 1.2; color: #e2e8f0; max-width: 100%; box-sizing: border-box;";
 let activeTargetLang = localStorage.getItem('nex_auto_translate_target_lang') || localStorage.getItem('nex_user_lang') || 'en';
 card.innerHTML = `
-<div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 10.5px; font-weight: 700; color: #00f2ff; text-transform: uppercase;">
-<div style="display: flex; align-items: center; gap: 4px;">
-<i class="fa-solid fa-language"></i>
-<span class="inline-trans-label">NEX Engine (${activeTargetLang.toUpperCase()})</span>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 1px; font-size: 6.5px; line-height: 1.1; font-weight: 700; color: #00f2ff; text-transform: uppercase;">
+<div style="display: flex; align-items: center; gap: 2px;">
+<i class="fa-solid fa-language" style="font-size: 7px;"></i>
+<span class="inline-trans-label">NEX (${activeTargetLang.toUpperCase()})</span>
 </div>
-<div style="display: flex; align-items: center; gap: 6px;">
-<button type="button" class="inline-trans-speak-btn" title="Speak translation" style="background: rgba(0, 242, 255, 0.1); border: 1px solid rgba(0, 242, 255, 0.2); color: #00f2ff; cursor: pointer; min-width: 30px; min-height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; touch-action: manipulation;">
+<div style="display: flex; align-items: center; gap: 2px;">
+<button type="button" class="inline-trans-speak-btn" title="Speak translation" style="background: rgba(0, 242, 255, 0.08); border: 1px solid rgba(0, 242, 255, 0.2); color: #00f2ff; cursor: pointer; min-width: 13px; min-height: 12px; padding: 0 2px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 6.5px; line-height: 1; touch-action: manipulation;">
 <i class="fa-solid fa-volume-high"></i>
 </button>
-<button type="button" class="inline-trans-copy-btn" title="Copy translated text" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); color: #cbd5e1; cursor: pointer; min-width: 30px; min-height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; touch-action: manipulation;">
+<button type="button" class="inline-trans-copy-btn" title="Copy translated text" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); color: #cbd5e1; cursor: pointer; min-width: 13px; min-height: 12px; padding: 0 2px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 6.5px; line-height: 1; touch-action: manipulation;">
 <i class="fa-solid fa-copy"></i>
 </button>
-<button type="button" class="inline-trans-close-btn" title="Dismiss" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); color: #94a3b8; cursor: pointer; min-width: 30px; min-height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; touch-action: manipulation;">
+<button type="button" class="inline-trans-close-btn" title="Dismiss" style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); color: #94a3b8; cursor: pointer; min-width: 13px; min-height: 12px; padding: 0 2px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 6.5px; line-height: 1; touch-action: manipulation;">
 <i class="fa-solid fa-xmark"></i>
 </button>
 </div>
 </div>
-<div class="inline-trans-content" style="font-size: 12.5px; line-height: 1.45; color: #f8fafc; word-break: normal;">
-<i class="fa-solid fa-spinner fa-spin"></i> NEX Engine...
+<div class="inline-trans-content" style="font-size: 8px; line-height: 1.2; color: #f8fafc; word-break: normal;">
+<i class="fa-solid fa-spinner fa-spin" style="font-size: 7px;"></i> NEX...
 </div>
-<div class="inline-trans-pills" style="margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap;">
-<button type="button" class="trans-pill ${activeTargetLang === 'en' ? 'active' : ''}" data-lang="en" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">EN</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'es' ? 'active' : ''}" data-lang="es" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">ES</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'pidgin' ? 'active' : ''}" data-lang="pidgin" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">PIDGIN</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'fr' ? 'active' : ''}" data-lang="fr" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">FR</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'de' ? 'active' : ''}" data-lang="de" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">DE</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'zh' ? 'active' : ''}" data-lang="zh" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">ZH</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'ar' ? 'active' : ''}" data-lang="ar" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">AR</button>
-<button type="button" class="trans-pill ${activeTargetLang === 'ru' ? 'active' : ''}" data-lang="ru" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; min-height: 30px; min-width: 32px; padding: 4px 8px; font-size: 10.5px; font-weight: 700; border-radius: 6px; cursor: pointer; touch-action: manipulation;">RU</button>
+<div class="inline-trans-pills" style="margin-top: 2px; display: flex; gap: 2px; flex-wrap: wrap;">
+<button type="button" class="trans-pill ${activeTargetLang === 'en' ? 'active' : ''}" data-lang="en" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">EN</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'es' ? 'active' : ''}" data-lang="es" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">ES</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'pidgin' ? 'active' : ''}" data-lang="pidgin" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">PID</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'fr' ? 'active' : ''}" data-lang="fr" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">FR</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'de' ? 'active' : ''}" data-lang="de" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">DE</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'zh' ? 'active' : ''}" data-lang="zh" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">ZH</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'ar' ? 'active' : ''}" data-lang="ar" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">AR</button>
+<button type="button" class="trans-pill ${activeTargetLang === 'ru' ? 'active' : ''}" data-lang="ru" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">RU</button>
 </div>
 `;
 const insertBeforeEl = bubble.querySelector('.message-hover-actions, .time-span') || bubble.lastElementChild;
@@ -18759,6 +18760,52 @@ renderSelfAIUserList();
 showNotif('Self AI user list refreshed', 'success', 1500);
       };
     }
+    const strictIpToggle = document.getElementById('toggleStrictIpTracking');
+    const strictIpSelect = document.getElementById('strictIpMaxAccountsSelect');
+    const strictIpBadge = document.getElementById('strictIpStatusBadge');
+    const syncStrictIpSettingsUI = () => {
+      const on = typeof isStrictIpTrackingEnabled === 'function' ? isStrictIpTrackingEnabled() : false;
+      const maxAcc = typeof getStrictIpMaxAccounts === 'function' ? getStrictIpMaxAccounts() : 3;
+      if (strictIpToggle) strictIpToggle.checked = on;
+      if (strictIpSelect) {
+        strictIpSelect.value = String(maxAcc);
+        strictIpSelect.disabled = !on;
+        strictIpSelect.style.opacity = on ? '1' : '0.55';
+      }
+      if (strictIpBadge) {
+        strictIpBadge.textContent = on ? `ON (Max ${maxAcc} IP${maxAcc === 1 ? '' : 's'})` : 'OFF (Optional)';
+        strictIpBadge.style.color = on ? '#00ff66' : '#94a3b8';
+        strictIpBadge.style.borderColor = on ? 'rgba(0,255,102,0.35)' : 'rgba(255,255,255,0.15)';
+      }
+    };
+    syncStrictIpSettingsUI();
+    if (strictIpToggle && !strictIpToggle.dataset.bound) {
+      strictIpToggle.dataset.bound = 'true';
+      strictIpToggle.addEventListener('change', () => {
+        const enabled = Boolean(strictIpToggle.checked);
+        window.setStrictIpTrackingEnabled(enabled);
+        syncStrictIpSettingsUI();
+        if (typeof db !== 'undefined' && myUID) {
+          updateDoc(doc(db, 'users', myUID), {
+            strictIpTracking: enabled,
+            strictIpMaxAccounts: typeof getStrictIpMaxAccounts === 'function' ? getStrictIpMaxAccounts() : 3
+          }).catch(() => {});
+        }
+        showNotif(enabled ? 'Strict IP tracking enabled' : 'Strict IP tracking disabled (optional)', 'info', 2000);
+      });
+    }
+    if (strictIpSelect && !strictIpSelect.dataset.bound) {
+      strictIpSelect.dataset.bound = 'true';
+      strictIpSelect.addEventListener('change', () => {
+        const maxVal = window.setStrictIpMaxAccounts(strictIpSelect.value);
+        syncStrictIpSettingsUI();
+        if (typeof db !== 'undefined' && myUID) {
+          updateDoc(doc(db, 'users', myUID), { strictIpMaxAccounts: maxVal }).catch(() => {});
+        }
+        const label = maxVal === 1 ? '1 account per IP' : `Accept +${maxVal - 1} more (max ${maxVal} per IP)`;
+        showNotif(`IP allowance updated: ${label}`, 'success', 2000);
+      });
+    }
 const userUIDDisplay = document.getElementById("userUIDDisplay");
 if (userUIDDisplay && myUID) {
       userUIDDisplay.textContent = myUID;
@@ -19059,10 +19106,9 @@ function closeSettingsModal(updateHistory = true) {
         fab.classList.add('hidden');
       }
     }
-if (window._lastActiveNavSection && window._lastActiveNavSection !== 'chats') {
-      if (typeof handleNavigation === 'function') {
-        handleNavigation(window._lastActiveNavSection);
-      }
+    const activeRestored = window._lastActiveNavSection || 'chats';
+    if (typeof handleNavigation === 'function') {
+      handleNavigation(activeRestored);
     }
 setTimeout(() => { _isClosingSettingsModal = false; }, 350);
 if (updateHistory) {
@@ -19093,6 +19139,21 @@ function handleWhatsAppBackAction() {
   if (typeof _isClosingSettingsModal !== 'undefined' && _isClosingSettingsModal) {
     pushNavHistoryTrap();
     return true;
+  }
+  // 0. Check Broadcast Channel modals first so Back never strands body.channel-route-active
+  if (window.broadcastChannelsEngine) {
+    const chProf = document.getElementById('channelProfileModal');
+    if (chProf && (chProf.classList.contains('open') || chProf.style.display === 'flex')) {
+      window.broadcastChannelsEngine.closeChannelProfileModal();
+      pushNavHistoryTrap();
+      return true;
+    }
+    const chFeed = document.getElementById('channelFeedModal');
+    if (chFeed && (chFeed.classList.contains('open') || document.body.classList.contains('channel-route-active'))) {
+      window.broadcastChannelsEngine.closeFeedModal({ fromPopstate: true });
+      pushNavHistoryTrap();
+      return true;
+    }
   }
 // 1. Check if 22-App Attachment Hub is open
 const hub = document.getElementById('attachmentPopupHub');
@@ -19154,7 +19215,9 @@ const openModals = [
 for (const mId of openModals) {
     const el = document.getElementById(mId);
     if (el && (el.style.display === 'flex' || el.style.display === 'block' || el.classList.contains('open'))) {
-      if (mId === 'statusViewerModal') {
+      if (mId === 'settingsModal') {
+        closeSettingsModal(false);
+      } else if (mId === 'statusViewerModal') {
         if (typeof window.closeStatusViewerModal === 'function') {
           window.closeStatusViewerModal();
         } else {
@@ -20557,7 +20620,40 @@ async function _nexResolveCurrentIpHash() {
   return null;
 }
 
+function isStrictIpTrackingEnabled(userData = null) {
+  try {
+    if (userData && userData.strictIpTracking === true) return true;
+    if (window.NEX_STRICT_IP_TRACKING === true) return true;
+    return localStorage.getItem('nex_strict_ip_tracking') === 'true';
+  } catch (_) {
+    return false;
+  }
+}
+function getStrictIpMaxAccounts(userData = null) {
+  try {
+    const uVal = parseInt(userData?.strictIpMaxAccounts, 10);
+    if (uVal === 1 || uVal === 2 || uVal === 3) return uVal;
+    const raw = parseInt(localStorage.getItem('nex_strict_ip_max_accounts') || '3', 10);
+    if (raw === 1 || raw === 2 || raw === 3) return raw;
+  } catch (_) {}
+  return 3;
+}
+window.isStrictIpTrackingEnabled = isStrictIpTrackingEnabled;
+window.getStrictIpMaxAccounts = getStrictIpMaxAccounts;
+window.setStrictIpTrackingEnabled = (enabled) => {
+  const val = Boolean(enabled);
+  try { localStorage.setItem('nex_strict_ip_tracking', val ? 'true' : 'false'); } catch (_) {}
+  window.NEX_STRICT_IP_TRACKING = val;
+  return val;
+};
+window.setStrictIpMaxAccounts = (maxAccounts) => {
+  const clamped = Math.max(1, Math.min(3, parseInt(maxAccounts, 10) || 3));
+  try { localStorage.setItem('nex_strict_ip_max_accounts', String(clamped)); } catch (_) {}
+  return clamped;
+};
+
 async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
+  if (!isStrictIpTrackingEnabled(userData)) return true;
   if (!user || !user.uid || userData?.isSuperAdmin === true || userData?.ipExempt === true) return true;
   try {
     const ipHash = await _nexResolveCurrentIpHash();
@@ -20567,11 +20663,15 @@ async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
     if (snap && snap.exists()) {
       const q = snap.data() || {};
       if (q.exempt === true) return true;
-      const ownerUid = q.primaryUid || q.lastUid || '';
-      if (q.blocked === true || (ownerUid && ownerUid !== user.uid)) {
-        console.warn('[SECURITY] Duplicate IP detected for UID:', user.uid, 'owner:', ownerUid);
+      const existingUids = Array.isArray(q.uids)
+        ? q.uids.filter(Boolean)
+        : [q.primaryUid, q.lastUid].filter(Boolean);
+      const count = Math.max(Number(q.count || 0), existingUids.length);
+      const maxAllowed = getStrictIpMaxAccounts(userData);
+      if (q.blocked === true || (!existingUids.includes(user.uid) && count >= maxAllowed)) {
+        console.warn(`[SECURITY] IP limit (${maxAllowed} accounts) reached for UID:`, user.uid);
         if (typeof showNotif === 'function') {
-          showNotif('Multiple accounts on same IP detected. Logging out...', 'error', 2500);
+          showNotif(`Maximum ${maxAllowed} account${maxAllowed === 1 ? '' : 's'} per IP reached. Logging out...`, 'error', 2500);
         }
         try {
           localStorage.removeItem('currentUser');
@@ -20582,6 +20682,17 @@ async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
         window.location.replace('index.html?ipDuplicateLogout=1');
         return false;
       }
+      if (!existingUids.includes(user.uid) && count < maxAllowed) {
+        const nextUids = [...existingUids, user.uid].slice(0, maxAllowed);
+        await setDoc(quotaRef, {
+          count: nextUids.length,
+          blocked: false,
+          exempt: false,
+          uids: nextUids,
+          lastUid: user.uid,
+          updatedAt: serverTimestamp()
+        }, { merge: true }).catch(() => {});
+      }
     } else {
       await setDoc(quotaRef, {
         count: 1,
@@ -20589,6 +20700,7 @@ async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
         exempt: false,
         primaryUid: user.uid,
         lastUid: user.uid,
+        uids: [user.uid],
         updatedAt: serverTimestamp()
       }).catch(() => {});
       if (!userData.ipHash) {
@@ -20861,27 +20973,40 @@ console.log("? User data loaded. Username:", myUsername, "Tokens:", tokenCount);
 setupIncomingCallListener();
 setupGiftListener();
         } else {
-          const ipHash = await _nexResolveCurrentIpHash();
-          if (ipHash) {
+          const ipHash = isStrictIpTrackingEnabled() ? await _nexResolveCurrentIpHash() : null;
+          if (ipHash && isStrictIpTrackingEnabled()) {
             const qSnap = await getDoc(doc(db, 'signup_ip_quotas', ipHash)).catch(() => null);
             const qData = qSnap && qSnap.exists() ? (qSnap.data() || {}) : null;
-            if (qData && !qData.exempt && ((qData.primaryUid || qData.lastUid) && (qData.primaryUid || qData.lastUid) !== myUID)) {
-              await signOut(auth).catch(() => {});
-              window.location.replace('index.html?ipDuplicateLogout=1');
-              return;
+            if (qData && !qData.exempt) {
+              const existingUids = Array.isArray(qData.uids)
+                ? qData.uids.filter(Boolean)
+                : [qData.primaryUid, qData.lastUid].filter(Boolean);
+              const count = Math.max(Number(qData.count || 0), existingUids.length);
+              if (qData.blocked === true || (!existingUids.includes(myUID) && count >= 3)) {
+                await signOut(auth).catch(() => {});
+                window.location.replace('index.html?ipDuplicateLogout=1');
+                return;
+              }
             }
           }
           console.log("?? User document doesn't exist, creating one with 2000 tokens");
 try {
             if (ipHash) {
+              const qSnapWrite = await getDoc(doc(db, 'signup_ip_quotas', ipHash)).catch(() => null);
+              const prevQ = qSnapWrite && qSnapWrite.exists() ? (qSnapWrite.data() || {}) : null;
+              const prevUids = prevQ
+                ? (Array.isArray(prevQ.uids) ? prevQ.uids.filter(Boolean) : [prevQ.primaryUid, prevQ.lastUid].filter(Boolean))
+                : [];
+              const nextUids = prevUids.includes(myUID) ? prevUids : [...prevUids, myUID].slice(0, 3);
               await setDoc(doc(db, 'signup_ip_quotas', ipHash), {
-                count: 1,
+                count: Math.max(1, nextUids.length),
                 blocked: false,
-                exempt: false,
-                primaryUid: myUID,
+                exempt: Boolean(prevQ?.exempt),
+                primaryUid: prevQ?.primaryUid || myUID,
                 lastUid: myUID,
+                uids: nextUids,
                 updatedAt: serverTimestamp()
-              }).catch(() => {});
+              }, { merge: true }).catch(() => {});
             }
             await setDoc(doc(db, "users", myUID), {
               uid: myUID,
@@ -22486,11 +22611,16 @@ try {
     } catch (invErr) {
       console.warn('[GROUP] Invite directory write notice:', invErr?.message || invErr);
     }
-const rawOrigin = window.location.origin;
-const publicOrigin = (rawOrigin && !/^(capacitor:|ionic:|file:)|\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(rawOrigin))
-  ? rawOrigin
-  : 'https://nex-chat-nine.vercel.app';
-const uniqueInviteUrl = `${publicOrigin}/chat.html?joinGroup=${encodeURIComponent(groupRef.id)}&code=${encodeURIComponent(inviteCode)}`;
+const uniqueInviteUrl = buildNexPublicLink({
+  type: 'group',
+  id: groupRef.id,
+  code: inviteCode,
+  name,
+  description,
+  privacy: effectivePrivacy,
+  count: membersList.length,
+  avatar: profilePicUrl || ''
+});
 window._lastCreatedGroupInviteUrl = uniqueInviteUrl;
 try {
       const existingCached = _getCachedGroupsForUid(myUID).filter((g) => g && g.id !== groupRef.id);
@@ -23589,6 +23719,103 @@ window.cancelGroupJoinRequest = cancelGroupJoinRequest;
 window.closeGroupJoinModal = closeGroupJoinModal;
 window.showGroupJoinModal = showGroupJoinModal;
 window.handleGroupJoinLink = handleGroupJoinLink;
+let _publicDeepLinkHandled = false;
+async function checkPublicShareDeepLink() {
+  if (_publicDeepLinkHandled) return;
+  const params = new URLSearchParams(window.location.search);
+  let targetType = '';
+  let targetId = '';
+  if (params.get('channel')) {
+    targetType = 'channel';
+    targetId = params.get('channel').trim();
+  } else if (params.get('drop')) {
+    targetType = 'drop';
+    targetId = params.get('drop').trim();
+  } else if (params.get('profile')) {
+    targetType = 'profile';
+    targetId = params.get('profile').trim();
+  } else {
+    try {
+      const storedRaw = localStorage.getItem('nex_pending_deep_link');
+      if (storedRaw) {
+        const stored = JSON.parse(storedRaw);
+        if (stored && stored.type && stored.id && stored.type !== 'group' && (!stored.ts || Date.now() - stored.ts < 3600000)) {
+          targetType = stored.type;
+          targetId = stored.id;
+        } else {
+          localStorage.removeItem('nex_pending_deep_link');
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!targetType || !targetId) return;
+  try {
+    localStorage.setItem('nex_pending_deep_link', JSON.stringify({ type: targetType, id: targetId, ts: Date.now() }));
+  } catch (_) {}
+
+  const dispatchTarget = async () => {
+    if (_publicDeepLinkHandled) return;
+    if (!(myUID || auth?.currentUser?.uid) || !auth?.currentUser) return;
+    _publicDeepLinkHandled = true;
+    try { localStorage.removeItem('nex_pending_deep_link'); } catch (_) {}
+
+    if (targetType === 'channel') {
+      if (typeof handleNavigation === 'function') handleNavigation('updates');
+      const tryOpenChannel = async (attempts = 0) => {
+        if (window.broadcastChannelsEngine && typeof window.broadcastChannelsEngine.openChannelById === 'function') {
+          await window.broadcastChannelsEngine.openChannelById(targetId);
+          return;
+        }
+        if (attempts < 15) setTimeout(() => tryOpenChannel(attempts + 1), 250);
+      };
+      setTimeout(() => tryOpenChannel(0), 250);
+    } else if (targetType === 'drop' || targetType === 'profile') {
+      if (typeof handleNavigation === 'function') handleNavigation('global-drop');
+      const tryOpenDrop = async (attempts = 0) => {
+        const engine = window.globalDropEngine;
+        if (engine) {
+          if (targetType === 'profile' && typeof engine.openUserProfile === 'function') {
+            engine.openUserProfile(targetId);
+            return;
+          }
+          if (targetType === 'drop' && typeof engine.openRepliesDrawer === 'function') {
+            try {
+              const snap = await getDoc(doc(db, 'global_drops', targetId));
+              if (snap.exists()) {
+                engine.openRepliesDrawer({ id: snap.id, ...snap.data() });
+                return;
+              }
+            } catch (_) {}
+          }
+        }
+        if (attempts < 15) setTimeout(() => tryOpenDrop(attempts + 1), 300);
+      };
+      setTimeout(() => tryOpenDrop(0), 300);
+    }
+
+    const cleaned = new URLSearchParams(window.location.search);
+    cleaned.delete('channel');
+    cleaned.delete('drop');
+    cleaned.delete('profile');
+    const qs = cleaned.toString();
+    window.history.replaceState({}, document.title, window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+  };
+
+  if ((myUID || auth?.currentUser?.uid) && auth?.currentUser) {
+    dispatchTarget();
+  } else {
+    try {
+      const unsub = onAuthStateChanged(auth, (u) => {
+        if (u && u.uid) {
+          try { unsub(); } catch (_) {}
+          dispatchTarget();
+        }
+      });
+    } catch (_) {}
+  }
+}
+try { setTimeout(() => checkPublicShareDeepLink(), 600); } catch (_) {}
 let _joinLinkHandled = false;
 function checkGroupJoinLink() {
   if (_joinLinkHandled) return;

@@ -22,6 +22,7 @@ import { db, auth } from '../../../firebase-config.js';
 import { getUserRole, hasPermission, PERMISSIONS } from './group-permissions.js';
 import { cacheGroup, getCachedGroup, cacheUserProfile, getCachedUserProfiles } from './group-cache.js';
 import { groupStore } from './group-store.js';
+import { buildNexPublicLink } from '../../js/nex-public-links.js';
 
 const MEMBER_FETCH_BATCH_SIZE = 15;
 
@@ -204,10 +205,16 @@ export async function createGroup(params) {
     };
 
     const groupRef = await addDoc(collection(db, 'groups'), groupData);
-    const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
-    const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b)/i.test(window.location.origin || '');
-    const shareBase = isPublicOrigin ? `${window.location.origin}${pathname}` : 'https://nex-chat-nine.vercel.app/';
-    const inviteLink = `${shareBase}chat.html?joinGroup=${encodeURIComponent(groupRef.id)}&code=${encodeURIComponent(inviteCode)}`;
+    const inviteLink = buildNexPublicLink({
+      type: 'group',
+      id: groupRef.id,
+      code: inviteCode,
+      name: String(params.name || 'Group').slice(0, 80),
+      description: String(params.description || '').slice(0, 220),
+      privacy: params.privacy || 'public',
+      count: memberArray.length,
+      avatar: params.profilePicUrl || ''
+    });
 
     try {
       await setDoc(doc(db, 'groupInvites', inviteCode), {
@@ -1211,10 +1218,16 @@ export async function regenerateInviteLink(groupId) {
 
     const oldCode = groupData && typeof groupData.inviteCode === 'string' ? groupData.inviteCode : '';
     const newCode = generateCryptographicInviteCode(16);
-    const pathname = window.location.pathname.replace(/\/[^/]*$/, '/');
-    const isPublicOrigin = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b)/i.test(window.location.origin || '');
-    const shareBase = isPublicOrigin ? `${window.location.origin}${pathname}` : 'https://nex-chat-nine.vercel.app/';
-    const inviteLink = `${shareBase}chat.html?joinGroup=${encodeURIComponent(groupId)}&code=${encodeURIComponent(newCode)}`;
+    const inviteLink = buildNexPublicLink({
+      type: 'group',
+      id: groupId,
+      code: newCode,
+      name: String(groupData?.name || 'Group').slice(0, 80),
+      description: String(groupData?.description || '').slice(0, 220),
+      privacy: groupData?.privacy || 'public',
+      count: Array.isArray(groupData?.members) ? groupData.members.length : 1,
+      avatar: groupData?.profilePic || ''
+    });
 
     const groupRef = doc(db, 'groups', groupId);
     await updateDoc(groupRef, {

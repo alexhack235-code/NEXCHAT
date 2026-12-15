@@ -5174,6 +5174,43 @@
                   <p>Control presence visibility, read receipts, and incoming requests.</p>
                 </div>
 
+                <!-- OPTIONAL STRICT IP TRACKING & EXTRA IP ALLOWANCE (OFF BY DEFAULT) -->
+                <div class="settings-card" style="border: 1px solid rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.04);">
+                  <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <i class="fa-solid fa-network-wired" style="color: #38bdf8; font-size: 16px;"></i>
+                      <strong style="color: #38bdf8; font-size: 14px;">IP Session &amp; Account Guard</strong>
+                    </div>
+                    <span id="strictIpStatusBadge" style="font-size: 10.5px; padding: 2px 8px; border-radius: 12px; background: rgba(148, 163, 184, 0.14); color: #94a3b8; font-weight: 700; border: 1px solid rgba(255, 255, 255, 0.15);">
+                      OFF (Optional)
+                    </span>
+                  </div>
+
+                  <div class="luxury-toggle-row" style="margin-bottom: 10px;">
+                    <div style="padding-right: 12px;">
+                      <strong style="font-size: 13px;">Enable Strict IP Tracking &amp; Auto-Logout</strong>
+                      <p style="font-size: 11px; margin-top: 2px; color: #94a3b8;">
+                        Off by default. Turn on only if you want NEXCHAT to enforce per-IP account limits and log out extra sessions.
+                      </p>
+                    </div>
+                    <label class="luxury-switch">
+                      <input type="checkbox" id="toggleStrictIpTracking">
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+
+                  <div style="padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08);">
+                    <label for="strictIpMaxAccountsSelect" style="display: block; font-size: 11.5px; font-weight: 700; color: #cbd5e1; margin-bottom: 6px;">
+                      Allowed Accounts / Extra IPs (when enabled)
+                    </label>
+                    <select id="strictIpMaxAccountsSelect" style="width: 100%; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.3); color: #f8fafc; font-size: 12.5px;">
+                      <option value="1">1 Account per IP (Strict — no extra IP)</option>
+                      <option value="2">Accept +1 More IP / Account (Max 2 per IP)</option>
+                      <option value="3" selected>Accept +2 More IPs / Accounts (Max 3 per IP)</option>
+                    </select>
+                  </div>
+                </div>
+
                 <!-- AI ASSISTANT MODE (One File - Universal Cryptographic Gatekeeper) -->
                 <div class="settings-card nex-ai-assistant-settings-card" style="border: 1px solid rgba(0, 242, 255, 0.4); background: rgba(0, 242, 255, 0.04); position: relative; overflow: hidden;">
                   <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">

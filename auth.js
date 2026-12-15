@@ -365,6 +365,37 @@ async function resolveAuthoritativeIpAndHash(preFetchedIpInfo = null, email = ''
   return { ipHash, ipInfo, serverData };
 }
 
+function isStrictIpTrackingEnabled() {
+  try {
+    if (typeof window !== 'undefined' && window.NEX_STRICT_IP_TRACKING === true) return true;
+    return localStorage.getItem('nex_strict_ip_tracking') === 'true';
+  } catch (_) {
+    return false;
+  }
+}
+function getStrictIpMaxAccounts() {
+  try {
+    const raw = parseInt(localStorage.getItem('nex_strict_ip_max_accounts') || '3', 10);
+    if (raw === 1 || raw === 2 || raw === 3) return raw;
+  } catch (_) {}
+  return 3;
+}
+if (typeof window !== 'undefined') {
+  window.isStrictIpTrackingEnabled = isStrictIpTrackingEnabled;
+  window.getStrictIpMaxAccounts = getStrictIpMaxAccounts;
+  window.setStrictIpTrackingEnabled = (enabled) => {
+    const val = Boolean(enabled);
+    try { localStorage.setItem('nex_strict_ip_tracking', val ? 'true' : 'false'); } catch (_) {}
+    window.NEX_STRICT_IP_TRACKING = val;
+    return val;
+  };
+  window.setStrictIpMaxAccounts = (maxAccounts) => {
+    const clamped = Math.max(1, Math.min(3, parseInt(maxAccounts, 10) || 3));
+    try { localStorage.setItem('nex_strict_ip_max_accounts', String(clamped)); } catch (_) {}
+    return clamped;
+  };
+}
+
 async function checkIpRegistrationLimit(ip, email = '', currentUid = '') {
   const emailDomain = String(email || '').toLowerCase().trim().split('@')[1] || '';
   if (emailDomain && DISPOSABLE_EMAIL_DOMAINS.has(emailDomain)) {
@@ -375,13 +406,19 @@ async function checkIpRegistrationLimit(ip, email = '', currentUid = '') {
     };
   }
 
-  // Device-level guard (strictly 1 account per device/IP unless same existing owner UID)
+  // IP tracking & quota limit are optional and OFF by default
+  if (!isStrictIpTrackingEnabled()) {
+    return { allowed: true, ipHash: null, count: 0, optionalOff: true };
+  }
+
+  // Device-level guard (up to 3 accounts per device/IP)
   const localCount = parseInt(localStorage.getItem('nex_reg_accounts_count') || '0', 10);
-  const localPrimaryUid = localStorage.getItem('nex_reg_primary_uid') || '';
-  if (localCount >= 1 && (!currentUid || (localPrimaryUid && localPrimaryUid !== currentUid))) {
+  const localUidsRaw = localStorage.getItem('nex_reg_uids') || '';
+  const localUids = localUidsRaw ? localUidsRaw.split(',').filter(Boolean) : [];
+  if (localCount >= 3 && (!currentUid || (localUids.length && !localUids.includes(currentUid)))) {
     return {
       allowed: false,
-      reason: 'Registration limit reached: Only 1 account per IP/network is permitted on NEXCHAT.',
+      reason: 'Registration limit reached: Maximum 3 accounts per IP/network are permitted on NEXCHAT.',
       count: localCount
     };
   }
@@ -394,8 +431,8 @@ async function checkIpRegistrationLimit(ip, email = '', currentUid = '') {
     return {
       allowed: false,
       ipHash,
-      reason: serverData.reason || 'Only 1 account per IP/network is permitted on NEXCHAT.',
-      count: Number(serverData.count || 1)
+      reason: serverData.reason || 'Maximum 3 accounts per IP/network are permitted on NEXCHAT.',
+      count: Number(serverData.count || 3)
     };
   }
 
@@ -418,21 +455,24 @@ async function checkIpRegistrationLimit(ip, email = '', currentUid = '') {
         return {
           allowed: false,
           ipHash,
-          reason: 'Network registration restricted by security policy. Only 1 account per IP is permitted.',
-          count: data.count || 1
+          reason: 'Network registration restricted by security policy.',
+          count: data.count || 3
         };
       }
       if (data.exempt === true) {
         return { allowed: true, ipHash, count: data.count || 0, exempt: true };
       }
-      const ownerUid = data.primaryUid || data.lastUid || '';
-      const count = Number(data.count || 0);
-      if (count >= 1 && (!currentUid || ownerUid !== currentUid)) {
+      const existingUids = Array.isArray(data.uids)
+        ? data.uids.filter(Boolean)
+        : [data.primaryUid, data.lastUid].filter(Boolean);
+      const count = Math.max(Number(data.count || 0), existingUids.length);
+      const maxAllowed = getStrictIpMaxAccounts();
+      if (count >= maxAllowed && (!currentUid || !existingUids.includes(currentUid))) {
         return {
           allowed: false,
           ipHash,
-          ownerUid,
-          reason: 'Duplicate IP Blocked: Only 1 account can be created per IP address.',
+          ownerUid: data.primaryUid || existingUids[0] || '',
+          reason: `Duplicate IP Blocked: Maximum ${maxAllowed} account${maxAllowed === 1 ? '' : 's'} can be created per IP address.`,
           count
         };
       }
@@ -451,6 +491,9 @@ async function checkIpRegistrationLimit(ip, email = '', currentUid = '') {
 }
 
 async function enforceSingleAccountIpSession(user, userData = null) {
+  if (!isStrictIpTrackingEnabled() && userData?.strictIpTracking !== true) {
+    return { allowed: true, optionalOff: true };
+  }
   if (!user || !user.uid) return { allowed: true };
   if (userData?.isSuperAdmin === true || userData?.ipExempt === true) return { allowed: true };
   try {
@@ -464,14 +507,33 @@ async function enforceSingleAccountIpSession(user, userData = null) {
       if (data.blocked === true) {
         return { allowed: false, ipHash, reason: 'This network/IP is blocked by security policy.' };
       }
-      const ownerUid = data.primaryUid || data.lastUid || '';
-      if (ownerUid && ownerUid !== user.uid) {
-        return {
-          allowed: false,
-          ipHash,
-          ownerUid,
-          reason: 'Automatically logged out: Multiple accounts detected on this IP address. Only 1 account per IP is permitted.'
-        };
+      const existingUids = Array.isArray(data.uids)
+        ? data.uids.filter(Boolean)
+        : [data.primaryUid, data.lastUid].filter(Boolean);
+      const count = Math.max(Number(data.count || 0), existingUids.length);
+      const maxAllowed = getStrictIpMaxAccounts();
+      if (!existingUids.includes(user.uid)) {
+        if (count >= maxAllowed) {
+          return {
+            allowed: false,
+            ipHash,
+            ownerUid: data.primaryUid || existingUids[0] || '',
+            reason: `Automatically logged out: Exceeded limit of ${maxAllowed} account${maxAllowed === 1 ? '' : 's'} per IP address.`
+          };
+        }
+        const nextUids = [...existingUids, user.uid].slice(0, 3);
+        await withTimeout(
+          updateDoc(quotaRef, {
+            count: nextUids.length,
+            blocked: false,
+            exempt: Boolean(data.exempt),
+            uids: nextUids,
+            lastUid: user.uid,
+            updatedAt: serverTimestamp()
+          }),
+          3000,
+          'IP slot claim timeout'
+        ).catch(() => {});
       }
     } else {
       await withTimeout(
@@ -481,6 +543,7 @@ async function enforceSingleAccountIpSession(user, userData = null) {
           exempt: false,
           primaryUid: user.uid,
           lastUid: user.uid,
+          uids: [user.uid],
           updatedAt: serverTimestamp()
         }),
         3000,
@@ -498,8 +561,14 @@ async function enforceSingleAccountIpSession(user, userData = null) {
 }
 
 async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash = null) {
-  localStorage.setItem('nex_reg_accounts_count', '1');
-  if (uid) localStorage.setItem('nex_reg_primary_uid', uid);
+  if (!isStrictIpTrackingEnabled()) {
+    return { ok: true, skipped: true, optionalOff: true };
+  }
+  const prevLocalUids = (localStorage.getItem('nex_reg_uids') || '').split(',').filter(Boolean);
+  if (uid && !prevLocalUids.includes(uid)) prevLocalUids.push(uid);
+  localStorage.setItem('nex_reg_uids', prevLocalUids.join(','));
+  localStorage.setItem('nex_reg_accounts_count', String(Math.max(1, prevLocalUids.length)));
+  if (uid && !localStorage.getItem('nex_reg_primary_uid')) localStorage.setItem('nex_reg_primary_uid', uid);
 
   const ipHash = verifiedIpHash || (ipInfo?.ip && ipInfo.ip !== 'unknown' ? await computeIpHash(ipInfo.ip) : null);
   if (ipHash) {
@@ -519,6 +588,7 @@ async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash
           exempt: false,
           primaryUid: uid,
           lastUid: uid,
+          uids: uid ? [uid] : [],
           updatedAt: serverTimestamp()
         }),
         3500,
@@ -526,33 +596,53 @@ async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash
       );
     } else if (snap && snap.exists()) {
       const existing = snap.data() || {};
-      const currentCount = Number(existing.count || 0);
+      const existingUids = Array.isArray(existing.uids)
+        ? existing.uids.filter(Boolean)
+        : [existing.primaryUid, existing.lastUid].filter(Boolean);
+      const currentCount = Math.max(Number(existing.count || 0), existingUids.length);
       if (existing.exempt === true) {
+        const nextUids = uid && !existingUids.includes(uid) ? [...existingUids, uid] : existingUids;
         await withTimeout(
           updateDoc(quotaRef, {
             count: currentCount + 1,
             blocked: Boolean(existing.blocked),
             exempt: true,
+            uids: nextUids,
             lastUid: uid,
             updatedAt: serverTimestamp()
           }),
           3500,
           'IP quota update timeout'
         );
-      } else if ((existing.primaryUid || existing.lastUid) === uid && currentCount === 1) {
+      } else if (uid && existingUids.includes(uid)) {
         await withTimeout(
           updateDoc(quotaRef, {
-            count: 1,
+            count: Math.max(1, currentCount),
             blocked: Boolean(existing.blocked),
             exempt: false,
+            uids: existingUids,
             lastUid: uid,
             updatedAt: serverTimestamp()
           }),
           3500,
           'IP quota refresh timeout'
         );
+      } else if (currentCount < getStrictIpMaxAccounts()) {
+        const nextUids = uid ? [...existingUids, uid].slice(0, 3) : existingUids;
+        await withTimeout(
+          updateDoc(quotaRef, {
+            count: Math.max(currentCount + 1, nextUids.length),
+            blocked: Boolean(existing.blocked),
+            exempt: false,
+            uids: nextUids,
+            lastUid: uid,
+            updatedAt: serverTimestamp()
+          }),
+          3500,
+          'IP quota increment timeout'
+        );
       } else {
-        throw new Error('Duplicate IP Blocked: Only 1 account per IP address is allowed.');
+        throw new Error('Duplicate IP Blocked: Maximum 3 accounts per IP address are allowed.');
       }
     }
   }
@@ -1237,6 +1327,16 @@ async function clearCacheAndRedirectToChat(targetUrl = 'chat.html', forceOnce = 
   }
 }
 
+function dismissLaunchSplash() {
+  try {
+    if (window.__nexLaunchSplashRevealTimer) {
+      clearTimeout(window.__nexLaunchSplashRevealTimer);
+      window.__nexLaunchSplashRevealTimer = null;
+    }
+    document.documentElement.classList.remove('nex-fast-splash-active');
+  } catch (_) {}
+}
+
 function redirectIfOnAuthPage(user) {
   if (!user || !user.uid || window._nexRegistrationInProgress) return;
   const path = (window.location.pathname || '').toLowerCase();
@@ -1250,7 +1350,9 @@ function redirectIfOnAuthPage(user) {
     } catch (_) { }
 
     const chatTarget = buildChatRedirectTarget('chat.html');
-    if (sessionStorage.getItem('nex_cache_purged_session') === 'true') {
+    const wasFastSplash = document.documentElement.classList.contains('nex-fast-splash-active');
+    if (wasFastSplash || sessionStorage.getItem('nex_cache_purged_session') === 'true') {
+      sessionStorage.setItem('nex_cache_purged_session', 'true');
       window.location.replace(chatTarget);
     } else {
       clearCacheAndRedirectToChat(chatTarget, true);
@@ -1261,6 +1363,8 @@ function redirectIfOnAuthPage(user) {
 onAuthStateChanged(auth, user => {
   if (user) {
     redirectIfOnAuthPage(user);
+  } else {
+    dismissLaunchSplash();
   }
 });
 

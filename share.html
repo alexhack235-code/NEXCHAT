@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>NEXCHAT Public Link Preview</title>
+  <meta name="description" content="View shared NEXCHAT public channels, Global Drops, profiles, and group invites without forced login.">
+  <meta name="theme-color" content="#060913">
+  <link rel="icon" type="image/png" href="/favicons/icon-192.png">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <style>
+    :root {
+      --bg-deep: #060913;
+      --bg-card: rgba(14, 21, 37, 0.88);
+      --bg-card-inner: rgba(20, 30, 52, 0.72);
+      --border-glass: rgba(0, 255, 163, 0.18);
+      --accent: #00ffa3;
+      --accent-cyan: #38bdf8;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --danger: #f87171;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: var(--text-main);
+      background:
+        radial-gradient(circle at 18% 12%, rgba(0, 255, 163, 0.12), transparent 42%),
+        radial-gradient(circle at 85% 20%, rgba(56, 189, 248, 0.10), transparent 40%),
+        var(--bg-deep);
+      padding: 20px 16px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .share-shell {
+      width: 100%;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 16px;
+      background: var(--bg-card);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(14px);
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-main);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .brand-lockup img {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      object-fit: cover;
+    }
+
+    .key-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(0, 255, 163, 0.1);
+      border: 1px solid rgba(0, 255, 163, 0.25);
+      color: var(--accent);
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .hero-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: 22px;
+      padding: 22px;
+      backdrop-filter: blur(18px);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+    }
+
+    .avatar-box {
+      width: 68px;
+      height: 68px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(0, 255, 163, 0.18), rgba(56, 189, 248, 0.18));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--accent);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .avatar-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .hero-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .type-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent-cyan);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+
+    .privacy-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-muted);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .entity-title {
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.25;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      word-break: break-word;
+    }
+
+    .verified-icon {
+      color: var(--accent);
+      font-size: 16px;
+    }
+
+    .entity-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .entity-desc {
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: #dbe4f0;
+      background: var(--bg-card-inner);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 14px;
+      padding: 14px 16px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .stats-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .stat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .stat-chip strong {
+      color: var(--text-main);
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .btn-primary {
+      flex: 1;
+      min-width: 190px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 18px;
+      border-radius: 12px;
+      border: none;
+      background: linear-gradient(135deg, #00ffa3, #00d48a);
+      color: #04120c;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-main);
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.06);
+    }
+
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.11);
+    }
+
+    .feed-section {
+      background: var(--bg-card);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 20px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .feed-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .post-card {
+      background: var(--bg-card-inner);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .post-text {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .post-img {
+      max-width: 100%;
+      max-height: 340px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .post-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 20px 12px;
+      color: var(--text-muted);
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+
+    .status-note {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: #0f172a;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      display: none;
+      z-index: 999;
+    }
+  </style>
+</head>
+<body>
+  <main class="share-shell">
+    <header class="top-bar">
+      <a class="brand-lockup" href="/index.html">
+        <img src="/favicons/icon-192.png" alt="NEXCHAT">
+        <span>NEXCHAT PUBLIC VIEW</span>
+      </a>
+      <span class="key-badge" id="nexKeyBadge">
+        <i class="fa-solid fa-key"></i>
+        <span id="nexKeyText">NEX-LINK</span>
+      </span>
+    </header>
+
+    <section class="hero-card">
+      <div class="hero-top">
+        <div class="avatar-box" id="previewAvatar">
+          <i class="fa-solid fa-tower-broadcast"></i>
+        </div>
+        <div class="hero-meta">
+          <div class="pill-row">
+            <span class="type-pill" id="previewTypePill">
+              <i class="fa-solid fa-link"></i>
+              <span id="previewTypeText">SHARED LINK</span>
+            </span>
+            <span class="privacy-pill" id="previewPrivacyPill">
+              <i class="fa-solid fa-globe"></i>
+              <span id="previewPrivacyText">Public Preview</span>
+            </span>
+          </div>
+          <h1 class="entity-title">
+            <span id="previewTitle">Loading shared preview...</span>
+            <i class="fa-solid fa-circle-check verified-icon" id="previewVerified" style="display:none;" title="Verified"></i>
+          </h1>
+          <div class="entity-sub" id="previewSub">External no-login preview</div>
+        </div>
+      </div>
+
+      <p class="entity-desc" id="previewDesc">Resolving public NEXCHAT link details...</p>
+
+      <div class="stats-strip" id="previewStats"></div>
+
+      <div class="cta-row">
+        <button type="button" class="btn-primary" id="openInNexchatBtn">
+          <i class="fa-solid fa-arrow-up-right-from-square"></i>
+          <span id="openBtnLabel">Open in NEXCHAT</span>
+        </button>
+        <button type="button" class="btn-secondary" id="copyPublicLinkBtn">
+          <i class="fa-solid fa-copy"></i>
+          <span>Copy Link</span>
+        </button>
+        <a class="btn-secondary" id="openNativeAppBtn" href="#">
+          <i class="fa-solid fa-mobile-screen-button"></i>
+          <span>App Link</span>
+        </a>
+      </div>
+
+      <div class="status-note" id="liveSyncStatus">
+        <i class="fa-solid fa-circle-nodes"></i>
+        <span>Syncing live public data...</span>
+      </div>
+    </section>
+
+    <section class="feed-section" id="publicFeedSection" style="display:none;">
+      <div class="feed-heading">
+        <span id="feedHeadingText">Recent Public Updates</span>
+        <span id="feedCountLabel" style="color:var(--text-muted);font-weight:500;font-size:12px;"></span>
+      </div>
+      <div id="publicFeedList"></div>
+    </section>
+  </main>
+
+  <div class="toast" id="shareToast">Copied</div>
+
+  <script type="module">
+    import { firebaseConfig } from './firebase-public-config.js';
+    import { parseNexShareParams, computeNexLinkKey } from './src/js/nex-public-links.js';
+
+    const PROJECT_ID = (firebaseConfig && firebaseConfig.projectId) || 'nexchat-47326';
+    const FS_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+
+    const parsed = parseNexShareParams(window.location);
+    const snap = parsed.snapshot || {};
+
+    const typeLabels = {
+      channel: { label: 'BROADCAST CHANNEL', icon: 'fa-tower-broadcast', cta: 'Open Channel in NEXCHAT' },
+      group: { label: 'GROUP INVITE', icon: 'fa-users', cta: 'Join Group in NEXCHAT' },
+      drop: { label: 'GLOBAL DROP', icon: 'fa-bolt', cta: 'View Drop Thread in NEXCHAT' },
+      profile: { label: 'CREATOR PROFILE', icon: 'fa-user-astronaut', cta: 'Open Profile in NEXCHAT' }
+    };
+
+    const meta = typeLabels[parsed.type] || typeLabels.channel;
+
+    function showToast(msg) {
+      const el = document.getElementById('shareToast');
+      if (!el) return;
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window._shareToastT);
+      window._shareToastT = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    function unwrapFsValue(v) {
+      if (!v || typeof v !== 'object') return null;
+      if ('stringValue' in v) return v.stringValue;
+      if ('integerValue' in v) return Number(v.integerValue);
+      if ('doubleValue' in v) return Number(v.doubleValue);
+      if ('booleanValue' in v) return Boolean(v.booleanValue);
+      if ('timestampValue' in v) return v.timestampValue;
+      if ('arrayValue' in v) return (v.arrayValue.values || []).map(unwrapFsValue);
+      if ('mapValue' in v) {
+        const out = {};
+        const fields = v.mapValue.fields || {};
+        for (const k of Object.keys(fields)) out[k] = unwrapFsValue(fields[k]);
+        return out;
+      }
+      return null;
+    }
+
+    function unwrapFsDoc(doc) {
+      if (!doc || !doc.fields) return null;
+      const out = { id: String(doc.name || '').split('/').pop() || '' };
+      for (const k of Object.keys(doc.fields)) {
+        out[k] = unwrapFsValue(doc.fields[k]);
+      }
+      return out;
+    }
+
+    async function fetchPublicDoc(path) {
+      const url = `${FS_BASE}/${path}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      return unwrapFsDoc(await res.json());
+    }
+
+    async function fetchPublicCollection(path, pageSize = 12) {
+      const url = `${FS_BASE}/${path}?pageSize=${pageSize}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      const json = await res.json();
+      return Array.isArray(json.documents) ? json.documents.map(unwrapFsDoc).filter(Boolean) : [];
+    }
+
+    async function queryPublicDropsByAuthor(uid, limit = 8) {
+      const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents:runQuery`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'global_drops' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'authorId' },
+                op: 'EQUAL',
+                value: { stringValue: uid }
+              }
+            },
+            limit
+          }
+        })
+      });
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      const rows = await res.json();
+      return (Array.isArray(rows) ? rows : [])
+        .map((r) => unwrapFsDoc(r.document))
+        .filter(Boolean);
+    }
+
+    function setSafeAvatar(el, url, fallbackText, iconClass) {
+      if (!el) return;
+      el.innerHTML = '';
+      if (url && /^https?:\/\//i.test(url)) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = fallbackText || 'Preview';
+        img.onerror = () => {
+          el.innerHTML = `<i class="fa-solid ${iconClass}"></i>`;
+        };
+        el.appendChild(img);
+        return;
+      }
+      if (fallbackText) {
+        const clean = fallbackText.trim().slice(0, 2).toUpperCase();
+        if (clean) {
+          el.textContent = clean;
+          return;
+        }
+      }
+      el.innerHTML = `<i class="fa-solid ${iconClass}"></i>`;
+    }
+
+    function renderState(data) {
+      const typePillText = document.getElementById('previewTypeText');
+      const typePillIcon = document.querySelector('#previewTypePill i');
+      const privText = document.getElementById('previewPrivacyText');
+      const titleEl = document.getElementById('previewTitle');
+      const subEl = document.getElementById('previewSub');
+      const descEl = document.getElementById('previewDesc');
+      const verifiedEl = document.getElementById('previewVerified');
+      const avatarEl = document.getElementById('previewAvatar');
+      const statsEl = document.getElementById('previewStats');
+      const keyTextEl = document.getElementById('nexKeyText');
+      const openBtnLabel = document.getElementById('openBtnLabel');
+
+      if (typePillText) typePillText.textContent = meta.label;
+      if (typePillIcon) typePillIcon.className = `fa-solid ${meta.icon}`;
+      if (openBtnLabel) openBtnLabel.textContent = meta.cta;
+
+      const displayName = data.name || (parsed.id ? `${parsed.type.toUpperCase()} ${parsed.id.slice(0, 10)}` : 'NEXCHAT Shared Item');
+      const handleText = data.handle ? `@${data.handle.replace(/^@/, '')}` : '';
+      const computedKey = data.key || snap.key || computeNexLinkKey(`${parsed.type}:${parsed.id}:${parsed.code || ''}:${displayName}`);
+
+      if (keyTextEl) keyTextEl.textContent = `KEY: ${computedKey}`;
+      if (titleEl) titleEl.textContent = displayName;
+      document.title = `${displayName} | NEXCHAT`;
+      if (verifiedEl) verifiedEl.style.display = data.verified ? 'inline-block' : 'none';
+
+      const subParts = [];
+      if (handleText) subParts.push(handleText);
+      if (parsed.id) subParts.push(`ID: ${parsed.id}`);
+      if (parsed.code) subParts.push(`Invite: ${parsed.code}`);
+      if (subEl) subEl.textContent = subParts.join('  •  ') || 'Public Share Preview';
+
+      const isPrivate = data.privacy === 'private';
+      if (privText) privText.textContent = isPrivate ? 'Invite-Only Preview' : 'Public Access (No Login Needed)';
+
+      if (descEl) {
+        descEl.textContent = data.description || (
+          parsed.type === 'group'
+            ? 'Private group invite shared via independent NEXCHAT Key Link. Review details here before joining.'
+            : 'Shared via independent NEXCHAT public link.'
+        );
+      }
+
+      setSafeAvatar(avatarEl, data.avatar, displayName, meta.icon);
+
+      if (statsEl) {
+        statsEl.innerHTML = '';
+        const chips = [];
+        if (typeof data.count === 'number' && data.count >= 0) {
+          const countLabel = parsed.type === 'group' ? 'Members' : parsed.type === 'drop' ? 'Likes' : 'Followers';
+          chips.push(`<span class="stat-chip"><i class="fa-solid fa-users"></i> <strong>${data.count.toLocaleString()}</strong> ${countLabel}</span>`);
+        }
+        if (parsed.type === 'group' && data.approval) {
+          chips.push(`<span class="stat-chip"><i class="fa-solid fa-shield-halved"></i> Approval: <strong>${String(data.approval).toUpperCase()}</strong></span>`);
+        }
+        chips.push(`<span class="stat-chip"><i class="fa-solid fa-lock-open"></i> Outside Preview Active</span>`);
+        statsEl.innerHTML = chips.join('');
+      }
+    }
+
+    function renderPublicFeed(items, heading) {
+      const sec = document.getElementById('publicFeedSection');
+      const list = document.getElementById('publicFeedList');
+      const head = document.getElementById('feedHeadingText');
+      const cnt = document.getElementById('feedCountLabel');
+      if (!sec || !list) return;
+      sec.style.display = 'flex';
+      if (head) head.textContent = heading;
+      if (cnt) cnt.textContent = `${items.length} visible`;
+      list.innerHTML = '';
+
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = parsed.type === 'group'
+          ? 'Group chat messages stay end-to-end gated for members only. Click "Join Group in NEXCHAT" above to enter.'
+          : 'No public updates posted yet.';
+        list.appendChild(empty);
+        return;
+      }
+
+      items.forEach((item) => {
+        const card = document.createElement('article');
+        card.className = 'post-card';
+        const p = document.createElement('div');
+        p.className = 'post-text';
+        p.textContent = item.text || item.content || '[Media Update]';
+        card.appendChild(p);
+
+        const mediaUrl = item.image || item.mediaUrl || '';
+        if (mediaUrl && /^https:\/\//i.test(mediaUrl)) {
+          const img = document.createElement('img');
+          img.className = 'post-img';
+          img.src = mediaUrl;
+          img.alt = 'Shared media';
+          img.loading = 'lazy';
+          card.appendChild(img);
+        }
+
+        const footer = document.createElement('div');
+        footer.className = 'post-footer';
+        const tsRaw = item.createdAtMs || item.createdAt || item.timestamp || '';
+        const tsDisplay = tsRaw ? new Date(tsRaw).toLocaleString() : 'Public';
+        const statDisplay = typeof item.likesCount === 'number'
+          ? `${item.likesCount} likes`
+          : typeof item.views === 'number'
+            ? `${item.views} views`
+            : '';
+        footer.innerHTML = `<span>${tsDisplay}</span><span>${statDisplay}</span>`;
+        card.appendChild(footer);
+        list.appendChild(card);
+      });
+    }
+
+    function wireActionButtons() {
+      const buildChatDest = () => {
+        const q = new URLSearchParams();
+        if (parsed.type === 'channel') q.set('channel', parsed.id);
+        else if (parsed.type === 'group') {
+          q.set('joinGroup', parsed.id);
+          if (parsed.code) q.set('code', parsed.code);
+        } else if (parsed.type === 'drop') q.set('drop', parsed.id);
+        else if (parsed.type === 'profile') q.set('profile', parsed.id);
+        return `chat.html?${q.toString()}`;
+      };
+
+      const openBtn = document.getElementById('openInNexchatBtn');
+      openBtn?.addEventListener('click', () => {
+        try {
+          localStorage.setItem('nex_pending_deep_link', JSON.stringify({
+            type: parsed.type,
+            id: parsed.id,
+            code: parsed.code || '',
+            ts: Date.now()
+          }));
+          if (parsed.type === 'group' && parsed.id) {
+            localStorage.setItem('nex_pending_join_group', JSON.stringify({
+              groupId: parsed.id,
+              code: parsed.code || '',
+              ts: Date.now()
+            }));
+          }
+        } catch (_) {}
+        window.location.href = buildChatDest();
+      });
+
+      document.getElementById('copyPublicLinkBtn')?.addEventListener('click', () => {
+        const url = window.location.href;
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(url).then(() => showToast('Independent NEXCHAT link copied')).catch(() => {});
+        } else {
+          showToast(url);
+        }
+      });
+
+      const appBtn = document.getElementById('openNativeAppBtn');
+      if (appBtn) {
+        const appParams = new URLSearchParams({ t: parsed.type, id: parsed.id });
+        if (parsed.code) appParams.set('code', parsed.code);
+        if (parsed.keyToken) appParams.set('k', parsed.keyToken);
+        appBtn.href = `nexchat://open?${appParams.toString()}`;
+      }
+    }
+
+    async function hydrateLivePublicData() {
+      const statusEl = document.getElementById('liveSyncStatus');
+      if (!parsed.id) {
+        if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i><span>Missing target ID in link.</span>';
+        return;
+      }
+
+      try {
+        if (parsed.type === 'channel') {
+          const chan = await fetchPublicDoc(`channels/${encodeURIComponent(parsed.id)}`);
+          if (chan) {
+            renderState({
+              name: chan.name || snap.n,
+              handle: chan.handle || snap.h,
+              description: chan.description || snap.d,
+              privacy: chan.isPublic === false ? 'private' : 'public',
+              verified: Boolean(chan.isVerified || snap.v),
+              count: Number(chan.followerCount ?? chan.subscriberCount ?? snap.c ?? 0),
+              avatar: chan.avatar || chan.profilePic || snap.av
+            });
+          }
+          const posts = await fetchPublicCollection(`channels/${encodeURIComponent(parsed.id)}/posts`, 12);
+          posts.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+          renderPublicFeed(posts, 'Latest Channel Broadcasts');
+          if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-circle-check" style="color:var(--accent)"></i><span>Live public channel synced with zero login required.</span>';
+        } else if (parsed.type === 'drop') {
+          const drop = await fetchPublicDoc(`global_drops/${encodeURIComponent(parsed.id)}`);
+          if (drop) {
+            renderState({
+              name: drop.authorName || snap.n || 'Global Drop',
+              handle: drop.authorHandle || snap.h || '',
+              description: drop.text || snap.d || '',
+              privacy: 'public',
+              verified: Boolean(drop.authorVerified || snap.v),
+              count: Number(drop.likesCount ?? snap.c ?? 0),
+              avatar: drop.authorAvatar || snap.av
+            });
+            const replies = await fetchPublicCollection(`global_drops/${encodeURIComponent(parsed.id)}/replies`, 10).catch(() => []);
+            renderPublicFeed(replies, 'Public Replies');
+          }
+          if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-circle-check" style="color:var(--accent)"></i><span>Live Global Drop synced without login.</span>';
+        } else if (parsed.type === 'profile') {
+          const drops = await queryPublicDropsByAuthor(parsed.id, 8);
+          if (drops.length) {
+            const first = drops[0];
+            renderState({
+              name: first.authorName || snap.n || 'Creator Profile',
+              handle: first.authorHandle || snap.h || '',
+              description: snap.d || `Viewing ${drops.length} recent public Global Drops.`,
+              privacy: 'public',
+              verified: Boolean(first.authorVerified || snap.v),
+              avatar: first.authorAvatar || snap.av
+            });
+          }
+          renderPublicFeed(drops, 'Recent Public Global Drops');
+          if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-circle-check" style="color:var(--accent)"></i><span>Public creator drops loaded without login.</span>';
+        } else if (parsed.type === 'group') {
+          renderPublicFeed([], 'Group Invite Summary');
+          if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-shield-check" style="color:var(--accent)"></i><span>Invite preview verified via embedded NEX Key (group chat stays encrypted).</span>';
+        }
+      } catch (err) {
+        if (parsed.type === 'group') {
+          renderPublicFeed([], 'Group Invite Summary');
+        }
+        if (statusEl) {
+          statusEl.innerHTML = snap && snap.n
+            ? '<i class="fa-solid fa-key" style="color:var(--accent)"></i><span>Loaded embedded NEX Key preview (private or offline live sync skipped).</span>'
+            : '<i class="fa-solid fa-lock"></i><span>This item is private or unavailable publicly. Open in NEXCHAT to sign in and view.</span>';
+        }
+      }
+    }
+
+    // Immediate instant render from key snapshot before any network call completes
+    renderState({
+      name: snap.n || '',
+      handle: snap.h || '',
+      description: snap.d || '',
+      privacy: snap.p || (parsed.type === 'group' ? 'invite' : 'public'),
+      verified: Boolean(snap.v),
+      count: snap.c,
+      avatar: snap.av || '',
+      key: snap.key || ''
+    });
+    wireActionButtons();
+    hydrateLivePublicData();
+  </script>
+</body>
+</html>

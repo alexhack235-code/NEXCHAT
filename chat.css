@@ -7459,12 +7459,56 @@ body.bubble-theme-minimal-slate .message-bubble.received, body.bubble-theme-mini
   flex: 1;
 }
 
-#tab-chats .auto-trans-badge {
+#tab-chats .auto-trans-badge,
+.auto-translated-card .auto-trans-badge {
   white-space: nowrap !important;
   flex-shrink: 0 !important;
-  border-radius: 999px !important;
-  padding: 4px 10px !important;
-  font-size: 10px !important;
+  border-radius: 4px !important;
+  padding: 1px 4px !important;
+  font-size: 6.5px !important;
+  line-height: 1.1 !important;
+}
+
+.inline-msg-translation-card,
+.auto-translated-card,
+.nex-translated-box {
+  margin-top: 2px !important;
+  padding: 2px 5px !important;
+  border-radius: 4px !important;
+  font-size: 8px !important;
+  line-height: 1.2 !important;
+}
+
+.inline-msg-translation-card .inline-trans-content,
+.auto-translated-card .auto-trans-text,
+.nex-translated-box .nex-trans-content {
+  font-size: 8px !important;
+  line-height: 1.2 !important;
+}
+
+.inline-msg-translation-card .trans-pill {
+  min-height: 12px !important;
+  min-width: 14px !important;
+  padding: 0 4px !important;
+  font-size: 6.5px !important;
+  line-height: 1.1 !important;
+  border-radius: 3px !important;
+}
+
+.msg-translate-btn,
+.reaction-quick-btn.msg-translate-btn,
+.nex-msg-translate-btn {
+  font-size: 6px !important;
+  padding: 0 2px !important;
+  min-width: 10px !important;
+  min-height: 10px !important;
+  width: 11px !important;
+  height: 10px !important;
+  line-height: 1 !important;
+  border-radius: 2px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
 }
 
 /* Chat text size options (Pixel-perfect scale & zero-overlay geometry) */

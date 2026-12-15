@@ -11,8 +11,9 @@ import {
 
 const SIGNUP_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const SIGNUP_QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
-const MAX_ATTEMPTS_PER_15M = 5;
-const MAX_ACCOUNTS_PER_IP_24H = 1;
+const MAX_ATTEMPTS_PER_15M = 10;
+const MAX_ACCOUNTS_PER_IP_24H = 3;
+const STRICT_IP_QUOTA_ENABLED = process.env.ENABLE_STRICT_IP_QUOTA === "true";
 
 export const DISPOSABLE_EMAIL_DOMAINS = new Set([
   "mailinator.com",
@@ -100,14 +101,14 @@ export default async function handleRegisterGuardRequest(req, res) {
       signupCommitsByIp.set(ip, rec);
     }
     if (!rec.uids.has(verifiedUser.uid)) {
-      if (rec.uids.size >= MAX_ACCOUNTS_PER_IP_24H) {
+      if (STRICT_IP_QUOTA_ENABLED && rec.uids.size >= MAX_ACCOUNTS_PER_IP_24H) {
         return res.status(429).json({
           allowed: false,
           code: "IP_REGISTRATION_QUOTA",
           ipHash,
           count: rec.count,
           maxAllowed: MAX_ACCOUNTS_PER_IP_24H,
-          reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} account${MAX_ACCOUNTS_PER_IP_24H === 1 ? "" : "s"} permitted per network within 24 hours.`
+          reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} accounts permitted per network within 24 hours.`
         });
       }
       rec.uids.add(verifiedUser.uid);
@@ -116,6 +117,7 @@ export default async function handleRegisterGuardRequest(req, res) {
     return res.status(200).json({
       allowed: true,
       ipHash,
+      ipTrackingEnabled: STRICT_IP_QUOTA_ENABLED,
       count: rec.count,
       maxAllowed: MAX_ACCOUNTS_PER_IP_24H
     });
@@ -153,19 +155,20 @@ export default async function handleRegisterGuardRequest(req, res) {
 
   const commits = signupCommitsByIp.get(ip);
   const committedCount = commits && now <= commits.resetAt ? commits.count : 0;
-  if (committedCount >= MAX_ACCOUNTS_PER_IP_24H) {
+  if (STRICT_IP_QUOTA_ENABLED && committedCount >= MAX_ACCOUNTS_PER_IP_24H) {
     return res.status(429).json({
       allowed: false,
       code: "IP_REGISTRATION_QUOTA",
       ipHash,
       count: committedCount,
-      reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} account${MAX_ACCOUNTS_PER_IP_24H === 1 ? "" : "s"} permitted per network within 24 hours.`
+      reason: `Registration Limit Exceeded: Maximum ${MAX_ACCOUNTS_PER_IP_24H} accounts permitted per network within 24 hours.`
     });
   }
 
   return res.status(200).json({
     allowed: true,
     ipHash,
+    ipTrackingEnabled: STRICT_IP_QUOTA_ENABLED,
     count: committedCount,
     maxAllowed: MAX_ACCOUNTS_PER_IP_24H
   });

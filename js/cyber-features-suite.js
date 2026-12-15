@@ -2176,15 +2176,16 @@ class NexTranslator {
         }
       }
 
+      card.style.cssText = 'margin-top:2px;padding:2px 5px;background:rgba(0,242,255,0.06);border-left:1.5px solid #00f2ff;border-radius:4px;font-size:7.5px;line-height:1.2;max-width:100%;box-sizing:border-box;';
       card.innerHTML = `
-        <div class="auto-trans-badge">
-          <i class="fa-solid fa-language"></i> NEX TRANSLATE (${this.escapeMarkup(langName)})
-          <button type="button" class="auto-trans-speak-btn" title="Pronounce" style="background:none;border:none;color:#00f3ff;cursor:pointer;margin-left:6px;padding:0 3px;">
+        <div class="auto-trans-badge" style="font-size:6.5px;padding:0;margin-bottom:1px;line-height:1.1;color:#00f2ff;font-weight:700;display:inline-flex;align-items:center;gap:3px;">
+          <i class="fa-solid fa-language" style="font-size:7px;"></i> ${this.escapeMarkup(langName)}
+          <button type="button" class="auto-trans-speak-btn" title="Pronounce" style="background:none;border:none;color:#00f3ff;cursor:pointer;margin-left:3px;padding:0;font-size:7px;line-height:1;">
             <i class="fa-solid fa-volume-high"></i>
           </button>
         </div>
-        <div class="auto-trans-text" style="color: #f8fafc; font-size: 13.5px; line-height: 1.45;">${this.escapeMarkup(cleanTrans)}</div>
-        <div class="auto-trans-original" style="display: ${showOrig ? 'block' : 'none'};">Original: "${this.escapeMarkup(rawText)}"</div>
+        <div class="auto-trans-text" style="color:#f8fafc;font-size:8px;line-height:1.2;">${this.escapeMarkup(cleanTrans)}</div>
+        <div class="auto-trans-original" style="display:${showOrig ? 'block' : 'none'};font-size:6.5px;line-height:1.15;opacity:0.7;">"${this.escapeMarkup(rawText)}"</div>
       `;
 
       card.querySelector('.auto-trans-speak-btn')?.addEventListener('click', (ev) => {
