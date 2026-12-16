@@ -1,169 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // ===============================================================
-    // Assumed Data Models & Schemas
-    // ===============================================================
-    //
-    // Collection: users
-    // Document ID: {uid} (Firebase Auth UID)
-    // Fields:
-    //   - uid: string (required on create/update, immutable)
-    //   - email: string (optional, max 255 chars)
-    //   - username: string (optional, max 100 chars)
-    //   - displayName: string (optional, max 100 chars)
-    //   - photoURL / avatar: string (optional URL or path, max 2048 chars)
-    //   - bio: string (optional, max 1000 chars)
-    //   - tokens: number (optional, user token balance, anti-privilege escalation)
-    //   - online: bool (optional)
-    //   - lastSeen: timestamp (optional)
-    //   - createdAt: timestamp (optional, immutable)
-    //   - isAdmin / isSuperAdmin / role / banned: privileged flags (superAdmin only)
-    //   - blockedUsers / mutedUsers / archivedChats: list of strings (max 500 items)
-    //   - ipAddresses / knownIps / recentIps / clientIps / detectedIps / verifiedIps: list of strings (max 4 IP addresses, each max 45 chars)
-    //   - ipAddress / lastIp: string (optional, max 45 chars)
-    //   - ipHash / ipKey: string (optional in schema, required 64-char hex on non-admin create, immutable once set)
-    //   - emailVerified / emailVerifiedAt / emailVerificationSkipped / emailOtpProof: owner-writable Email OTP verification fields
-    //   - devBadgeTier / devOtpProof / verifiedEmailAddress: developer & verified email metadata
-    //   - registrationIP: string (optional, max 45 chars, immutable once set)
-    //   - registrationTimestamp: timestamp, number, or string (optional, immutable once set)
-    //   - approvedChatUsers: list of strings (max 1000 items)
-    //   - followers / following: list of strings (max 10000 items)
-    //   - website: string (optional, max 300 chars, empty or https?://)
-    //   - globalDropLinks: list of strings (optional, max 5 items)
-    //   - isDeveloper: bool (optional, GitHub developer link toggle)
-    //   - authProvider: string (optional, max 32 chars)
-    //   - githubUsername: string (optional, max 64 chars)
-    //   - githubProfileUrl: string (optional URL, max 2048 chars)
-    //   - githubStats: map or null (optional, max 30 keys; repositories <= 1000, topLanguages <= 10, recentCommits <= 50)
-    //   - cyberStreak / longestStreak: number (optional, >= 0)
-    //   - isVerified / verified / isNexVerified / verificationTier / verifiedTier: privileged badges (superAdmin only)
-    //   - verificationBadge: null, 'EMAIL_VERIFIED_GREEN' (proven by emailOtpProof), or 'DEV_GITHUB_FORGE' (proven by GitHub auth/devOtpProof); other values superAdmin only
-    // Subcollections:
-    //   - linkedDevices/{deviceId} & devices/{deviceId}: Multi-device linked session metadata
-    //   - authorized_extensions/{extensionId}: Third-party app authorized scopes
-    //   - notifications/{notifId}: User alerts, mentions, system pings
-    //   - bookmarks/{bookmarkId}, contacts/{contactId}, preferences/{prefId}, settings/{settingId}, sessions/{sessionId}
-    //
-    // Collection: statuses & status & status_updates
-    // Document ID: {statusId} (Auto-generated)
-    // Fields:
-    //   - userId / authorId: string (required, creator UID, immutable)
-    //   - username / userName / author / authorName: string (optional, max 100 chars)
-    //   - profilePic / avatar / authorPhoto / userAvatar: string (optional URL, path, or DataURL, max 150KB)
-    //   - privacyMode: string (optional, e.g. 'contacts' | 'public' | 'contacts_except' | 'only_share', max 50 chars)
-    //   - content / caption / text: string (optional, max 10000 chars)
-    //   - imageUrl / mediaUrl / videoUrl / audioUrl / voiceUrl: string (optional URL or base64 data URL, max 1.5MB)
-    //   - musicTrack: map or null (optional, attached track metadata)
-    //   - mediaType / type: string (optional, max 100 / 50 chars)
-    //   - filter: string (optional, CSS filter name, max 100 chars)
-    //   - fontFamily: string (optional, typography name, max 100 chars)
-    //   - textAlign: string (optional, text alignment, max 50 chars)
-    //   - gradient: string (optional, CSS gradient background, max 500 chars)
-    //   - codeContent: string (optional, code block payload, max 20000 chars)
-    //   - codeLanguage: string (optional, syntax highlight language, max 50 chars)
-    //   - amaPrompt: string (optional, AMA sticker prompt, max 500 chars)
-    //   - mode: string (optional, 'CHAIN' | 'TRIM', max 50 chars)
-    //   - threadId: string (optional, chain thread grouping ID, max 128 chars)
-    //   - chainIndex / chainTotal: number (optional, video sequence markers)
-    //   - timeWindow: map or null (optional, start, end, duration numbers)
-    //   - trimStart / trimEnd / duration: number (optional, video clip timestamps)
-    //   - isMuted: bool (optional, audio mute flag)
-    //   - pollData / poll: map or null (optional, interactive poll payload)
-    //   - timestamp / createdAt: timestamp or number (optional, creation time)
-    //   - createdAtMs: number (optional, epoch timestamp in ms)
-    //   - expiresAt: timestamp, string or number (optional, 24h expiration)
-    //   - expiresAtMs: number (optional, 24h epoch expiration timestamp in ms)
-    //   - views / likedBy / likes / viewers / viewersList: list or number (optional, engagement tracking)
-    //   - viewCount / viewsCount / likesCount: number (optional, engagement counters)
-    //   - reactions: list or map (optional, inline reactions)
-    // Subcollections:
-    //   - views/{viewId}: View receipts with viewer UID and timestamp
-    //   - reactions/{reactionId}: Story emoji reactions
-    //
-    // Collection: system_announcements & announcements
-    // Document ID: {announcementId} (Auto-generated)
-    // Fields:
-    //   - text / message / title: string
-    //   - active: bool (optional, active broadcast filter)
-    //   - createdAt / timestamp: timestamp or string
-    // Access: Public read (allow read: if true;), SuperAdmin write only.
-    //
-    // Collection: messages & chats
-    // Document ID: {messageId} / {chatId}
-    // Fields & Subcollections: Direct end-to-end user communication, threads, typing, participants.
-    //
-    // Collection: channels
-    // Document ID: {channelId}
-    // Fields: creatorId, name, description, isPublic, isVerified, subscriberCount, lastPostSnippet.
-    // Subcollections: posts/{postId}, subscribers/{userId}.
-    //
-    // Collection: groupInvites
-    // Document ID: {inviteCode} (16-char CSPRNG invite code)
-    // Fields:
-    //   - groupId: string (required, 1..128 chars, immutable)
-    //   - inviteCode: string (required, equals doc ID, 8..64 chars, immutable)
-    //   - name: string (required, 1..128 chars)
-    //   - description: string (optional, max 500 chars)
-    //   - profilePic: string or null (optional URL)
-    //   - privacy: 'public' | 'private' (optional)
-    //   - approval: 'auto' | 'admin' (optional)
-    //   - memberCount: int (optional, 0..1000)
-    //   - createdBy: string (required, creator UID, immutable)
-    //   - updatedAt: timestamp or number (optional)
-    //
-    // Collection: global_drops
-    // Document ID: {dropId}
-    // Fields: authorId / userId, content, text, location (null, string, or bounded geo map), videoUrl, mediaUrls, mediaItems, tags, mentions, ttl, ttlHours, quotedDrop, poll, likes, signals, echoes.
-    // Subcollections: comments/{commentId}, reactions/{reactionId}, replies/{replyId}, likes/{likeId}, reposts/{repostId}.
-    //
-    // Collection: reels & reels_waitlist
-    // Document ID: {reelId} / {docId}
-    // Fields: authorId, caption, videoUrl, thumbnailUrl, sound, country, C2PA provenance manifest.
-    //
-    // Collection: ip_registrations
-    // Document ID: {ipKey} (Sanitized IP key)
-    // Fields: ip, count, accountUids, accountEmails, lastRegisteredAt, lastUsername, country, city, isp, blocked, exempt
-    // Access: SuperAdmin only (contains PII).
-    //
-    // Collection: signup_ip_quotas
-    // Document ID: {ipHash} (64-char SHA-256 hex)
-    // Fields:
-    //   - count: int (required, 1 on create; up to 3 accounts per IP unless exempt)
-    //   - blocked: bool (required, false on create, immutable for non-SuperAdmins)
-    //   - exempt: bool (required, false on create, immutable for non-SuperAdmins)
-    //   - lastUid: string (required, equals request.auth.uid)
-    //   - primaryUid: string (optional, equals request.auth.uid on create; immutable once set for non-SuperAdmins)
-    //   - uids: list (optional, 1-3 UID strings on non-exempt; up to 1000 on exempt)
-    //   - updatedAt: timestamp, number, or string <= 100 chars (required)
-    //
-    // Collection: ip_registration_logs
-    // Document ID: {uid} (Firebase Auth UID, write-once)
-    // Fields:
-    //   - uid: string (required, equals request.auth.uid)
-    //   - ipHash: string (optional, max 64 chars)
-    //   - country: string (optional, max 100 chars)
-    //   - city: string (optional, max 100 chars)
-    //   - isp: string (optional, max 150 chars)
-    //   - createdAt: timestamp, number, or string <= 100 chars (optional)
-    // ===============================================================
-
-    // ===============================================================
-    // CORE SECURITY & VALIDATION HELPER FUNCTIONS
-    // ===============================================================
-
-    // 1. Authenticated User Check
     function isAuthenticated() {
       return request.auth != null && request.auth.uid != null;
     }
-
-    // 2. Resource Owner Check by User ID
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
-
-    // 3. Super Admin Verification (Verified bootstrap emails, admin token claim, developer UIDs, or database admin records)
     function isSuperAdmin() {
       return isAuthenticated() && (
         (request.auth.token.email_verified == true &&
@@ -175,12 +18,9 @@ service cloud.firestore {
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin'])
       );
     }
-
-    // 4. Group & Chat Membership Helpers (Single-get evaluated after exists() guard)
     function hasGroupDoc(groupId) {
       return groupId is string && groupId.size() > 0 && exists(/databases/$(database)/documents/groups/$(groupId));
     }
-
     function isGroupDocMemberData(grp) {
       return grp != null && (
         ('members' in grp && grp.members is list && request.auth.uid in grp.members) ||
@@ -189,7 +29,6 @@ service cloud.firestore {
         ('creator' in grp && request.auth.uid == grp.creator)
       );
     }
-
     function isGroupDocAdminData(grp) {
       return grp != null && (
         ('admins' in grp && grp.admins is list && request.auth.uid in grp.admins) ||
@@ -198,21 +37,16 @@ service cloud.firestore {
         ('creator' in grp && request.auth.uid == grp.creator)
       );
     }
-
     function isGroupMember(groupId) {
       return isAuthenticated() &&
              hasGroupDoc(groupId) &&
              isGroupDocMemberData(get(/databases/$(database)/documents/groups/$(groupId)).data);
     }
-
-    // 5. Group Admin Verification
     function isGroupAdmin(groupId) {
       return isAuthenticated() &&
              hasGroupDoc(groupId) &&
              isGroupDocAdminData(get(/databases/$(database)/documents/groups/$(groupId)).data);
     }
-
-    // 5b. Creator / Owner Verification & Ownership Transfer Validators (Groups & Channels)
     function isCreatorOwner(data) {
       return isAuthenticated() && data != null && (
         ('creatorId' in data && data.creatorId == request.auth.uid) ||
@@ -220,16 +54,13 @@ service cloud.firestore {
         ('creator' in data && data.creator == request.auth.uid)
       );
     }
-
     function hasAnyOwnerField(data) {
       return 'creatorId' in data || 'createdBy' in data || 'creator' in data;
     }
-
     function isGroupDocModeratorData(grp) {
       return isGroupDocAdminData(grp) ||
              (grp != null && 'moderators' in grp && grp.moderators is list && request.auth.uid in grp.moderators);
     }
-
     function isValidGroupOwnerTransferField(field) {
       return !(field in request.resource.data) ||
              (field in resource.data && request.resource.data[field] == resource.data[field]) ||
@@ -242,7 +73,6 @@ service cloud.firestore {
                request.resource.data[field] in request.resource.data.admins
              );
     }
-
     function isValidChannelOwnerTransferField(field) {
       return !(field in request.resource.data) ||
              (field in resource.data && request.resource.data[field] == resource.data[field]) ||
@@ -255,41 +85,31 @@ service cloud.firestore {
                request.resource.data[field] in request.resource.data.admins
              );
     }
-
-    // 6. Group Moderator Verification
     function isGroupModerator(groupId) {
       return isAuthenticated() &&
              hasGroupDoc(groupId) &&
              isGroupDocModeratorData(get(/databases/$(database)/documents/groups/$(groupId)).data);
     }
-
-    // 7. Direct Message Participant Helpers
     function isMessageSender(data) {
       return ('from' in data && request.auth.uid == data.from) ||
              ('senderId' in data && request.auth.uid == data.senderId);
     }
-
     function isMessageRecipient(data) {
       return ('to' in data && request.auth.uid == data.to) ||
              ('receiverId' in data && request.auth.uid == data.receiverId);
     }
-
     function isMessageParticipant(data) {
       return isMessageSender(data) || isMessageRecipient(data);
     }
-
     function hasOnlyAllowedFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
     }
-
     function isChatIdMatchedUser(chatId) {
       return isAuthenticated() && chatId is string && (
         chatId == request.auth.uid ||
         chatId.matches('^(' + request.auth.uid + '_[^_]+|[^_]+_' + request.auth.uid + '|' + request.auth.uid + '-[^-]+|[^-]+-' + request.auth.uid + ')$')
       );
     }
-
-    // 8. Chat Room Participant Verification (Single-get evaluated after exists() guard)
     function isChatDocParticipantData(c) {
       return c != null && (
         ('participants' in c && c.participants is list && request.auth.uid in c.participants) ||
@@ -299,15 +119,12 @@ service cloud.firestore {
         ('creatorId' in c && c.creatorId == request.auth.uid)
       );
     }
-
     function isChatParticipant(chatId) {
       return isAuthenticated() && (
         isChatIdMatchedUser(chatId) ||
         (chatId is string && chatId.size() > 0 && exists(/databases/$(database)/documents/chats/$(chatId)) && isChatDocParticipantData(get(/databases/$(database)/documents/chats/$(chatId)).data))
       );
     }
-
-    // 8b. Group Document Direct-Field Participant Check (Safe for list query static analysis)
     function isGroupDocParticipant(data) {
       return isAuthenticated() && data != null && (
         ('members' in data && data.members is list && request.auth.uid in data.members) ||
@@ -318,8 +135,6 @@ service cloud.firestore {
         ('creator' in data && data.creator == request.auth.uid)
       );
     }
-
-    // 8c. Smart Thread Parent Authorization (Verifies DM or Group parent message access)
     function isThreadAuthorized(threadId) {
       return isAuthenticated() &&
              threadId is string &&
@@ -332,15 +147,12 @@ service cloud.firestore {
                 isGroupMember(get(/databases/$(database)/documents/groupMessages/$(threadId)).data.groupId))
              );
     }
-
-    // 8d. Channel Owner or Admin Verification
     function isChannelDocAdminData(ch) {
       return ch != null && (
         isCreatorOwner(ch) ||
         ('admins' in ch && ch.admins is list && request.auth.uid in ch.admins)
       );
     }
-
     function isChannelAdminOrOwner(channelId) {
       return isAuthenticated() &&
              channelId is string &&
@@ -348,8 +160,6 @@ service cloud.firestore {
              exists(/databases/$(database)/documents/channels/$(channelId)) &&
              isChannelDocAdminData(get(/databases/$(database)/documents/channels/$(channelId)).data);
     }
-
-    // 8e. Group Poll Membership Verification
     function isPollGroupMember(pollId) {
       return isAuthenticated() &&
              pollId is string &&
@@ -358,63 +168,46 @@ service cloud.firestore {
              'groupId' in get(/databases/$(database)/documents/groupPolls/$(pollId)).data &&
              isGroupMember(get(/databases/$(database)/documents/groupPolls/$(pollId)).data.groupId);
     }
-
-    // 9. String & URL & List Bounds Validators
     function validStringLength(field, minLen, maxLen) {
       let d = request.resource.data;
       return field in d && d[field] is string && d[field].size() >= minLen && d[field].size() <= maxLen;
     }
-
     function isValidOptionalString(field, minLen, maxLen) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || (d[field] is string && d[field].size() >= minLen && d[field].size() <= maxLen);
     }
-
     function optStr(field, maxLen) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || (d[field] is string && d[field].size() <= maxLen);
     }
-
-    // URL validation supporting standard web protocols, relative asset paths with optional query/hash, and data/blob URIs up to 1.5MB
     function isValidUrl(url) {
       return url is string && (
         (url.size() <= 2048 && (url == "" || url.matches("^(https?://|/).*") || (url.matches("^(\\./)?[a-zA-Z0-9_-][^:\\s<>\"']*$") && !url.matches(".*\\.\\..*")))) ||
         (url.size() <= 1500000 && url.size() >= 5 && url[0:5] in ["data:", "blob:"])
       );
     }
-
     function isValidOptionalUrl(field) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || isValidUrl(d[field]);
     }
-
-    // Safe media string validator for Status Stories & Global Drops (supports both remote URLs and large base64 data URLs up to 1.5MB without regex execution limits)
     function isValidStatusMedia(val) {
       return val == null || (val is string && val.size() <= 1500000);
     }
-
-    // Safe avatar validator for Status Stories & Global Drops (supports '', 'logo.jpg', null, remote URLs, and compressed DataURLs up to 300KB)
     function isValidStatusAvatar(val) {
       return val == null || (val is string && val.size() <= 300000);
     }
-
     function isValidList(val, maxSize) {
       return val is list && val.size() <= maxSize;
     }
-
     function isValidOptionalList(field, maxSize) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || isValidList(d[field], maxSize);
     }
-
-    // Optional Reactions Validator: Supports both array [] and map/object {} up to 100 items
     function isValidOptionalReactions(field) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null ||
              ((d[field] is list || d[field] is map) && d[field].size() <= 100);
     }
-
-    // IP Address List Validator: Maximum 4 IP addresses, each max 45 chars string
     function isValidIpList(field, maxCount) {
       let d = request.resource.data;
       let l = d[field];
@@ -426,8 +219,6 @@ service cloud.firestore {
         (l.size() < 4 || (l[3] is string && l[3].size() <= 45))
       );
     }
-
-    // Extension Hub Scopes Validator (Max 10 scopes, each string max 64 chars)
     function isValidScopeList(scopes) {
       return scopes is list && scopes.size() <= 10 &&
              (scopes.size() < 1 || (scopes[0] is string && scopes[0].size() <= 64)) &&
@@ -441,36 +232,28 @@ service cloud.firestore {
              (scopes.size() < 9 || (scopes[8] is string && scopes[8].size() <= 64)) &&
              (scopes.size() < 10 || (scopes[9] is string && scopes[9].size() <= 64));
     }
-
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
-
     function isValidTimestampOrNumber(val) {
       return val == null || val is timestamp || (val is string && val.size() <= 100) || val is number;
     }
-
     function resourceExists() {
       return resource != null;
     }
-
     function isHex64(val) {
       return val is string && val.matches('^[a-f0-9]{64}$');
     }
-
     function isOptHex64(field) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || isHex64(d[field]);
     }
-
     function isOptTimestampOrNum(data, field) {
       return !(field in data) || data[field] == null || data[field] is timestamp || data[field] is number;
     }
-
     function hasEmailOtpProof(data) {
       return 'emailOtpProof' in data && isHex64(data.emailOtpProof);
     }
-
     function hasGithubAuth(data) {
       return ('firebase' in request.auth.token &&
               request.auth.token.firebase is map &&
@@ -483,7 +266,6 @@ service cloud.firestore {
               )) ||
              ('devOtpProof' in data && isHex64(data.devOtpProof));
     }
-
     function isAllowedSelfVerificationBadge(data) {
       return data.verificationBadge == null ||
              (
@@ -499,15 +281,12 @@ service cloud.firestore {
                hasGithubAuth(data)
              );
     }
-
     function isOptionalMapStr(m, k, maxLen) {
       return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= maxLen);
     }
-
     function isOptionalMapNum(m, k, maxV) {
       return !(k in m) || m[k] == null || (m[k] is number && m[k] >= 0 && m[k] <= maxV);
     }
-
     function isValidGithubStats(stats) {
       return stats == null || (
         stats is map &&
@@ -544,8 +323,6 @@ service cloud.firestore {
         (!('syncedAt' in stats) || isValidTimestampOrNumber(stats.syncedAt))
       );
     }
-
-    // Enforces that a list field only adds or removes the authenticated caller's own UID
     function isSelfListToggle(prevData, nextData, field, maxSize) {
       let nextList = nextData[field];
       let prevList = prevData[field];
@@ -563,9 +340,6 @@ service cloud.firestore {
         ))
       );
     }
-
-    // Call session / WebRTC call participant helpers for subcollection protection
-
     function isCallParticipant(callId) {
       return isAuthenticated() &&
              exists(/databases/$(database)/documents/calls/$(callId)) &&
@@ -577,7 +351,6 @@ service cloud.firestore {
                 request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participants)
              );
     }
-
     function isLinkSessionOwner(sessionId) {
       return isAuthenticated() &&
              exists(/databases/$(database)/documents/link_sessions/$(sessionId)) &&
@@ -588,14 +361,12 @@ service cloud.firestore {
                 get(/databases/$(database)/documents/link_sessions/$(sessionId)).data.uid == request.auth.uid)
              );
     }
-
     function isWarRoomMember(roomId) {
       return isAuthenticated() && (
         isGroupMember(roomId) ||
         (roomId.matches('^wr_.+') && isGroupMember(roomId.replace('^wr_', '')))
       );
     }
-
     function isValidWarRoom(data) {
       return data.keys().size() <= 25 &&
              (!('groupId' in data) || data.groupId == null || (data.groupId is string && data.groupId.size() <= 128)) &&
@@ -609,12 +380,6 @@ service cloud.firestore {
              (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
-
-    // ===============================================================
-    // DOMAIN VALIDATORS (Granular Validator Function Pattern)
-    // ===============================================================
-
-    // 1. User Profile Validator: Prevents privilege escalation on isAdmin, isSuperAdmin, role, banned, tokens, and verification badges; supports GitHub developer linking & enforces max 4 IPs
     function isValidUserCreate(data) {
       return (!('uid' in data) || data.uid == request.auth.uid) &&
              (!('isAdmin' in data) || data.isAdmin == false) &&
@@ -697,7 +462,6 @@ service cloud.firestore {
              isValidIpList('detectedIps', 4) &&
              isValidIpList('verifiedIps', 4);
     }
-
     function isValidUserUpdate(data, prev) {
       let affected = data.diff(prev).affectedKeys();
       return (!affected.hasAny(['isAdmin']) || (!('isAdmin' in prev) && data.isAdmin == false)) &&
@@ -794,8 +558,6 @@ service cloud.firestore {
              (!affected.hasAny(['detectedIps']) || isValidIpList('detectedIps', 4)) &&
              (!affected.hasAny(['verifiedIps']) || isValidIpList('verifiedIps', 4));
     }
-
-    // 2. Linked Device Subcollection Validator (/users/{uid}/linkedDevices/{deviceId} & /users/{uid}/devices/{deviceId})
     function isValidLinkedDevice(data) {
       return optStr('sessionId', 128) &&
              optStr('deviceId', 128) &&
@@ -817,8 +579,6 @@ service cloud.firestore {
              isValidIpList('detectedIps', 4) &&
              isValidIpList('verifiedIps', 4);
     }
-
-    // 3. Device Pairing Link Session Create & Update Validators (/link_sessions/{sessionId})
     function isValidLinkSessionCreate(data, sessionId) {
       return data.keys().hasOnly(['sessionId', 'pairingCode', 'status', 'deviceInfo', 'ipAddress', 'createdAt', 'expiresAt']) &&
              ('status' in data && data.status == 'pending') &&
@@ -829,7 +589,6 @@ service cloud.firestore {
              (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
              (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt));
     }
-
     function isValidLinkSessionUpdate(data, prev) {
       return data.keys().hasOnly([
                'sessionId', 'pairingCode', 'status', 'uid', 'primaryUid', 'user',
@@ -851,8 +610,6 @@ service cloud.firestore {
              (!('revokedAt' in data) || isValidTimestampOrNumber(data.revokedAt)) &&
              (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt));
     }
-
-    // 4. Extension Hub Authorized Extension Validator (/users/{uid}/authorized_extensions/{extensionId})
     function isValidAuthorizedExtension(data, extId) {
       return extId is string &&
              extId.size() >= 1 && extId.size() <= 64 &&
@@ -865,8 +622,6 @@ service cloud.firestore {
              optStr('ipAddress', 45) &&
              optStr('extensionName', 128);
     }
-
-    // 5. Direct Message Validator
     function isValidMessageCreate(data) {
       return (
                (('from' in data && data.from == request.auth.uid) && ('to' in data && data.to is string && data.to.size() <= 128)) ||
@@ -880,8 +635,6 @@ service cloud.firestore {
              isValidOptionalReactions('reactions') &&
              isValidOptionalList('deletedFor', 500);
     }
-
-    // 6. Thread Message Validator (/chats/{chatId}/threads/{threadId}/messages/{msgId})
     function isValidThreadMessage(data) {
       return (
         ('senderId' in data && data.senderId == request.auth.uid) ||
@@ -898,8 +651,6 @@ service cloud.firestore {
       isValidOptionalReactions('reactions') &&
       isValidOptionalList('deletedFor', 500);
     }
-
-    // 7. Presence Document Validator (/presence/{userId})
     function isValidPresence(data, userId) {
       return (
         (!('userId' in data) || data.userId == request.auth.uid || data.userId == userId) &&
@@ -921,8 +672,6 @@ service cloud.firestore {
       (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
       (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
     }
-
-    // 10b. Group Invite Lookup Validator (/groupInvites/{inviteCode})
     function isValidGroupInvite(data, inviteCode) {
       return hasOnlyAllowedFields([
                'groupId', 'inviteCode', 'name', 'description', 'profilePic',
@@ -944,8 +693,6 @@ service cloud.firestore {
              validStringLength('createdBy', 1, 128) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
-
-    // 11. Group Message Validator
     function isValidGroupMessage(data) {
       return (
         ('senderId' in data && data.senderId == request.auth.uid) ||
@@ -960,8 +707,6 @@ service cloud.firestore {
       isValidOptionalReactions('reactions') &&
       isValidOptionalList('deletedFor', 500);
     }
-
-    // 12. Status Story Validators (Create, Update, Engagement, Views & Reactions)
     function isValidStatusMusicTrack(m) {
       return m == null || (
         m is map && m.size() <= 16 &&
@@ -978,7 +723,6 @@ service cloud.firestore {
         (!('syncWithVideo' in m) || m.syncWithVideo == null || m.syncWithVideo is bool)
       );
     }
-
     function isValidStatusPoll(p) {
       return p == null || (
         p is map && p.size() <= 15 &&
@@ -992,7 +736,6 @@ service cloud.firestore {
         isOptionalMapNum(p, 'totalVotes', 100000000)
       );
     }
-
     function isValidStatusStoryCreate(data) {
       return data.keys().hasOnly([
         'userId', 'authorId', 'username', 'userName', 'author', 'authorName',
@@ -1053,7 +796,6 @@ service cloud.firestore {
       (!('likesCount' in data) || data.likesCount == null || (data.likesCount is number && data.likesCount >= 0)) &&
       isValidOptionalReactions('reactions');
     }
-
     function isStatusDocOwner() {
       return isAuthenticated() && resource != null &&
              (
@@ -1063,7 +805,6 @@ service cloud.firestore {
              (!('userId' in resource.data) || resource.data.userId == null || resource.data.userId == request.auth.uid) &&
              (!('authorId' in resource.data) || resource.data.authorId == null || resource.data.authorId == request.auth.uid);
     }
-
     function isStatusCounterPlusOne(field, affected) {
       return !affected.hasAny([field]) || (
         request.resource.data[field] is number &&
@@ -1073,7 +814,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isStatusCounterPlusMinusOne(field, affected) {
       return !affected.hasAny([field]) || (
         request.resource.data[field] is number &&
@@ -1086,7 +826,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidStatusPollVoteUpdate(field, affected) {
       let nextP = request.resource.data[field];
       let prevP = resource.data[field];
@@ -1109,7 +848,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidStatusNonOwnerUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return affected.hasOnly([
@@ -1143,7 +881,6 @@ service cloud.firestore {
         )
       ));
     }
-
     function isValidStatusUpdate() {
       return isAuthenticated() && resource != null && (
         (
@@ -1154,14 +891,12 @@ service cloud.firestore {
         isValidStatusNonOwnerUpdate()
       );
     }
-
     function canDeleteStatusDoc() {
       return isAuthenticated() && resource != null && (
         isStatusDocOwner() ||
         ('expiresAtMs' in resource.data && resource.data.expiresAtMs is number && resource.data.expiresAtMs <= request.time.toMillis())
       );
     }
-
     function isStatusViewOwner(viewId) {
       return resource != null &&
              (!('uid' in resource.data) || resource.data.uid == null || resource.data.uid == request.auth.uid) &&
@@ -1174,7 +909,6 @@ service cloud.firestore {
                ('userId' in resource.data && resource.data.userId == request.auth.uid)
              );
     }
-
     function isValidStatusViewWrite(viewId) {
       let d = request.resource.data;
       return isAuthenticated() &&
@@ -1197,7 +931,6 @@ service cloud.firestore {
              (!('createdAt' in d) || isValidTimestampOrNumber(d.createdAt)) &&
              (!('updatedAt' in d) || isValidTimestampOrNumber(d.updatedAt));
     }
-
     function isStatusReactionOwner(reactionId) {
       return resource != null &&
              (!('userId' in resource.data) || resource.data.userId == null || resource.data.userId == request.auth.uid) &&
@@ -1208,7 +941,6 @@ service cloud.firestore {
                ('uid' in resource.data && resource.data.uid == request.auth.uid)
              );
     }
-
     function isValidStatusReactionWrite(reactionId) {
       let d = request.resource.data;
       return isAuthenticated() &&
@@ -1228,8 +960,6 @@ service cloud.firestore {
              (!('timestamp' in d) || isValidTimestampOrNumber(d.timestamp)) &&
              (!('updatedAt' in d) || isValidTimestampOrNumber(d.updatedAt));
     }
-
-    // 13. Reel Short Video Validator
     function isValidReel(data) {
       return data.keys().hasOnly([
         'videoUrl', 'thumbnailUrl', 'rawBlobUrl', 'pathname', 'vault', 'vaultIndex',
@@ -1290,8 +1020,6 @@ service cloud.firestore {
       (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
       (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
-
-    // 14. Global Drop Validator & Sub-Validators
     function isValidGlobalDropLocation(loc) {
       return loc == null ||
              (loc is string && loc.size() <= 200) ||
@@ -1308,7 +1036,6 @@ service cloud.firestore {
                (!('timestamp' in loc) || isValidTimestampOrNumber(loc.timestamp))
              );
     }
-
     function isValidGlobalDropMediaItem(item) {
       return item is string
         ? item.size() <= 1500000
@@ -1326,7 +1053,6 @@ service cloud.firestore {
             isOptionalMapNum(item, 'duration', 86400)
           );
     }
-
     function isValidGlobalDropMediaItems(field, maxSize) {
       let d = request.resource.data;
       let l = d[field];
@@ -1338,7 +1064,6 @@ service cloud.firestore {
         (l.size() < 4 || isValidGlobalDropMediaItem(l[3]))
       );
     }
-
     function isValidGlobalDropStringList(field, maxSize, maxItemLen) {
       let d = request.resource.data;
       let l = d[field];
@@ -1350,7 +1075,6 @@ service cloud.firestore {
         (l.size() < 4 || (l[3] is string && l[3].size() <= maxItemLen))
       );
     }
-
     function isValidGlobalDropQuotedDrop(q) {
       return q == null || (
         q is map &&
@@ -1374,7 +1098,6 @@ service cloud.firestore {
         (!('createdAtMs' in q) || q.createdAtMs == null || (q.createdAtMs is number && q.createdAtMs >= 0))
       );
     }
-
     function isValidGlobalDrop(data) {
       return data.keys().hasOnly([
         'authorId', 'userId', 'authorName', 'authorHandle', 'authorPhoto',
@@ -1442,7 +1165,6 @@ service cloud.firestore {
       (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
       (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
-
     function isValidGlobalDropCreateConstraints(data) {
       return (!('pinned' in data) || data.pinned == false) &&
              (!('signalsCount' in data) || data.signalsCount == null || data.signalsCount == 0) &&
@@ -1455,8 +1177,6 @@ service cloud.firestore {
              (!('echoes' in data) || data.echoes == null || data.echoes == []) &&
              (!('signals' in data) || data.signals == null || data.signals == []);
     }
-
-    // 15. Broadcast Channel Validators
     function isValidChannelCreate(data) {
       return isCreatorOwner(data) &&
              (!('creatorId' in data) || data.creatorId == request.auth.uid) &&
@@ -1482,7 +1202,6 @@ service cloud.firestore {
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
              (!('isVerified' in data) || data.isVerified == false);
     }
-
     function isValidChannelUpdate() {
       return validStringLength('name', 1, 100) &&
              optStr('handle', 100) &&
@@ -1507,7 +1226,6 @@ service cloud.firestore {
               ('isVerified' in resource.data && request.resource.data.isVerified == resource.data.isVerified) ||
               request.resource.data.isVerified == false);
     }
-
     function isValidPostFields(data) {
       return optStr('text', 10000) &&
              optStr('content', 10000) &&
@@ -1522,7 +1240,6 @@ service cloud.firestore {
              (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
-
     function isValidPostCreate(data, channelId) {
       return (
         (
@@ -1537,8 +1254,6 @@ service cloud.firestore {
       ) &&
       isValidPostFields(data);
     }
-
-    // 17. Advertisement & Regional Marketplace Validator
     function isValidAdvertisement(data) {
       return ('sellerUID' in data && data.sellerUID == request.auth.uid) &&
       (
@@ -1568,8 +1283,6 @@ service cloud.firestore {
       (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
       (!('expiresAt' in data) || isValidTimestampOrNumber(data.expiresAt));
     }
-
-    // 18. Creator Badges Validator
     function isValidCreatorBadge() {
       return optStr('name', 100) &&
              optStr('title', 100) &&
@@ -1588,8 +1301,6 @@ service cloud.firestore {
              (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
              (!('lastClaimedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.lastClaimedAt));
     }
-
-    // 19. WebRTC Call Session Validator
     function isValidCallSession(data) {
       return (
         ('callerId' in data && data.callerId == request.auth.uid) ||
@@ -1600,8 +1311,6 @@ service cloud.firestore {
       optStr('status', 50) &&
       isValidOptionalList('participants', 50);
     }
-
-    // 20. Telegram-Style "People Nearby" (Radar) Validator: nearby_radar/{uid}
     function isValidNearbyRadar(data, uid) {
       return ('uid' in data && data.uid is string && data.uid == uid && data.uid == request.auth.uid) &&
              optStr('username', 64) &&
@@ -1611,8 +1320,6 @@ service cloud.firestore {
              (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
              (!('active' in data) || data.active is bool);
     }
-
-    // 21. Incident Report Validator
     function isValidReport(data) {
       return ('reportedBy' in data && data.reportedBy == request.auth.uid) &&
              (
@@ -1623,7 +1330,6 @@ service cloud.firestore {
              optStr('targetId', 128) &&
              optStr('targetType', 50);
     }
-
     function isQuotaDataAllowingCreate(quotaData) {
       return quotaData != null &&
              quotaData.get('blocked', false) != true &&
@@ -1642,12 +1348,10 @@ service cloud.firestore {
                )
              );
     }
-
     function isValidSignupIpQuotaForUserCreate(ipHash) {
       return !exists(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)) ||
              isQuotaDataAllowingCreate(get(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)).data);
     }
-
     function isValidDirectMessageUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let isSender = request.auth.uid == resource.data.from || ('senderId' in resource.data && request.auth.uid == resource.data.senderId);
@@ -1678,7 +1382,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidChatSubMessageUpdate(chatId) {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let isChatMem = isChatParticipant(chatId);
@@ -1708,7 +1411,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidSubgroupMsgUpdate(groupId) {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let isAdm = isGroupAdmin(groupId);
@@ -1757,7 +1459,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidTopGroupMsgUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let gid = resource.data.groupId;
@@ -1807,7 +1508,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidChatCreate(chatId) {
       let d = request.resource.data;
       let isMatched = isChatIdMatchedUser(chatId);
@@ -1829,7 +1529,6 @@ service cloud.firestore {
              (!('createdAt' in d) || isValidTimestampOrNumber(d.createdAt)) &&
              (!('updatedAt' in d) || isValidTimestampOrNumber(d.updatedAt));
     }
-
     function isValidGroupUpdate(groupId) {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let d = request.resource.data;
@@ -1889,7 +1588,6 @@ service cloud.firestore {
         )
       );
     }
-
     function isValidPostEngagementUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return areImmutableFieldsUnchanged(['authorId', 'createdAt', 'channelId', 'text', 'content', 'image', 'imageUrl', 'mediaUrl', 'authorName', 'type']) &&
@@ -1899,7 +1597,6 @@ service cloud.firestore {
               isStatusCounterPlusMinusOne('likes', affected) ||
               isSelfListToggle(resource.data, request.resource.data, 'likes', 10000));
     }
-
     function isValidUserPeerToggleUpdate(uid) {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return isAuthenticated() && request.auth.uid != uid && (
@@ -1907,7 +1604,6 @@ service cloud.firestore {
         (affected.hasOnly(['approvedChatUsers']) && isSelfListToggle(resource.data, request.resource.data, 'approvedChatUsers', 1000))
       );
     }
-
     function isValidReelCommentUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return isAuthenticated() && (
@@ -1936,26 +1632,15 @@ service cloud.firestore {
         )
       );
     }
-
-    // ===============================================================
-    // 1. USERS COLLECTION & SUBCOLLECTIONS
-    // ===============================================================
     match /users/{uid} {
-      // Authenticated users can read directory profiles for contacts/chat lookup (unauthenticated denied)
       allow read: if isAuthenticated();
-
-      // Profile creation restricted to owner with anti-privilege escalation, up-to-3-accounts-per-IP quota enforcement & payload bounds (SuperAdmins covered by global override)
       allow create: if isOwner(uid) &&
                        isValidUserCreate(request.resource.data) &&
                        'ipHash' in request.resource.data &&
                        isHex64(request.resource.data.ipHash) &&
                        isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash);
-
-      // Updates restricted to owner or authenticated self-only followers/chat-approval toggles
       allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
                        isValidUserPeerToggleUpdate(uid);
-
-      // Linked Devices subcollections (linkedDevices & devices merged to eliminate duplicate bytecode)
       match /{devColl}/{deviceId} {
         allow read: if devColl in ['linkedDevices', 'devices'] && isOwner(uid);
         allow create: if devColl in ['linkedDevices', 'devices'] && isOwner(uid) && isValidLinkedDevice(request.resource.data);
@@ -1965,8 +1650,6 @@ service cloud.firestore {
                          isValidLinkedDevice(request.resource.data);
         allow delete: if devColl in ['linkedDevices', 'devices'] && isOwner(uid);
       }
-
-      // Extension Hub Authorized Extensions subcollection (Owner-only with strict schema validation)
       match /authorized_extensions/{extensionId} {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid) && isValidAuthorizedExtension(request.resource.data, extensionId);
@@ -1975,8 +1658,6 @@ service cloud.firestore {
                          isValidAuthorizedExtension(request.resource.data, extensionId);
         allow delete: if isOwner(uid);
       }
-
-      // Notifications Subcollection: Users can read/manage their own alerts; authenticated peers can dispatch bounded pings/mentions
       match /notifications/{notifId} {
         allow read: if isOwner(uid);
         allow create: if (
@@ -1996,15 +1677,10 @@ service cloud.firestore {
         optStr('type', 50);
         allow update, delete: if isOwner(uid);
       }
-
       match /{subcollection}/{docId} {
         allow read, write: if isOwner(uid);
       }
     }
-
-    // ===============================================================
-    // 2. DIRECT MESSAGES (End-to-End Privacy, Delivery Ticks & Reactions)
-    // ===============================================================
     match /messages/{messageId} {
       allow read: if isAuthenticated() && (
         resource.data.to == request.auth.uid ||
@@ -2012,21 +1688,10 @@ service cloud.firestore {
         ('receiverId' in resource.data && resource.data.receiverId == request.auth.uid) ||
         ('senderId' in resource.data && resource.data.senderId == request.auth.uid)
       );
-
-      // Create: supports both from/to and senderId/receiverId schemas with data validation
       allow create: if isAuthenticated() && isValidMessageCreate(request.resource.data);
-
-      // Update:
-      // - Sender can edit message text, content, reactions, or deletedFor (immutable sender/receiver protected)
-      // - Recipient can update delivery status (sent, delivered, read), readAt, deliveredAt, reactions, and deletedFor
-      // - Either participant can mark tombstone deletion (isDeleted, deletedForEveryone, deletedAt, deletedFor)
       allow update: if isValidDirectMessageUpdate();
-
-      // Delete: sender
       allow delete: if isAuthenticated() && isMessageSender(resource.data);
     }
-
-    // Direct Chats & Chat Threads (Rooms, Participants, Typing Indicators)
     match /chats/{chatId} {
       allow get: if isAuthenticated() && (isChatParticipant(chatId) || !resourceExists());
       allow list: if isAuthenticated() && (
@@ -2045,15 +1710,12 @@ service cloud.firestore {
                        (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt)) &&
                        (!('lastMessageTime' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.lastMessageTime));
       allow delete: if isAuthenticated() && (resource.data.creatorId == request.auth.uid || resource.data.userId == request.auth.uid);
-
-      // Chat Messages Subcollection
       match /messages/{messageId} {
         allow read: if isAuthenticated() && (isChatParticipant(chatId) || isMessageParticipant(resource.data));
         allow create: if isAuthenticated() && isChatParticipant(chatId) && isValidMessageCreate(request.resource.data);
         allow update: if isValidChatSubMessageUpdate(chatId);
         allow delete: if isAuthenticated() && isChatParticipant(chatId) && isMessageSender(resource.data);
       }
-
       match /threads/{threadId} {
         allow read: if isAuthenticated() && (isChatParticipant(chatId) || !resourceExists());
         allow create: if isAuthenticated() && isChatParticipant(chatId) &&
@@ -2065,7 +1727,6 @@ service cloud.firestore {
                          optStr('title', 200) &&
                          optStr('summaryText', 15000);
         allow delete: if isAuthenticated() && (resource.data.creatorId == request.auth.uid || resource.data.userId == request.auth.uid);
-
         match /messages/{msgId} {
           allow read: if isAuthenticated() && isChatParticipant(chatId);
           allow create: if isAuthenticated() && isChatParticipant(chatId) && isValidThreadMessage(request.resource.data);
@@ -2096,18 +1757,15 @@ service cloud.firestore {
           );
         }
       }
-
       match /typing/{userId} {
         allow read: if isAuthenticated() && isChatParticipant(chatId);
         allow write: if isAuthenticated() && isChatParticipant(chatId) && isOwner(userId);
       }
-
       match /participants/{participantId} {
         allow read: if isAuthenticated() && isChatParticipant(chatId);
         allow write: if isAuthenticated() && isChatParticipant(chatId) && isOwner(participantId);
       }
     }
-
     match /chatThreads/{threadId} {
       allow get: if isThreadAuthorized(threadId);
       allow list: if isAuthenticated() && (
@@ -2183,13 +1841,8 @@ service cloud.firestore {
         );
       }
     }
-
-    // ===============================================================
-    // 3. GROUPS & GROUP MESSAGES
-    // ===============================================================
     match /groups/{groupId} {
       allow get: if isAuthenticated() && (!resourceExists() || isGroupDocParticipant(resource.data) || ('privacy' in resource.data && resource.data.privacy == 'public'));
-      // Inline direct field checks without resource.data != null so Firestore list queries (members array-contains / creatorId == uid) pass static query validation
       allow list: if isAuthenticated() && (
         request.auth.uid in resource.data.members ||
         request.auth.uid in resource.data.admins ||
@@ -2198,18 +1851,14 @@ service cloud.firestore {
         resource.data.createdBy == request.auth.uid ||
         resource.data.creator == request.auth.uid
       );
-
       allow create: if isAuthenticated() &&
                        isCreatorOwner(request.resource.data) &&
                        validStringLength('name', 1, 128) &&
                        optStr('description', 1000) &&
                        isValidList(request.resource.data.members, 1000) &&
                        isValidList(request.resource.data.admins, 100);
-
       allow update: if isValidGroupUpdate(groupId);
-
       allow delete: if isCreatorOwner(resource.data);
-
       match /messages/{messageId} {
         allow read: if isGroupMember(groupId);
         allow create: if isGroupMember(groupId) && isValidGroupMessage(request.resource.data);
@@ -2220,20 +1869,17 @@ service cloud.firestore {
           isGroupAdmin(groupId)
         );
       }
-
       match /documents/{documentId} {
         allow read: if isAuthenticated() && isGroupMember(groupId);
         allow create: if isAuthenticated() && isGroupMember(groupId) && request.resource.data.uploadedBy == request.auth.uid;
         allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.uploadedBy || isGroupAdmin(groupId));
       }
-
       match /sharedMedia/{mediaId} {
         allow read: if isAuthenticated() && isGroupMember(groupId);
         allow create: if isAuthenticated() && isGroupMember(groupId) && request.resource.data.senderId == request.auth.uid;
         allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.senderId || isGroupAdmin(groupId));
       }
     }
-
     match /groupMessages/{messageId} {
       allow read: if isAuthenticated() && isGroupMember(resource.data.groupId);
       allow create: if isAuthenticated() &&
@@ -2247,10 +1893,6 @@ service cloud.firestore {
         isGroupModerator(resource.data.groupId)
       );
     }
-
-    // ===============================================================
-    // 4. REQUESTS & POLLS
-    // ===============================================================
     match /chatRequests/{requestId} {
       allow read: if isAuthenticated() && (
         request.auth.uid == resource.data.from ||
@@ -2262,7 +1904,6 @@ service cloud.firestore {
         request.auth.uid == resource.data.to
       );
     }
-
     function isValidGroupJoinRequest(data) {
       return hasOnlyAllowedFields([
                'groupId', 'groupName', 'userId', 'username', 'status', 'requestedAt', 'createdAt', 'updatedAt'
@@ -2276,7 +1917,6 @@ service cloud.firestore {
              (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
              (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
-
     match /groupInvites/{inviteCode} {
       allow get: if isAuthenticated();
       allow list: if isAuthenticated() && 'createdBy' in resource.data && resource.data.createdBy == request.auth.uid;
@@ -2296,7 +1936,6 @@ service cloud.firestore {
         ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid)
       );
     }
-
     match /{reqColl}/{requestId} {
       allow read: if reqColl in ['groupJoinRequests', 'joinRequests'] &&
                      isAuthenticated() && (
@@ -2322,7 +1961,6 @@ service cloud.firestore {
                          ('groupId' in resource.data && isGroupAdmin(resource.data.groupId))
                        );
     }
-
     match /groupPolls/{pollId} {
       allow read: if isAuthenticated() && 'groupId' in resource.data && isGroupMember(resource.data.groupId);
       allow create: if isAuthenticated() &&
@@ -2363,7 +2001,6 @@ service cloud.firestore {
         ('createdBy' in resource.data && request.auth.uid == resource.data.createdBy) ||
         ('groupId' in resource.data && isGroupAdmin(resource.data.groupId))
       );
-
       match /pollVotes/{voteId} {
         allow read: if isPollGroupMember(pollId);
         allow create: if isPollGroupMember(pollId) &&
@@ -2393,8 +2030,6 @@ service cloud.firestore {
         allow delete: if isPollGroupMember(pollId) && request.auth.uid == resource.data.userId;
       }
     }
-
-    // Tactical Group War Rooms (/groupWarRooms/{roomId})
     match /groupWarRooms/{roomId} {
       allow get: if isWarRoomMember(roomId);
       allow create: if isWarRoomMember(roomId) && isValidWarRoom(request.resource.data);
@@ -2403,8 +2038,6 @@ service cloud.firestore {
                        (!('isDestructed' in resource.data) || resource.data.isDestructed != true) &&
                        isValidWarRoom(request.resource.data);
     }
-
-    // Tactical Pinboard Matrix (/pinnedMatrices/{chatId})
     match /pinnedMatrices/{chatId} {
       allow get: if isAuthenticated() && (isGroupMember(chatId) || isChatParticipant(chatId));
       allow create, update: if isAuthenticated() &&
@@ -2420,23 +2053,17 @@ service cloud.firestore {
                                request.resource.data.items.size() <= 50 &&
                                (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
     }
-
-    // ===============================================================
-    // 5. NEX-STATUS & STORIES (Merged statuses / status / status_updates to avoid 3x CEL duplication)
-    // ===============================================================
     match /{statusColl}/{statusId} {
       allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
       allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isValidStatusStoryCreate(request.resource.data);
       allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isValidStatusUpdate();
       allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && canDeleteStatusDoc();
-
       match /views/{viewId} {
         allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
         allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isValidStatusViewWrite(viewId);
         allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusViewOwner(viewId) && areImmutableFieldsUnchanged(['uid', 'viewerId', 'userId', 'createdAt']) && isValidStatusViewWrite(viewId);
         allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusViewOwner(viewId);
       }
-
       match /reactions/{reactionId} {
         allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
         allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isValidStatusReactionWrite(reactionId);
@@ -2444,15 +2071,10 @@ service cloud.firestore {
         allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId);
       }
     }
-
-    // ===============================================================
-    // 5b. MOOD RIPPLE STATUSES (Voice-Driven Ambient Auras)
-    // ===============================================================
     match /status_moods/{statusId} {
       function isMoodOwner(data) {
         return isAuthenticated() && data != null && 'userId' in data && data.userId == request.auth.uid;
       }
-
       function isValidMoodCreate(data) {
         return data.keys().hasOnly([
                  'statusId', 'id', 'userId', 'username', 'profilePic', 'audioUrl',
@@ -2479,7 +2101,6 @@ service cloud.firestore {
                data.expiresAtMs > data.createdAtMs &&
                (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
       }
-
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && isValidMoodCreate(request.resource.data);
       allow update: if isAuthenticated() && (
@@ -2497,10 +2118,6 @@ service cloud.firestore {
       );
       allow delete: if isMoodOwner(resource.data);
     }
-
-    // ===============================================================
-    // 6. NEX-REELS (Short Video Feed, Comments, Likes, Predictions & Waitlist)
-    // ===============================================================
     match /reels/{reelId} {
       function isReelOwner(data) {
         return isAuthenticated() && data != null &&
@@ -2513,7 +2130,6 @@ service cloud.firestore {
                (!('authorUid' in data) || data.authorUid == null || data.authorUid == request.auth.uid) &&
                (!('userId' in data) || data.userId == null || data.userId == request.auth.uid);
       }
-
       function isValidReelEngagementUpdate() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
         return affected.hasOnly([
@@ -2538,12 +2154,8 @@ service cloud.firestore {
           )
         ));
       }
-
-      // Public read for viral reels video feed
       allow read: if true;
-
       allow create: if isAuthenticated() && isValidReel(request.resource.data);
-
       allow update: if isAuthenticated() && (
         (
           isReelOwner(resource.data) &&
@@ -2552,9 +2164,7 @@ service cloud.firestore {
         ) ||
         isValidReelEngagementUpdate()
       );
-
       allow delete: if isReelOwner(resource.data);
-
       match /comments/{commentId} {
         allow read: if true;
         allow create: if isAuthenticated() &&
@@ -2583,7 +2193,6 @@ service cloud.firestore {
           (!('userId' in resource.data) || resource.data.userId == null || resource.data.userId == request.auth.uid)
         );
       }
-
       match /likes/{likeId} {
         allow read: if true;
         allow create: if isAuthenticated() &&
@@ -2594,22 +2203,15 @@ service cloud.firestore {
                          (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp));
         allow delete: if isAuthenticated() && (likeId == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid));
       }
-
       match /prediction_bets/{betId} {
         allow read: if isAuthenticated();
         allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
         allow update: if isAuthenticated() && request.auth.uid == resource.data.userId && areImmutableFieldsUnchanged(['userId', 'createdAt']);
       }
     }
-
-    // Reels Waitlist: Anyone can sign up for early reels creator access; SuperAdmin manages list
     match /reels_waitlist/{docId} {
       allow create: if true;
     }
-
-    // ===============================================================
-    // 7. GLOBAL DROPS (Public Drops, Signals, Echoes & Dead Drops)
-    // ===============================================================
     match /global_drops/{dropId} {
       function isGlobalDropOwner(data) {
         return isAuthenticated() && data != null &&
@@ -2620,7 +2222,6 @@ service cloud.firestore {
                (!('authorId' in data) || data.authorId == null || data.authorId == request.auth.uid) &&
                (!('userId' in data) || data.userId == null || data.userId == request.auth.uid);
       }
-
       function isValidGlobalDropPollVoteUpdate(affected) {
         let nextP = request.resource.data.poll;
         let prevP = resource.data.poll;
@@ -2667,7 +2268,6 @@ service cloud.firestore {
           )
         );
       }
-
       function isValidGlobalDropEngagementUpdate() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
         return affected.hasOnly([
@@ -2687,13 +2287,10 @@ service cloud.firestore {
         isStatusCounterPlusOne('viewsCount', affected) &&
         isValidGlobalDropPollVoteUpdate(affected);
       }
-
       allow read: if true;
-
       allow create: if isAuthenticated() &&
                        isValidGlobalDrop(request.resource.data) &&
                        isValidGlobalDropCreateConstraints(request.resource.data);
-
       allow update: if isAuthenticated() && (
         (
           isGlobalDropOwner(resource.data) &&
@@ -2706,9 +2303,7 @@ service cloud.firestore {
         ) ||
         isValidGlobalDropEngagementUpdate()
       );
-
       allow delete: if isGlobalDropOwner(resource.data);
-
       match /{replyColl}/{replyId} {
         function isValidDropReplyBody(maxLen) {
           return hasOnlyAllowedFields([
@@ -2724,7 +2319,6 @@ service cloud.firestore {
                  (!('authorPhoto' in request.resource.data) || isValidStatusAvatar(request.resource.data.authorPhoto)) &&
                  (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
         }
-
         function isValidDropReplyEngagementUpdate() {
           let affected = request.resource.data.diff(resource.data).affectedKeys();
           return areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt', 'createdAtMs', 'text', 'content', 'authorName', 'authorHandle', 'authorPhoto']) &&
@@ -2736,7 +2330,6 @@ service cloud.firestore {
                  isStatusCounterPlusMinusOne('likesCount', affected) &&
                  isStatusCounterPlusMinusOne('signalsCount', affected);
         }
-
         allow read: if replyColl in ['comments', 'replies'];
         allow create: if replyColl in ['comments', 'replies'] &&
                          isAuthenticated() &&
@@ -2754,7 +2347,6 @@ service cloud.firestore {
                          (!('signals' in request.resource.data) || request.resource.data.signals == null || request.resource.data.signals == []) &&
                          (!('likesCount' in request.resource.data) || request.resource.data.likesCount == null || request.resource.data.likesCount == 0) &&
                          (!('signalsCount' in request.resource.data) || request.resource.data.signalsCount == null || request.resource.data.signalsCount == 0);
-
         allow update: if replyColl in ['comments', 'replies'] && isAuthenticated() && (
           (
             isGlobalDropOwner(resource.data) &&
@@ -2763,10 +2355,8 @@ service cloud.firestore {
           ) ||
           isValidDropReplyEngagementUpdate()
         );
-
         allow delete: if replyColl in ['comments', 'replies'] && isGlobalDropOwner(resource.data);
       }
-
       match /reactions/{reactionId} {
         allow read: if true;
         allow create: if isAuthenticated() &&
@@ -2792,7 +2382,6 @@ service cloud.firestore {
                          (reactionId == request.auth.uid || reactionId.matches('^' + request.auth.uid + '_.*') || ('userId' in resource.data && resource.data.userId == request.auth.uid)) &&
                          (!('userId' in resource.data) || resource.data.userId == request.auth.uid);
       }
-
       match /likes/{likeId} {
         allow read: if true;
         allow create: if isAuthenticated() &&
@@ -2804,7 +2393,6 @@ service cloud.firestore {
                          (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp));
         allow delete: if isAuthenticated() && (likeId == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid));
       }
-
       match /reposts/{repostId} {
         allow read: if true;
         allow create: if isAuthenticated() &&
@@ -2823,41 +2411,30 @@ service cloud.firestore {
         );
       }
     }
-
-    // ===============================================================
-    // 8. WEBRTC CALL SESSIONS, SIGNALING & CALL HISTORY
-    // ===============================================================
-
     match /calls/{callId} {
       allow read: if isAuthenticated() && (
         request.auth.uid == resource.data.callerId ||
         request.auth.uid == resource.data.receiverId
       );
-
       allow create: if isAuthenticated() && (
         request.auth.uid == request.resource.data.callerId ||
         request.auth.uid == request.resource.data.receiverId
       ) && isValidCallSession(request.resource.data);
-
       allow update: if isAuthenticated() &&
         (request.auth.uid == resource.data.callerId || request.auth.uid == resource.data.receiverId) &&
         areImmutableFieldsUnchanged(['callerId', 'createdAt']) &&
         isValidCallSession(request.resource.data);
-
       allow delete: if isAuthenticated() && (
         request.auth.uid == resource.data.callerId ||
         request.auth.uid == resource.data.receiverId
       );
-
       match /iceCandidates/{candidateId} {
         allow read, write: if isCallParticipant(callId);
       }
-
       match /sdp/{sdpId} {
         allow read, write: if isCallParticipant(callId);
       }
     }
-
     match /callHistory/{historyId} {
       allow read: if isAuthenticated() && (
         request.auth.uid == resource.data.callerId ||
@@ -2878,10 +2455,6 @@ service cloud.firestore {
         request.auth.uid == resource.data.to
       );
     }
-
-    // ===============================================================
-    // 9. BROADCAST CHANNELS, POSTS & SUBSCRIBERS
-    // ===============================================================
     match /channels/{channelId} {
       function isValidChannelSubscriberCounterUpdate() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
@@ -2893,16 +2466,12 @@ service cloud.firestore {
                (!affected.hasAny(['subscribers']) || isSelfListToggle(resource.data, request.resource.data, 'subscribers', 10000)) &&
                (!affected.hasAny(['members']) || isSelfListToggle(resource.data, request.resource.data, 'members', 1000));
       }
-
       allow read: if isAuthenticated() || (resource.data.isPublic == true);
-
       allow create: if isAuthenticated() && isValidChannelCreate(request.resource.data);
-
       allow update: if isAuthenticated() && (
         (
           (
             (
-              // Current owner update & WhatsApp-style ownership transfer
               isCreatorOwner(resource.data) &&
               areImmutableFieldsUnchanged(['createdAt']) &&
               hasAnyOwnerField(request.resource.data) &&
@@ -2911,7 +2480,6 @@ service cloud.firestore {
               isValidChannelOwnerTransferField('creator')
             ) ||
             (
-              // Channel admin content & feed counter management (cannot transfer ownership or forge verification)
               isChannelAdminOrOwner(channelId) &&
               areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'createdAt', 'admins', 'isVerified'])
             )
@@ -2920,9 +2488,7 @@ service cloud.firestore {
         ) ||
         isValidChannelSubscriberCounterUpdate()
       );
-
       allow delete: if isAuthenticated() && isCreatorOwner(resource.data);
-
       match /posts/{postId} {
         allow read: if isAuthenticated() || (exists(/databases/$(database)/documents/channels/$(channelId)) && get(/databases/$(database)/documents/channels/$(channelId)).data.isPublic == true);
         allow create: if isAuthenticated() && isValidPostCreate(request.resource.data, channelId);
@@ -2939,13 +2505,11 @@ service cloud.firestore {
           resource.data.authorId == request.auth.uid
         );
       }
-
       match /subscribers/{userId} {
         allow read: if isAuthenticated();
         allow create, delete: if isAuthenticated() && request.auth.uid == userId;
       }
     }
-
     match /posts/{postId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && isValidPostCreate(request.resource.data, '');
@@ -2959,23 +2523,15 @@ service cloud.firestore {
       );
       allow delete: if isAuthenticated() && resource.data.authorId == request.auth.uid;
     }
-
     match /subscribers/{userId} {
       allow read: if isAuthenticated();
       allow create, delete: if isAuthenticated() && request.auth.uid == userId;
     }
-
-    // ===============================================================
-    // 10. DEVICE LINKING SESSIONS & TOKENS
-    // ===============================================================
     match /link_sessions/{sessionId} {
-      // Unauthenticated pairing screen listens to its own session doc by ID (get); collection listing requires auth
       allow get: if true;
       allow list: if isAuthenticated();
-
       allow create: if request.resource.data.status == 'pending' &&
                        isValidLinkSessionCreate(request.resource.data, sessionId);
-
       allow update: if isAuthenticated() && (
         (
           (
@@ -2997,18 +2553,15 @@ service cloud.firestore {
         ) &&
         isValidLinkSessionUpdate(request.resource.data, resource.data)
       );
-
       allow delete: if (isAuthenticated() && (
         ('primaryUid' in resource.data && resource.data.primaryUid == request.auth.uid) ||
         ('uid' in resource.data && resource.data.uid == request.auth.uid)
       )) ||
       (resource.data.expiresAt is int && resource.data.expiresAt <= request.time.toMillis());
-
       match /authorized_extensions/{extensionId} {
         allow read, write: if isLinkSessionOwner(sessionId);
       }
     }
-
     match /linked_device_tokens/{tokenId} {
       function isLinkedTokenOwner(data) {
         return isAuthenticated() && data != null &&
@@ -3019,7 +2572,6 @@ service cloud.firestore {
                (!('uid' in data) || data.uid == null || data.uid == request.auth.uid) &&
                (!('userId' in data) || data.userId == null || data.userId == request.auth.uid);
       }
-
       allow get: if isLinkedTokenOwner(resource.data);
       allow create: if isAuthenticated() &&
                        hasOnlyAllowedFields(['token', 'sessionId', 'uid', 'userId', 'createdAt', 'expiresAt', 'expireAfterSeconds', 'isUsed', 'consumedAt', 'status', 'ttl']) &&
@@ -3039,17 +2591,11 @@ service cloud.firestore {
         (!('consumedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.consumedAt));
       allow delete: if isLinkedTokenOwner(resource.data);
     }
-
-    // ===============================================================
-    // 11. ADVERTISEMENTS & MARKETPLACE
-    // ===============================================================
     match /advertisements/{adId} {
       allow read: if true;
-
       allow create: if isAuthenticated() &&
                        request.resource.data.sellerUID == request.auth.uid &&
                        isValidAdvertisement(request.resource.data);
-
       allow update: if isAuthenticated() && (
         (
           request.auth.uid == resource.data.sellerUID &&
@@ -3062,15 +2608,8 @@ service cloud.firestore {
           (!('views' in resource.data) || request.resource.data.views >= resource.data.views)
         )
       );
-
       allow delete: if isAuthenticated() && request.auth.uid == resource.data.sellerUID;
     }
-
-    // Multi-Sig P2P Escrow Contracts & ChronEX Smart Escrow Guardian
-
-    // ===============================================================
-    // 12. TOKENS, GIFTS & MONETIZATION
-    // ===============================================================
     match /tokens/{tokenId} {
       allow read: if isAuthenticated() && (
         request.auth.uid == resource.data.userId ||
@@ -3078,7 +2617,6 @@ service cloud.firestore {
         tokenId == request.auth.uid
       );
     }
-
     match /tokenGifts/{giftId} {
       allow read: if isAuthenticated() && (
         request.auth.uid == resource.data.senderId ||
@@ -3096,15 +2634,10 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt', 'updatedAt']))
       );
     }
-
     match /transactions/{txId} {
       allow read: if isAuthenticated() && request.auth.uid == resource.data.userId;
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
     }
-
-    // ===============================================================
-    // 13. CREATOR BADGES & NEARBY RADAR
-    // ===============================================================
     match /creator_badges/{badgeId} {
       function isNonOfficialBadge(data) {
         return data != null &&
@@ -3115,7 +2648,6 @@ service cloud.firestore {
                (!('verified' in data) || data.verified == false) &&
                (!('isOfficial' in data) || data.isOfficial == false);
       }
-
       function isBadgeOwner(data) {
         return isAuthenticated() && data != null &&
                (
@@ -3125,7 +2657,6 @@ service cloud.firestore {
                (!('userId' in data) || data.userId == null || data.userId == request.auth.uid) &&
                (!('ownerId' in data) || data.ownerId == null || data.ownerId == request.auth.uid);
       }
-
       function isValidBadgeClaimUpdate() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
         return isNonOfficialBadge(resource.data) &&
@@ -3141,15 +2672,12 @@ service cloud.firestore {
                (!('lastClaimedBy' in request.resource.data) || request.resource.data.lastClaimedBy == request.auth.uid) &&
                isValidCreatorBadge();
       }
-
       allow read: if true;
-
       allow create: if isAuthenticated() &&
         isNonOfficialBadge(request.resource.data) &&
         isBadgeOwner(request.resource.data) &&
         (!('claimedBy' in request.resource.data) || request.resource.data.claimedBy == null || request.resource.data.claimedBy == request.auth.uid || request.resource.data.claimedBy == [] || request.resource.data.claimedBy == [request.auth.uid]) &&
         isValidCreatorBadge();
-
       allow update: if isAuthenticated() && (
         (
           isNonOfficialBadge(resource.data) &&
@@ -3160,10 +2688,8 @@ service cloud.firestore {
         ) ||
         isValidBadgeClaimUpdate()
       );
-
       allow delete: if isNonOfficialBadge(resource.data) && isBadgeOwner(resource.data);
     }
-
     match /nearby_radar/{uid} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() &&
@@ -3172,17 +2698,11 @@ service cloud.firestore {
                                isValidNearbyRadar(request.resource.data, uid);
       allow delete: if isOwner(uid);
     }
-
-    // ===============================================================
-    // 14. VIDEOS, CLIPS, CLANS & MESSAGE ACTIVITY
-    // ===============================================================
-
     match /videos/{videoId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.resource.data.authorId == request.auth.uid;
       allow update, delete: if isAuthenticated() && request.auth.uid == resource.data.authorId;
     }
-
     match /messageActivity/{activityId} {
       allow create: if isAuthenticated() && (
         request.resource.data.senderId == request.auth.uid ||
@@ -3193,7 +2713,6 @@ service cloud.firestore {
         ('userId' in resource.data && resource.data.userId == request.auth.uid)
       );
     }
-
     match /typingStatus/{docId} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() &&
@@ -3207,35 +2726,22 @@ service cloud.firestore {
         docId.matches('.*_' + request.auth.uid)
       );
     }
-
-    // ===============================================================
-    // 15. REPORTS, MODERATION & SYSTEM ANNOUNCEMENTS
-    // ===============================================================
     match /reports/{reportId} {
       allow create: if isAuthenticated() && isValidReport(request.resource.data);
       allow read: if isAuthenticated() && request.auth.uid == resource.data.reportedBy;
     }
-
     match /reputation/{reputationId} {
       allow read: if isAuthenticated();
     }
-
-    // System Announcements & General Announcements (merged to save bytecode)
     match /{annColl}/{announcementId} {
       allow read: if annColl in ['system_announcements', 'announcements'];
     }
-
-    // ===============================================================
-    // 16. SYSTEM CONFIG, SETTINGS & ADMIN AUDIT / SECURITY
-    // ===============================================================
     match /admins/{adminId} {
       allow read: if isAuthenticated() && request.auth.uid == adminId;
     }
-
     match /system_settings/{settingId} {
       allow read: if true;
     }
-
     match /system_config/{configId} {
       allow read: if configId in [
                        'reels_algorithm',
@@ -3252,12 +2758,9 @@ service cloud.firestore {
                      configId.matches('.*maintenance.*') ||
                      configId.matches('.*algorithm.*');
     }
-
     match /maintenance/{maintenanceId} {
       allow read: if isAuthenticated();
     }
-
-    // PII-free SHA-256 IP signup quota lock (pre-signup get without enumeration; up to 3 accounts per IP unless exempt)
     match /signup_ip_quotas/{ipHash} {
       allow get: if isHex64(ipHash);
       allow create: if
@@ -3321,8 +2824,6 @@ service cloud.firestore {
           )
         );
     }
-
-    // Write-once user signup audit log (SuperAdmin readable/manageable only)
     match /ip_registration_logs/{uid} {
       allow create: if isOwner(uid) &&
                        request.resource.data.keys().hasOnly(['uid', 'ipHash', 'country', 'city', 'isp', 'createdAt']) &&
@@ -3334,8 +2835,6 @@ service cloud.firestore {
                        optStr('isp', 150) &&
                        (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt));
     }
-
-    // Crashlytics Error Logging (/systemErrors/{errorId})
     match /systemErrors/{errorId} {
       allow create: if isAuthenticated() &&
                        request.resource.data.keys().hasOnly([
@@ -3356,8 +2855,6 @@ service cloud.firestore {
                        (!('userUid' in request.resource.data) || (request.resource.data.userUid is string && request.resource.data.userUid.size() <= 128 && (request.resource.data.userUid == request.auth.uid || request.resource.data.userUid == 'anonymous'))) &&
                        (!('serverSyncedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.serverSyncedAt));
     }
-
-    // Clock-Sync Telemetry Beacon (/systemTelemetry/timeBeacon)
     match /systemTelemetry/{docId} {
       allow get: if isAuthenticated() && docId == 'timeBeacon';
       allow create, update: if isAuthenticated() &&
@@ -3366,15 +2863,9 @@ service cloud.firestore {
         'probe' in request.resource.data &&
         request.resource.data.probe is timestamp;
     }
-
-    // Admin Dashboard Latency Probe (/_probe/ping)
     match /_probe/{docId} {
       allow get: if isAuthenticated() && docId == 'ping';
     }
-
-    // ===============================================================
-    // 17. CYBER-SUITE & EXTENDED PROTOCOL COLLECTIONS
-    // ===============================================================
     match /presence/{userId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
@@ -3386,35 +2877,23 @@ service cloud.firestore {
                        isValidPresence(request.resource.data, userId);
       allow delete: if isAuthenticated() && request.auth.uid == userId;
     }
-
-    // ===============================================================
-    // 18. USER PREFERENCES, THEMES, SETTINGS & ATMOSPHERE
-    // ===============================================================
     match /userBackgrounds/{uid} {
       allow read: if isAuthenticated();
       allow write: if isOwner(uid);
     }
-
     match /groupBackgrounds/{groupId} {
       allow read: if isGroupMember(groupId);
       allow write: if isGroupAdmin(groupId);
     }
-
     match /directMessageBackgrounds/{docId} {
       allow read, write: if isAuthenticated() && (
         docId.matches(request.auth.uid + '_.*') ||
         docId.matches('.*_' + request.auth.uid)
       );
     }
-
     match /userSecurity/{uid} {
       allow read, write: if isOwner(uid);
     }
-
-    // ===============================================================
-    // 20. SOCIAL FEATURES & LIVE STREAMS
-    // ===============================================================
-
     match /friends/{friendId} {
       allow read: if isAuthenticated() && (
         request.auth.uid == resource.data.userId ||
@@ -3429,16 +2908,11 @@ service cloud.firestore {
         request.auth.uid == resource.data.friendId
       );
     }
-
     match /followers/{followId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.auth.uid == request.resource.data.followerId;
       allow delete: if isAuthenticated() && request.auth.uid == resource.data.followerId;
     }
-
-    // ===============================================================
-    // 21. PASSWORD RESET VERIFICATION CODES (Zero-Trust 6-Digit TTL Vault)
-    // ===============================================================
     match /password_reset_codes/{docId} {
       function isResetCodeOwner(data) {
         return isAuthenticated() && data != null && (
@@ -3452,8 +2926,6 @@ service cloud.firestore {
           )
         );
       }
-
-      // Unauthenticated OTP reads/writes disabled; password resets flow through Firebase Auth oobCode (sendPasswordResetEmail/confirmPasswordReset)
       allow get: if isResetCodeOwner(resource.data);
       allow create: if
         isResetCodeOwner(request.resource.data) &&
@@ -3487,10 +2959,6 @@ service cloud.firestore {
         optStr('usedAt', 100);
       allow delete: if isResetCodeOwner(resource.data);
     }
-
-    // ===============================================================
-    // 23. ZERO-TRUST DEFAULT DENY BARRIER (+ GLOBAL SUPERADMIN OVERRIDE)
-    // ===============================================================
     match /{document=**} {
       allow read, write: if isSuperAdmin();
     }
