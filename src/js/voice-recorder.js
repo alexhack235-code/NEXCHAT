@@ -182,16 +182,19 @@
         this.isUserGestureActive = false;
         this.isPressedOnMic = false;
 
-        // Quick tap without holding (< 220ms): show guidance and discard
-        if (!this.isRecording && !this.isStarting) {
+        // Quick tap without holding (< 220ms) OR released while mic permission prompt/setup was still starting
+        if (!this.isRecording) {
+          if (this.isStarting) {
+            this.isCancelled = true;
+          }
           if (typeof window.showNotif === 'function') {
-            window.showNotif('Hold mic button to record voice note', 'info', 1600);
+            window.showNotif('Hold mic button (>= 2s) to record voice note', 'info', 1800);
           }
           return;
         }
 
         // Duration guard: Strictly must be at least 2.0 seconds (2000ms)
-        const elapsedMs = Date.now() - this.startTime;
+        const elapsedMs = this.startTime ? (Date.now() - this.startTime) : 0;
         if (elapsedMs < 2000) {
           console.log('[VoiceRecorder] Audio duration < 2s (' + elapsedMs + 'ms). Discarding completely.');
           this.cancelRecording();
@@ -759,7 +762,7 @@
 
     async dispatchVoiceMessage(dataUrl, blob, durationSec, transcript = '') {
       if (typeof window.dispatchVoiceNoteMessage === 'function') {
-        window.dispatchVoiceNoteMessage(dataUrl, durationSec, transcript);
+        await window.dispatchVoiceNoteMessage(dataUrl, durationSec, transcript);
         return;
       }
 

@@ -1968,7 +1968,10 @@
 
       const backdrop = document.createElement('div');
       backdrop.id = 'nexMoodRippleComposerModal';
-      backdrop.className = 'nex-mood-modal-backdrop';
+      backdrop.className = 'nex-mood-modal-backdrop open';
+      backdrop.style.display = 'flex';
+      backdrop.setAttribute('aria-hidden', 'false');
+      backdrop.removeAttribute('data-nex-modal-closed');
       backdrop.innerHTML = `
         <div class="nex-mood-composer-shell" role="dialog" aria-modal="true" aria-label="Mood Ripple Composer">
           <canvas id="nexMoodComposerCanvas" class="nex-mood-bg-canvas"></canvas>
@@ -2976,7 +2979,10 @@
 
       const backdrop = document.createElement('div');
       backdrop.id = 'nexMoodRipplePlayerModal';
-      backdrop.className = 'nex-mood-modal-backdrop';
+      backdrop.className = 'nex-mood-modal-backdrop open';
+      backdrop.style.display = 'flex';
+      backdrop.setAttribute('aria-hidden', 'false');
+      backdrop.removeAttribute('data-nex-modal-closed');
 
       const shell = document.createElement('div');
       shell.className = 'nex-mood-player-shell';

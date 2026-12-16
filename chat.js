@@ -1154,15 +1154,31 @@ if (m.attachment && !isDeletedTombstone) {
         const durationNum = parseFloat(att.duration) || 0;
         const audioSrc = att.downloadURL || att.url || '';
         const durationDisplay = (durationNum > 0)
-? (Math.floor(durationNum / 60) + ':' + String(Math.floor(durationNum % 60)).padStart(2, '0'))
-: '0:05';
-attachmentHtml = `
-<audio class="nex-raw-audio" src="${escapeHtml(audioSrc)}" preload="metadata" style="display:none;"></audio>
+          ? (Math.floor(durationNum / 60) + ':' + String(Math.floor(durationNum % 60)).padStart(2, '0'))
+          : '0:05';
+        const barsHtml = Array.from({ length: 24 }, (_, bIdx) => {
+          const h = 5 + Math.round((Math.sin(bIdx * 0.65 + (idx + 1)) * 0.5 + 0.5) * 11);
+          return `<span class="waveform-bar" data-bar-idx="${bIdx}" style="height:${h}px;"></span>`;
+        }).join('');
+        attachmentHtml = `
+<div class="nex-voice-card-wrapper" data-duration="${escapeHtml(String(durationNum || 0))}">
+  <audio class="nex-raw-audio" src="${escapeHtml(audioSrc)}" preload="metadata" style="display:none;"></audio>
+  <div class="custom-audio-player nex-waveform-player">
+    <button type="button" class="waveform-play-btn" data-audio-src="${escapeHtml(audioSrc)}" title="Play voice note" aria-label="Play voice note"><i class="fa-solid fa-play"></i></button>
+    <div class="waveform-info">
+      <div class="waveform-bars-container" title="Seek audio">${barsHtml}</div>
+      <div class="waveform-meta-row">
+        <span class="waveform-time-label">0:00 / ${escapeHtml(durationDisplay)}</span>
+        <span class="waveform-actions"><button type="button" class="audio-speed-pill" title="Playback speed">1x</button></span>
+      </div>
+    </div>
+  </div>
 ${hasTranscript ? `
-<div class="voice-note-transcript-card" style="margin-top:6px;padding:6px 9px;background:rgba(0,243,255,0.08);border-left:2px solid #00f3ff;border-radius:5px;font-size:11.5px;color:#f1f5f9;line-height:1.35;">
-<div style="font-size:9.5px;font-weight:700;color:#00f3ff;text-transform:uppercase;margin-bottom:2px;"><i class="fa-solid fa-language"></i> Voice Note Subtitle</div>
-<div>${escapeHtml(transcriptText)}</div>
-</div>` : ''}`;
+  <div class="voice-note-transcript-card" style="margin-top:4px;padding:4px 7px;background:rgba(0,243,255,0.08);border-left:2px solid #00f3ff;border-radius:5px;font-size:10.5px;color:#f1f5f9;line-height:1.3;">
+    <div style="font-size:8.5px;font-weight:700;color:#00f3ff;text-transform:uppercase;margin-bottom:1px;"><i class="fa-solid fa-language"></i> Voice Note Subtitle</div>
+    <div>${escapeHtml(transcriptText)}</div>
+  </div>` : ''}
+</div>`;
       } else {
         attachmentHtml = '<div class="cached-attachment-preview" style="display:flex;align-items:center;gap:7px;margin-bottom:6px;font-size:12px;color:#cbd5e1;background:rgba(0,0,0,0.22);padding:6px 10px;border-radius:8px;"><i class="fa-solid fa-paperclip" style="color:#00f3ff;"></i><span>' + escapeHtml(att.fileName || 'Attachment') + '</span></div>';
       }
@@ -1213,8 +1229,16 @@ messagesDiv.querySelectorAll('.message-wrapper').forEach(wrapper => {
       upgradePollDataMessage(wrapper, textEl, bubble);
     }
   });
-// Hydrate cached waveform audio players with interactive play/pause controls
+// Hydrate cached waveform audio players with interactive play/pause, scrub, and speed controls
+messagesDiv.querySelectorAll('.nex-voice-card-wrapper').forEach(card => {
+    const audioEl = card.querySelector('audio.nex-raw-audio');
+    const declaredDuration = parseFloat(card.dataset.duration || '0') || 0;
+    if (audioEl && typeof window.bindNexVoiceCardPlayer === 'function') {
+      window.bindNexVoiceCardPlayer(card, audioEl, declaredDuration);
+    }
+  });
 messagesDiv.querySelectorAll('.waveform-play-btn').forEach(btn => {
+    if (btn.closest('.nex-voice-card-wrapper')) return;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const audioSrc = btn.dataset.audioSrc;
@@ -6992,16 +7016,25 @@ try {
   } catch (_) {}
 
   // Preserve & apply user's chosen Light or Dark variant cleanly without re-entrancy
-  if (!opts?.fromVariantEngine && !window._nexApplyingThemeMode && typeof window.applyAppThemeVariant === "function") {
-    window._nexApplyingThemeMode = true;
-    try {
-      const variantKey = resolvedTheme === "light" ? "nex_light_variant" : "nex_dark_variant";
-      const fallbackVariant = resolvedTheme === "light" ? "light-theme-alabaster" : "dark-theme-obsidian";
-      const targetVariant = localStorage.getItem(variantKey) || fallbackVariant;
-      window.applyAppThemeVariant(targetVariant, { fromThemeMode: true, silent: true, mode: resolvedTheme });
-    } catch (_) {
-    } finally {
-      window._nexApplyingThemeMode = false;
+  if (!opts?.fromVariantEngine && !window._nexApplyingThemeMode) {
+    const variantKey = resolvedTheme === "light" ? "nex_light_variant" : "nex_dark_variant";
+    const fallbackVariant = resolvedTheme === "light" ? "light-theme-alabaster" : "dark-theme-obsidian";
+    const targetVariant = localStorage.getItem(variantKey) || fallbackVariant;
+    if (typeof window.applyAppThemeVariant === "function") {
+      window._nexApplyingThemeMode = true;
+      try {
+        window.applyAppThemeVariant(targetVariant, { fromThemeMode: true, silent: true, mode: resolvedTheme });
+      } catch (_) {
+      } finally {
+        window._nexApplyingThemeMode = false;
+      }
+    } else if (typeof _loadLazyFeature === "function") {
+      _loadLazyFeature('chatExperienceStudio').then((mod) => {
+        mod?.initChatExperienceStudio?.();
+        if (typeof window.applyAppThemeVariant === "function") {
+          window.applyAppThemeVariant(targetVariant, { fromThemeMode: true, silent: true, mode: resolvedTheme });
+        }
+      }).catch(() => {});
     }
   }
 return resolvedTheme;
@@ -8505,8 +8538,23 @@ translatedVoiceText = transData.translatedText || transData.result || transData.
       console.warn('Voice translation notice:', e);
     }
   }
+  let resolvedAudioUrl = audioDataUrl;
+  if (resolvedAudioUrl.startsWith('data:') && resolvedAudioUrl.length > 700000 && typeof uploadAnyMedia === 'function') {
+    try {
+      const resp = await fetch(resolvedAudioUrl);
+      const audioBlob = await resp.blob();
+      const file = new File([audioBlob], `voice_note_${Date.now()}.webm`, { type: audioBlob.type || 'audio/webm' });
+      const uploadRes = await uploadAnyMedia(file, { folder: 'voice_notes', uid: senderId });
+      const remoteUrl = uploadRes?.url || uploadRes?.downloadUrl || uploadRes?.secure_url;
+      if (remoteUrl && typeof remoteUrl === 'string') {
+        resolvedAudioUrl = remoteUrl;
+      }
+    } catch (upErr) {
+      console.warn('[VoiceNote] Cloud media upload fallback:', upErr?.message || upErr);
+    }
+  }
 const audioAttachment = {
-    downloadURL: audioDataUrl,
+    downloadURL: resolvedAudioUrl,
 fileName: `voice_note_${Date.now()}.webm`,
 fileType: isViewOnce ? 'view_once' : 'audio/webm',
 duration: durationSec || 1,
@@ -9416,6 +9464,119 @@ window.runBestEffortVoiceTranscribeAndTranslate = function(optionsOrUrl, ...rest
 window.runVoiceAISummary = function(options) {
   return window.runVoiceUnifiedPipeline({ ...options, mode: 'summary' });
 };
+function formatVoiceDurationClock(sec) {
+  const safe = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
+}
+
+function bindNexVoiceCardPlayer(cardWrap, audioEl, declaredDurationSec = 0) {
+  if (!cardWrap || !audioEl || cardWrap.dataset.nexVoiceBound === 'true') return;
+  cardWrap.dataset.nexVoiceBound = 'true';
+
+  const playBtn = cardWrap.querySelector('.waveform-play-btn');
+  const barsContainer = cardWrap.querySelector('.waveform-bars-container');
+  const bars = Array.from(cardWrap.querySelectorAll('.waveform-bar'));
+  const timeLabel = cardWrap.querySelector('.waveform-time-label');
+  const speedBtn = cardWrap.querySelector('.audio-speed-pill');
+  const rates = [1, 1.25, 1.5, 2];
+  let rateIdx = 0;
+
+  const getTotalDur = () => {
+    const d = audioEl.duration;
+    if (Number.isFinite(d) && d > 0) return d;
+    return declaredDurationSec > 0 ? declaredDurationSec : 5;
+  };
+
+  const syncProgressUI = () => {
+    const cur = audioEl.currentTime || 0;
+    const total = getTotalDur();
+    const ratio = total > 0 ? Math.max(0, Math.min(1, cur / total)) : 0;
+    const activeCount = Math.floor(ratio * bars.length);
+    for (let i = 0; i < bars.length; i++) {
+      bars[i].classList.toggle('active', i < activeCount || (cur > 0 && i === 0));
+    }
+    if (timeLabel) {
+      timeLabel.textContent = `${cur > 0 ? formatVoiceDurationClock(cur) : '0:00'} / ${formatVoiceDurationClock(total)}`;
+    }
+  };
+
+  const setPlayingVisual = (isPlaying) => {
+    if (!playBtn) return;
+    playBtn.classList.toggle('playing', isPlaying);
+    playBtn.innerHTML = isPlaying
+      ? '<i class="fa-solid fa-pause"></i>'
+      : '<i class="fa-solid fa-play"></i>';
+  };
+
+  audioEl.addEventListener('loadedmetadata', syncProgressUI);
+  audioEl.addEventListener('timeupdate', syncProgressUI);
+  audioEl.addEventListener('pause', () => setPlayingVisual(false));
+  audioEl.addEventListener('play', () => {
+    document.querySelectorAll('audio.nex-raw-audio').forEach((other) => {
+      if (other !== audioEl && !other.paused) {
+        try { other.pause(); } catch (_) {}
+      }
+    });
+    setPlayingVisual(true);
+  });
+  audioEl.addEventListener('ended', () => {
+    setPlayingVisual(false);
+    bars.forEach((b) => b.classList.remove('active'));
+    if (timeLabel) {
+      timeLabel.textContent = `0:00 / ${formatVoiceDurationClock(getTotalDur())}`;
+    }
+  });
+
+  if (playBtn) {
+    playBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!audioEl.src) {
+        if (typeof showNotif === 'function') showNotif('Audio source unavailable', 'warning', 1800);
+        return;
+      }
+      if (audioEl.paused) {
+        audioEl.play().catch((err) => {
+          console.warn('[VoicePlayer] Playback failed:', err?.message || err);
+          setPlayingVisual(false);
+          if (typeof showNotif === 'function') showNotif('Unable to play this voice note', 'warning', 2000);
+        });
+      } else {
+        audioEl.pause();
+      }
+    });
+  }
+
+  if (barsContainer) {
+    barsContainer.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const rect = barsContainer.getBoundingClientRect();
+      if (!rect.width) return;
+      const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const total = getTotalDur();
+      if (Number.isFinite(total) && total > 0) {
+        audioEl.currentTime = pct * total;
+        syncProgressUI();
+      }
+    });
+  }
+
+  if (speedBtn) {
+    speedBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      rateIdx = (rateIdx + 1) % rates.length;
+      const nextRate = rates[rateIdx];
+      audioEl.playbackRate = nextRate;
+      if ('preservesPitch' in audioEl) audioEl.preservesPitch = true;
+      speedBtn.textContent = `${nextRate}x`;
+    });
+  }
+
+  syncProgressUI();
+}
+window.bindNexVoiceCardPlayer = bindNexVoiceCardPlayer;
+
 function renderUnifiedVoiceNotePlayer(attachment, parentMsg = null, isOwn = false) {
   window.renderUnifiedVoiceNotePlayer = renderUnifiedVoiceNotePlayer;
   const container = document.createElement("div");
@@ -9423,11 +9584,17 @@ function renderUnifiedVoiceNotePlayer(attachment, parentMsg = null, isOwn = fals
   container.style.cssText = "margin-bottom: 2px; border-radius: 12px; overflow: hidden; max-width: 100%;";
   const url = attachment.downloadURL || attachment.url || "";
   const msgId = (parentMsg && (parentMsg.docId || parentMsg.id || parentMsg.clientMsgId)) || ("vn_" + Date.now());
+  const durationNum = parseFloat(attachment.duration) || 0;
   container.dataset.msgId = msgId;
   container.dataset.audioUrl = url;
   if (attachment.transcript) {
     container.dataset.transcript = attachment.transcript;
   }
+
+  const cardWrap = document.createElement("div");
+  cardWrap.className = "nex-voice-card-wrapper";
+  cardWrap.dataset.duration = String(durationNum || 0);
+
   // EXACTLY ONE audio element - raw audio for waveform player attachment
   const audio = document.createElement("audio");
   audio.className = "nex-raw-audio";
@@ -9437,7 +9604,28 @@ function renderUnifiedVoiceNotePlayer(attachment, parentMsg = null, isOwn = fals
   if ("webkitPreservesPitch" in audio) audio.webkitPreservesPitch = true;
   if ("mozPreservesPitch" in audio) audio.mozPreservesPitch = true;
   audio.style.display = "none";
-  container.appendChild(audio);
+  cardWrap.appendChild(audio);
+
+  const playerRow = document.createElement("div");
+  playerRow.className = "custom-audio-player nex-waveform-player";
+  let seed = 7;
+  for (let i = 0; i < msgId.length; i++) seed = (seed * 31 + msgId.charCodeAt(i)) & 0xffff;
+  const barsHtml = Array.from({ length: 24 }, (_, idx) => {
+    const h = 5 + Math.round((Math.sin(idx * 0.65 + (seed % 11)) * 0.5 + 0.5) * 11);
+    return `<span class="waveform-bar" data-bar-idx="${idx}" style="height:${h}px;"></span>`;
+  }).join('');
+  const durationDisplay = durationNum > 0 ? formatVoiceDurationClock(durationNum) : '0:05';
+  playerRow.innerHTML = `
+    <button type="button" class="waveform-play-btn" title="Play voice note" aria-label="Play voice note"><i class="fa-solid fa-play"></i></button>
+    <div class="waveform-info">
+      <div class="waveform-bars-container" title="Seek audio">${barsHtml}</div>
+      <div class="waveform-meta-row">
+        <span class="waveform-time-label">0:00 / ${escapeHtml(durationDisplay)}</span>
+        <span class="waveform-actions"><button type="button" class="audio-speed-pill" title="Playback speed">1x</button></span>
+      </div>
+    </div>
+  `;
+  cardWrap.appendChild(playerRow);
 
   // Stegano auto-decrypt if encoded
   const isStegano = attachment.isSteganoVoice || (attachment.fileName && (attachment.fileName.startsWith("QUANTUM_STEG_") || attachment.fileName.includes("_STEG_"))) || (typeof url === "string" && url.includes("QUANTUM_STEG"));
@@ -9450,19 +9638,22 @@ function renderUnifiedVoiceNotePlayer(attachment, parentMsg = null, isOwn = fals
     }).catch(() => {});
   }
 
-  // Pre-recorded transcript subtitle card if available
+  // Pre-recorded transcript subtitle card if available (compact styling)
   const hasTranscript = Boolean((attachment.translatedText && attachment.translatedText.trim()) || (attachment.transcript && attachment.transcript.trim()));
   if (hasTranscript) {
     const mainText = attachment.translatedText || attachment.transcript;
     const resultCard = document.createElement("div");
     resultCard.className = "voice-note-transcript-card";
-    resultCard.style.cssText = "margin-top:4px;margin-bottom:4px;padding:6px 9px;background:rgba(0,243,255,0.08);border-left:2px solid #00f3ff;border-radius:5px;font-size:11.5px;color:#f1f5f9;line-height:1.35;";
-    resultCard.innerHTML = `<div style="font-size:9.5px;font-weight:700;color:#00f3ff;text-transform:uppercase;margin-bottom:2px;"><i class="fa-solid fa-language"></i> Voice Note Subtitle</div><div>${escapeHtml(mainText)}</div>`;
-    container.appendChild(resultCard);
+    resultCard.style.cssText = "margin-top:4px;margin-bottom:2px;padding:4px 7px;background:rgba(0,243,255,0.08);border-left:2px solid #00f3ff;border-radius:5px;font-size:10.5px;color:#f1f5f9;line-height:1.3;";
+    resultCard.innerHTML = `<div style="font-size:8.5px;font-weight:700;color:#00f3ff;text-transform:uppercase;margin-bottom:1px;"><i class="fa-solid fa-language"></i> Voice Note Subtitle</div><div>${escapeHtml(mainText)}</div>`;
+    cardWrap.appendChild(resultCard);
   }
 
+  container.appendChild(cardWrap);
+  bindNexVoiceCardPlayer(cardWrap, audio, durationNum);
   return container;
 }
+window.renderUnifiedVoiceNotePlayer = renderUnifiedVoiceNotePlayer;
 function renderMessageAttachment(attachment, parentMsg = null, isOwn = false) {
   if (!attachment || !isRenderableAttachment(attachment)) return null;
   const container = document.createElement("div");
@@ -18724,6 +18915,18 @@ if (typeof setupSettingsListeners === "function") {
 if (typeof window.setupCyberLabDisplayPanel === "function") {
       window.setupCyberLabDisplayPanel();
     }
+initChatBubbleGlassControls();
+if (window.NexChatExperienceStudio && typeof window.NexChatExperienceStudio.renderAppThemeGalleries === "function") {
+      window.NexChatExperienceStudio.initChatExperienceStudio?.();
+      window.NexChatExperienceStudio.renderAppThemeGalleries();
+    } else {
+      _loadLazyFeature('chatExperienceStudio')
+        .then((mod) => {
+          mod?.initChatExperienceStudio?.();
+          mod?.renderAppThemeGalleries?.();
+        })
+        .catch(() => {});
+    }
 // Realtime Messaging Engine Status
 const statusText = document.getElementById("supabaseEngineStatusText");
 if (statusText) {
@@ -20962,6 +21165,18 @@ myUID = user.uid;
       localStorage.setItem('auth_uid', user.uid);
       localStorage.setItem('myUID', user.uid);
       localStorage.setItem('last_active_chat_uid', user.uid);
+      if (window.broadcastChannelsEngine) {
+        try {
+          if (typeof window.broadcastChannelsEngine.loadStorage === 'function') {
+            window.broadcastChannelsEngine.loadStorage();
+          }
+          if (typeof window.broadcastChannelsEngine.syncFromFirestore === 'function') {
+            window.broadcastChannelsEngine.syncFromFirestore(true);
+          } else if (typeof window.broadcastChannelsEngine.renderChannelsInUpdates === 'function') {
+            window.broadcastChannelsEngine.renderChannelsInUpdates();
+          }
+        } catch (_) {}
+      }
 // Instant synchronous profile hydration from local cache to prevent 'User' fallback
       const cachedUsername = localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || localStorage.getItem('username') || localStorage.getItem('auth_name') || user.displayName || '';
       if (cachedUsername) {
@@ -31615,9 +31830,29 @@ const bootAllFeatures = () => {
             }
           }).catch(() => {});
         }
-      } else if (target.closest('#settingsTabAppearance, [data-settings-tab="appearance"], #openDisplayStudioBtn')) {
+      } else if (target.closest('#updatesMoodRippleBtn, #hubActionMoodRipple')) {
+        if (!window.NexMoodRipple?.openComposer) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          _loadLazyFeature('moodRipple').then(() => {
+            window.NexMoodRipple?.openComposer?.();
+          }).catch(() => {});
+        } else if (target.closest('#updatesMoodRippleBtn') && !target.closest('#updatesMoodRippleBtn').dataset.nexMoodBound) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.NexMoodRipple.openComposer();
+        }
+      } else if (target.closest('#audio-record-btn')) {
+        if (!window.voiceRecorderController && window.NexOnDemandLoader?.load) {
+          window.NexOnDemandLoader.load('voiceRecorderController').catch(() => {});
+        }
+      } else if (target.closest('#settingsTabAppearance, [data-settings-tab="appearance"], [data-tab="tab-appearance"], [data-tab="tab-chats"], #settingsBtn, #mobileSettingsBtn, #openDisplayStudioBtn, #themeCardDark, #themeCardLight, #darkModeToggle')) {
         _loadLazyFeature('chatExperienceStudio')
-          .then((mod) => mod?.initChatExperienceStudio?.())
+          .then((mod) => {
+            mod?.initChatExperienceStudio?.();
+            mod?.renderAppThemeGalleries?.();
+          })
           .catch(() => {});
       }
     }, true);
@@ -32844,12 +33079,11 @@ if (typeof document !== 'undefined') {
   const scheduleDisplayStudioInit = () => {
     _scheduleIdleTask(() => {
       try { setupCyberLabDisplayPanel(); } catch (_) {}
-      if (localStorage.getItem('nex_heavy_suites_enabled') === 'true') {
-        _loadLazyFeature('chatExperienceStudio')
-          .then((mod) => mod?.initChatExperienceStudio?.())
-          .catch(() => {});
-      }
-    }, 1800);
+      // Always hydrate lightweight 10 Light / 10 Dark / Chat-List theme variants after idle paint
+      _loadLazyFeature('chatExperienceStudio')
+        .then((mod) => mod?.initChatExperienceStudio?.())
+        .catch(() => {});
+    }, 1400);
   };
   const applyBootTier = () => {
     try {

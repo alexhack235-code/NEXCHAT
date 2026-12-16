@@ -413,9 +413,8 @@ class NexMobileAuditRuntimeController {
       return true;
     }
 
-    // Fast bailout: closed modals marked by coordinator or on low-end tier skip expensive getComputedStyle()
-    if (el.dataset?.nexModalClosed === 'true') return false;
-    if (document.documentElement?.classList.contains('nex-low-end')) {
+    // Fast bailout: closed/hidden modals marked by coordinator skip expensive getComputedStyle()
+    if (el.dataset?.nexModalClosed === 'true' || el.getAttribute('aria-hidden') === 'true' || el.inert || el.hidden) {
       return false;
     }
 

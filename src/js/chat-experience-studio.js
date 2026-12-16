@@ -464,14 +464,20 @@ const _fastDecodedImages = new Map();
 
 export function preloadImageEager(url) {
   if (!url || typeof url !== 'string' || typeof Image === 'undefined') return Promise.resolve(false);
+  // Skip eager offscreen bitmap decoding on low-end / default fast web mode to keep RAM tiny
+  if (isLowEndMode()) return Promise.resolve(true);
   const clean = url.trim();
   if (!clean) return Promise.resolve(false);
   if (clean.startsWith('data:image/svg')) return Promise.resolve(true);
   if (_fastDecodedImages.has(clean)) return _fastDecodedImages.get(clean);
+  if (_fastDecodedImages.size >= 8) {
+    const oldestKey = _fastDecodedImages.keys().next().value;
+    if (oldestKey) _fastDecodedImages.delete(oldestKey);
+  }
   const p = new Promise((resolve) => {
     const img = new Image();
     try { img.fetchPriority = 'high'; } catch (_) {}
-    img.decoding = 'sync';
+    img.decoding = 'async';
     img.onload = async () => {
       try { if (typeof img.decode === 'function') await img.decode(); } catch (_) {}
       resolve(true);
@@ -1508,7 +1514,8 @@ function exposeStudioGlobals() {
     applyAppThemeVariant,
     setChatListTemplate,
     renderAppThemeGalleries,
-    ensureChatListTemplateBar
+    ensureChatListTemplateBar,
+    initChatExperienceStudio
   };
 }
 
@@ -1532,6 +1539,8 @@ export function initChatExperienceStudio() {
   bindEdgeSwipeBackAndScrollPhysics();
   bindComposerKeystrokeEffects();
   bindStudioSettingsControls();
+  renderAppThemeGalleries();
+  renderChatListSwatches('glassChatListSwatches', safeGetStorage('nex_chatlist_theme') || safeGetStorage('nex_chatlist_saved_theme') || 'telegram-glass');
   exposeStudioGlobals();
   if (typeof window !== 'undefined' && !window._nexStudioLowEndBound) {
     window._nexStudioLowEndBound = true;

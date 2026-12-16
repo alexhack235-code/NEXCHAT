@@ -149,10 +149,158 @@
 
       this.bindFabListeners();
 
+      if (window.auth?.currentUser?.uid || window.myUID || localStorage.getItem('auth_uid')) {
+        this.syncFromFirestore(false).catch(() => {});
+      }
+
       if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
         console.log('[ChannelsEngine] Initialized with', this.channels.length, 'channels');
       }
 
+    }
+
+    async syncFromFirestore(force = false) {
+      if (this._syncPromise && !force) return this._syncPromise;
+      const fs = window.nexFirestore || {};
+      const db = fs.db || window.db;
+      const colFn = fs.collection || window.collection;
+      const getDocsFn = fs.getDocs || window.getDocs;
+      const queryFn = fs.query || window.query;
+      const whereFn = fs.where || window.where;
+      const limitFn = fs.limit || window.limit;
+      const docFn = fs.doc || window.doc;
+      const getDocFn = fs.getDoc || window.getDoc;
+      if (!db || typeof colFn !== 'function' || typeof getDocsFn !== 'function') return;
+
+      const uid = window.auth?.currentUser?.uid || window.myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '';
+      if (!uid) return;
+
+      this._syncPromise = (async () => {
+        try {
+          const queries = [];
+          if (typeof queryFn === 'function' && typeof whereFn === 'function') {
+            queries.push(getDocsFn(queryFn(colFn(db, 'channels'), whereFn('creatorId', '==', uid))));
+            if (typeof limitFn === 'function') {
+              queries.push(getDocsFn(queryFn(colFn(db, 'channels'), limitFn(100))));
+            }
+          } else {
+            queries.push(getDocsFn(colFn(db, 'channels')));
+          }
+
+          const settled = await Promise.allSettled(queries);
+          const byId = new Map();
+          this.channels.forEach(c => {
+            if (c && c.id && !FAKE_SEEDED_CHANNEL_IDS.has(c.id)) {
+              byId.set(c.id, c);
+            }
+          });
+
+          const remoteList = [];
+          settled.forEach(res => {
+            if (res.status !== 'fulfilled' || !res.value) return;
+            res.value.forEach(docSnap => {
+              const cid = docSnap.id;
+              if (!cid || FAKE_SEEDED_CHANNEL_IDS.has(cid)) return;
+              const d = docSnap.data ? (docSnap.data() || {}) : {};
+              const prev = byId.get(cid);
+              const createdAtMs = typeof d.createdAt?.toMillis === 'function'
+                ? d.createdAt.toMillis()
+                : (typeof d.createdAt === 'number' ? d.createdAt : (prev?.createdAt || Date.now()));
+              const merged = {
+                ...(prev || {}),
+                ...d,
+                id: cid,
+                name: d.name || prev?.name || 'Channel',
+                handle: d.handle || prev?.handle || '@' + cid,
+                description: d.description || prev?.description || '',
+                avatar: d.avatar || d.profilePic || d.icon || prev?.avatar || 'favicons/icon-192.png',
+                profilePic: d.profilePic || d.avatar || prev?.profilePic || 'favicons/icon-192.png',
+                icon: d.icon || d.avatar || prev?.icon || 'favicons/icon-192.png',
+                creatorId: d.creatorId || d.createdBy || d.creator || prev?.creatorId || '',
+                followerCount: Number(d.followerCount ?? d.subscriberCount ?? d.subscribersCount ?? prev?.followerCount ?? 1),
+                createdAt: createdAtMs,
+                lastPostTime: this.formatChannelTimestamp(d.lastPostTime || prev?.lastPostTime || 'Today'),
+                posts: Array.isArray(prev?.posts) ? prev.posts : []
+              };
+              byId.set(cid, merged);
+              remoteList.push(merged);
+
+              const isMineOrMember = merged.creatorId === uid
+                || merged.createdBy === uid
+                || merged.creator === uid
+                || (Array.isArray(d.admins) && d.admins.includes(uid))
+                || (Array.isArray(d.members) && d.members.includes(uid))
+                || (Array.isArray(d.subscribers) && d.subscribers.includes(uid));
+              if (isMineOrMember) {
+                this.followedChannelIds.add(cid);
+              }
+            });
+          });
+
+          // Check per-channel subscriber docs for discoverable channels not yet marked followed
+          if (typeof docFn === 'function' && typeof getDocFn === 'function') {
+            const unfollowedToCheck = remoteList.filter(c => c && !this.followedChannelIds.has(c.id)).slice(0, 25);
+            await Promise.allSettled(unfollowedToCheck.map(async (c) => {
+              try {
+                const subSnap = await getDocFn(docFn(db, 'channels', c.id, 'subscribers', uid));
+                if (subSnap && subSnap.exists && subSnap.exists()) {
+                  this.followedChannelIds.add(c.id);
+                }
+              } catch (_) {}
+            }));
+          }
+
+          this.channels = Array.from(byId.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+          this.saveChannels();
+          this.saveFollowed();
+          this.renderChannelsInUpdates();
+          if (document.getElementById('channelsHubModal')?.classList.contains('open')) {
+            this.renderModalList(document.getElementById('channelsModalSearch')?.value || '');
+          }
+        } catch (err) {
+          console.warn('[ChannelsEngine] Firestore sync notice:', err?.message || err);
+        } finally {
+          this._syncPromise = null;
+        }
+      })();
+      return this._syncPromise;
+    }
+
+    async syncChannelPostsFromFirestore(channelId) {
+      if (!channelId) return;
+      const fs = window.nexFirestore || {};
+      const db = fs.db || window.db;
+      const colFn = fs.collection || window.collection;
+      const getDocsFn = fs.getDocs || window.getDocs;
+      if (!db || typeof colFn !== 'function' || typeof getDocsFn !== 'function') return;
+      try {
+        const snap = await getDocsFn(colFn(db, 'channels', channelId, 'posts'));
+        const ch = this.channels.find(c => c.id === channelId);
+        if (!ch || !snap) return;
+        const postMap = new Map();
+        (ch.posts || []).forEach(p => { if (p && p.id) postMap.set(p.id, p); });
+        snap.forEach(docSnap => {
+          const p = docSnap.data ? (docSnap.data() || {}) : {};
+          const rawTs = p.createdAt?.toMillis ? p.createdAt.toMillis() : (p.createdAt || Date.now());
+          postMap.set(docSnap.id, {
+            id: docSnap.id,
+            authorName: p.authorName || ch.name || 'Admin',
+            text: p.text || p.content || '',
+            image: p.image || p.imageUrl || p.mediaUrl || null,
+            timestamp: this.formatChannelTimestamp(rawTs),
+            createdAtMs: Number(rawTs) || 0,
+            views: String(p.views ?? 1),
+            likes: Number(p.likes ?? 0)
+          });
+        });
+        ch.posts = Array.from(postMap.values()).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+        this.saveChannels();
+        if (this.activeFeedChannelId === channelId) {
+          this.renderFeedPosts(ch);
+        }
+      } catch (err) {
+        console.warn('[ChannelsEngine] Posts sync notice:', err?.message || err);
+      }
     }
 
     loadStorage() {
@@ -3740,6 +3888,7 @@
 
         try {
 
+          const safeRemoteAvatar = (typeof channelAvatar === 'string' && channelAvatar.length <= 1400000) ? channelAvatar : 'favicons/icon-192.png';
           const chRef = _getChannelFsRef('channels', newChannel.id);
 
           if (chRef) {
@@ -3752,23 +3901,60 @@
 
               description: newChannel.description,
 
-              avatar: channelAvatar,
+              avatar: safeRemoteAvatar,
 
-              profilePic: channelAvatar,
+              profilePic: safeRemoteAvatar,
 
-              icon: channelAvatar,
+              icon: safeRemoteAvatar,
 
               creatorId: user.uid,
 
+              createdBy: user.uid,
+
               creatorName: user.displayName || 'You',
+
+              admins: [user.uid],
+
+              members: [user.uid],
+
+              subscribers: [user.uid],
+
+              isPublic: true,
 
               isVerified: false,
 
               subscriberCount: 1,
 
+              followerCount: 1,
+
+              postsCount: 0,
+
               createdAt: chRef.timestamp()
 
-            }).catch(() => { });
+            }).then(() => {
+              const initPost = newChannel.posts && newChannel.posts[0];
+              if (initPost) {
+                const postRef = _getChannelFsRef('channels', newChannel.id, 'posts', initPost.id);
+                if (postRef) {
+                  postRef.set({
+                    text: initPost.text,
+                    image: null,
+                    authorId: user.uid,
+                    authorName: initPost.authorName,
+                    views: 1,
+                    likes: 1,
+                    channelId: newChannel.id,
+                    createdAt: postRef.timestamp()
+                  }).catch(() => {});
+                }
+              }
+              const subRef = _getChannelFsRef('channels', newChannel.id, 'subscribers', user.uid);
+              if (subRef) {
+                subRef.set({ subscribedAt: subRef.timestamp() }).catch(() => {});
+              }
+            }).catch((err) => {
+              console.warn('[ChannelsEngine] Firestore channel create notice:', err?.message || err);
+            });
 
           }
 
@@ -4204,6 +4390,7 @@
       // 2. Setup Header & Content
       this.updateFeedHeader(channelId);
       this.renderFeedPosts(channel);
+      this.syncChannelPostsFromFirestore(channelId).catch(() => {});
 
       // 3. Enforce admin/creator check on channel composer vs read-only follower bar
       const isAdmin = this.isChannelAdmin(channel);

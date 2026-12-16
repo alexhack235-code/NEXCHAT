@@ -10181,7 +10181,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         { selector: '#sticker-btn, [onclick*="nexStickerStore"], [onclick*="openStickerPicker"]', features: ['nexStickerStore'] },
         { selector: '#audio-record-btn, #hubActionVoice, #hubActionVoiceToText, #voiceDictateBtn, #btnToggleViewOnceAudio, #audioTranscribeToInputBtn', features: ['voiceRecorderController'] },
         { selector: '#callBtn, #videoCallBtn', features: ['webrtcCall'] },
-        { selector: '#nav-status, #status-btn-header, [data-nav="updates"], [data-nav="status"], #myStatusCircleItem, #myStatusAddBadge, #statusFabText, #statusFabCamera, #updatesMoodRippleBtn', features: ['statusSuite'] },
+        { selector: '#nav-status, #status-btn-header, [data-nav="updates"], [data-nav="status"], #myStatusCircleItem, #myStatusAddBadge, #statusFabText, #statusFabCamera', features: ['statusSuite'] },
         { selector: '#mobileAlertsBtn, [data-nav="announcements"]', features: ['NexTranslator'] },
         { selector: '[onclick*="NexWarRoomEngine"]', features: ['warRoom'] },
         { selector: '[onclick*="NexMeshSync"], [onclick*="NexAirDropMesh"], #hubActionAirDrop, #btnAirDropBeam', features: ['airDrop'] },
@@ -10276,6 +10276,17 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           loadAutocorrectForActiveLang(false);
         }
       }, { passive: true });
+
+      function warmVoiceRecorderOnPress(e) {
+        var t = e && e.target;
+        if (!t || typeof t.closest !== 'function') return;
+        if (t.closest('#audio-record-btn') && !isFeatureLoaded('voiceRecorderController')) {
+          loadFeature('voiceRecorderController');
+        }
+      }
+      document.addEventListener('pointerdown', warmVoiceRecorderOnPress, { capture: true, passive: true });
+      document.addEventListener('touchstart', warmVoiceRecorderOnPress, { capture: true, passive: true });
+      document.addEventListener('mousedown', warmVoiceRecorderOnPress, { capture: true, passive: true });
 
       function scheduleIdle(fn, delayMs) {
         setTimeout(function() {

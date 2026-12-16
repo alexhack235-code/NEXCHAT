@@ -2189,7 +2189,15 @@ service cloud.firestore {
     // ===============================================================
     match /groups/{groupId} {
       allow get: if isAuthenticated() && (!resourceExists() || isGroupDocParticipant(resource.data) || ('privacy' in resource.data && resource.data.privacy == 'public'));
-      allow list: if isGroupDocParticipant(resource.data);
+      // Inline direct field checks without resource.data != null so Firestore list queries (members array-contains / creatorId == uid) pass static query validation
+      allow list: if isAuthenticated() && (
+        request.auth.uid in resource.data.members ||
+        request.auth.uid in resource.data.admins ||
+        request.auth.uid in resource.data.moderators ||
+        resource.data.creatorId == request.auth.uid ||
+        resource.data.createdBy == request.auth.uid ||
+        resource.data.creator == request.auth.uid
+      );
 
       allow create: if isAuthenticated() &&
                        isCreatorOwner(request.resource.data) &&
@@ -2435,6 +2443,59 @@ service cloud.firestore {
         allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']) && isValidStatusReactionWrite(reactionId);
         allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId);
       }
+    }
+
+    // ===============================================================
+    // 5b. MOOD RIPPLE STATUSES (Voice-Driven Ambient Auras)
+    // ===============================================================
+    match /status_moods/{statusId} {
+      function isMoodOwner(data) {
+        return isAuthenticated() && data != null && 'userId' in data && data.userId == request.auth.uid;
+      }
+
+      function isValidMoodCreate(data) {
+        return data.keys().hasOnly([
+                 'statusId', 'id', 'userId', 'username', 'profilePic', 'audioUrl',
+                 'durationSec', 'palette', 'particleStyle', 'caption', 'moodTimeline',
+                 'vibeReplies', 'avgF0', 'peakRms', 'createdAtMs', 'expiresAtMs', 'createdAt'
+               ]) &&
+               data.keys().hasAll(['userId', 'audioUrl', 'palette', 'createdAtMs', 'expiresAtMs']) &&
+               data.userId == request.auth.uid &&
+               (!('statusId' in data) || (data.statusId is string && data.statusId == statusId)) &&
+               (!('id' in data) || (data.id is string && data.id == statusId)) &&
+               data.audioUrl is string && isValidUrl(data.audioUrl) &&
+               data.palette in ['hype', 'chill', 'electric', 'warm'] &&
+               (!('particleStyle' in data) || data.particleStyle in ['aurora', 'fireflies', 'glitch-shards']) &&
+               (!('username' in data) || data.username == null || (data.username is string && data.username.size() <= 100)) &&
+               (!('profilePic' in data) || data.profilePic == null || (data.profilePic is string && data.profilePic.size() <= 150000)) &&
+               (!('caption' in data) || data.caption == null || (data.caption is string && data.caption.size() <= 300)) &&
+               (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 60)) &&
+               (!('moodTimeline' in data) || (data.moodTimeline is list && data.moodTimeline.size() <= 60)) &&
+               (!('vibeReplies' in data) || (data.vibeReplies is list && data.vibeReplies.size() <= 50)) &&
+               (!('avgF0' in data) || (data.avgF0 is number && data.avgF0 >= 0 && data.avgF0 <= 5000)) &&
+               (!('peakRms' in data) || (data.peakRms is number && data.peakRms >= 0 && data.peakRms <= 10)) &&
+               data.createdAtMs is int &&
+               data.expiresAtMs is int &&
+               data.expiresAtMs > data.createdAtMs &&
+               (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
+      }
+
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidMoodCreate(request.resource.data);
+      allow update: if isAuthenticated() && (
+        (
+          isMoodOwner(resource.data) &&
+          areImmutableFieldsUnchanged(['statusId', 'id', 'userId', 'createdAt', 'createdAtMs']) &&
+          isValidMoodCreate(request.resource.data)
+        ) ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vibeReplies']) &&
+          request.resource.data.vibeReplies is list &&
+          request.resource.data.vibeReplies.size() <= 50 &&
+          (!('vibeReplies' in resource.data) || request.resource.data.vibeReplies.size() >= resource.data.vibeReplies.size())
+        )
+      );
+      allow delete: if isMoodOwner(resource.data);
     }
 
     // ===============================================================

@@ -613,8 +613,8 @@ body:is(.light-mode, .light-theme, [class*="light-theme-"]) .chat-options-dropdo
   #notificationContainer,
   .notification-container,
   .toast-container {
-    top: auto !important;
-    bottom: calc(var(--bottom-nav-height, 66px) + 84px + env(safe-area-inset-bottom, 0px)) !important;
+    top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
+    bottom: auto !important;
     left: 12px !important;
     right: 12px !important;
     width: auto !important;

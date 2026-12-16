@@ -709,16 +709,39 @@ input[type="password"]:focus {
 
 .result-box.success {
   display: block;
-  background: rgba(0, 240, 118, 0.12);
-  border: 1px solid rgba(0, 240, 118, 0.35);
+  background: rgba(0, 240, 118, 0.14);
+  border: 1px solid rgba(0, 240, 118, 0.45);
   color: #86efac;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
 .result-box.error {
   display: block;
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: rgba(24, 10, 14, 0.94);
+  border: 1px solid rgba(239, 68, 68, 0.55);
   color: #fca5a5;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.result-box.success,
+.result-box.error {
+  position: fixed !important;
+  top: max(14px, calc(env(safe-area-inset-top, 0px) + 12px)) !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  width: min(560px, calc(100vw - 24px)) !important;
+  max-width: calc(100vw - 24px) !important;
+  margin: 0 !important;
+  z-index: 10050 !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55) !important;
+  animation: resultBannerDrop 0.24s ease !important;
+}
+
+@keyframes resultBannerDrop {
+  from { opacity: 0; transform: translate(-50%, -8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
 
 .auth-error-detail {
@@ -3356,7 +3379,7 @@ body.reset-page .dev-team {
   color: #cbd5e1 !important;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 767px) {
   body.login-page,
   body.register-page,
   body.reset-page {
@@ -3366,5 +3389,68 @@ body.reset-page .dev-team {
   body.register-page .login-container,
   body.reset-page .login-container {
     padding: 22px 18px 18px !important;
+  }
+}
+
+/* PC Viewports (>= 768px): Full-width 100% layout with NO boxed container */
+@media (min-width: 768px) {
+  body.login-page,
+  body.register-page,
+  body.reset-page {
+    padding: 0 !important;
+    justify-content: flex-start !important;
+    align-items: stretch !important;
+  }
+
+  body.login-page .login-wrapper,
+  body.register-page .login-wrapper,
+  body.register-page .login-wrapper.wide,
+  body.reset-page .login-wrapper {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 1 0 auto !important;
+    margin: 0 !important;
+    align-items: stretch !important;
+  }
+
+  body.login-page .login-container,
+  body.register-page .login-container,
+  body.reset-page .login-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: calc(100vh - 44px) !important;
+    min-height: calc(100dvh - 44px) !important;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 36px clamp(32px, 6vw, 96px) 24px !important;
+    box-shadow: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+  }
+
+  body.login-page .login-header,
+  body.register-page .login-header,
+  body.reset-page .login-header,
+  body.login-page #loginForm,
+  body.register-page #registerForm,
+  body.reset-page #resetForm,
+  body.reset-page #setNewPasswordForm,
+  body.login-page .divider,
+  body.register-page .divider,
+  body.reset-page .divider,
+  body.login-page .google-signin-block,
+  body.register-page .google-signin-block,
+  body.login-page .register-prompt,
+  body.register-page .register-prompt,
+  body.reset-page .page-action-group,
+  body.login-page .quick-utilities-bar,
+  body.login-page .login-legal-footer,
+  body.login-page .result-box,
+  body.register-page .result-box,
+  body.reset-page .result-box {
+    width: 100% !important;
+    max-width: 100% !important;
   }
 }
