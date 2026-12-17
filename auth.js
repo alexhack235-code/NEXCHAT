@@ -6,8 +6,6 @@ import {
   sendPasswordResetEmail,
   onAuthStateChanged,
   signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
   signInWithCredential,
   signOut,
   deleteUser,
@@ -23,8 +21,8 @@ function syncAuthenticatedIdentityCache(uid, meta = {}) {
   if (!uid) return;
   try {
     const prevUid = localStorage.getItem('last_active_chat_uid') || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
-    const isDifferentOrFresh = Boolean(meta.isFreshSignup || !prevUid || prevUid !== uid);
-    if (isDifferentOrFresh) {
+    const isDifferentAccount = Boolean(prevUid && prevUid !== uid);
+    if (isDifferentAccount) {
       [
         'myUID', 'myUsername', 'myProfilePic', 'auth_profile_pic', 'auth_avatar',
         'auth_photo', 'profilePic', 'photoURL', 'nex_profile_pic', 'auth_name',
@@ -33,36 +31,22 @@ function syncAuthenticatedIdentityCache(uid, meta = {}) {
         'nex_global_drop_bio', 'nex_global_drop_location', 'nex_global_drop_links',
         'nex_display_name', 'nex_username', 'selected_chat_id', 'selected_chat_name',
         'selected_chat_pic', 'selected_chat_type', 'active_chat_user',
-        'nex_deleted_chats', 'nex_local_chats', 'chronex_ai_messages',
-        'nex_locked_chats_cache', 'nex_vanished_chats', 'nexchat_linked_session',
-        'nexchat_channels_vault', 'nexchat_followed_channels', 'nex_last_uid',
+        'nex_deleted_chats', 'nexchat_linked_session', 'nex_last_uid',
         'user_tokens', 'nex_prev_user_tokens', 'nexchat_user_tokens', 'nex_user_tokens',
-        'currentUser', 'nexchat_background', prevUid ? `nex_cached_contacts_${prevUid}` : ''
+        'currentUser'
       ].filter(Boolean).forEach((k) => {
         try { localStorage.removeItem(k); } catch (_) {}
       });
-      // Purge any leftover per-UID caches from prior accounts on this browser
-      const scopedPrefixes = [
-        'nex_cached_contacts_',
-        'nex_local_chats_',
-        'chronex_ai_messages_',
-        'nexchat_channels_vault_',
-        'nexchat_followed_channels_',
-        'nex_locked_chats_cache_',
-        'nex_vanished_chats_'
-      ];
-      try {
-        const toDelete = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (!key) continue;
-          if (scopedPrefixes.some((p) => key.startsWith(p) && !key.endsWith(`_${uid}`))) {
-            toDelete.push(key);
-          }
-        }
-        toDelete.forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
-      } catch (_) {}
     }
+    const sessionObj = {
+      uid,
+      email: meta.email || localStorage.getItem('auth_email') || '',
+      name: meta.name || localStorage.getItem('auth_name') || '',
+      username: meta.username || localStorage.getItem('auth_username') || '',
+      avatar: meta.avatar || localStorage.getItem('myProfilePic') || '',
+      issuedAt: Date.now()
+    };
+    localStorage.setItem('nexchat_session', JSON.stringify(sessionObj));
     localStorage.setItem('auth_uid', uid);
     localStorage.setItem('myUID', uid);
     localStorage.setItem('last_active_chat_uid', uid);
@@ -676,8 +660,27 @@ async function recordIpRegistration(ipInfo, uid, email, username, verifiedIpHash
 }
 
 function showResult(msg, isError = false, allowHtml = false) {
+  const errConsole = document.getElementById('error-console');
+  if (errConsole) {
+    if (msg) {
+      errConsole.className = `error-console-banner is-visible ${isError ? 'error' : 'success'}`;
+      errConsole.innerHTML = `<i class="fa-solid ${isError ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i><div class="error-console-text"></div>`;
+      const textWrap = errConsole.querySelector('.error-console-text');
+      if (textWrap) {
+        if (allowHtml) textWrap.innerHTML = msg;
+        else textWrap.textContent = String(msg ?? '');
+      }
+    } else {
+      errConsole.className = 'error-console-banner';
+      errConsole.innerHTML = '';
+    }
+  }
   const el = document.getElementById('result');
   if (!el) return;
+  if (errConsole) {
+    el.style.display = 'none';
+    return;
+  }
   if (allowHtml) {
     el.innerHTML = msg;
   } else {
@@ -808,8 +811,8 @@ function attachLoginHandler() {
       window._nexRegistrationInProgress = false;
       hideLoginLoader();
       let errorMsg = err.message || 'Login failed. Please verify your credentials.';
-      if (err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
-        errorMsg = 'Incorrect email or password. Please try again or reset your password.';
+      if (err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential' || err.code === 'auth/invalid-login-credentials') {
+        errorMsg = 'Wrong password or email. Please try again or reset your password.';
       } else if (err.code === 'auth/too-many-requests') {
         errorMsg = 'Too many failed login attempts. Please reset your password or try again later.';
       }
@@ -885,7 +888,7 @@ function attachRegisterHandler() {
       } catch (_) { }
 
       const ipLimitCheck = await checkIpRegistrationLimit(detectedIpData ? detectedIpData.ip : null, email);
-      if (!ipLimitCheck.allowed || !ipLimitCheck.ipHash) {
+      if (!ipLimitCheck.allowed || (isStrictIpTrackingEnabled() && !ipLimitCheck.ipHash)) {
         hideLoginLoader();
         showResult(`
           <div style="display:flex; align-items:flex-start; gap:10px; text-align:left;">
@@ -1319,29 +1322,19 @@ function buildChatRedirectTarget(baseTarget = 'chat.html') {
 
 async function clearCacheAndRedirectToChat(targetUrl = 'chat.html', forceOnce = false) {
   const resolvedTarget = buildChatRedirectTarget(targetUrl);
-  const hasPurgedThisSession = sessionStorage.getItem('nex_cache_purged_session') === 'true';
-  if (hasPurgedThisSession && !forceOnce) {
-    window.location.replace(resolvedTarget);
+  // If already inside chat app page, hydrate in-place without reloading
+  if (typeof window.loadChatsFromCache === 'function' && typeof window.loadChatsFromServer === 'function') {
+    const activeUid = auth?.currentUser?.uid || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '';
+    try { await window.loadChatsFromCache(); } catch (_) {}
+    if (activeUid) {
+      try { window.loadChatsFromServer(activeUid); } catch (_) {}
+    }
     return;
   }
-
   try {
     sessionStorage.setItem('nex_cache_purged_session', 'true');
-    sessionStorage.setItem('nex_fresh_login_refresh', 'true');
-    if ('caches' in window) {
-      const keys = await caches.keys().catch(() => []);
-      await Promise.all(keys.map(k => caches.delete(k))).catch(() => {});
-    }
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
-      await Promise.all(regs.map(r => r.unregister())).catch(() => {});
-    }
-  } catch (e) {
-    console.warn('[AUTH] Cache clearance notice:', e);
-  } finally {
-    const sep = resolvedTarget.includes('?') ? '&' : '?';
-    window.location.replace(`${resolvedTarget}${sep}fresh=${Date.now()}`);
-  }
+  } catch (_) {}
+  window.location.replace(resolvedTarget);
 }
 
 function dismissLaunchSplash() {
@@ -1391,19 +1384,6 @@ if (auth.currentUser) {
 
 let googleSignInInitialized = false;
 
-
-window.signInWithRedirectFallback = async function () {
-  showLoginLoader('Redirecting to Google...');
-  try {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithRedirect(auth, provider);
-  } catch (err) {
-    hideLoginLoader();
-    showResult(`Redirect Error: ${err.message || 'Unable to redirect.'}`, true);
-  }
-};
-
 async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
   const syncPromise = (async () => {
     try {
@@ -1415,11 +1395,13 @@ async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
         let detectedIp = null;
         try { detectedIp = await detectIPAndVPN(); } catch (_) {}
         const quota = await checkIpRegistrationLimit(detectedIp?.ip || null, user.email || '', user.uid);
-        if (!quota.allowed || !quota.ipHash) {
+        if (!quota.allowed || (isStrictIpTrackingEnabled() && !quota.ipHash)) {
           throw new Error(quota.reason || 'Duplicate IP Blocked: Only 1 account per IP/network is allowed.');
         }
-        await recordIpRegistration(detectedIp, user.uid, user.email || '', primaryUserData.username || 'User', quota.ipHash);
-        const docWithIp = { ...primaryUserData, ipHash: quota.ipHash };
+        if (quota.ipHash) {
+          await recordIpRegistration(detectedIp, user.uid, user.email || '', primaryUserData.username || 'User', quota.ipHash);
+        }
+        const docWithIp = quota.ipHash ? { ...primaryUserData, ipHash: quota.ipHash } : { ...primaryUserData };
         writeOps.push(setDoc(userRef, docWithIp, { merge: true }));
         try {
           writeOps.push(set(ref(rtdb, 'users/' + user.uid), docWithIp).catch(() => {}));
@@ -1522,7 +1504,14 @@ async function processGoogleUser(user, credentialResult) {
   }
 
   window._nexRegistrationInProgress = false;
-  showResult('Google sign-in successful! Redirecting...', false);
+  hideLoginLoader();
+  showResult('Successfully signed in!', false);
+  if (typeof window.loadChatsFromCache === 'function') {
+    try { await window.loadChatsFromCache(); } catch (_) {}
+  }
+  if (typeof window.loadChatsFromServer === 'function') {
+    try { window.loadChatsFromServer(user.uid); } catch (_) {}
+  }
   await clearCacheAndRedirectToChat('chat.html', true);
 }
 
@@ -1536,28 +1525,7 @@ async function handleGoogleSignIn() {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
 
-    let result;
-    try {
-      result = await signInWithPopup(auth, provider);
-    } catch (popupErr) {
-      console.warn('[AUTH] Popup attempt notice:', popupErr.code, popupErr.message);
-      const isCapacitorOrPartitioned = Boolean(
-        window.Capacitor?.isNativePlatform?.() ||
-        navigator.userAgent?.includes('; wv)') ||
-        popupErr.code === 'auth/popup-blocked'
-      );
-      if (popupErr.code === 'auth/popup-blocked') {
-        // Avoid cross-origin redirect in WebView/partitioned browsers where sessionStorage drops initial state;
-        // throwing 'auth/popup-blocked' surfaces our direct 1-tap Retry Popup button cleanly!
-        throw popupErr;
-      }
-      if (popupErr.code === 'auth/cancelled-popup-request' && !isCapacitorOrPartitioned) {
-        showLoginLoader('Redirecting to Google sign in...');
-        await signInWithRedirect(auth, provider);
-        return;
-      }
-      throw popupErr;
-    }
+    const result = await signInWithPopup(auth, provider);
 
     if (result && result.user) {
       await processGoogleUser(result.user, result);
@@ -1600,15 +1568,8 @@ async function handleGoogleSignIn() {
       errorHtml = 'Google sign-in popup was closed before completing.';
       allowHtmlError = false;
     } else if (errCode === 'auth/popup-blocked') {
-      errorHtml = `
-        <div class="auth-error-detail">
-          <strong>Popup Blocked</strong>
-          <p style="margin: 4px 0 8px; font-size: 12px;">Please allow popups for this site, or try redirect sign-in.</p>
-          <button type="button" class="quick-guest-btn" onclick="window.signInWithRedirectFallback()">
-            <i class="fa-solid fa-arrow-right-to-bracket"></i> Try Redirect Sign-In
-          </button>
-        </div>
-      `;
+      errorHtml = 'Popup blocked - allow popups and try again';
+      allowHtmlError = false;
     } else if (errCode === 'auth/cancelled-popup-request') {
       errorHtml = 'Sign-in request was cancelled.';
       allowHtmlError = false;
@@ -1992,26 +1953,7 @@ async function handleGitHubSignIn(withGmailVerify = false) {
     provider.addScope('read:user');
     provider.addScope('user:email');
 
-    let result;
-    try {
-      result = await signInWithPopup(auth, provider);
-    } catch (popupErr) {
-      console.warn('[AUTH] GitHub popup attempt notice:', popupErr.code, popupErr.message);
-      const isCapacitorOrPartitioned = Boolean(
-        window.Capacitor?.isNativePlatform?.() ||
-        navigator.userAgent?.includes('; wv)') ||
-        popupErr.code === 'auth/popup-blocked'
-      );
-      if (popupErr.code === 'auth/popup-blocked') {
-        throw popupErr;
-      }
-      if (popupErr.code === 'auth/cancelled-popup-request' && !isCapacitorOrPartitioned) {
-        showLoginLoader('Redirecting to GitHub sign in...');
-        await signInWithRedirect(auth, provider);
-        return;
-      }
-      throw popupErr;
-    }
+    const result = await signInWithPopup(auth, provider);
 
     if (result && result.user) {
       await processGitHubUser(result.user, result, { requireGmailOtp: withGmailVerify });
@@ -2048,47 +1990,12 @@ async function handleGitHubSignIn(withGmailVerify = false) {
   }
 }
 
-async function checkRedirectAuth() {
-  try {
-    const result = await getRedirectResult(auth);
-    if (result && result.user) {
-      const isGithub = result.providerId === 'github.com' ||
-        Boolean(result.user.providerData?.some(p => p?.providerId === 'github.com')) &&
-        !Boolean(GoogleAuthProvider.credentialFromResult(result));
-      if (isGithub) {
-        console.log('[AUTH] GitHub redirect auth successful for:', result.user.uid);
-        await processGitHubUser(result.user, result);
-      } else {
-        console.log('[AUTH] Google redirect auth successful for:', result.user.uid);
-        await processGoogleUser(result.user, result);
-      }
-    }
-  } catch (err) {
-    hideLoginLoader();
-    const msgLower = String(err?.message || '').toLowerCase();
-    // Suppress benign missing-initial-state noise when storage partitioning is active and no redirect is pending
-    if (err.code === 'auth/null-user' || msgLower.includes('missing initial state') || msgLower.includes('sessionstorage')) {
-      console.warn('[AUTH] Storage-partitioned WebView skipped redirect state recovery:', err?.message || err?.code);
-      return;
-    }
-    console.error('Redirect sign-in error:', err);
-    let rawMsg = err.message || 'Google sign-in failed';
-    rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
-    showResult(`
-      <div class="auth-error-detail">
-        <strong>Google Sign-In (${escapeHtml(err.code || 'Notice')})</strong>
-        <p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p>
-      </div>
-    `, true, true);
-  }
-}
-
 function initializeGoogleSignIn() {
   if (googleSignInInitialized) return;
   googleSignInInitialized = true;
-
-  // Handle redirect return on page load
-  checkRedirectAuth();
+  if (typeof window !== 'undefined') {
+    window.nexPopupSignInGoogle = handleGoogleSignIn;
+  }
 
   const container = document.getElementById('googleSignInContainer');
   let btn = document.getElementById('googleLoginBtn');

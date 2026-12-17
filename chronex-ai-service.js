@@ -46,7 +46,8 @@ const CHRONEX_CONFIG = {
     ollama: {
       enabled: true,
       endpoint: "http://localhost:11434/api/generate",
-      model: "llama3:8b",
+      model: localStorage.getItem('nexchat_ollama_model') || "qwen2.5:14b",
+      preferred: localStorage.getItem('nexchat_ai_provider') === 'ollama',
       timeout: 30000,
     }
   },
@@ -455,7 +456,9 @@ class ChronexAI {
       }
 
       const cacheKey = message.toLowerCase().trim();
-      const cachedResponse = this.config.response?.caching ? this.getFromCache(cacheKey) : null;
+      const cachedResponse = this.config.response?.caching && !this.config.backends.ollama?.preferred
+        ? this.getFromCache(cacheKey)
+        : null;
       if (cachedResponse) {
         console.log(" Retrieved from cache");
         return cachedResponse;
@@ -463,8 +466,18 @@ class ChronexAI {
 
       let aiResponse = null;
 
+      if (this.config.backends.ollama?.preferred) {
+        if (imagePayload) {
+          return "The selected local Ollama integration currently supports text only. Switch to cloud routing to analyze images; no image was sent to a cloud provider.";
+        }
+        aiResponse = await this.callOllama(promptText, this.conversationHistory);
+        if (!aiResponse) {
+          return "Your local Ollama model could not be reached. Start Ollama, confirm the selected model is installed, and refresh the local model list. No cloud provider was used.";
+        }
+      }
+
       // Tier 1: Google Gemini API (with 6-key rotation and auto-failover)
-      if (this.config.backends.gemini?.enabled) {
+      if (!aiResponse && this.config.backends.gemini?.enabled) {
         console.log(" Routing request to Google Gemini API (Multi-Key Pool)...");
         aiResponse = await this.callGemini(promptText, this.conversationHistory, imagePayload);
       }
@@ -1083,6 +1096,60 @@ Format all outputs with executive-grade structure:
   }
 
   // ===== OLLAMA LOCAL MODEL INTEGRATION =====
+  setOllamaProvider(provider) {
+    if (provider !== 'auto' && provider !== 'ollama') {
+      throw new Error('Unsupported ChronEX AI provider');
+    }
+    this.config.backends.ollama.preferred = provider === 'ollama';
+    localStorage.setItem('nexchat_ai_provider', provider);
+    return provider;
+  }
+
+  setOllamaModel(model) {
+    const cleaned = typeof model === 'string' ? model.trim() : '';
+    if (!cleaned || cleaned.length > 200 || /[\u0000-\u001f]/.test(cleaned)) {
+      throw new Error('Choose a valid installed Ollama model');
+    }
+    this.config.backends.ollama.model = cleaned;
+    localStorage.setItem('nexchat_ollama_model', cleaned);
+    return cleaned;
+  }
+
+  async listOllamaModels() {
+    const endpoint = this.config.backends.ollama?.endpoint || '';
+    const targetsLoopback = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(endpoint);
+    const isLocalOrigin = typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+    if (!targetsLoopback || !isLocalOrigin) {
+      throw new Error('Local models are available only when NEXCHAT is running on this device or through its desktop app.');
+    }
+
+    const baseUrl = endpoint.replace(/\/api\/generate\/?$/i, '');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const fetchTimer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+    let response;
+    try {
+      response = await fetch(`${baseUrl}/api/tags`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller?.signal
+      });
+    } finally {
+      if (fetchTimer) clearTimeout(fetchTimer);
+    }
+
+    if (!response.ok) {
+      throw new Error(`Ollama returned HTTP ${response.status} while listing installed models.`);
+    }
+    const data = await response.json();
+    if (!Array.isArray(data.models)) {
+      throw new Error('Ollama returned an invalid installed-model list.');
+    }
+    return data.models
+      .filter(model => model && typeof model.name === 'string' && model.name.trim())
+      .map(model => ({ name: model.name.trim(), size: model.size || null }));
+  }
+
   async callOllama(message, conversationHistory = []) {
     try {
       const endpoint = this.config.backends.ollama?.endpoint || '';
@@ -1194,4 +1261,3 @@ Format all outputs with executive-grade structure:
 
 export const chronexAI = new ChronexAI(CHRONEX_CONFIG);
 export { ChronexAI, CHRONEX_CONFIG };
-

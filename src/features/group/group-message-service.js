@@ -85,7 +85,12 @@ export async function openGroupChat(groupId) {
 
   // Reset store with cached messages if available to prevent blank screen flicker
   const prevState = groupStore.getState();
-  const rawInitialCached = (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
+  const engineCached = (typeof window !== 'undefined' && typeof window.loadMessagesFromCache === 'function')
+    ? window.loadMessagesFromCache(groupId)
+    : null;
+  const rawInitialCached = (Array.isArray(engineCached) && engineCached.length > 0)
+    ? engineCached
+    : (typeof window !== 'undefined' && typeof window.getCachedGroupChatMessages === 'function' ? window.getCachedGroupChatMessages(groupId) : null);
   const initialCached = Array.isArray(rawInitialCached) && rawInitialCached.length > 0 ? rawInitialCached : null;
   const keepExistingCached = Boolean(
     initialCached &&
@@ -110,11 +115,16 @@ export async function openGroupChat(groupId) {
   });
 
   // 1. Try IndexedDB cache only if in-memory cache was empty
+  let cachedMessagesList = initialCached || [];
   if (!initialCached) {
     try {
-      const cached = await getCachedMessages(groupId, PAGE_SIZE);
+      let cached = await getCachedMessages(groupId, PAGE_SIZE);
+      if ((!cached || cached.length === 0) && typeof window !== 'undefined' && typeof window.loadMessagesFromCacheStorage === 'function') {
+        cached = await window.loadMessagesFromCacheStorage(groupId);
+      }
       if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
       if (cached && cached.length > 0) {
+        cachedMessagesList = cached;
         groupStore.setState({ messages: cached, isLoadingMessages: false });
       }
     } catch (e) {
@@ -122,17 +132,35 @@ export async function openGroupChat(groupId) {
     }
   }
 
-  // 2. Fetch from Firestore
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (typeof window !== 'undefined') window.showChatCacheBanner?.('Offline - showing cached messages', 'warning');
+    groupStore.setState({ isLoadingMessages: false });
+    return;
+  } else if (typeof window !== 'undefined') {
+    window.hideChatCacheBanner?.();
+  }
+
+  // 2. Fetch ONLY delta messages from Firestore if cached history & lastSyncTime exist
+  const lastGroupSync = (typeof window !== 'undefined' && typeof window.getLastSyncTime === 'function') ? window.getLastSyncTime(groupId) : 0;
+  const isGroupDelta = cachedMessagesList.length > 0 && lastGroupSync > 0;
   try {
     let snapshot;
     let fallbackMode = false;
     try {
-      const q = query(
-        collection(db, 'groupMessages'),
-        where('groupId', '==', groupId),
-        orderBy('timestamp', 'desc'),
-        limit(PAGE_SIZE)
-      );
+      const q = isGroupDelta
+        ? query(
+            collection(db, 'groupMessages'),
+            where('groupId', '==', groupId),
+            where('timestamp', '>', Timestamp.fromMillis(Math.max(0, lastGroupSync - 1000))),
+            orderBy('timestamp', 'asc'),
+            limit(PAGE_SIZE)
+          )
+        : query(
+            collection(db, 'groupMessages'),
+            where('groupId', '==', groupId),
+            orderBy('timestamp', 'desc'),
+            limit(PAGE_SIZE)
+          );
       snapshot = await getDocs(q);
     } catch (indexErr) {
       if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
@@ -141,14 +169,14 @@ export async function openGroupChat(groupId) {
       const fallbackQ = query(
         collection(db, 'groupMessages'),
         where('groupId', '==', groupId),
-        limit(Math.max(PAGE_SIZE * 2, 80))
+        limit(isGroupDelta ? 20 : Math.max(PAGE_SIZE * 2, 80))
       );
       snapshot = await getDocs(fallbackQ);
     }
 
     if (gen !== _openGeneration || groupStore.getState().currentGroupId !== groupId) return;
 
-    const messages = [];
+    const fetchedMessages = [];
 
     const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
     for (const docSnap of snapshot.docs) {
@@ -168,14 +196,22 @@ export async function openGroupChat(groupId) {
           continue;
         }
       }
-      messages.push({ id: docSnap.id, ...data, _docSnap: docSnap });
+      fetchedMessages.push({ id: docSnap.id, ...data, _docSnap: docSnap });
+    }
+
+    let messages = fetchedMessages;
+    if (isGroupDelta) {
+      const mergedMap = new Map();
+      cachedMessagesList.forEach((m) => { if (m && m.id) mergedMap.set(m.id, m); });
+      fetchedMessages.forEach((m) => { if (m && m.id) mergedMap.set(m.id, m); });
+      messages = Array.from(mergedMap.values());
     }
 
     // Sort chronologically ascending
     _sortMessages(messages);
 
     // If fallbackMode was triggered, all messages for the group are already loaded in memory
-    const hasOlder = !fallbackMode && snapshot.docs.length >= PAGE_SIZE;
+    const hasOlder = !fallbackMode && (isGroupDelta ? cachedMessagesList.length >= PAGE_SIZE : snapshot.docs.length >= PAGE_SIZE);
     const oldest = messages.length > 0 ? messages[0] : null;
     const newest = messages.length > 0 ? messages[messages.length - 1] : null;
 
@@ -200,8 +236,11 @@ export async function openGroupChat(groupId) {
     // Cache messages without non-cloneable _docSnap reference
     const sanitizedGroupMsgs = messages.map(({ _docSnap, ...clean }) => clean);
     cacheMessages(groupId, sanitizedGroupMsgs).catch(() => {});
-    if (typeof window !== 'undefined' && typeof window.cacheGroupChatMessages === 'function') {
-      window.cacheGroupChatMessages(groupId, sanitizedGroupMsgs);
+    if (typeof window !== 'undefined') {
+      window.cacheGroupChatMessages?.(groupId, sanitizedGroupMsgs);
+      window.saveMessagesToCache?.(groupId, sanitizedGroupMsgs);
+      const newestMs = newest?.timestamp?.toMillis ? newest.timestamp.toMillis() : (typeof newest?.timestamp === 'number' ? newest.timestamp : Date.now());
+      if (newestMs > 0) window.setLastSyncTime?.(groupId, newestMs);
     }
 
     // 3. Attach realtime listener for NEW messages (after the newest)

@@ -31,5 +31,6 @@ To outperform WhatsApp Business for solo operators, merchants, and enterprise te
 - [x] Firestore-backed Broadcast Channel persistence (`syncFromFirestore` + `syncChannelPostsFromFirestore`).
 - [x] Mood Ripple modal visibility fix (`nex-mobile-audit-runtime.js` low-end coordinator guard).
 - [x] Top-pinned auth error banners & mobile toast alerts.
-- [x] Fresh Android Ultra (`NEXCHAT-Ultra-debug.apk`) and Super Edition (`NEXCHAT-Super-debug.apk`) APK builds.
-- [ ] Manual publish of `firestore.rules` in Firebase Console (pending due to Firebase CLI `HTTP 409` release conflict).
+- [x] Channel monetization (paid VIP token access gates, 25-token creator post tips, Owner Studio earnings readout, and storefront URLs).
+- [x] Fresh Android Main, Ultra, and Super Edition APK builds (`dist-apk/` and `NEXCHAT-Android/`).
+- [x] Primary `firestore.rules` compacted under 256,000 compiled bytes and released live to `nexchat-47326` via Firebase CLI.

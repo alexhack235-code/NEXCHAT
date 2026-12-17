@@ -110,6 +110,9 @@
 
     ensureMoodRippleLoaded() {
       if (window.NexMoodRipple) return Promise.resolve(window.NexMoodRipple);
+      if (typeof window._loadLazyFeature === 'function') {
+        return window._loadLazyFeature('moodRipple').then(() => window.NexMoodRipple || null).catch(() => window.NexMoodRipple || null);
+      }
       return new Promise((resolve) => {
         const existing = document.querySelector('script[data-nex-mood-ripple="1"]');
         if (existing) {

@@ -148,8 +148,10 @@
       <p class="brand-subtitle" id="pageSubtitle">Enter your registered email to receive a secure password reset link.</p>
     </div>
 
+    <div id="error-console" class="error-console-banner" role="alert" aria-live="assertive"></div>
+
     <!-- 1. Request Recovery Link Form (Step 1) -->
-    <form id="resetForm" aria-describedby="result" autocomplete="on">
+    <form id="resetForm" aria-describedby="error-console result" autocomplete="on">
       <div class="input-group">
         <label for="resetEmail" class="sr-only">Email address</label>
         <div class="input-field-wrapper">
@@ -336,24 +338,31 @@
   }
 
   function showMessage(msg, isError = false, allowHtml = false) {
-    if (!resultBox) return;
-    resultBox.style.display = 'block';
-    resultBox.className = 'result-box ' + (isError ? 'error' : 'success');
-    resultBox.innerHTML = `
-      <i class="fa-solid ${isError ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i>
-      <div></div>
-    `;
-    const contentDiv = resultBox.querySelector('div');
-    if (contentDiv) {
-      if (allowHtml) {
-        contentDiv.innerHTML = msg;
+    const errConsole = document.getElementById('error-console');
+    if (errConsole) {
+      if (msg) {
+        errConsole.className = 'error-console-banner is-visible ' + (isError ? 'error' : 'success');
+        errConsole.innerHTML = `<i class="fa-solid ${isError ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i><div class="error-console-text"></div>`;
+        const ecText = errConsole.querySelector('.error-console-text');
+        if (ecText) {
+          if (allowHtml) ecText.innerHTML = msg;
+          else ecText.textContent = String(msg ?? '');
+        }
       } else {
-        contentDiv.textContent = String(msg ?? '');
+        errConsole.className = 'error-console-banner';
+        errConsole.innerHTML = '';
       }
     }
+    if (!resultBox) return;
+    resultBox.style.display = 'none';
   }
 
   function hideMessage() {
+    const errConsole = document.getElementById('error-console');
+    if (errConsole) {
+      errConsole.className = 'error-console-banner';
+      errConsole.innerHTML = '';
+    }
     if (resultBox) {
       resultBox.style.display = 'none';
       resultBox.innerHTML = '';

@@ -3354,6 +3354,58 @@ body.reset-page .result-box.success {
   color: #e2e8f0 !important;
 }
 
+.error-console-banner {
+  display: none;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #12161f;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #f1f5f9;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: none;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.error-console-banner.is-visible {
+  display: flex;
+}
+
+.error-console-banner.error {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(127, 29, 29, 0.22);
+  color: #fecaca;
+}
+
+.error-console-banner.success {
+  border-color: rgba(16, 185, 129, 0.65);
+  background: rgba(6, 78, 59, 0.25);
+  color: #bbf7d0;
+}
+
+.error-console-banner.warning {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(120, 53, 15, 0.24);
+  color: #fde68a;
+}
+
+.error-console-banner > i {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.error-console-banner .error-console-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
 body.login-page .app-footer,
 body.register-page .app-footer,
 body.reset-page .app-footer {

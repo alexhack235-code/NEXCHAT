@@ -20,6 +20,13 @@ if (fs.existsSync(staleChat2Path)) {
     console.log('[prepare_dist.js] Removed stale legacy dist/chat2.js');
   } catch (_) {}
 }
+const staleAuthPath = path.join(distDir, 'auth.js');
+if (fs.existsSync(staleAuthPath)) {
+  try {
+    fs.rmSync(staleAuthPath, { force: true });
+    console.log('[prepare_dist.js] Removed stale dist/auth.js for fresh copy');
+  } catch (_) {}
+}
 
 function copyRecursive(src, dest) {
   if (!fs.existsSync(src)) return;

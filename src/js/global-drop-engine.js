@@ -338,9 +338,35 @@ class GlobalDropEngine {
     ];
     for (const candidate of candidates) {
       const safeUrl = this._sanitizeProfileMediaUrl(candidate, '');
-      if (safeUrl) return safeUrl;
+      if (safeUrl && safeUrl.length <= 280000) return safeUrl;
     }
     return 'logo.jpg';
+  }
+
+  _sanitizeLocationForFirestore(loc) {
+    if (!loc) return null;
+    if (typeof loc === 'string') {
+      const s = loc.trim().slice(0, 200);
+      return s || null;
+    }
+    if (typeof loc !== 'object') return null;
+    const out = {};
+    if (loc.city != null) out.city = String(loc.city).slice(0, 120);
+    if (loc.country != null) out.country = String(loc.country).slice(0, 120);
+    if (loc.countryCode != null) out.countryCode = String(loc.countryCode).slice(0, 16);
+    if (loc.label != null) out.label = String(loc.label).slice(0, 200);
+    if (loc.lat != null && Number.isFinite(Number(loc.lat))) {
+      const lat = Number(loc.lat);
+      if (lat >= -90 && lat <= 90) out.lat = lat;
+    }
+    if (loc.lng != null && Number.isFinite(Number(loc.lng))) {
+      const lng = Number(loc.lng);
+      if (lng >= -180 && lng <= 180) out.lng = lng;
+    }
+    if (loc.timestamp != null && Number.isFinite(Number(loc.timestamp))) {
+      out.timestamp = Math.round(Number(loc.timestamp));
+    }
+    return Object.keys(out).length ? out : null;
   }
 
   // ---------------------------------------------------------------------------
@@ -1483,41 +1509,63 @@ class GlobalDropEngine {
       else if (this.selectedTtl === '48h') expiresAtMs = now + 172800000;
       else if (this.selectedTtl === '7d') expiresAtMs = now + 604800000;
 
-      // Calculate author metadata (tenure, location, rank)
-      const userJoinedAt = parseInt(localStorage.getItem('userCreatedAtMs') || localStorage.getItem('auth_time') || (now - 86400000 * 90), 10);
+      // Calculate author metadata (tenure, location, rank) strictly obeying firestore.rules
+      const parsedJoinedAt = parseInt(localStorage.getItem('userCreatedAtMs') || localStorage.getItem('auth_time') || '', 10);
+      const userJoinedAt = Number.isFinite(parsedJoinedAt) && parsedJoinedAt >= 0 ? parsedJoinedAt : Math.max(0, now - 86400000 * 90);
       const tenureInfo = this.calculateUserRankAndTenure(userJoinedAt);
-      const authorLoc = this.activeDropLocation?.city || this.activeDropLocation?.label || this.userLocation?.city || null;
+      const cleanLocation = this._sanitizeLocationForFirestore(this.activeDropLocation);
+      const rawAuthorLoc = cleanLocation?.city || cleanLocation?.label || this.userLocation?.city || null;
+      const authorLoc = rawAuthorLoc ? String(rawAuthorLoc).slice(0, 200) : null;
 
-      const firstRemoteVideo = uploadedMediaItems.find(m => m.type === 'video' && /^https?:\/\//i.test(m.url) && m.url.length <= 2048)?.url || null;
-      const safeMediaUrls = uploadedMediaItems.map(m => m.url).filter(Boolean).slice(0, 20);
+      const sanitizedMediaItems = uploadedMediaItems
+        .filter(m => m && typeof m.url === 'string' && m.url.length > 0 && m.url.length <= 1450000)
+        .map(m => ({
+          url: m.url,
+          type: String(m.type || 'image').slice(0, 32),
+          name: String(m.name || 'media').slice(0, 255),
+          alt: String(m.alt || '').slice(0, 500)
+        }))
+        .slice(0, 20);
+      const firstRemoteVideo = sanitizedMediaItems.find(m => m.type === 'video' && /^https?:\/\//i.test(m.url) && m.url.length <= 2048)?.url || null;
+      const safeMediaUrls = sanitizedMediaItems.map(m => m.url).filter(Boolean).slice(0, 20);
+      const safeAuthorPhoto = this.getAvatar();
+
+      // Ensure fresh auth UID & token right before Firestore create
+      if (auth?.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+        await auth.currentUser.getIdToken().catch(() => {});
+        uid = auth.currentUser.uid || uid;
+      }
 
       // 5. Build Drop Document Payload (strictly obeying firestore.rules isValidGlobalDropCreate)
       const dropDoc = {
         authorId: uid,
         userId: uid,
-        authorName: this.getUsername(),
-        authorHandle: this.getHandle(),
-        authorPhoto: this.getAvatar(),
+        authorName: String(this.getUsername() || 'Transmitter').slice(0, 100),
+        authorHandle: String(this.getHandle() || 'user').slice(0, 100),
+        authorPhoto: safeAuthorPhoto,
         authorVerified: true,
         authorLocation: authorLoc,
-        authorTenure: tenureInfo.shortBadge,
-        authorRank: tenureInfo.rank,
+        authorTenure: String(tenureInfo.shortBadge || '').slice(0, 100),
+        authorRank: String(tenureInfo.rank || '').slice(0, 100),
         authorJoinedAtMs: userJoinedAt,
         content: content,
-        location: this.activeDropLocation || null,
+        location: cleanLocation,
         videoUrl: firstRemoteVideo,
         mediaUrls: safeMediaUrls,
-        mediaItems: uploadedMediaItems.slice(0, 20),
-        mediaType: detectedMediaType,
+        mediaItems: sanitizedMediaItems,
+        mediaType: String(detectedMediaType || 'none').slice(0, 50),
         mediaSpoiler: Boolean(this.isMediaSpoiler && safeMediaUrls.length > 0),
-        voiceUrl: voiceUrl,
-        codeSnippet: this.codeSnippet,
+        voiceUrl: (typeof voiceUrl === 'string' && voiceUrl.length <= 1450000) ? voiceUrl : null,
+        codeSnippet: this.codeSnippet ? {
+          code: String(this.codeSnippet.code || '').slice(0, 20000),
+          language: String(this.codeSnippet.language || 'javascript').slice(0, 50)
+        } : null,
         poll: pollPayload,
-        topic: selectedTopic,
+        topic: String(selectedTopic || 'general').slice(0, 100),
         tags: hashtags,
         mentions: mentions,
-        ttl: this.selectedTtl,
-        expiresAtMs: expiresAtMs,
+        ttl: String(this.selectedTtl || 'permanent').slice(0, 32),
+        expiresAtMs: (typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs) && expiresAtMs >= 0) ? expiresAtMs : null,
         signalsCount: 0,
         likesCount: 0,
         likes: [],
@@ -1539,7 +1587,25 @@ class GlobalDropEngine {
           const msg = String(dropErr?.message || '').toLowerCase();
           if (dropErr?.code === 'permission-denied' || msg.includes('permission')) {
             await this.ensureAuthenticatedUid(true);
-            await addDoc(collection(db, 'global_drops'), dropDoc);
+            try {
+              await addDoc(collection(db, 'global_drops'), dropDoc);
+            } catch (retryErr) {
+              const secDb = window.secondaryDb;
+              if (secDb && secDb !== db && typeof window.ensureSecondaryAuth === 'function') {
+                const secUser = await window.ensureSecondaryAuth().catch(() => null);
+                if (secUser?.uid) {
+                  await addDoc(collection(secDb, 'global_drops'), {
+                    ...dropDoc,
+                    authorId: secUser.uid,
+                    userId: secUser.uid
+                  });
+                } else {
+                  throw retryErr;
+                }
+              } else {
+                throw retryErr;
+              }
+            }
           } else {
             throw dropErr;
           }

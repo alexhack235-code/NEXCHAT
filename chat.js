@@ -532,6 +532,31 @@ isSelfSupabaseUid,
 resolveOriginalUid
 } from "./src/js/supabase-chat.js";
 import {
+  installNexCacheEngineGlobals,
+  showErrorConsoleBanner,
+  hideErrorConsoleBanner,
+  showChatCacheBanner,
+  hideChatCacheBanner,
+  getStoredSession,
+  getLastSyncTime,
+  setLastSyncTime,
+  readChatsFromLocalCacheSync,
+  loadChatsFromCacheStorage,
+  saveChatsToCacheStorage,
+  loadMessagesFromCacheSync,
+  loadMessagesFromCache,
+  saveMessagesToCache,
+  loadMediaFromCache,
+  saveMediaToCache,
+  resolveOrCacheMediaUrl,
+  getOutboxQueue,
+  enqueueOutboxMessage,
+  removeOutboxMessage,
+  clearSessionOnlyStorage,
+  clearAllDataAndCaches
+} from "./src/js/nex-cache-engine.js";
+installNexCacheEngineGlobals();
+import {
   getActiveSupabaseSettings,
 saveSupabaseSettings,
 isSupabaseActive
@@ -2782,6 +2807,86 @@ modelSelect.addEventListener('change', () => {
   }
 switchChronexModel(savedModelKey, true);
 initChronexHeaderControls();
+initChronexLocalModelSettings();
+}
+function initChronexLocalModelSettings() {
+  const providerSelect = document.getElementById('chronexAiProvider');
+  const modelSelect = document.getElementById('chronexOllamaModel');
+  const refreshButton = document.getElementById('refreshOllamaModelsBtn');
+  const status = document.getElementById('ollamaModelStatus');
+  if (!providerSelect || !modelSelect || !refreshButton || !status || typeof chronexAI === 'undefined') return;
+
+  providerSelect.value = chronexAI.config.backends.ollama.preferred ? 'ollama' : 'auto';
+  const savedModel = chronexAI.config.backends.ollama.model;
+  status.textContent = providerSelect.value === 'ollama'
+    ? 'Local-only mode selected'
+    : 'Automatic provider routing';
+  if (savedModel) {
+    const savedOption = document.createElement('option');
+    savedOption.value = savedModel;
+    savedOption.textContent = `${savedModel} (saved selection)`;
+    modelSelect.replaceChildren(savedOption);
+    modelSelect.value = savedModel;
+  }
+
+  providerSelect.addEventListener('change', () => {
+    try {
+      chronexAI.setOllamaProvider(providerSelect.value);
+      status.textContent = providerSelect.value === 'ollama'
+        ? 'Local-only mode selected'
+        : 'Automatic provider routing';
+      if (providerSelect.value === 'ollama') refreshOllamaModels();
+    } catch (error) {
+      status.textContent = error.message;
+      showNotif(error.message, 'error');
+    }
+  });
+
+  modelSelect.addEventListener('change', () => {
+    if (!modelSelect.value) return;
+    try {
+      chronexAI.setOllamaModel(modelSelect.value);
+      status.textContent = `Selected ${modelSelect.value}`;
+    } catch (error) {
+      status.textContent = error.message;
+      showNotif(error.message, 'error');
+    }
+  });
+
+  refreshButton.addEventListener('click', refreshOllamaModels);
+  if (providerSelect.value === 'ollama') refreshOllamaModels();
+
+  async function refreshOllamaModels() {
+    status.textContent = 'Checking Ollama...';
+    refreshButton.disabled = true;
+    try {
+      const models = await chronexAI.listOllamaModels();
+      const selectedModel = chronexAI.config.backends.ollama.model;
+      modelSelect.replaceChildren();
+      if (models.length === 0) {
+        modelSelect.add(new Option('No models installed', ''));
+        status.textContent = "Ollama is running, but no models are installed.";
+        return;
+      }
+
+      models.forEach(model => {
+        const sizeLabel = model.size ? ` (${(model.size / (1024 ** 3)).toFixed(1)} GB)` : '';
+        modelSelect.add(new Option(`${model.name}${sizeLabel}`, model.name));
+      });
+      if (models.some(model => model.name === selectedModel)) {
+        modelSelect.value = selectedModel;
+      } else {
+        modelSelect.selectedIndex = 0;
+        chronexAI.setOllamaModel(modelSelect.value);
+      }
+      status.textContent = `${models.length} installed local model${models.length === 1 ? '' : 's'} found`;
+    } catch (error) {
+      status.textContent = error.message;
+      showNotif(error.message, 'error', 4500);
+    } finally {
+      refreshButton.disabled = false;
+    }
+  }
 }
 function loadChatApprovalSettings() {
   directChatAutoAccept = localStorage.getItem('nexchatDirectChatAutoAccept') !== 'false';
@@ -7983,27 +8088,71 @@ const _updateInlineUploadRing = (msgId, pct) => {
   if (txt) txt.textContent = `${clamped}%`;
 };
 if (stagedSendAttachment) {
+      const preClientMsgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      inlineClientMsgId = preClientMsgId;
       try {
         window.NexDeviceStorage?.saveMediaToDeviceStorage?.(
           `sent_${Date.now()}_${stagedSendAttachment.name || 'media'}`,
           stagedSendAttachment,
           { fileName: stagedSendAttachment.name, fileType: stagedSendAttachment.type }
         ).catch(() => {});
+        window.saveMediaToCache?.(preClientMsgId, stagedSendAttachment, {
+          chatId: sendTargetUser,
+          fileName: stagedSendAttachment.name || 'Attachment',
+          mimeType: stagedSendAttachment.type || 'application/octet-stream'
+        }).catch(() => {});
       } catch (_) {}
       if (sendTargetType !== 'ai') {
-        inlineClientMsgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         try { inlineLocalPreviewUrl = URL.createObjectURL(stagedSendAttachment); } catch (_) { inlineLocalPreviewUrl = null; }
         const optimisticAtt = {
           fileName: stagedSendAttachment.name || 'Attachment',
           fileType: stagedSendAttachment.type || 'application/octet-stream',
           fileSize: stagedSendAttachment.size || 0,
           downloadURL: inlineLocalPreviewUrl || '',
+          localMediaId: preClientMsgId,
           isGif: attIsGif,
           altText: attAltText || undefined,
-          isUploading: true
+          isUploading: navigator.onLine
         };
         if (typeof appendLocalSentMessage === 'function') {
           appendLocalSentMessage(text || '', optimisticAtt, false, 'sending', inlineClientMsgId, null);
+        }
+        if (!navigator.onLine) {
+          const queuedAtt = { ...optimisticAtt, isUploading: false, downloadURL: '' };
+          if (typeof window.enqueueOutboxMessage === 'function') {
+            window.enqueueOutboxMessage({
+              clientMsgId: inlineClientMsgId,
+              kind: 'direct_media',
+              chatId: sendTargetUser,
+              chatType: sendTargetType,
+              uid: myUID,
+              text: text || '',
+              attachment: queuedAtt,
+              localMediaId: inlineClientMsgId,
+              createdAt: Date.now()
+            });
+          }
+          const existingLocal = window.loadMessagesFromCache?.(sendTargetUser) || [];
+          window.saveMessagesToCache?.(sendTargetUser, [
+            ...existingLocal,
+            {
+              id: inlineClientMsgId,
+              clientMsgId: inlineClientMsgId,
+              from: myUID,
+              to: sendTargetUser,
+              senderId: myUID,
+              text: text || '',
+              attachment: optimisticAtt,
+              time: Date.now(),
+              timestamp: Date.now(),
+              status: 'sending',
+              read: false
+            }
+          ]);
+          if (messageText && !hasOverrideText) { messageText.value = ''; window.adjustTextareaHeight?.(); }
+          if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
+          showNotif('Offline - media saved locally and queued in outbox.', 'warning', 3200);
+          return;
         }
       }
 try {
@@ -8012,6 +8161,14 @@ try {
           onProgress: (pct) => _updateInlineUploadRing(inlineClientMsgId, pct)
         });
         if (attachment && typeof attachment === 'object') {
+          attachment.localMediaId = inlineClientMsgId;
+          if (attachment.downloadURL && typeof window.saveMediaToCache === 'function') {
+            window.saveMediaToCache(attachment.downloadURL, stagedSendAttachment, {
+              chatId: sendTargetUser,
+              fileName: stagedSendAttachment.name || 'Attachment',
+              mimeType: stagedSendAttachment.type || 'application/octet-stream'
+            }).catch(() => {});
+          }
           if (attAltText) attachment.altText = attAltText;
           if (attIsGif) attachment.isGif = true;
           if (attIsEdited) attachment.isEdited = true;
@@ -8301,11 +8458,53 @@ if (window.activeGhostTtl > 0) {
         messageData.ephemeral = true;
 messageData.ttl = window.activeGhostTtl;
       }
-window._pendingFailedMessages = window._pendingFailedMessages || new Map();
-window._pendingFailedMessages.set(clientMsgId, { messageData, text, attachment, chatUser: sendTargetUser, chatType: sendTargetType });
+      window._pendingFailedMessages = window._pendingFailedMessages || new Map();
+      window._pendingFailedMessages.set(clientMsgId, { messageData, text, attachment, chatUser: sendTargetUser, chatType: sendTargetType });
+      try {
+        const cachedMsgsNow = typeof window.loadMessagesFromCache === 'function' ? window.loadMessagesFromCache(sendTargetUser) : [];
+        if (typeof window.saveMessagesToCache === 'function') {
+          window.saveMessagesToCache(sendTargetUser, [
+            ...(Array.isArray(cachedMsgsNow) ? cachedMsgsNow : []),
+            {
+              ...messageData,
+              id: clientMsgId,
+              clientMsgId: clientMsgId,
+              time: Date.now(),
+              timestamp: Date.now(),
+              status: navigator.onLine ? 'sending' : 'pending'
+            }
+          ]);
+        }
+      } catch (_) {}
+      if (!navigator.onLine) {
+        if (typeof window.enqueueOutboxMessage === 'function') {
+          window.enqueueOutboxMessage({
+            clientMsgId: clientMsgId,
+            kind: 'direct',
+            chatId: sendTargetUser,
+            chatType: sendTargetType,
+            uid: myUID,
+            messageData: { ...messageData, time: Date.now(), timestamp: Date.now() },
+            text: text || '',
+            attachment: attachment || null,
+            createdAt: Date.now()
+          });
+        }
+        window._pendingFailedMessages.delete(clientMsgId);
+        activeClientMsgId = null;
+        if (messageText && !hasOverrideText) {
+          messageText.value = '';
+          window.adjustTextareaHeight?.();
+        }
+        if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
+        if (typeof updateSendButtons === 'function') updateSendButtons(true);
+        showNotif('Offline - message queued in outbox and will send when online.', 'warning', 3000);
+        return;
+      }
       const addedDoc = await addDoc(collection(db, "messages"), messageData);
-window._pendingFailedMessages.delete(clientMsgId);
-activeClientMsgId = null;
+      window._pendingFailedMessages.delete(clientMsgId);
+      window.removeOutboxMessage?.(clientMsgId);
+      activeClientMsgId = null;
 updateLocalSentMessageStatus(clientMsgId, 'sent');
       const sentWrapper = document.getElementById(`wrapper-${clientMsgId}`);
 if (sentWrapper && addedDoc?.id) {
@@ -8389,11 +8588,25 @@ if (emojiPicker) emojiPicker.style.display = "none";
 console.log("? Message lifecycle synchronized successfully");
   } catch (err) {
     hapticFeedback('heavy');
-console.error("? Critical Send Error:", err);
-if (activeClientMsgId) {
-      updateLocalSentMessageStatus(activeClientMsgId, 'failed');
+    console.error("? Critical Send Error:", err);
+    if (activeClientMsgId) {
+      const pendingPayload = window._pendingFailedMessages?.get?.(activeClientMsgId);
+      if (pendingPayload && typeof window.enqueueOutboxMessage === 'function') {
+        window.enqueueOutboxMessage({
+          clientMsgId: activeClientMsgId,
+          kind: 'direct',
+          chatId: pendingPayload.chatUser,
+          chatType: pendingPayload.chatType || 'direct',
+          uid: myUID,
+          messageData: { ...(pendingPayload.messageData || {}), time: Date.now(), timestamp: Date.now() },
+          text: pendingPayload.text || '',
+          attachment: pendingPayload.attachment || null,
+          createdAt: Date.now()
+        });
+      }
+      updateLocalSentMessageStatus(activeClientMsgId, navigator.onLine ? 'failed' : 'sending');
     }
-showNotif("Error sending message: " + (err?.message || "Failed to deliver"), "error");
+    showNotif(navigator.onLine ? ("Error sending message: " + (err?.message || "Failed to deliver")) : "Offline - message queued in outbox", navigator.onLine ? "error" : "warning");
   } finally {
     isSendingMessageLock = false;
 activeClientMsgId = null;
@@ -9928,7 +10141,23 @@ if (isImage) {
 imgWrap.className = isGifMedia ? "message-media-wrap is-gif-attachment" : "message-media-wrap";
 imgWrap.style.cssText = "position: relative; border-radius: 10px; overflow: hidden; background: rgba(0,0,0,0.3); max-width: 290px; display: block;";
 const img = document.createElement("img");
+const mediaCacheId = `${currentChatUser || 'chat'}_${parentMsg?.docId || parentMsg?.id || parentMsg?.clientMsgId || ''}_${attachment.fileName || 'img'}`;
 img.src = url;
+if (url && /^https?:\/\//i.test(url)) {
+  resolveOrCacheMediaUrl(mediaCacheId, url, {
+    chatId: currentChatUser || '',
+    fileName: attachment.fileName || 'image.jpg',
+    mimeType: attachment.fileType || 'image/jpeg'
+  }).then((localUrl) => {
+    if (localUrl && img.isConnected && img.src !== localUrl) {
+      img.src = localUrl;
+    }
+  }).catch(() => {});
+} else if (!url) {
+  loadMediaFromCache(mediaCacheId, '').then((hit) => {
+    if (hit?.url && img.isConnected) img.src = hit.url;
+  }).catch(() => {});
+}
 img.alt = altText || attachment.fileName || "Photo attachment";
 img.loading = "lazy";
 img.decoding = "async";
@@ -10029,7 +10258,20 @@ container.appendChild(stegoBadge);
     }
   } else if (isVideo) {
     const video = document.createElement("video");
+    const vidCacheId = `${currentChatUser || 'chat'}_${parentMsg?.docId || parentMsg?.id || parentMsg?.clientMsgId || ''}_${attachment.fileName || 'vid'}`;
 video.src = url;
+if (url && /^https?:\/\//i.test(url)) {
+  resolveOrCacheMediaUrl(vidCacheId, url, {
+    chatId: currentChatUser || '',
+    fileName: attachment.fileName || 'video.mp4',
+    mimeType: attachment.fileType || 'video/mp4'
+  }).then((localUrl) => {
+    if (localUrl && video.isConnected && video.src !== localUrl) {
+      const wasPaused = video.paused;
+      if (wasPaused) video.src = localUrl;
+    }
+  }).catch(() => {});
+}
 video.controls = true;
 video.preload = "metadata";
 video.playsInline = true;
@@ -10047,9 +10289,20 @@ archiveCard.href = url;
 archiveCard.target = "_blank";
 archiveCard.rel = "noopener noreferrer";
 archiveCard.download = attachment.fileName || "archive.zip";
+if (typeof window.resolveOrCacheMediaUrl === "function" && url && !url.startsWith("blob:") && !url.startsWith("data:")) {
+      window.resolveOrCacheMediaUrl(url, url, {
+        chatId: currentChatUser || "",
+        fileName: attachment.fileName || "archive.zip",
+        mimeType: attachment.fileType || "application/zip"
+      }).then((cachedHref) => {
+        if (cachedHref && archiveCard.isConnected) {
+          archiveCard.href = cachedHref;
+        }
+      }).catch(() => {});
+    }
 archiveCard.addEventListener('click', (e) => {
       e.preventDefault();
-downloadMediaAttachment(url, attachment.fileName || "archive.zip");
+downloadMediaAttachment(archiveCard.href || url, attachment.fileName || "archive.zip");
     });
 archiveCard.style.cssText = "display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: linear-gradient(135deg, rgba(245, 158, 11, 0.12) 0%, rgba(16, 185, 129, 0.08) 100%); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 12px; color: inherit; text-decoration: none; max-width: 310px; box-shadow: 0 4px 14px rgba(0,0,0,0.25);";
 const iconWrap = document.createElement("div");
@@ -10083,9 +10336,20 @@ docCard.href = url;
 docCard.target = "_blank";
 docCard.rel = "noopener noreferrer";
 docCard.download = attachment.fileName || "document";
+if (typeof window.resolveOrCacheMediaUrl === "function" && url && !url.startsWith("blob:") && !url.startsWith("data:")) {
+      window.resolveOrCacheMediaUrl(url, url, {
+        chatId: currentChatUser || "",
+        fileName: attachment.fileName || "document",
+        mimeType: attachment.fileType || ""
+      }).then((cachedHref) => {
+        if (cachedHref && docCard.isConnected) {
+          docCard.href = cachedHref;
+        }
+      }).catch(() => {});
+    }
 docCard.addEventListener('click', (e) => {
       e.preventDefault();
-downloadMediaAttachment(url, attachment.fileName || "document");
+downloadMediaAttachment(docCard.href || url, attachment.fileName || "document");
     });
 docCard.style.cssText = "display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(0, 240, 118, 0.22); border-radius: 12px; color: inherit; text-decoration: none; max-width: 310px; box-shadow: 0 4px 14px rgba(0,0,0,0.25);";
 let iconClass = "fa-solid fa-file-lines";
@@ -11708,11 +11972,44 @@ if (isPasscodeLocked) {
 return;
   }
 let cachedDirectMessages = null;
-if (targetType === 'direct' && myUID && targetUid) {
-    cachedDirectMessages = getCachedDirectChatMessages(myUID, targetUid);
+const storageCachedMessages = typeof window.loadMessagesFromCache === 'function' ? window.loadMessagesFromCache(targetUid) : null;
+if (Array.isArray(storageCachedMessages) && storageCachedMessages.length > 0) {
+  cachedDirectMessages = storageCachedMessages;
+}
+if ((!cachedDirectMessages || cachedDirectMessages.length === 0) && targetType === 'direct' && myUID && targetUid) {
+  cachedDirectMessages = getCachedDirectChatMessages(myUID, targetUid);
+}
+try {
+  const outboxForChat = (typeof window.getOutboxQueue === 'function' ? window.getOutboxQueue() : []).filter((item) => item && item.chatId === targetUid && item.kind !== 'status');
+  if (outboxForChat.length > 0) {
+    const baseList = Array.isArray(cachedDirectMessages) ? [...cachedDirectMessages] : [];
+    const seenClientIds = new Set(baseList.map((m) => m.clientMsgId || m.id || m.docId).filter(Boolean));
+    outboxForChat.forEach((o) => {
+      if (o.clientMsgId && !seenClientIds.has(o.clientMsgId)) {
+        baseList.push({
+          ...(o.messageData || {}),
+          id: o.clientMsgId,
+          clientMsgId: o.clientMsgId,
+          from: o.uid || myUID,
+          to: targetUid,
+          text: o.text || o.messageData?.text || '',
+          attachment: o.attachment || null,
+          time: o.createdAt || Date.now(),
+          timestamp: o.createdAt || Date.now(),
+          status: 'sending'
+        });
+      }
+    });
+    cachedDirectMessages = baseList;
   }
+} catch (_) {}
   const chatKey = getDirectChatCacheKey(myUID, targetUid);
 cancelChatLoadFeedback();
+if (!navigator.onLine) {
+  window.showChatCacheBanner?.('Offline - showing cached messages', 'warning');
+} else {
+  window.hideChatCacheBanner?.();
+}
 if (cachedDirectMessages && cachedDirectMessages.length > 0) {
     const cachedSig = cachedDirectMessages.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
 renderCachedDirectChatHistory(cachedDirectMessages, messagesDiv);
@@ -11720,12 +12017,28 @@ messagesDiv.dataset.renderedChatKey = chatKey;
 messagesDiv.dataset.renderedChatUser = targetUid || '';
 messagesDiv.dataset.currentSignature = cachedSig;
   } else {
+    if (typeof window.loadMessagesFromCacheStorage === 'function') {
+      window.loadMessagesFromCacheStorage(targetUid).then((idbEngineMsgs) => {
+        if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) return;
+        if (Array.isArray(idbEngineMsgs) && idbEngineMsgs.length > 0) {
+          if (myUID) cacheDirectChatMessages(myUID, targetUid, idbEngineMsgs);
+          if (messagesDiv.dataset.renderedChatKey !== chatKey || messagesDiv.querySelector('.chat-skeleton-loader')) {
+            const sig = idbEngineMsgs.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
+            renderCachedDirectChatHistory(idbEngineMsgs, messagesDiv);
+            messagesDiv.dataset.renderedChatKey = chatKey;
+            messagesDiv.dataset.renderedChatUser = targetUid || '';
+            messagesDiv.dataset.currentSignature = sig;
+          }
+        }
+      }).catch(() => {});
+    }
     if (typeof loadChatHistoryFromIndexedDB === 'function') {
       loadChatHistoryFromIndexedDB(chatKey).then((idbMessages) => {
         if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) return;
         if (idbMessages && idbMessages.length > 0) {
           cacheDirectChatMessages(myUID, targetUid, idbMessages);
-if (messagesDiv.dataset.renderedChatKey !== chatKey) {
+          window.saveMessagesToCache?.(targetUid, idbMessages);
+if (messagesDiv.dataset.renderedChatKey !== chatKey || messagesDiv.querySelector('.chat-skeleton-loader')) {
             const idbSig = idbMessages.map(m => (m.docId || m.id || m.clientMsgId || '') + ':' + (m.status || '') + ':' + (m.read ? '1' : '0')).join(';');
 renderCachedDirectChatHistory(idbMessages, messagesDiv);
 messagesDiv.dataset.renderedChatKey = chatKey;
@@ -11749,14 +12062,43 @@ messagesDiv.dataset.renderedChatUser = targetUid || '';
 messagesDiv.dataset.currentSignature = '';
     }
   }
-const q = query(
+const hasCachedMsgs = Array.isArray(cachedDirectMessages) && cachedDirectMessages.length > 0;
+const lastSyncTime = (typeof window.getLastSyncTime === 'function' ? window.getLastSyncTime(targetUid) : 0) || 0;
+const isDeltaSyncActive = hasCachedMsgs && lastSyncTime > 0 && targetType === 'direct';
+const effectiveSessionUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
+if (!navigator.onLine || !myUID) {
+  window.showChatCacheBanner?.(navigator.onLine ? 'Session expired - showing cached messages' : 'Offline - showing cached messages', 'warning');
+  return;
+}
+if (!effectiveSessionUser && navigator.onLine && typeof window.isTestAuthSession !== 'function' ? true : (!effectiveSessionUser && location.search.indexOf('testAuth=true') === -1)) {
+  if (hasCachedMsgs) {
+    window.showChatCacheBanner?.('Session expired - showing cached messages', 'warning');
+    return;
+  }
+}
+const deltaCutoffMs = Math.max(0, lastSyncTime - 1000);
+const q = isDeltaSyncActive ? query(
+    collection(db, "messages"),
+    where("from", "==", myUID),
+    where("to", "==", currentChatUser),
+    where("time", ">", Timestamp.fromMillis(deltaCutoffMs)),
+    orderBy("time", "asc"),
+    limit(50)
+  ) : query(
     collection(db, "messages"),
 where("from", "==", myUID),
 where("to", "==", currentChatUser),
 orderBy("time", "desc"),
 limit(50)
   );
-const q2 = query(
+const q2 = isDeltaSyncActive ? query(
+    collection(db, "messages"),
+    where("from", "==", currentChatUser),
+    where("to", "==", myUID),
+    where("time", ">", Timestamp.fromMillis(deltaCutoffMs)),
+    orderBy("time", "asc"),
+    limit(50)
+  ) : query(
     collection(db, "messages"),
 where("from", "==", currentChatUser),
 where("to", "==", myUID),
@@ -11767,9 +12109,13 @@ let messages1 = [];
   let messages2 = [];
   let loaded1 = false;
   let loaded2 = false;
-if (cachedDirectMessages && cachedDirectMessages.length > 0) {
+if (hasCachedMsgs) {
     messages1 = cachedDirectMessages.filter(m => (m.from === myUID || m.senderId === myUID));
     messages2 = cachedDirectMessages.filter(m => (m.from !== myUID && m.senderId !== myUID));
+    if (isDeltaSyncActive) {
+      loaded1 = true;
+      loaded2 = true;
+    }
   }
 const updateMessages = () => {
     if (loadGen !== chatSwitchGen || currentChatUser !== targetUid || (currentChatType || 'direct') !== targetType) {
@@ -11884,6 +12230,13 @@ const localAiPayload = currentChatType === 'ai' ? uniqueLocalAiMessages : [];
     });
 if (currentChatType === 'direct' && myUID && currentChatUser) {
       cacheDirectChatMessages(myUID, currentChatUser, allMessages);
+      window.saveMessagesToCache?.(currentChatUser, allMessages);
+      let newestMs = 0;
+      allMessages.forEach((m) => {
+        const ms = resolveMsgTime(m);
+        if (Number.isFinite(ms) && ms > newestMs) newestMs = ms;
+      });
+      if (newestMs > 0) window.setLastSyncTime?.(currentChatUser, newestMs);
     }
     const newSignature = allMessages.map(m => {
       const id = m.docId || m.id || m.clientMsgId || '';
@@ -12514,11 +12867,61 @@ actionsBar.appendChild(reportMsgBtn);
 if (!isDeletedTombstone) {
         bubble.appendChild(actionsBar);
       }
-// Mobile Touch Long-Press Support for Delete & Actions (with movement tolerance)
+// Mobile Touch Long-Press Support:
+// - Normal ~2s hold (or 2000ms continuous press) opens Delete Message modal
+// - Holding continuously for 4s (4000ms) overrides the Delete modal and triggers P2P Drop
 if (!isDeletedTombstone) {
-        let touchTimer = null;
+        let deleteHoldTimer = null;
+        let p2pHoldTimer = null;
         let touchStartX = 0;
         let touchStartY = 0;
+        let holdSessionActive = false;
+        let p2pTriggeredForPress = false;
+        const clearHoldTimers = () => {
+          holdSessionActive = false;
+          if (deleteHoldTimer) { clearTimeout(deleteHoldTimer); deleteHoldTimer = null; }
+          if (p2pHoldTimer) { clearTimeout(p2pHoldTimer); p2pHoldTimer = null; }
+        };
+        const launchP2pDropFromMessage = () => {
+          p2pTriggeredForPress = true;
+          const delModal = document.getElementById('nexDeleteMessageModal');
+          if (delModal) delModal.remove();
+          if (navigator.vibrate) { try { navigator.vibrate([25, 35, 35]); } catch (_) {} }
+          if (typeof playCyberSfx === 'function') { try { playCyberSfx('sonar'); } catch (_) {} }
+          if (window.p2pBeamEngine && typeof window.p2pBeamEngine.openModal === 'function') {
+            window.p2pBeamEngine.openModal();
+            if (typeof showNotif === 'function') showNotif('4s Hold Override: P2P Drop opened', 'info', 2200);
+          } else if (window.NexAirDropMesh && typeof window.NexAirDropMesh.openRadar === 'function') {
+            window.NexAirDropMesh.openRadar();
+            if (typeof showNotif === 'function') showNotif('4s Hold Override: P2P Air-Drop opened', 'info', 2200);
+          } else if (typeof window._loadLazyFeature === 'function') {
+            window._loadLazyFeature('p2pBeam').then(() => {
+              window.p2pBeamEngine?.openModal?.();
+            }).catch(() => {});
+          }
+        };
+        const startMessageHold = (clientX, clientY) => {
+          clearHoldTimers();
+          holdSessionActive = true;
+          p2pTriggeredForPress = false;
+          touchStartX = clientX || 0;
+          touchStartY = clientY || 0;
+          deleteHoldTimer = setTimeout(() => {
+            deleteHoldTimer = null;
+            if (!holdSessionActive || p2pTriggeredForPress) return;
+            if (window.NexChatFileManager && typeof window.NexChatFileManager.openDeleteMessageModal === 'function') {
+              window.NexChatFileManager.openDeleteMessageModal(m, isOwn, () => {
+                if (typeof debouncedUpdateMessages === 'function') debouncedUpdateMessages();
+              });
+            }
+          }, 2000);
+          p2pHoldTimer = setTimeout(() => {
+            p2pHoldTimer = null;
+            if (!holdSessionActive) return;
+            if (deleteHoldTimer) { clearTimeout(deleteHoldTimer); deleteHoldTimer = null; }
+            launchP2pDropFromMessage();
+          }, 4000);
+        };
 bubble.addEventListener('click', () => {
           if (window.innerWidth <= 768) {
             const wasActive = div.classList.contains('active-touch-actions');
@@ -12527,28 +12930,25 @@ if (!wasActive) div.classList.add('active-touch-actions');
           }
         });
 bubble.addEventListener('touchstart', (e) => {
-          if (e.touches && e.touches[0]) {
-            touchStartX = e.touches[0].clientX;
-touchStartY = e.touches[0].clientY;
-          }
-touchTimer = setTimeout(() => {
-            if (window.NexChatFileManager && typeof window.NexChatFileManager.openDeleteMessageModal === 'function') {
-              window.NexChatFileManager.openDeleteMessageModal(m, isOwn, () => {
-                if (typeof debouncedUpdateMessages === 'function') debouncedUpdateMessages();
-              });
-            }
-          }, 380);
+          const t = e.touches && e.touches[0];
+          startMessageHold(t ? t.clientX : 0, t ? t.clientY : 0);
         }, { passive: true });
-bubble.addEventListener('touchend', () => { if (touchTimer) clearTimeout(touchTimer); });
+bubble.addEventListener('touchend', clearHoldTimers, { passive: true });
+bubble.addEventListener('touchcancel', clearHoldTimers, { passive: true });
 bubble.addEventListener('touchmove', (e) => {
-          if (e.touches && e.touches[0]) {
+          if (holdSessionActive && e.touches && e.touches[0]) {
             const dx = Math.abs(e.touches[0].clientX - touchStartX);
             const dy = Math.abs(e.touches[0].clientY - touchStartY);
 if (Math.hypot(dx, dy) > 12) {
-              if (touchTimer) clearTimeout(touchTimer);
+              clearHoldTimers();
             }
           }
         }, { passive: true });
+bubble.addEventListener('mousedown', (e) => {
+          if (e.button === 0) startMessageHold(e.clientX, e.clientY);
+        });
+bubble.addEventListener('mouseup', clearHoldTimers);
+bubble.addEventListener('mouseleave', clearHoldTimers);
       }
 // Render Active Reactions Tray (Strictly 1 Reaction Per User with Live Toggle & Switch)
 bubble._reactionsData = m.reactions;
@@ -12655,24 +13055,39 @@ const attachDirectSnapshot = (primaryQuery, fallbackQuery, onDocs, setUnsub, lab
   setUnsub(sub(primaryQuery, true));
 };
 
+const mergeDirectDocs = (existingArr, newDocs) => {
+  if (!Array.isArray(newDocs)) return existingArr;
+  if (!isDeltaSyncActive) return newDocs;
+  const map = new Map();
+  (existingArr || []).forEach((m) => {
+    const k = m.docId || m.id || m.clientMsgId;
+    if (k) map.set(String(k), m);
+  });
+  newDocs.forEach((m) => {
+    const k = m.docId || m.id || m.clientMsgId;
+    if (k) map.set(String(k), m);
+  });
+  return Array.from(map.values());
+};
+
 const qFallback = query(
   collection(db, "messages"),
   where("from", "==", myUID),
   where("to", "==", currentChatUser),
-  limit(80)
+  limit(isDeltaSyncActive ? 15 : 80)
 );
 const q2Fallback = query(
   collection(db, "messages"),
   where("from", "==", currentChatUser),
   where("to", "==", myUID),
-  limit(80)
+  limit(isDeltaSyncActive ? 15 : 80)
 );
 
 attachDirectSnapshot(
   q,
   qFallback,
   (docs) => {
-    if (Array.isArray(docs)) messages1 = docs;
+    if (Array.isArray(docs)) messages1 = mergeDirectDocs(messages1, docs);
     loaded1 = true;
   },
   (unsub) => { messageListener = unsub; },
@@ -12682,7 +13097,7 @@ attachDirectSnapshot(
   q2,
   q2Fallback,
   (docs) => {
-    if (Array.isArray(docs)) messages2 = docs;
+    if (Array.isArray(docs)) messages2 = mergeDirectDocs(messages2, docs);
     loaded2 = true;
   },
   (unsub) => { messageListener2 = unsub; },
@@ -15157,7 +15572,10 @@ if (typeof GroupChat !== 'undefined' && typeof GroupChat.close === 'function') {
 if (window._realtimePollInterval) { clearInterval(window._realtimePollInterval); window._realtimePollInterval = null; }
 resetAuthFlags();
 await signOut(auth);
-localStorage.clear();
+window.clearSessionOnlyStorage?.();
+['auth_uid', 'myUID', 'currentUser', 'nexchat_session', 'nexchat_linked_session', 'last_active_chat_uid'].forEach((k) => {
+  try { localStorage.removeItem(k); } catch (_) {}
+});
 showNotif(" See you soon!", "success", 1000);
 setTimeout(() => {
       window.location.href = "index.html";
@@ -18998,23 +19416,33 @@ playLuxuryPopSound();
         }
       };
     }
-// Clear Cache
+// Clear Cache & Clear All Data
 const clearCacheBtn = document.getElementById("clearCacheBtn");
 if (clearCacheBtn && !clearCacheBtn.dataset.bound) {
       clearCacheBtn.dataset.bound = 'true';
 clearCacheBtn.onclick = () => {
         if (confirm("Clear local chat cache and temporary session data? Your account credentials will be preserved.")) {
           try {
-            sessionStorage.clear();
-            const savedSettings = localStorage.getItem("nexchat_settings");
-            const savedSb = localStorage.getItem("nexchat_supabase_config");
-localStorage.clear();
-if (savedSettings) localStorage.setItem("nexchat_settings", savedSettings);
-if (savedSb) localStorage.setItem("nexchat_supabase_config", savedSb);
+            window.clearAllDataAndCaches?.();
 showNotif("Cache cleared! Reloading...", "success", 1500);
 setTimeout(() => window.location.reload(), 1200);
           } catch (e) {
             showNotif("Error clearing cache: " + e.message, "error");
+          }
+        }
+      };
+    }
+const clearDataBtn = document.getElementById("clearDataBtn");
+if (clearDataBtn && !clearDataBtn.dataset.bound) {
+      clearDataBtn.dataset.bound = 'true';
+      clearDataBtn.onclick = async () => {
+        if (confirm("Clear ALL cached chats, offline messages, and saved media from this device?")) {
+          try {
+            await window.clearAllDataAndCaches?.();
+            showNotif("All local cache data cleared! Reloading...", "success", 1500);
+            setTimeout(() => window.location.reload(), 1000);
+          } catch (e) {
+            showNotif("Error clearing data: " + e.message, "error");
           }
         }
       };
@@ -21020,6 +21448,7 @@ async function _nexEnforceSingleIpOnChatInit(user, userData = {}) {
 }
 
 async function setupInitialization() {
+  window.__nexChatMainBooted = true;
   try { initNexEditionGyroEngine(); } catch (_) {}
   try { initMultiSelectHandlers(); } catch (_) {}
   // Prevent multiple listener setup
@@ -21034,7 +21463,14 @@ try {
   if (window.NexChatVanish?.loadVanishedChats) window.NexChatVanish.loadVanishedChats();
   if (window.syncLocalChatsToDOM) window.syncLocalChatsToDOM();
   if (typeof _hydrateContactListFromLocalCacheSync === 'function') {
+    window.loadChatsFromCache = _hydrateContactListFromLocalCacheSync;
     _hydrateContactListFromLocalCacheSync();
+  } else if (typeof window.loadChatsFromCache === 'function') {
+    window.loadChatsFromCache();
+  }
+  const listViewBoot = document.getElementById('chatListView');
+  if (listViewBoot && !currentChatUser && window.getComputedStyle(listViewBoot).display === 'none') {
+    listViewBoot.style.display = 'flex';
   }
 } catch (_) {}
 setupLinkedDeviceListeners();
@@ -21193,6 +21629,26 @@ myUID = user.uid;
       }
 pageInitializedForCurrentUser = true;
 console.log(" User authenticated:", myUID);
+window.hideErrorConsoleBanner?.();
+try {
+  const sessionObj = {
+    uid: user.uid,
+    email: user.email || '',
+    name: user.displayName || myUsername || '',
+    photoURL: user.photoURL || myProfilePic || '',
+    loggedInAt: Date.now()
+  };
+  localStorage.setItem('nexchat_session', JSON.stringify(sessionObj));
+  window.saveSessionStorage?.(sessionObj);
+} catch (_) {}
+// Immediately hydrate cached chats & kick off background server sync before profile fetch finishes
+try {
+  if (window.NexLockedChats?.loadLocalCache) window.NexLockedChats.loadLocalCache();
+  if (window.NexChatVanish?.loadVanishedChats) window.NexChatVanish.loadVanishedChats();
+  if (window.syncLocalChatsToDOM) window.syncLocalChatsToDOM();
+  window.loadChatsFromCache?.(myUID);
+  loadContacts();
+} catch (_) {}
 // Initialize WhatsApp-style Web Push Notifications
       try { initWebPushNotifications(); } catch (_) {}
 const authEmail = user.email || localStorage.getItem('auth_email') || '';
@@ -21474,30 +21930,54 @@ if (isTestAuthSession) {
         updateTokenBalanceUI(isNaN(fallbackTok) ? 2000 : fallbackTok);
 return;
       }
+window.loadChatsFromCache?.();
+const hasCachedOnExpiry = Boolean(
+  (localStorage.getItem('nexchat_chats_cache') || '').length > 4 ||
+  document.querySelectorAll('#contactList > li[data-chat-id]').length > 1
+);
+const expiryBannerMsg = !navigator.onLine
+  ? 'No connection - showing cached chats'
+  : 'Session expired - tap to re-login';
+window.showErrorConsoleBanner?.(expiryBannerMsg, 'warning', () => {
+  if (navigator.onLine) {
+    window.location.href = 'index.html?sessionExpired=1';
+  }
+});
+const listViewFallback = document.getElementById('chatListView');
+if (listViewFallback && !currentChatUser) {
+  listViewFallback.style.display = 'flex';
+}
+if (hasCachedOnExpiry) {
+  // Keep cached chats visible instead of clearing or redirecting
+  window.clearSessionOnlyStorage?.();
+  return;
+}
 console.warn("User not authenticated. Will verify before redirecting...");
-// Only redirect if not already in progress
+// Only redirect if no cached chats exist and not already in progress
 if (!authRedirectInProgress && !sessionStorage.getItem('auth_redirect_block')) {
         authRedirectInProgress = true;
 sessionStorage.setItem('auth_redirect_block', 'true');
 console.log(" Setting up auth redirect timer (10 seconds — extended to prevent false redirects)");
-// Wait 10 seconds then double-check before redirecting — prevents false positives from
-// brief auth state flickers (token refresh, page visibility, etc.)
 authRedirectTimer = setTimeout(async () => {
           if (auth.currentUser) {
             authRedirectInProgress = false;
 authRedirectTimer = null;
 return;
           }
-// Genuine unauthenticated or expired visitor (never trust stale localStorage.auth_uid without Firebase Auth session)
-console.warn('[AUTH] No authenticated Firebase user detected, purging stale auth cache and redirecting to login...');
+const stillNoCache = !(localStorage.getItem('nexchat_chats_cache') || '').length > 4 && document.querySelectorAll('#contactList > li[data-chat-id]').length <= 1;
+if (!stillNoCache || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+  authRedirectInProgress = false;
+  authRedirectTimer = null;
+  window.loadChatsFromCache?.();
+  return;
+}
 try {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false && localStorage.getItem('auth_uid')) {
-    return;
-  }
+  window.clearSessionOnlyStorage?.();
   localStorage.removeItem('auth_uid');
   localStorage.removeItem('myUID');
   localStorage.removeItem('currentUser');
   localStorage.removeItem('nexchat_linked_session');
+  localStorage.removeItem('nexchat_session');
 } catch (_) {}
 authRedirectInProgress = false;
 authRedirectTimer = null;
@@ -22372,10 +22852,13 @@ if (logoutSettingsBtnPrimary && !logoutSettingsBtnPrimary.dataset.logoutBound) {
       signOut(auth)
       .then(() => {
         try {
-          resetAuthFlags(); // Reset auth flags before clearing storage
-          localStorage.clear();
+          resetAuthFlags(); // Reset auth flags before clearing session storage only
+          window.clearSessionOnlyStorage?.();
+          ['auth_uid', 'myUID', 'currentUser', 'nexchat_session', 'nexchat_linked_session', 'last_active_chat_uid'].forEach((k) => {
+            try { localStorage.removeItem(k); } catch (_) {}
+          });
         } catch (e) {
-          console.warn("Could not clear storage:", e);
+          console.warn("Could not clear session storage:", e);
         }
         showNotif(" Logged out successfully!", "success", 2000);
         setTimeout(() => {
@@ -24453,55 +24936,170 @@ updateOnlineStatus();
 }
 async function syncOfflineMessages() {
   if (!navigator.onLine) return;
-if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
-    console.log('?? Attempting to sync offline messages...');
+  const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
+  const outboxItems = typeof window.getOutboxQueue === 'function' ? window.getOutboxQueue() : [];
+  if (outboxItems.length > 0 && activeUser && activeUser.uid) {
+    for (const item of outboxItems) {
+      if (!item || !item.clientMsgId) continue;
+      try {
+        if (item.kind === 'status' && item.payload) {
+          const stPayload = {
+            ...item.payload,
+            userId: activeUser.uid,
+            timestamp: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            expiresAt: new Date(item.payload.expiresAtMs || (Date.now() + 86400000))
+          };
+          await addDoc(collection(db, 'statuses'), stPayload);
+          window.removeOutboxMessage?.(item.clientMsgId);
+        } else if (item.kind === 'direct_media' || item.kind === 'direct') {
+          let att = item.attachment || null;
+          if (item.localMediaId && (!att || !att.downloadURL)) {
+            try {
+              const cachedHit = await window.loadMediaFromCache?.(item.localMediaId);
+              const cachedBlob = cachedHit?.blob || (cachedHit instanceof Blob ? cachedHit : null);
+              if (cachedBlob instanceof Blob) {
+                const upFile = new File([cachedBlob], att?.fileName || 'attachment', { type: att?.fileType || cachedBlob.type || 'application/octet-stream' });
+                att = await uploadFileToStorage(upFile, item.chatId, item.chatType === 'group');
+                if (att && att.downloadURL) {
+                  window.saveMediaToCache?.(att.downloadURL, cachedBlob, { chatId: item.chatId, fileName: att.fileName, mimeType: att.fileType }).catch(() => {});
+                }
+              }
+            } catch (_) {}
+          }
+          const senderName = (typeof myUsername !== 'undefined' && myUsername) || activeUser.displayName || 'User';
+          const rawAvatar = (typeof myProfilePic !== 'undefined' && myProfilePic) || activeUser.photoURL || '/logo.jpg';
+          const payload = {
+            ...(item.messageData || {}),
+            from: activeUser.uid,
+            senderId: activeUser.uid,
+            to: item.chatId,
+            senderName: item.messageData?.senderName || senderName,
+            senderUsername: item.messageData?.senderUsername || senderName,
+            senderAvatar: item.messageData?.senderAvatar || getValidImageSrc(rawAvatar, '/logo.jpg'),
+            text: item.text || item.messageData?.text || '',
+            ...(att ? { attachment: att } : {}),
+            clientMsgId: item.clientMsgId,
+            time: serverTimestamp(),
+            timestamp: serverTimestamp(),
+            read: false,
+            status: 'sent',
+            type: item.messageData?.type || 'text'
+          };
+          const added = await addDoc(collection(db, 'messages'), payload);
+          window.removeOutboxMessage?.(item.clientMsgId);
+          updateLocalSentMessageStatus(item.clientMsgId, 'sent');
+          const cachedChatMsgs = window.loadMessagesFromCache?.(item.chatId) || [];
+          const updatedCache = cachedChatMsgs.map((m) => (m.clientMsgId === item.clientMsgId || m.id === item.clientMsgId)
+            ? { ...m, docId: added.id, attachment: att || m.attachment, status: 'sent' }
+            : m);
+          window.saveMessagesToCache?.(item.chatId, updatedCache);
+          window.setLastSyncTime?.(item.chatId, Date.now());
+        }
+      } catch (outboxErr) {
+        console.warn('[OUTBOX] Flush item error:', outboxErr?.message || outboxErr);
+      }
+    }
   }
   const offlineMessages = await getOfflineMessages();
-if (offlineMessages.length === 0) {
-    if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
-      console.log('? No messages to sync');
-    }
-return;
-  }
-if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
-    console.log(`?? Syncing ${offlineMessages.length} messages...`);
-  }
-for (const msg of offlineMessages) {
+  if (offlineMessages.length === 0) return;
+  for (const msg of offlineMessages) {
     try {
       if (msg.chatType === 'direct') {
-        const docRef = await addDoc(collection(db, 'messages'), {
+        await addDoc(collection(db, 'messages'), {
           senderId: myUID,
-senderName: myUsername,
-senderProfilePic: myProfilePic,
-receiverId: msg.chatId,
-message: msg.message,
-attachmentUrl: msg.attachmentUrl || null,
-attachmentName: msg.attachmentUrl ? 'File' : null,
-timestamp: serverTimestamp(),
-read: false
+          senderName: myUsername,
+          senderProfilePic: myProfilePic,
+          receiverId: msg.chatId,
+          message: msg.message,
+          attachmentUrl: msg.attachmentUrl || null,
+          attachmentName: msg.attachmentUrl ? 'File' : null,
+          timestamp: serverTimestamp(),
+          read: false
         });
-await markOfflineMessageSent(msg.id);
-console.log('? Synced direct message:', msg.id);
+        await markOfflineMessageSent(msg.id);
       } else if (msg.chatType === 'group') {
         await addDoc(collection(db, 'groupMessages'), {
           groupId: msg.chatId,
-senderId: myUID,
-senderName: myUsername,
-senderProfilePic: myProfilePic,
-message: msg.message,
-attachmentUrl: msg.attachmentUrl || null,
-attachmentName: msg.attachmentUrl ? 'File' : null,
-timestamp: serverTimestamp()
+          senderId: myUID,
+          senderName: myUsername,
+          senderProfilePic: myProfilePic,
+          message: msg.message,
+          attachmentUrl: msg.attachmentUrl || null,
+          attachmentName: msg.attachmentUrl ? 'File' : null,
+          timestamp: serverTimestamp()
         });
-await markOfflineMessageSent(msg.id);
-console.log('? Synced group message:', msg.id);
+        await markOfflineMessageSent(msg.id);
       }
     } catch (error) {
-      console.error('? Failed to sync message:', error);
+      console.error('Failed to sync message:', error);
     }
   }
-showNotif('All offline messages synced!', 'success', 3000);
+  showNotif('All offline messages synced!', 'success', 3000);
 }
+
+window.syncNewMessagesFromFirebase = async function (chatId, lastSyncTime = 0) {
+  if (!chatId || !navigator.onLine || !db) return [];
+  const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
+  const uid = activeUser?.uid || myUID || window.getStoredSession?.()?.uid || '';
+  if (!uid || !activeUser) return window.loadMessagesFromCache?.(chatId) || [];
+  const sinceMs = Math.max(0, Number(lastSyncTime || window.getLastSyncTime?.(chatId) || 0) - 1000);
+  const newDocs = [];
+  const runDelta = async (fromVal, toVal) => {
+    try {
+      const qDelta = sinceMs > 0
+        ? query(collection(db, 'messages'), where('from', '==', fromVal), where('to', '==', toVal), where('time', '>', Timestamp.fromMillis(sinceMs)), orderBy('time', 'asc'), limit(50))
+        : query(collection(db, 'messages'), where('from', '==', fromVal), where('to', '==', toVal), orderBy('time', 'desc'), limit(50));
+      const snap = await getDocs(qDelta);
+      snap.forEach((d) => newDocs.push({ ...d.data(), docId: d.id }));
+    } catch (_) {
+      const fbQ = query(collection(db, 'messages'), where('from', '==', fromVal), where('to', '==', toVal), limit(sinceMs > 0 ? 15 : 50));
+      const snap = await getDocs(fbQ).catch(() => null);
+      snap?.forEach((d) => {
+        const data = d.data();
+        const ts = data.time?.toMillis?.() || data.timestamp?.toMillis?.() || (typeof data.time === 'number' ? data.time : 0);
+        if (sinceMs === 0 || ts > sinceMs) newDocs.push({ ...data, docId: d.id });
+      });
+    }
+  };
+  await Promise.all([runDelta(uid, chatId), runDelta(chatId, uid)]);
+  const existing = window.loadMessagesFromCache?.(chatId) || [];
+  const merged = new Map();
+  existing.forEach((m) => {
+    const k = m.docId || m.id || m.clientMsgId;
+    if (k) merged.set(String(k), m);
+  });
+  let maxMs = Number(lastSyncTime || 0);
+  newDocs.forEach((m) => {
+    const k = m.docId || m.id || m.clientMsgId;
+    if (k) merged.set(String(k), m);
+    const ms = m.time?.toMillis?.() || m.timestamp?.toMillis?.() || (typeof m.time === 'number' ? m.time : 0);
+    if (ms > maxMs) maxMs = ms;
+  });
+  const mergedList = Array.from(merged.values());
+  window.saveMessagesToCache?.(chatId, mergedList);
+  if (maxMs > 0) window.setLastSyncTime?.(chatId, maxMs);
+  return mergedList;
+};
+function sanitizeStatusMusicTrackPayload(m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = {};
+  if (m.id !== undefined && m.id !== null) out.id = typeof m.id === 'number' ? m.id : String(m.id).slice(0, 128);
+  if (typeof m.trackName === 'string') out.trackName = m.trackName.slice(0, 200);
+  if (typeof m.artistName === 'string') out.artistName = m.artistName.slice(0, 200);
+  if (typeof m.collectionName === 'string') out.collectionName = m.collectionName.slice(0, 200);
+  if (typeof m.previewUrl === 'string') out.previewUrl = m.previewUrl.slice(0, 4096);
+  if (typeof m.artworkUrl === 'string') out.artworkUrl = m.artworkUrl.slice(0, 4096);
+  ['durationSec', 'startSec', 'endSec', 'clipDuration'].forEach((k) => {
+    const n = Number(m[k]);
+    if (Number.isFinite(n) && n >= 0 && n <= 86400) out[k] = n;
+  });
+  const vol = Number(m.volume);
+  if (Number.isFinite(vol) && vol >= 0 && vol <= 2) out.volume = vol;
+  if (typeof m.syncWithVideo === 'boolean') out.syncWithVideo = m.syncWithVideo;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 async function postStatus(textContent = '', imageUrl = null, mediaType = null) {
   if (!textContent && !imageUrl) {
     showNotif('Please add text or select media for your status', 'error');
@@ -24517,22 +25115,30 @@ try {
       await auth.authStateReady().catch(() => {});
     }
     const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
-    if (!activeUser?.uid) {
+    const fallbackSession = typeof window.getStoredSession === 'function' ? window.getStoredSession() : null;
+    const effectiveUid = activeUser?.uid || myUID || fallbackSession?.uid || '';
+    if (!effectiveUid) {
+      if (typeof window.showErrorConsoleBanner === 'function') {
+        window.showErrorConsoleBanner('Session expired - tap to re-login', 'warning', () => {
+          window.location.href = 'index.html?sessionExpired=1';
+        });
+      }
       showNotif('Please sign in again before posting a status.', 'error');
       return;
     }
-    const rawAvatar = activeUser.photoURL || (typeof myProfilePic !== 'undefined' ? myProfilePic : '') || 'logo.jpg';
+    const rawAvatar = activeUser?.photoURL || (typeof myProfilePic !== 'undefined' ? myProfilePic : '') || 'logo.jpg';
     const safeAvatar = (typeof rawAvatar === 'string' && rawAvatar.length <= 2048) ? rawAvatar : 'logo.jpg';
     const now = Date.now();
     const expiresAtMs = Math.round(now + 24 * 60 * 60 * 1000); // Strictly 24 hours from creation
-    const attachedMusic = window.statusMusicPickerEngine ? window.statusMusicPickerEngine.getSelectedMusic() : null;
+    const rawMusic = window.statusMusicPickerEngine ? window.statusMusicPickerEngine.getSelectedMusic() : null;
+    const attachedMusic = sanitizeStatusMusicTrackPayload(rawMusic);
     const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
     const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
     const resolvedType = mediaType ? (mediaType.startsWith('image/') ? 'image' : (mediaType.startsWith('video/') ? 'video' : 'text')) : (imageUrl ? 'image' : 'text');
     const trimmerPayload = (resolvedType === 'video' && window.NexTransmitterTrimmer) ? window.NexTransmitterTrimmer.getTrimmingPayload() : null;
     const statusData = {
-      userId: activeUser.uid,
-      username: String(activeUser.displayName || myUsername || 'User').slice(0, 100),
+      userId: effectiveUid,
+      username: String(activeUser?.displayName || myUsername || fallbackSession?.name || 'User').slice(0, 100),
       profilePic: safeAvatar,
       privacyMode: selectedPrivacy,
       duration: trimmerPayload ? Math.max(1, Math.min(86400, trimmerPayload.duration || selectedDuration)) : selectedDuration,
@@ -24550,6 +25156,18 @@ try {
     };
     if (trimmerPayload) {
       statusDocApplyTrimmerFields(statusData, trimmerPayload);
+    }
+    if (!navigator.onLine || !activeUser) {
+      if (typeof window.enqueueOutboxMessage === 'function') {
+        window.enqueueOutboxMessage({
+          clientMsgId: 'status_' + now + '_' + Math.random().toString(36).slice(2, 7),
+          kind: 'status',
+          uid: effectiveUid,
+          payload: { ...statusData, createdAt: now, timestamp: now, expiresAt: expiresAtMs }
+        });
+      }
+      showNotif(navigator.onLine ? 'Session expired - status queued locally. Tap to re-login.' : 'Offline - status queued and will upload when online.', 'warning', 4000);
+      return;
     }
 let statusRef;
     try {
@@ -27213,13 +27831,20 @@ if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
         await auth.authStateReady().catch(() => {});
       }
 const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
-if (!activeUser?.uid) {
+const fallbackSession = typeof window.getStoredSession === 'function' ? window.getStoredSession() : null;
+const effectiveUid = activeUser?.uid || myUID || fallbackSession?.uid || '';
+if (!effectiveUid) {
+        if (typeof window.showErrorConsoleBanner === 'function') {
+          window.showErrorConsoleBanner('Session expired - tap to re-login', 'warning', () => {
+            window.location.href = 'index.html?sessionExpired=1';
+          });
+        }
         throw new Error('Authentication required. Please sign in again before publishing a status.');
       }
-const effectiveUid = activeUser.uid;
-const rawProfilePic = activeUser.photoURL || (typeof myProfilePic !== 'undefined' ? myProfilePic : '') || 'logo.jpg';
+const rawProfilePic = activeUser?.photoURL || (typeof myProfilePic !== 'undefined' ? myProfilePic : '') || 'logo.jpg';
 const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.length <= 2048) ? rawProfilePic : 'logo.jpg';
-      const attachedMusic = window.statusMusicPickerEngine ? window.statusMusicPickerEngine.getSelectedMusic() : null;
+      const rawMusic = window.statusMusicPickerEngine ? window.statusMusicPickerEngine.getSelectedMusic() : null;
+      const attachedMusic = sanitizeStatusMusicTrackPayload(rawMusic);
       const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
       const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
       const resolvedMediaType = activeTab === 'audio' ? 'audio' : (activeTab === 'code' ? 'code' : (isMedia ? (fileType.startsWith('video/') ? 'video' : 'image') : 'text'));
@@ -27227,7 +27852,7 @@ const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.lengt
         duration: selectedDuration,
         privacyMode: selectedPrivacy,
         userId: effectiveUid,
-        username: String(activeUser.displayName || myUsername || 'User').slice(0, 100),
+        username: String(activeUser?.displayName || myUsername || fallbackSession?.name || 'User').slice(0, 100),
         profilePic: safeProfilePic,
         content: String(contentText || '').slice(0, 10000),
         imageUrl: uploadedUrl || null,
@@ -27246,6 +27871,19 @@ const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.lengt
         expiresAt: new Date(expiresAtMs),
         expiresAtMs: Math.round(expiresAtMs)
       };
+if (!navigator.onLine || !activeUser) {
+        if (typeof window.enqueueOutboxMessage === 'function') {
+          window.enqueueOutboxMessage({
+            clientMsgId: 'status_' + now + '_' + Math.random().toString(36).slice(2, 7),
+            kind: 'status',
+            uid: effectiveUid,
+            payload: { ...statusDoc, createdAt: now, timestamp: now, expiresAt: expiresAtMs }
+          });
+        }
+        showNotif(navigator.onLine ? 'Session expired - status queued locally. Tap to re-login.' : 'Offline - status queued and will upload when online.', 'warning', 4000);
+        closeCreateStatusModal();
+        return;
+      }
 if (db) {
         const writeStatusDoc = async (payload) => {
           try {
@@ -30124,10 +30762,14 @@ function _renderProgressiveNodesBatch(nodes, onBatch, doneCb, chunkSize = CHAT_L
 
 function _hydrateContactListFromLocalCacheSync(forceUid = null) {
   const contactList = document.getElementById("contactList");
-  const uid = forceUid || myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID');
-  if (!contactList || !uid) return false;
+  const engineBundle = typeof window.NexCacheEngine?.loadChatsFromCacheSync === 'function'
+    ? window.NexCacheEngine.loadChatsFromCacheSync()
+    : null;
+  const sessionInfo = typeof window.getStoredSession === 'function' ? window.getStoredSession() : null;
+  const uid = forceUid || myUID || sessionInfo?.uid || engineBundle?.uid || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || localStorage.getItem('last_active_chat_uid') || 'cached_user';
+  if (!contactList) return false;
   window._bindChatListDelegation?.(contactList);
-  if (!contactList.dataset.ownerUid) {
+  if (!contactList.dataset.ownerUid && uid) {
     contactList.dataset.ownerUid = uid;
   }
   const hasDirect = Boolean(contactList.querySelector('li[data-bound-direct="true"]'));
@@ -30144,8 +30786,17 @@ function _hydrateContactListFromLocalCacheSync(forceUid = null) {
       localDeleted = Array.isArray(parsedDeleted) ? parsedDeleted : [];
     } catch (_) {}
     const deletedSet = new Set(localDeleted);
-    const cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + uid) || '[]');
-    const cachedGroups = _getCachedGroupsForUid(uid);
+    let cached = [];
+    if (engineBundle && Array.isArray(engineBundle.contacts) && engineBundle.contacts.length > 0) {
+      cached = engineBundle.contacts;
+    } else {
+      try {
+        cached = JSON.parse(localStorage.getItem('nex_cached_contacts_' + uid) || '[]');
+      } catch (_) {}
+    }
+    const cachedGroups = (engineBundle && Array.isArray(engineBundle.groups) && engineBundle.groups.length > 0)
+      ? engineBundle.groups
+      : _getCachedGroupsForUid(uid);
     const directNodes = [chronexLi];
     const groupNodes = [];
     const decryptTasks = [];
@@ -30370,7 +31021,9 @@ let contactDataList = _buildContactRecordsFromProfiles(firstPageUids, firstProfi
 contactDataList.sort((a, b) => _resolveListTimestampMs(b.latestTime) - _resolveListTimestampMs(a.latestTime));
 window.loadedContactData = contactDataList;
 try {
-  localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(_sanitizeContactDataForCache(contactDataList, 25)));
+  const sanitized = _sanitizeContactDataForCache(contactDataList, 40);
+  localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(sanitized.slice(0, 25)));
+  window.saveChatsToCacheStorage?.(myUID, sanitized, _getCachedGroupsForUid(myUID));
 } catch (_) {}
 
 const existingDirectById = new Map();
@@ -30448,7 +31101,9 @@ if (remainingUids.length > 0) {
       contactDataList.sort((a, b) => _resolveListTimestampMs(b.latestTime) - _resolveListTimestampMs(a.latestTime));
       window.loadedContactData = contactDataList;
       try {
-        localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(_sanitizeContactDataForCache(contactDataList, 25)));
+        const sanitized = _sanitizeContactDataForCache(contactDataList, 40);
+        localStorage.setItem('nex_cached_contacts_' + myUID, JSON.stringify(sanitized.slice(0, 25)));
+        window.saveChatsToCacheStorage?.(myUID, sanitized, _getCachedGroupsForUid(myUID));
       } catch (_) {}
       return;
     }
@@ -30521,13 +31176,58 @@ if (window.NexLockedChats) {
     }
 } catch (err) {
     console.error("Contacts error", err);
+    if (err?.code === 'permission-denied' || err?.code === 'unauthenticated') {
+      window.showErrorConsoleBanner?.('Session expired - tap to re-login', 'warning', () => {
+        window.location.href = 'index.html?sessionExpired=1';
+      });
+    } else if (!navigator.onLine) {
+      window.showErrorConsoleBanner?.('No connection - showing cached chats', 'warning');
+    }
   }
 }
+
+window.loadChatsFromCache = function (forceUid = null) {
+  const rendered = _hydrateContactListFromLocalCacheSync(forceUid);
+  const listView = document.getElementById('chatListView');
+  if (listView && !currentChatUser && window.getComputedStyle(listView).display === 'none') {
+    listView.style.display = 'flex';
+  }
+  if (!rendered && typeof window.loadChatsFromCacheStorage === 'function') {
+    window.loadChatsFromCacheStorage().then((bundle) => {
+      if (bundle && Array.isArray(bundle.contacts) && bundle.contacts.length > 0) {
+        try {
+          if (!localStorage.getItem('nexchat_chats_cache')) {
+            localStorage.setItem('nexchat_chats_cache', JSON.stringify(bundle));
+          }
+          _hydrateContactListFromLocalCacheSync(bundle.uid || forceUid);
+        } catch (_) {}
+      }
+    }).catch(() => {});
+  }
+  return rendered;
+};
+
+window.loadChatsFromServer = async function (uid) {
+  if (uid) {
+    myUID = uid;
+    window.myUID = uid;
+  }
+  return loadContacts();
+};
 
 async function loadContacts() {
   setupGlobalIncomingMessageListener();
   const contactList = document.getElementById("contactList");
-  if (!contactList || !myUID) return;
+  if (!contactList) return;
+  if (!navigator.onLine) {
+    window.loadChatsFromCache?.(myUID);
+    window.showErrorConsoleBanner?.('No connection - showing cached chats', 'warning');
+    return;
+  }
+  if (!myUID) {
+    window.loadChatsFromCache?.();
+    return;
+  }
   if (_loadContactsInFlightPromise) {
     if (_loadContactsLastUid && _loadContactsLastUid !== myUID) {
       ++_loadContactsGen;

@@ -24,6 +24,12 @@
 
 (function () {
   'use strict';
+  if (typeof window !== 'undefined') {
+    if (window.__NEX_MOOD_RIPPLE_BOOTED__ && window.NexMoodRipple) {
+      return;
+    }
+    window.__NEX_MOOD_RIPPLE_BOOTED__ = true;
+  }
 
   const MAX_COMPOSER_SECONDS = 30;
   const MAX_VIBE_BACK_SECONDS = 10;
@@ -335,17 +341,17 @@
       const zcr = zc / len;
 
       const prevSmoothRms = this.smoothRms;
-      this.smoothRms = prevSmoothRms < 0.004 && rms >= 0.015
-        ? rms * 0.75
-        : prevSmoothRms * 0.78 + rms * 0.22;
-      this.smoothZcr = this.smoothZcr * 0.8 + zcr * 0.2;
-      this.rmsPeak = Math.max(rms, this.rmsPeak * 0.965);
-      const spike = Math.max(0, rms - prevSmoothRms * 1.45);
+      this.smoothRms = prevSmoothRms < 0.003 && rms >= 0.008
+        ? rms * 0.82
+        : prevSmoothRms * 0.65 + rms * 0.35;
+      this.smoothZcr = this.smoothZcr * 0.72 + zcr * 0.28;
+      this.rmsPeak = Math.max(rms, this.rmsPeak * 0.94);
+      const spike = Math.max(0, rms - prevSmoothRms * 1.35);
 
       let f0 = 0;
       let voiced = false;
 
-      if (rms >= 0.015) {
+      if (rms >= 0.008) {
         this.lastVoicedAt = nowMs;
         const sr = sampleRate || 48000;
         const minLag = Math.max(16, Math.floor(sr / 500));
@@ -476,19 +482,19 @@
 
       // Classify voice energy + pitch into 4 reactive palettes
       let target = this.activePalette;
-      if (voiced || this.smoothRms > 0.022) {
+      if (voiced || this.smoothRms > 0.011) {
         if (
-          this.smoothRms > 0.105 ||
-          (this.rmsPeak > 0.175 && this.smoothRms > 0.065) ||
-          (this.smoothRms > 0.075 && this.smoothF0 > 185)
+          this.smoothRms > 0.075 ||
+          (this.rmsPeak > 0.135 && this.smoothRms > 0.045) ||
+          (this.smoothRms > 0.055 && this.smoothF0 > 180)
         ) {
           target = 'hype';
         } else if (
-          (this.smoothF0 > 212 && this.smoothRms > 0.025) ||
-          (this.smoothZcr > 0.145 && this.smoothRms > 0.042)
+          (this.smoothF0 > 205 && this.smoothRms > 0.016) ||
+          (this.smoothZcr > 0.135 && this.smoothRms > 0.026)
         ) {
           target = 'electric';
-        } else if (this.smoothF0 > 0 && this.smoothF0 <= 185 && this.smoothRms >= 0.036) {
+        } else if (this.smoothF0 > 0 && this.smoothF0 <= 185 && this.smoothRms >= 0.02) {
           target = 'warm';
         } else {
           target = 'chill';
@@ -497,7 +503,7 @@
         target = 'chill';
       }
 
-      if (target !== this.activePalette && (nowMs - this.lastSwitchAt > 300 || spike > 0.07)) {
+      if (target !== this.activePalette && (nowMs - this.lastSwitchAt > 240 || spike > 0.045)) {
         this.activePalette = target;
         this.lastSwitchAt = nowMs;
       }
@@ -505,7 +511,7 @@
       this.out.rms = rms;
       this.out.f0 = f0 > 0 ? f0 : this.smoothF0;
       this.out.zcr = this.smoothZcr;
-      this.out.energy = Math.min(1, this.smoothRms * 4.5);
+      this.out.energy = Math.min(1, this.smoothRms * 7.2);
       this.out.palette = this.activePalette;
       this.out.voiced = voiced;
       this.out.spike = spike;
@@ -649,6 +655,16 @@
       this.running = true;
       this._staticRendered = false;
       this.lastNow = performance.now();
+      this.syncCanvasSize();
+
+      if (!this._resizeObserver && typeof ResizeObserver === 'function' && this.canvas) {
+        try {
+          this._resizeObserver = new ResizeObserver(() => {
+            try { this.syncCanvasSize(); } catch (_) {}
+          });
+          this._resizeObserver.observe(this.canvas);
+        } catch (_) {}
+      }
 
       const scheduleNext = (delayMs = 0) => {
         if (!this.running || !this.canvas || !this.canvas.isConnected) {
@@ -680,19 +696,12 @@
         if (typeof this.frameHook === 'function') {
           this.frameHook(now);
         }
-        const lowEnd = isLowEndMode();
-        if (lowEnd) {
-          const isIdle = this.targetEnergy <= 0.16 && this.glitchBurst < 0.05 && this.blendAmount < 0.05;
-          if (!isIdle || !this._staticRendered) {
-            this.renderFrame(now);
-            this._staticRendered = true;
-          }
-          scheduleNext(isIdle ? 450 : 120);
-          return;
-        }
         this._staticRendered = false;
         this.renderFrame(now);
-        scheduleNext(0);
+        const lowEnd = isLowEndMode();
+        const isActiveMotion = this.targetEnergy > 0.16 || this.glitchBurst >= 0.04 || this.blendAmount >= 0.04;
+        // Keep full 60fps during voice recording/playback; gently cap to ~24fps only when truly idle in low-end mode
+        scheduleNext(lowEnd && !isActiveMotion ? 42 : 0);
       };
 
       if (!this._onVisibilityChange && typeof document !== 'undefined') {
@@ -745,6 +754,10 @@
         clearTimeout(this.lowEndTimerId);
         this.lowEndTimerId = 0;
       }
+      if (this._resizeObserver) {
+        try { this._resizeObserver.disconnect(); } catch (_) {}
+        this._resizeObserver = null;
+      }
       if (this._onVisibilityChange && typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', this._onVisibilityChange);
         this._onVisibilityChange = null;
@@ -757,7 +770,7 @@
 
     renderFrame(now) {
       if (!this.ctx || !this.canvas) return;
-      const dt = Math.min(0.05, Math.max(0.004, (now - this.lastNow) * 0.001));
+      const dt = Math.min(0.1, Math.max(0.004, (now - this.lastNow) * 0.001));
       this.lastNow = now;
       this.time += dt * (0.85 + this.energy * 1.45);
       this.resizeCounter = (this.resizeCounter + 1) & 15;
@@ -1230,9 +1243,16 @@
           inset: 0;
           width: 100%;
           height: 100%;
-          display: block;
+          display: block !important;
+          visibility: visible !important;
+          opacity: 1 !important;
+          transform: translateZ(0);
           z-index: 1;
           pointer-events: none;
+        }
+        html.nex-low-end .nex-mood-record-orb.recording,
+        html.nex-low-end .nex-mood-vibe-back-btn.recording {
+          animation: nexMoodOrbPulse 1.1s infinite ease-in-out !important;
         }
         .nex-mood-ui-layer {
           position: relative;
@@ -2293,13 +2313,13 @@
           if (m.rms > this.peakRms) this.peakRms = m.rms;
         }
 
-        // Sample compact timeline at ~2Hz (max 60 samples)
-        if (now - this.lastTimelineSampleAt >= 450 && this.moodTimeline.length < 60) {
+        // Sample compact timeline at ~5Hz (max 60 samples) so playback tightly follows voice peaks
+        if (now - this.lastTimelineSampleAt >= 180 && this.moodTimeline.length < 60) {
           this.lastTimelineSampleAt = now;
           this.moodTimeline.push({
             t: Number(this.recordDuration.toFixed(1)),
             mood: m.palette,
-            rms: Number(m.rms.toFixed(3)),
+            rms: Number(Math.max(m.rms, this.analyzer.rmsPeak * 0.6).toFixed(3)),
             f0: Math.round(m.f0 || 0)
           });
         }
@@ -2307,8 +2327,9 @@
         const curT = this.previewAudioEl.currentTime || 0;
         const sample = this.sampleTimelineAt(this.moodTimeline, curT, this.dominantPalette);
         this.composerRenderer.setPalette(sample.mood);
-        this.composerRenderer.setVoiceMetrics(Math.max(0.18, sample.rms * 4.5), sample.f0, 0);
-        this.updateComposerBadge(sample.mood, sample.f0, Math.min(1, sample.rms * 4.5));
+        const pulse = Math.max(0.24, Math.min(1, (sample.rms || 0.05) * 6.5 + Math.abs(Math.sin(now * 0.012)) * 0.14));
+        this.composerRenderer.setVoiceMetrics(pulse, sample.f0, 0);
+        this.updateComposerBadge(sample.mood, sample.f0, pulse);
       }
     }
 
@@ -2396,7 +2417,12 @@
     }
 
     async publishComposerMood() {
-      if (!this.recordedBlob || this.composerState === 'publishing') return;
+      if (!this.recordedBlob || this.composerState === 'publishing' || this._publishInFlight) return;
+      const blobSig = `${this.recordedBlob.size || 0}_${Math.round(this.recordDuration || 0)}_${this.dominantPalette || ''}`;
+      if (this._lastPublishedBlobSig === blobSig && Date.now() - (this._lastPublishedAt || 0) < 6000) {
+        return;
+      }
+      this._publishInFlight = true;
       this.composerState = 'publishing';
       this.updateComposerUI();
 
@@ -2433,45 +2459,25 @@
           createdAt: typeof serverTimestamp === 'function' ? serverTimestamp() : now
         };
 
-        // 1. Save to Firestore `status_moods/{statusId}`
+        // Single authoritative Firestore write to `status_moods/{statusId}` (prevents duplicate upload/feed copies)
         if (db && doc && setDoc) {
           try {
             await setDoc(doc(db, 'status_moods', statusId), moodDoc);
           } catch (fsErr) {
             console.warn('[MOOD RIPPLE] status_moods write notice:', fsErr?.message || fsErr);
+            const primaryDb = window.db;
+            const primaryUid = window.auth?.currentUser?.uid || window.myUID || user.uid;
+            if (primaryDb && primaryDb !== db) {
+              await setDoc(doc(primaryDb, 'status_moods', statusId), {
+                ...moodDoc,
+                userId: primaryUid
+              }).catch(() => {});
+            }
           }
         }
 
-        // 2. Attach to standard Status feed (`statuses/{statusId}`) on PRIMARY db using primary Auth UID
-        const primaryDb = window.db;
-        const primaryUid = window.auth?.currentUser?.uid || window.myUID || user.uid;
-        if (primaryDb && doc && setDoc && (!audioUrl.startsWith('data:') || audioUrl.length < 950000)) {
-          try {
-            const statusFeedDoc = {
-              userId: primaryUid,
-              username: user.username,
-              profilePic: user.profilePic,
-              privacyMode: 'contacts',
-              content: caption || `Mood Ripple: ${pal.label}`,
-              mediaUrl: audioUrl,
-              audioUrl,
-              mediaType: 'audio',
-              mode: 'MOOD_RIPPLE',
-              threadId: statusId,
-              gradient: pal.gradient,
-              fontFamily: `mood:${pal.key}:${this.selectedStyle}`,
-              duration: durationSec,
-              createdAt: typeof serverTimestamp === 'function' ? serverTimestamp() : now,
-              createdAtMs: now,
-              expiresAt: new Date(expiresAtMs),
-              expiresAtMs
-            };
-            await setDoc(doc(primaryDb, 'statuses', statusId), statusFeedDoc);
-          } catch (feedErr) {
-            console.warn('[MOOD RIPPLE] statuses feed attach notice:', feedErr?.message || feedErr);
-          }
-        }
-
+        this._lastPublishedBlobSig = blobSig;
+        this._lastPublishedAt = Date.now();
         this.upsertCachedMood(moodDoc);
 
         if (typeof window.closeCreateStatusModal === 'function') {
@@ -2482,13 +2488,15 @@
           try { window.loadStatusFeed(); } catch (_) {}
         }
 
-        notify(`Mood Ripple (${pal.label}) published to Status!`, 'success', 3200);
+        notify(`Mood Ripple (${pal.label}) published!`, 'success', 3200);
         this.closeComposer();
       } catch (err) {
         console.error('[MOOD RIPPLE] Publish failed:', err);
         this.composerState = 'preview';
         this.updateComposerUI();
         notify('Could not publish Mood Ripple: ' + (err?.message || 'Unknown error'), 'error');
+      } finally {
+        this._publishInFlight = false;
       }
     }
 
@@ -2652,9 +2660,14 @@
 
       const connectPlaybackAnalyser = () => {
         if (playbackAnalyser || !data.audioUrl) return;
+        const srcUrl = String(data.audioUrl || '');
+        const isSameOriginOrLocal = srcUrl.startsWith('data:') || srcUrl.startsWith('blob:') || srcUrl.startsWith('/');
+        // Avoid Android WebView/Chromium silencing cross-origin MediaElementAudioSource without CORS
+        if (!isSameOriginOrLocal && !mainAudio.crossOrigin) return;
         try {
           const ctx = this.ensureAudioContext();
           if (!ctx) return;
+          if (ctx.state === 'suspended') ctx.resume().catch(() => {});
           playbackSource = ctx.createMediaElementSource(mainAudio);
           playbackAnalyser = ctx.createAnalyser();
           playbackAnalyser.fftSize = 2048;
@@ -2930,9 +2943,11 @@
           }
           if (playbackAnalyser) {
             const m = this.analyzer.analyze(playbackAnalyser, this.activeAudioCtx?.sampleRate || 48000, now);
-            renderer.setVoiceMetrics(Math.max(0.18, m.energy || sample.rms * 4.2), m.f0 || sample.f0, m.spike);
+            const timelineEnergy = Math.max(0.24, (sample.rms || 0.06) * 6.2 + Math.abs(Math.sin(now * 0.011)) * 0.14);
+            const liveEnergy = m.rms > 0.005 ? Math.max(timelineEnergy * 0.55, m.energy) : timelineEnergy;
+            renderer.setVoiceMetrics(Math.min(1, liveEnergy), m.f0 > 50 ? m.f0 : (sample.f0 || 165), m.spike);
           } else {
-            const pulse = 0.22 + (sample.rms || 0.06) * 4.2 + Math.abs(Math.sin(now * 0.008)) * 0.12;
+            const pulse = 0.28 + (sample.rms || 0.06) * 6.2 + Math.abs(Math.sin(now * 0.012)) * 0.18;
             renderer.setVoiceMetrics(Math.min(1, pulse), sample.f0 || 165, 0);
           }
         } else if (!replyAudio.paused) {

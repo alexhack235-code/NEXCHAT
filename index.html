@@ -261,8 +261,9 @@
     (function() {
       try {
         const qs = new URLSearchParams(window.location.search);
-        const blockedOut = qs.has('logout') || qs.has('ipDuplicateLogout') || qs.has('forceLogin') || qs.has('noRedirect');
+        const blockedOut = qs.has('logout') || qs.has('ipDuplicateLogout') || qs.has('forceLogin') || qs.has('noRedirect') || qs.has('sessionExpired');
         const hasHint = Boolean(
+          localStorage.getItem('nexchat_session') ||
           localStorage.getItem('auth_uid') ||
           localStorage.getItem('myUID') ||
           localStorage.getItem('currentUser')
@@ -502,7 +503,9 @@
       <p class="brand-subtitle">Secure neural messaging, calls & decentralized cloud vaults.</p>
     </div>
 
-    <form id="loginForm" aria-describedby="result" autocomplete="on" onsubmit="return false;">
+    <div id="error-console" class="error-console-banner" role="alert" aria-live="assertive"></div>
+
+    <form id="loginForm" aria-describedby="error-console result" autocomplete="on" onsubmit="return false;">
       <div class="input-group">
         <label for="loginEmail" class="sr-only">Email address</label>
         <div class="input-field-wrapper">

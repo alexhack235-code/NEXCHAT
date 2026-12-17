@@ -66,12 +66,114 @@
     constructor() {
       this.channels = [];
       this.followedChannelIds = new Set();
+      this.vipUnlockedChannelIds = new Set();
       this.pendingMediaAttachment = null;
       this.activeFeedChannelId = null;
       this.currentTab = 'explore';
       this.profileTab = 'info';
       this.mutedChannelIds = new Set();
       this.hasMountedUI = false;
+    }
+
+    hasChannelVipAccess(channel) {
+      if (!channel) return true;
+      if (!channel.monetizationEnabled || !(Number(channel.subscriptionFeeTokens) > 0)) return true;
+      if (this.isChannelAdmin(channel)) return true;
+      const uid = this.getCurrentUser()?.uid || '';
+      if (this.vipUnlockedChannelIds.has(channel.id)) return true;
+      if (uid && Array.isArray(channel.vipMembers) && channel.vipMembers.includes(uid)) return true;
+      return false;
+    }
+
+    async unlockVipChannel(channelId) {
+      const channel = this.channels.find(c => c.id === channelId);
+      if (!channel) return false;
+      const fee = Math.max(10, parseInt(channel.subscriptionFeeTokens, 10) || 100);
+      const user = this.getCurrentUser();
+      const uid = user?.uid || '';
+      const tm = window.nexTokenManager;
+      const balance = tm && typeof tm.getBalance === 'function' ? tm.getBalance() : (Number(window.tokens) || 0);
+      if (balance < fee) {
+        if (window.showNotif) window.showNotif(`Need ${fee} Tokens to unlock VIP access (Balance: ${balance})`, 'error', 3200);
+        return false;
+      }
+      if (tm && typeof tm.modifyTokens === 'function') {
+        tm.modifyTokens(-fee, `VIP Channel Unlock: ${channel.name}`);
+      }
+      this.vipUnlockedChannelIds.add(channelId);
+      this.followedChannelIds.add(channelId);
+      if (!Array.isArray(channel.vipMembers)) channel.vipMembers = [];
+      if (uid && !channel.vipMembers.includes(uid)) channel.vipMembers.push(uid);
+      channel.totalRevenueTokens = (Number(channel.totalRevenueTokens) || 0) + fee;
+      channel.followerCount = Math.max(1, (Number(channel.followerCount) || 0) + 1);
+      this.saveChannels();
+      this.saveFollowed();
+
+      if (window.db && window.auth?.currentUser) {
+        const subRef = _getChannelFsRef('channels', channelId, 'subscribers', window.auth.currentUser.uid);
+        if (subRef) {
+          subRef.set({ subscribedAt: subRef.timestamp(), vipUnlocked: true, paidTokens: fee }, { merge: true }).catch(() => {});
+        }
+        const fs = window.nexFirestore || {};
+        const db = fs.db || window.db;
+        const docFn = fs.doc || window.doc;
+        const updateDocFn = fs.updateDoc || window.updateDoc;
+        const arrayUnionFn = fs.arrayUnion || window.arrayUnion;
+        const incFn = fs.increment || window.increment;
+        if (db && typeof docFn === 'function' && typeof updateDocFn === 'function') {
+          const payload = {};
+          if (typeof arrayUnionFn === 'function') payload.vipMembers = arrayUnionFn(window.auth.currentUser.uid);
+          if (typeof incFn === 'function') payload.totalRevenueTokens = incFn(fee);
+          updateDocFn(docFn(db, 'channels', channelId), payload).catch(() => {});
+        }
+      }
+
+      if (window.showNotif) window.showNotif(`VIP Access unlocked for ${channel.name} (-${fee} TOK)`, 'success', 2600);
+      this.renderChannelsInUpdates();
+      if (this.activeFeedChannelId === channelId) {
+        this.updateFeedHeader(channelId);
+        this.renderFeedPosts(channel);
+      }
+      return true;
+    }
+
+    async tipChannelCreator(channelId, postId = null, amount = 25) {
+      const channel = this.channels.find(c => c.id === channelId);
+      if (!channel) return false;
+      const tipAmount = Math.max(5, parseInt(amount, 10) || 25);
+      const tm = window.nexTokenManager;
+      const balance = tm && typeof tm.getBalance === 'function' ? tm.getBalance() : (Number(window.tokens) || 0);
+      if (balance < tipAmount) {
+        if (window.showNotif) window.showNotif(`Need ${tipAmount} Tokens to send tip (Balance: ${balance})`, 'error', 2800);
+        return false;
+      }
+      if (tm && typeof tm.modifyTokens === 'function') {
+        tm.modifyTokens(-tipAmount, `Tip Creator: ${channel.name}`);
+      }
+      channel.totalRevenueTokens = (Number(channel.totalRevenueTokens) || 0) + tipAmount;
+      if (postId && Array.isArray(channel.posts)) {
+        const post = channel.posts.find(p => p.id === postId);
+        if (post) post.tipsTotal = (Number(post.tipsTotal) || 0) + tipAmount;
+      }
+      this.saveChannels();
+
+      if (window.db && window.auth?.currentUser) {
+        const fs = window.nexFirestore || {};
+        const db = fs.db || window.db;
+        const docFn = fs.doc || window.doc;
+        const updateDocFn = fs.updateDoc || window.updateDoc;
+        const incFn = fs.increment || window.increment;
+        if (db && typeof docFn === 'function' && typeof updateDocFn === 'function' && typeof incFn === 'function') {
+          updateDocFn(docFn(db, 'channels', channelId), { totalRevenueTokens: incFn(tipAmount) }).catch(() => {});
+          if (postId) {
+            updateDocFn(docFn(db, 'channels', channelId, 'posts', postId), { tipsTotal: incFn(tipAmount) }).catch(() => {});
+          }
+        }
+      }
+
+      if (window.showNotif) window.showNotif(`Sent ${tipAmount} Tokens tip to ${channel.name}`, 'success', 2200);
+      if (this.activeFeedChannelId === channelId) this.renderFeedPosts(channel);
+      return true;
     }
 
     _getMutedStorageKey() {
@@ -225,6 +327,10 @@
               byId.set(cid, merged);
               remoteList.push(merged);
 
+              const uidVip = (Array.isArray(d.vipMembers) && d.vipMembers.includes(uid)) || merged.creatorId === uid;
+              if (uidVip) {
+                this.vipUnlockedChannelIds.add(cid);
+              }
               const isMineOrMember = merged.creatorId === uid
                 || merged.createdBy === uid
                 || merged.creator === uid
@@ -245,6 +351,8 @@
                 const subSnap = await getDocFn(docFn(db, 'channels', c.id, 'subscribers', uid));
                 if (subSnap && subSnap.exists && subSnap.exists()) {
                   this.followedChannelIds.add(c.id);
+                  const sData = subSnap.data ? (subSnap.data() || {}) : {};
+                  if (sData.vipUnlocked) this.vipUnlockedChannelIds.add(c.id);
                 }
               } catch (_) {}
             }));
@@ -3079,6 +3187,17 @@
 
             </div>
 
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
+              <label style="display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: #e9edef; cursor: pointer;">
+                <span><i class="fa-solid fa-crown" style="color: #fbbf24; margin-right: 6px;"></i>Monetize (Paid VIP Access)</span>
+                <input type="checkbox" id="newChannelMonetizationToggle">
+              </label>
+              <div id="newChannelMonetizeFields" style="display: none; grid-template-columns: 1fr 1fr; gap: 8px;">
+                <input type="number" id="newChannelVipFeeInput" min="10" step="25" value="100" placeholder="Fee (Tokens)" style="width: 100%; box-sizing: border-box; background: #202c33; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 8px 10px; color: #e9edef; font-size: 12.5px; outline: none;">
+                <input type="text" id="newChannelStorefrontUrl" placeholder="Store URL (optional)" style="width: 100%; box-sizing: border-box; background: #202c33; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 8px 10px; color: #e9edef; font-size: 12.5px; outline: none;">
+              </div>
+            </div>
+
             <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px;">
 
               <button type="button" id="cancelCreateChannelBtn" style="background: transparent; border: 1px solid rgba(255,255,255,0.12); color: #8696a0; border-radius: 9999px; padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer;">Cancel</button>
@@ -3244,6 +3363,14 @@
             <span>Broadcast channel — only admins can post updates</span>
           </div>
           <div class="channel-readonly-actions">
+            <button type="button" class="channel-readonly-info-btn" id="followerBarTipBtn" title="Tip Creator 25 Tokens" style="color: #fbbf24; border-color: rgba(251, 191, 36, 0.35);">
+              <i class="fa-solid fa-coins"></i>
+              <span>Tip</span>
+            </button>
+            <button type="button" class="channel-readonly-info-btn" id="followerBarShopBtn" style="display: none; color: #38bdf8; border-color: rgba(56, 189, 248, 0.35);" title="Open Channel Storefront">
+              <i class="fa-solid fa-store"></i>
+              <span>Shop</span>
+            </button>
             <button type="button" class="channel-readonly-info-btn" id="followerBarInfoBtn">
               <i class="fa-solid fa-circle-info"></i>
               <span>Info</span>
@@ -3359,6 +3486,20 @@
                   <span>Allow Follower Reactions</span>
                   <input type="checkbox" id="channelSettingReactionsToggle" checked>
                 </label>
+                <div style="margin: 10px 0; padding: 10px; border-radius: 10px; background: rgba(251, 191, 36, 0.06); border: 1px solid rgba(251, 191, 36, 0.22);">
+                  <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+                    <span class="channel-profile-field-label" style="margin:0; color:#fbbf24;"><i class="fa-solid fa-coins"></i> Creator Monetization</span>
+                    <span id="channelOwnerEarningsReadout" style="font-size: 11.5px; font-weight: 700; color: #86efac;">0 TOK Earned</span>
+                  </div>
+                  <label class="channel-profile-toggle-row" style="margin-bottom: 8px;">
+                    <span>Paid VIP Access Gate</span>
+                    <input type="checkbox" id="channelSettingMonetizationToggle">
+                  </label>
+                  <label class="channel-profile-field-label">VIP Entry Fee (Tokens)</label>
+                  <input type="number" id="channelSettingVipFeeInput" class="channel-profile-input" min="10" step="25" value="100" placeholder="100">
+                  <label class="channel-profile-field-label">Storefront / Checkout Link</label>
+                  <input type="text" id="channelSettingStorefrontInput" class="channel-profile-input" maxlength="300" placeholder="cart.html or https://...">
+                </div>
                 <button type="button" id="channelSaveSettingsBtn" class="channel-profile-save-btn">
                   <i class="fa-solid fa-floppy-disk"></i> Save Channel Settings
                 </button>
@@ -3460,6 +3601,11 @@
 
       });
 
+      document.getElementById('newChannelMonetizationToggle')?.addEventListener('change', (e) => {
+        const fields = document.getElementById('newChannelMonetizeFields');
+        if (fields) fields.style.display = e.target.checked ? 'grid' : 'none';
+      });
+
       document.getElementById('newChannelAvatarInput')?.addEventListener('change', (e) => {
         const file = e.target.files && e.target.files[0];
         if (file) {
@@ -3553,6 +3699,16 @@
 
       document.getElementById('dropdownFollowBtn')?.addEventListener('click', handleFollowFromPanel);
       document.getElementById('followerBarFollowBtn')?.addEventListener('click', handleFollowFromPanel);
+      document.getElementById('followerBarTipBtn')?.addEventListener('click', () => {
+        if (this.activeFeedChannelId) this.tipChannelCreator(this.activeFeedChannelId, null, 25);
+      });
+      document.getElementById('followerBarShopBtn')?.addEventListener('click', () => {
+        const ch = this.channels.find(c => c.id === this.activeFeedChannelId);
+        const rawUrl = ch?.storefrontUrl || 'cart.html';
+        if (/^https?:\/\//i.test(rawUrl) || /^(\/)?[a-zA-Z0-9._-]+(\.html)?$/i.test(rawUrl)) {
+          window.open(rawUrl, /^https?:\/\//i.test(rawUrl) ? '_blank' : '_self', 'noopener');
+        }
+      });
       document.getElementById('followerBarInfoBtn')?.addEventListener('click', () => {
         this.openChannelProfileModal(this.activeFeedChannelId);
       });
@@ -3824,6 +3980,11 @@
         channelAvatar = avatarPreview.src;
       }
 
+      const monetizationEnabled = Boolean(document.getElementById('newChannelMonetizationToggle')?.checked);
+      const vipFeeRaw = parseInt(document.getElementById('newChannelVipFeeInput')?.value || '100', 10);
+      const subscriptionFeeTokens = monetizationEnabled ? Math.max(10, Number.isFinite(vipFeeRaw) ? vipFeeRaw : 100) : 0;
+      const storefrontUrl = (document.getElementById('newChannelStorefrontUrl')?.value || '').trim();
+
       const newChannel = {
 
         id: 'chan_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
@@ -3845,6 +4006,16 @@
         creatorName: user.displayName || 'You',
 
         isVerified: false,
+
+        monetizationEnabled,
+
+        subscriptionFeeTokens,
+
+        storefrontUrl,
+
+        totalRevenueTokens: 0,
+
+        vipMembers: [user.uid],
 
         followerCount: 1,
 
@@ -3922,6 +4093,16 @@
               isPublic: true,
 
               isVerified: false,
+
+              monetizationEnabled: newChannel.monetizationEnabled,
+
+              subscriptionFeeTokens: newChannel.subscriptionFeeTokens,
+
+              storefrontUrl: newChannel.storefrontUrl || null,
+
+              totalRevenueTokens: 0,
+
+              vipMembers: [user.uid],
 
               subscriberCount: 1,
 
@@ -4207,6 +4388,8 @@
                     <span class="updates-channel-name">${c.name}</span>
 
                     ${c.isVerified ? '<span class="channel-verified-badge" title="Verified Channel"><i class="fa-solid fa-circle-check"></i></span>' : ''}
+
+                    ${(c.monetizationEnabled && c.subscriptionFeeTokens > 0) ? `<span class="updates-channel-vip-pill" style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(251,191,36,0.16);color:#fbbf24;border:1px solid rgba(251,191,36,0.35);">${c.subscriptionFeeTokens} TOK</span>` : ''}
 
                     <span class="updates-channel-followers-inline">${formattedFollowers}</span>
 
@@ -4502,8 +4685,11 @@
       if (subsEl) {
         const countStr = this.formatFollowerCount(channel.followerCount);
         const handleStr = channel.handle ? ' • ' + channel.handle : '';
-        subsEl.textContent = countStr + handleStr;
+        const vipStr = (channel.monetizationEnabled && channel.subscriptionFeeTokens > 0) ? ` • VIP ${channel.subscriptionFeeTokens} TOK` : '';
+        subsEl.textContent = countStr + handleStr + vipStr;
       }
+      const shopBtn = document.getElementById('followerBarShopBtn');
+      if (shopBtn) shopBtn.style.display = channel.storefrontUrl ? 'inline-flex' : 'none';
 
       const isFollowing = this.followedChannelIds.has(channelId);
       if (menuFollowText) {
@@ -4533,6 +4719,28 @@
       const timeline = document.getElementById('feedPostsTimeline');
       if (!timeline) return;
 
+      if (!this.hasChannelVipAccess(channel)) {
+        const fee = Math.max(10, parseInt(channel.subscriptionFeeTokens, 10) || 100);
+        const bal = window.nexTokenManager && typeof window.nexTokenManager.getBalance === 'function' ? window.nexTokenManager.getBalance() : (Number(window.tokens) || 0);
+        timeline.innerHTML = `
+          <div class="channel-vip-gate-card" style="margin:auto;max-width:360px;padding:24px 20px;border-radius:16px;background:rgba(15,23,42,0.88);border:1px solid rgba(251,191,36,0.38);text-align:center;">
+            <div style="width:52px;height:52px;border-radius:50%;margin:0 auto 12px;background:rgba(251,191,36,0.16);border:1px solid rgba(251,191,36,0.4);display:flex;align-items:center;justify-content:center;color:#fbbf24;font-size:20px;">
+              <i class="fa-solid fa-crown"></i>
+            </div>
+            <h4 style="margin:0 0 6px;color:#f8fafc;font-size:16px;font-weight:700;">VIP Monetized Channel</h4>
+            <p style="margin:0 0 14px;color:#94a3b8;font-size:13px;line-height:1.45;">${this.escapeAndFormat(channel.description || 'Unlock full access to exclusive creator dispatches.')}</p>
+            <div style="font-size:12px;color:#cbd5e1;margin-bottom:14px;">Entry Fee: <strong style="color:#fbbf24;">${fee} Tokens</strong> • Balance: <strong>${bal} TOK</strong></div>
+            <button type="button" id="unlockChannelVipBtn" style="width:100%;padding:11px 16px;border-radius:9999px;border:none;background:linear-gradient(135deg,#f59e0b,#eab308);color:#0f172a;font-size:13.5px;font-weight:700;cursor:pointer;">
+              <i class="fa-solid fa-unlock-keyhole"></i> Unlock VIP Access (${fee} TOK)
+            </button>
+          </div>
+        `;
+        document.getElementById('unlockChannelVipBtn')?.addEventListener('click', () => {
+          this.unlockVipChannel(channel.id);
+        });
+        return;
+      }
+
       const posts = channel.posts || [];
       if (posts.length === 0) {
         timeline.innerHTML = `
@@ -4551,6 +4759,7 @@
         const viewsDisplay = this.formatCompactCount(rawViews);
         const isReacted = p.userReacted ? 'reacted' : '';
         const likeCount = p.likes > 0 ? p.likes : '';
+        const tipsTotal = Number(p.tipsTotal) || 0;
 
         return `
           <div class="whatsapp-channel-update-row">
@@ -4563,18 +4772,22 @@
               <div class="whatsapp-channel-card-text">${this.escapeAndFormat(p.text || '')}</div>
               <div class="whatsapp-channel-card-meta">
                 <span class="whatsapp-card-views-time" aria-label="${viewsDisplay} views, ${timeDisplay}">
-                  <i class="fa-regular fa-eye"></i> <span>${viewsDisplay} views</span> <span aria-hidden="true">·</span> <span>${timeDisplay}</span>
+                  <i class="fa-regular fa-eye"></i> <span>${viewsDisplay} views</span>${tipsTotal > 0 ? ` <span aria-hidden="true">·</span> <span style="color:#fbbf24;"><i class="fa-solid fa-coins"></i> ${tipsTotal} TOK</span>` : ''} <span aria-hidden="true">·</span> <span>${timeDisplay}</span>
                 </span>
                 <button type="button" class="whatsapp-channel-dots-btn" data-toggle-actions="${p.id}" title="Message Actions">
                   <i class="fa-solid fa-ellipsis"></i>
                 </button>
               </div>
             </div>
-            <!-- Message actions dropdown (React, Share, Forward) with 200ms animation -->
+            <!-- Message actions dropdown (React, Tip, Forward, Copy) with 200ms animation -->
             <div class="whatsapp-channel-card-actions-dropdown" id="actions_dropdown_${p.id}" style="display: none;">
               <button type="button" class="whatsapp-channel-action-chip ${isReacted}" data-post-react="${p.id}" title="React">
                 <i class="fa-regular fa-face-smile"></i>
                 <span class="react-count">${likeCount ? `(${likeCount})` : 'React'}</span>
+              </button>
+              <button type="button" class="whatsapp-channel-action-chip" data-post-tip="${p.id}" title="Tip Creator 25 Tokens" style="color:#fbbf24;">
+                <i class="fa-solid fa-coins"></i>
+                <span>Tip 25 TOK</span>
               </button>
               <button type="button" class="whatsapp-channel-action-chip" data-post-share="${p.id}" title="Forward update">
                 <i class="fa-solid fa-share"></i>
@@ -4628,6 +4841,14 @@
           btn.classList.toggle('reacted', post.userReacted);
           const span = btn.querySelector('.react-count');
           if (span) span.textContent = post.likes > 0 ? `(${post.likes})` : 'React';
+        });
+      });
+
+      // Bind Tip Creator Click
+      timeline.querySelectorAll('[data-post-tip]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const postId = btn.getAttribute('data-post-tip');
+          this.tipChannelCreator(channel.id, postId, 25);
         });
       });
 
@@ -4979,6 +5200,14 @@
       if (nameInput) nameInput.value = channel.name || '';
       if (handleInput) handleInput.value = channel.handle || '';
       if (descInput) descInput.value = channel.description || '';
+      const monToggle = document.getElementById('channelSettingMonetizationToggle');
+      const feeInput = document.getElementById('channelSettingVipFeeInput');
+      const storeInput = document.getElementById('channelSettingStorefrontInput');
+      const earnReadout = document.getElementById('channelOwnerEarningsReadout');
+      if (monToggle) monToggle.checked = Boolean(channel.monetizationEnabled);
+      if (feeInput) feeInput.value = String(channel.subscriptionFeeTokens || 100);
+      if (storeInput) storeInput.value = channel.storefrontUrl || '';
+      if (earnReadout) earnReadout.textContent = `${Number(channel.totalRevenueTokens) || 0} TOK Earned`;
     }
 
     async loadChannelFollowersDirectory(channelId) {
@@ -5094,6 +5323,13 @@
       channel.description = nextDesc;
       channel.isPublic = isPublic;
       channel.allowReactions = allowReactions;
+      const monEnabled = Boolean(document.getElementById('channelSettingMonetizationToggle')?.checked);
+      const feeParsed = parseInt(document.getElementById('channelSettingVipFeeInput')?.value || '100', 10);
+      const nextFee = monEnabled ? Math.max(10, Number.isFinite(feeParsed) ? feeParsed : 100) : 0;
+      const nextStoreUrl = (document.getElementById('channelSettingStorefrontInput')?.value || '').trim();
+      channel.monetizationEnabled = monEnabled;
+      channel.subscriptionFeeTokens = nextFee;
+      channel.storefrontUrl = nextStoreUrl;
       this.saveChannels();
 
       const fsRef = _getChannelFsRef('channels', channel.id);
@@ -5105,6 +5341,9 @@
             description: channel.description,
             isPublic: channel.isPublic,
             allowReactions: channel.allowReactions,
+            monetizationEnabled: channel.monetizationEnabled,
+            subscriptionFeeTokens: channel.subscriptionFeeTokens,
+            storefrontUrl: channel.storefrontUrl || null,
             updatedAt: fsRef.timestamp()
           }, { merge: true });
         } catch (_) {}

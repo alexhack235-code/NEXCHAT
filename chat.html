@@ -1542,6 +1542,7 @@
       <!-- CHAT LIST VIEW -->
       <div id="chatListView" class="chat-list-view">
         <script>if (window.__NEX_PREPAINT_STATE__ && window.__NEX_PREPAINT_STATE__.bgUrl) { var clv = document.getElementById('chatListView'); if (clv) clv.classList.add('has-chatlist-wallpaper'); }</script>
+        <div id="error-console" class="error-console-banner" role="alert" aria-live="assertive" style="display:none; margin:8px 12px 4px; padding:9px 12px; border-radius:10px; font-size:12.5px; align-items:center; gap:8px; border:1px solid rgba(255,255,255,0.15); background:#12161f; color:#f1f5f9;"></div>
         <!-- WhatsApp-Style Full-Width Rounded Search Pill Container -->
         <div id="chatSearchContainer" class="chat-search-container search-container">
           <div class="chat-search-pill-wrapper">
@@ -1726,6 +1727,7 @@
 
       <!-- CHAT DETAIL VIEW -->
       <div id="chatDetailView" class="chat-detail-view chat-page chat-container" style="display: none;">
+        <div id="chatCacheStatusBanner" class="nex-offline-cache-banner" role="status" aria-live="polite" style="display:none; padding:7px 14px; font-size:12px; background:#12161f; border-bottom:1px solid rgba(245,158,11,0.4); color:#fde68a; align-items:center; justify-content:space-between; gap:8px; flex-shrink:0;"></div>
         <!-- Chat Header -->
         <div class="chat-detail-header">
           <button id="backBtn" class="back-btn" title="Back to chats"><i class="fa-solid fa-arrow-left"></i></button>
@@ -3623,9 +3625,10 @@
                   <button id="copyUIDBtn" class="btn-primary" style="width: 100%; margin-top: 6px;"><i class="fa-solid fa-copy"></i> Copy UID</button>
                 </div>
 
-                <div class="settings-card" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="settings-card" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
                   <button id="changePasswordBtn" class="btn-secondary"><i class="fa-solid fa-key"></i> Change Password</button>
                   <button id="clearCacheBtn" class="btn-secondary"><i class="fa-solid fa-broom"></i> Clear Cache</button>
+                  <button id="clearDataBtn" class="btn-secondary"><i class="fa-solid fa-trash-can"></i> Clear Data</button>
                 </div>
 
                 <div class="settings-card">
@@ -6323,6 +6326,34 @@
                     <option value="safe">Security & Strict Mode</option>
                   </select>
                   <button id="saveAiModelBtn" class="btn-primary" style="display: none;"><i class="fa-solid fa-floppy-disk"></i> Apply Model Profile</button>
+                </div>
+
+                <!-- ChronEX Local Model Connection -->
+                <div class="settings-card" id="chronexLocalModelSettings">
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+                    <div>
+                      <strong>Local model on this device</strong>
+                      <p style="font-size: 11px; color: var(--text-muted); margin: 4px 0 0 0;">
+                        Connect ChronEX AI to an installed Ollama model. Local-only mode keeps prompts off cloud providers.
+                      </p>
+                    </div>
+                    <span id="ollamaModelStatus" role="status" aria-live="polite" style="font-size: 11px; color: var(--text-muted);">Not connected</span>
+                  </div>
+                  <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px;">
+                    <label for="chronexAiProvider" class="sr-only">AI provider</label>
+                    <select id="chronexAiProvider" class="settings-select" style="min-width: 180px;">
+                      <option value="auto">Cloud / automatic</option>
+                      <option value="ollama">Local model only</option>
+                    </select>
+                    <label for="chronexOllamaModel" class="sr-only">Installed local model</label>
+                    <select id="chronexOllamaModel" class="settings-select" style="min-width: 220px; flex: 1;">
+                      <option value="">Refresh installed models</option>
+                    </select>
+                    <button type="button" id="refreshOllamaModelsBtn" class="btn-primary">Find local models</button>
+                  </div>
+                  <p style="font-size: 10px; color: var(--text-muted); margin: 8px 0 0 0;">
+                    Requires Ollama running on this device and NEXCHAT opened locally or in the desktop app. Local-only mode does not fall back to Gemini/OpenAI.
+                  </p>
                 </div>
 
                 <!-- Neural Flux & Creativity Index Slider -->
@@ -12851,6 +12882,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <i class="fa-solid fa-feather-pointed"></i>
 </button>
 
+<script src="src/js/nex-offline-bootstrap.js"></script>
 <script type="module" src="chat.js"></script>
 <script type="module" src="chat2.js"></script>
 <script type="module" src="src/js/nex-mobile-audit-runtime.js?v=1.0"></script>
