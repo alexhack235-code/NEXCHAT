@@ -98,6 +98,7 @@
   <link rel="stylesheet" href="css/layout-declutter.css?v=12.0">
   <link rel="stylesheet" href="css/status-elite-suite.css?v=13.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/my-status-details.css?v=1.0">
   <style id="globalDropMobileStyles">
     @media (max-width: 899px) {
       .x-composer {
@@ -632,6 +633,9 @@
                 <span class="status-item-label status-card-name">My status</span>
                 <span class="status-item-hint status-card-subtext">Tap to add status update</span>
               </div>
+              <button type="button" id="myStatusDetailsQuickBtn" class="my-status-details-pill" style="display:none;position:absolute;top:8px;right:8px;z-index:4;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);background:rgba(18,20,23,0.82);color:#00e676;font-size:11px;font-weight:700;cursor:pointer;" title="My status details" onclick="event.stopPropagation(); if(window.openMyStatusDetailsModal) window.openMyStatusDetailsModal();">
+                <i class="fa-solid fa-chart-simple"></i> Details
+              </button>
             </div>
 
             <!-- 2. Other Statuses rendered horizontally here -->
@@ -12883,6 +12887,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 </button>
 
 <script src="src/js/nex-offline-bootstrap.js"></script>
+<script src="src/js/my-status-details.js"></script>
 <script type="module" src="chat.js"></script>
 <script type="module" src="chat2.js"></script>
 <script type="module" src="src/js/nex-mobile-audit-runtime.js?v=1.0"></script>

@@ -1124,6 +1124,14 @@
     }
 
     async openViewersDrawer() {
+      const currentSlide = window.currentStatusSlide || null;
+      if (typeof window.openMyStatusDetailsModal === 'function') {
+        if (typeof window.setStoryPaused === 'function') {
+          window.setStoryPaused(true);
+        }
+        window.openMyStatusDetailsModal(currentSlide?.id || null);
+        return;
+      }
       const drawer = document.getElementById('statusViewersDrawer');
       if (!drawer) return;
       drawer.style.display = 'flex';
@@ -1141,7 +1149,6 @@
 
       // Current active slide inspection
       let viewers = [];
-      const currentSlide = window.currentStatusSlide || null;
 
       if (currentSlide && currentSlide.viewersList && Array.isArray(currentSlide.viewersList)) {
         viewers = currentSlide.viewersList;

@@ -276,11 +276,23 @@ export async function loadMessagesFromCache(chatId) {
 export async function saveMessagesToCache(chatId, messages) {
   if (!chatId || !Array.isArray(messages)) return [];
   const sanitized = sanitizeSerializable(messages.slice(-200)) || [];
+  const stripInline = (list) => list.map((m) => {
+    if (!m || typeof m !== 'object') return m;
+    const copy = { ...m };
+    if (copy.attachment && typeof copy.attachment === 'object') {
+      const att = { ...copy.attachment };
+      if (typeof att.downloadURL === 'string' && att.downloadURL.startsWith('data:') && att.downloadURL.length > 2048) att.downloadURL = '';
+      if (typeof att.url === 'string' && att.url.startsWith('data:') && att.url.length > 2048) att.url = '';
+      copy.attachment = att;
+    }
+    return copy;
+  });
+  const compact = stripInline(sanitized.slice(-40));
   try {
-    localStorage.setItem(`nexchat_messages_${chatId}`, JSON.stringify(sanitized.slice(-80)));
+    localStorage.setItem(`nexchat_messages_${chatId}`, JSON.stringify(compact));
   } catch (_) {
     try {
-      localStorage.setItem(`nexchat_messages_${chatId}`, JSON.stringify(sanitized.slice(-30)));
+      localStorage.setItem(`nexchat_messages_${chatId}`, JSON.stringify(compact.slice(-15)));
     } catch (__) {}
   }
   const db = await openCacheEngineDB();

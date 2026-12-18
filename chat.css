@@ -4108,8 +4108,10 @@ body.light-theme .groups-header {
   }
 
   .top-header {
-    padding: 0 12px;
-    height: var(--header-height);
+    padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+    height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+    min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+    box-sizing: border-box;
     overflow: visible !important;
   }
 
@@ -4169,10 +4171,10 @@ body.light-theme .groups-header {
   }
 
   .chat-detail-header {
-    height: 60px;
-    min-height: 60px;
-    padding: 0 12px;
-    padding-top: env(safe-area-inset-top, 0px);
+    height: calc(60px + env(safe-area-inset-top, 0px));
+    min-height: calc(60px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+    box-sizing: border-box;
   }
 
   .message-input-area {
@@ -4623,13 +4625,13 @@ body:not(.dark-mode) .whatsapp-updates-container {
 
 /* --- Top App Bar --- */
 .status-top-appbar.updates-top-appbar {
-  height: 60px;
-  min-height: 60px;
+  height: calc(60px + env(safe-area-inset-top, 0px));
+  min-height: calc(60px + env(safe-area-inset-top, 0px));
   background: #0b141a;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
   box-sizing: border-box;
   position: sticky;
   top: 0;
@@ -5347,13 +5349,14 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
   left: 0;
   right: 0;
   z-index: 50;
-  padding: 12px 14px 28px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) max(14px, env(safe-area-inset-right, 0px)) 24px max(14px, env(safe-area-inset-left, 0px));
   background: linear-gradient(180deg, rgba(6, 9, 14, 0.95) 0%, rgba(6, 9, 14, 0.6) 65%, transparent 100%);
   display: flex;
   flex-direction: column;
   gap: 10px;
   transition: opacity 0.2s ease;
   pointer-events: auto;
+  box-sizing: border-box;
 }
 
 .status-viewer-progress-container,
@@ -5404,7 +5407,25 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
   flex-direction: row !important;
   align-items: center !important;
   gap: 10px !important;
+  flex: 1 1 0% !important;
   min-width: 0 !important;
+  overflow: hidden !important;
+}
+.status-viewer-meta {
+  min-width: 0 !important;
+  overflow: hidden !important;
+}
+.status-viewer-name-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+}
+.status-viewer-name {
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 100% !important;
 }
 
 .status-viewer-icon-btn,
@@ -10434,9 +10455,11 @@ html[data-chat-size="extra-large"] .nex-msg-text {
     flex-shrink: 0 !important;
   }
   .chat-detail-header {
-    height: 60px !important;
-    min-height: 60px !important;
-    padding: 0 12px !important;
+    height: calc(60px + env(safe-area-inset-top, 0px)) !important;
+    min-height: calc(60px + env(safe-area-inset-top, 0px)) !important;
+    padding: env(safe-area-inset-top, 0px) max(10px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px)) !important;
+    box-sizing: border-box !important;
+    gap: 6px !important;
     position: relative !important;
     z-index: 20 !important;
   }
@@ -10544,18 +10567,53 @@ html[data-chat-size="extra-large"] .nex-msg-text {
     display: flex !important;
     align-items: center !important;
     justify-content: flex-end !important;
-    gap: 6px !important;
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+  }
+  .chat-detail-header-actions .header-icon-btn,
+  .chat-detail-header-actions .three-dots-menu,
+  .chat-detail-header .back-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
     flex-shrink: 0 !important;
   }
   .chat-header-profile {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    margin-left: 2px !important;
+    gap: 10px !important;
+    overflow: hidden !important;
+  }
+  .chat-header-profile .header-text {
+    flex: 1 1 0% !important;
     min-width: 0 !important;
     overflow: hidden !important;
   }
+  .chat-header-profile .chat-title-lock-row {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
   #chatName {
+    font-size: clamp(14px, 4vw, 16px) !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+  #statusText {
+    font-size: 12px !important;
     white-space: nowrap !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     max-width: 100% !important;
+    display: block !important;
+    margin: 0 !important;
   }
 }
 

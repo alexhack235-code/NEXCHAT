@@ -1,0 +1,651 @@
+/* ============================================================================
+   NEXCHAT MY STATUS DETAILS VIEWER
+   Premium dark-mode (#121417 / #1A1E22) status analytics & management screen
+   ============================================================================ */
+
+.nex-msd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9850;
+  background: #121417;
+  color: #f8fafc;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  display: none;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+  --nex-status-glow-alpha: 0.22;
+}
+
+.nex-msd-overlay[data-glow="off"] {
+  --nex-status-glow-alpha: 0;
+}
+
+.nex-msd-overlay[data-glow="low"] {
+  --nex-status-glow-alpha: 0.18;
+}
+
+.nex-msd-overlay[data-glow="high"] {
+  --nex-status-glow-alpha: 0.45;
+}
+
+.nex-msd-overlay.is-open {
+  display: flex;
+}
+
+/* Top Bar (#1A1E22 charcoal with notch safe area) */
+.nex-msd-topbar {
+  background: #1A1E22;
+  height: calc(56px + env(safe-area-inset-top, 0px));
+  min-height: calc(56px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.nex-msd-top-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #f1f5f9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.nex-msd-top-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #00e676;
+}
+
+.nex-msd-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.2px;
+  margin: 0;
+}
+
+/* Scrollable body */
+.nex-msd-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Carousel Section */
+.nex-msd-carousel-wrap {
+  background: #1A1E22;
+  padding: 12px 0 16px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.nex-msd-carousel {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 4px 16px 14px 16px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.nex-msd-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+/* Reusable StatusCard (110 x 180px, 16px radius) */
+.nex-msd-card-slot {
+  position: relative;
+  flex: 0 0 110px;
+  width: 110px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  scroll-snap-align: center;
+}
+
+.nex-msd-card {
+  position: relative;
+  width: 110px;
+  height: 180px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #23282e;
+  border: 2px solid rgba(255, 255, 255, 0.09);
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.72;
+  transform: scale(0.97);
+  transition: opacity 0.22s ease, transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+  box-sizing: border-box;
+}
+
+.nex-msd-card.is-selected {
+  opacity: 1;
+  transform: scale(1);
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 22px rgba(0, 230, 118, var(--nex-status-glow-alpha));
+}
+
+.nex-msd-card.is-expired {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.nex-msd-card-pointer {
+  width: 0;
+  height: 0;
+  margin-top: 6px;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 7px solid rgba(255, 255, 255, 0.85);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.nex-msd-card-slot.is-selected .nex-msd-card-pointer {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.nex-msd-card-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nex-msd-card-text-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #ffffff;
+  text-align: center;
+  word-break: break-word;
+  overflow: hidden;
+}
+
+.nex-msd-card-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, transparent 38%, rgba(0, 0, 0, 0.72) 100%);
+  pointer-events: none;
+}
+
+/* Top-left 15TB Cloud Backup Indicator */
+.nex-msd-cloud-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(18, 20, 23, 0.72);
+  color: #38bdf8;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+/* Top-right 24h Expiry Timer Ring */
+.nex-msd-expiry-ring {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 20, 23, 0.72);
+  border-radius: 50%;
+}
+
+.nex-msd-expiry-ring svg {
+  width: 24px;
+  height: 24px;
+  transform: rotate(-90deg);
+}
+
+.nex-msd-expiry-label {
+  position: absolute;
+  font-size: 7.5px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.2px;
+}
+
+/* Bottom Card Metrics */
+.nex-msd-card-bottom {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  z-index: 2;
+}
+
+.nex-msd-views-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+.nex-msd-card-react {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(18, 20, 23, 0.75);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #00e676;
+}
+
+/* Add Status Card (last item in carousel) */
+.nex-msd-add-card {
+  width: 110px;
+  height: 180px;
+  border-radius: 16px;
+  background: #23282e;
+  border: 1.5px dashed rgba(255, 255, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  padding: 10px;
+  color: #ffffff;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+  box-sizing: border-box;
+}
+
+.nex-msd-add-card:hover {
+  border-color: #00e676;
+  background: #282e35;
+}
+
+.nex-msd-add-avatar-wrap {
+  position: relative;
+  width: 52px;
+  height: 52px;
+}
+
+.nex-msd-add-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+}
+
+.nex-msd-add-plus {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #00e676;
+  color: #07120c;
+  border: 2px solid #23282e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.nex-msd-add-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+  text-align: center;
+}
+
+/* Exclusive Twist 1: Glow Control Slider */
+.nex-msd-glow-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 16px 0 16px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.nex-msd-glow-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.nex-msd-glow-label i {
+  color: #00e676;
+}
+
+.nex-msd-glow-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  max-width: 220px;
+}
+
+.nex-msd-glow-range {
+  flex: 1 1 auto;
+  accent-color: #00e676;
+  cursor: pointer;
+  height: 4px;
+}
+
+.nex-msd-glow-value {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #00e676;
+  min-width: 34px;
+  text-align: right;
+}
+
+/* Middle Section: PrivacyPill + Viewers */
+.nex-msd-middle {
+  flex: 1 1 auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nex-msd-privacy-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nex-msd-privacy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #202429;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.nex-msd-privacy-pill i {
+  color: #9aa0a6;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.nex-msd-privacy-pill span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nex-msd-menu-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.nex-msd-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.nex-msd-menu-dropdown {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  min-width: 175px;
+  background: #1f242b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  padding: 6px;
+  display: none;
+  flex-direction: column;
+  z-index: 20;
+}
+
+.nex-msd-menu-dropdown.is-open {
+  display: flex;
+}
+
+.nex-msd-menu-item {
+  border: none;
+  background: transparent;
+  color: #f1f5f9;
+  font-size: 13.5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.nex-msd-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.nex-msd-menu-item.is-danger {
+  color: #f87171;
+}
+
+.nex-msd-divider {
+  height: 1px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+/* Viewers List */
+.nex-msd-viewers-heading {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 2px 0 4px 0;
+}
+
+.nex-msd-viewers-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 34px 16px;
+  color: #9aa0a6;
+  font-size: 14px;
+  text-align: center;
+  gap: 6px;
+}
+
+.nex-msd-viewers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nex-msd-viewer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.nex-msd-viewer-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.nex-msd-viewer-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.nex-msd-viewer-avatar-wrap {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.nex-msd-viewer-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.nex-msd-viewer-react-badge {
+  position: absolute;
+  left: -3px;
+  bottom: -2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #121417;
+  border: 1.5px solid #202429;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+}
+
+.nex-msd-viewer-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nex-msd-viewer-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nex-msd-viewer-time {
+  font-size: 12px;
+  color: #9aa0a6;
+}
+
+.nex-msd-viewer-reply-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nex-msd-viewer-reply-btn:hover {
+  background: rgba(0, 230, 118, 0.16);
+  color: #00e676;
+}
+
+/* Bottom Footer */
+.nex-msd-footer {
+  padding: 14px 20px 18px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: #121417;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.nex-msd-footer i {
+  font-size: 12px;
+  color: #9aa0a6;
+  flex-shrink: 0;
+}
+
+.nex-msd-footer-text {
+  font-size: 12px;
+  color: #9aa0a6;
+  line-height: 1.4;
+}
+
+.nex-e2ee-green {
+  color: #00e676;
+  font-weight: 600;
+}

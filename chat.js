@@ -1654,6 +1654,7 @@ const previewEl = item.querySelector('.chat-preview');
   } catch (_) {}
 }
 window.restoreContactListPreview = restoreContactListPreview;
+let _lastFirestoreTypingSentAt = 0;
 function broadcastUserAction(actionType, targetChatId = null) {
   const isActionActive = actionType && actionType !== 'idle';
   const targetId = targetChatId || currentChatUser;
@@ -1663,8 +1664,13 @@ const curUid = myUID || window.myUID || (auth && auth.currentUser ? auth.current
 if (typeof broadcastTyping === 'function') {
     broadcastTyping(isActionActive, targetId, actionType || 'typing');
   }
+const now = Date.now();
+if (isActionActive && now - _lastFirestoreTypingSentAt < 2800) {
+  return;
+}
+_lastFirestoreTypingSentAt = now;
 const typingRef = getTypingDocRef(targetId, currentChatType);
-  if (typingRef) {
+  if (typingRef && (!isActionActive || typeof navigator === 'undefined' || navigator.onLine !== false)) {
     setDoc(typingRef, {
       typingUsersMap: {
         [curUid]: {
@@ -25522,8 +25528,10 @@ if (myBgPreview && !myCircle?.classList.contains('has-status')) {
     }
 // Check if current user has an active status
 const myGroup = (myUID && userGroupsMap.has(myUID)) ? userGroupsMap.get(myUID) : null;
+let _myStatusQuickDetailsBtn = document.getElementById('myStatusDetailsQuickBtn');
 if (myGroup) {
       if (myCircle) myCircle.classList.add('has-status');
+      if (_myStatusQuickDetailsBtn) _myStatusQuickDetailsBtn.style.display = 'inline-flex';
       const latestSlide = myGroup.slides[myGroup.slides.length - 1];
 if (myBgPreview && latestSlide?.mediaUrl) {
         myBgPreview.src = latestSlide.mediaUrl;
@@ -25537,6 +25545,7 @@ if (mySubtext) {
       }
     } else {
       if (myCircle) myCircle.classList.remove('has-status');
+      if (_myStatusQuickDetailsBtn) _myStatusQuickDetailsBtn.style.display = 'none';
       const mySubtext = myCircle?.querySelector('.status-card-subtext');
 if (mySubtext) mySubtext.textContent = 'Tap to add status update';
     }
@@ -26037,6 +26046,34 @@ function viewStatusGroup(groupIndex) {
 }
 window.viewStatusGroup = viewStatusGroup;
 window.showCurrentStorySlide = showCurrentStorySlide;
+window.fetchStatusSlideViewers = async function (slideId) {
+  if (!slideId || !db || !navigator.onLine) return [];
+  try {
+    const snap = await getDocs(collection(db, 'statuses', slideId, 'views'));
+    const list = [];
+    snap.forEach((docSnap) => {
+      list.push({ id: docSnap.id, uid: docSnap.id, ...docSnap.data() });
+    });
+    return list;
+  } catch (_) {
+    return [];
+  }
+};
+window.deleteMyStatusById = async function (slideId) {
+  if (!slideId || !db) return false;
+  if (!confirm('Are you sure you want to delete this status update?')) return false;
+  try {
+    await deleteDoc(doc(db, 'statuses', slideId));
+    showNotif('Status update deleted', 'success', 2200);
+    window._lastStatusFeedSignature = null;
+    if (typeof loadStatusFeed === 'function') loadStatusFeed();
+    return true;
+  } catch (err) {
+    console.error('Delete status error:', err);
+    showNotif('Could not delete status update', 'error', 3000);
+    return false;
+  }
+};
 function showCurrentStorySlide() {
   const modal = document.getElementById('statusViewerModal');
 if (!modal) return;
@@ -27005,6 +27042,19 @@ if (modal && !modal.dataset.closeObserverBound && typeof MutationObserver !== 'u
   closeObs.observe(modal, {
     attributes: true,
     attributeFilter: ['style', 'hidden', 'aria-hidden', 'data-nex-modal-closed', 'class']
+  });
+}
+
+const ownViewsBadge = document.getElementById('statusViewerViewsBadge');
+if (ownViewsBadge && !ownViewsBadge.dataset.msdBound) {
+  ownViewsBadge.dataset.msdBound = 'true';
+  ownViewsBadge.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const slide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+    if (typeof window.openMyStatusDetailsModal === 'function') {
+      setStoryPaused(true);
+      window.openMyStatusDetailsModal(slide?.id || null);
+    }
   });
 }
 
@@ -28710,24 +28760,25 @@ cmdObj.action();
       });
 slashMenu.style.display = 'block';
     }
-let slashFilterTimeout = null;
-messageInput.addEventListener('input', () => {
+    let slashFilterTimeout = null;
+    let typingTriggerTimeout = null;
+    messageInput.addEventListener('input', () => {
       autoResize();
-updateSendButtons();
-// Offload typing presence to microtask queue
-queueMicrotask(() => {
+      updateSendButtons();
+      if (typingTriggerTimeout) clearTimeout(typingTriggerTimeout);
+      typingTriggerTimeout = setTimeout(() => {
         handleTypingInputEvent();
-      });
-// Debounce slash command processing by 60ms
-if (slashFilterTimeout) clearTimeout(slashFilterTimeout);
-      const val = messageInput.value.trim();
-if (val.startsWith('/')) {
+      }, 150);
+      // Debounce slash command processing by 60ms
+      if (slashFilterTimeout) clearTimeout(slashFilterTimeout);
+      const rawVal = messageInput.value;
+      if (rawVal.length > 0 && rawVal.trimStart().startsWith('/')) {
         slashFilterTimeout = setTimeout(() => {
           const query = messageInput.value.trim().toLowerCase();
           const matches = SLASH_COMMANDS.filter(c => c.cmd.toLowerCase().startsWith(query) || c.name.toLowerCase().includes(query.slice(1)));
-renderSlashMenu(matches);
+          renderSlashMenu(matches);
         }, 60);
-      } else {
+      } else if (slashMenu && slashMenu.style.display !== 'none') {
         hideSlashMenu();
       }
     }, { passive: true });

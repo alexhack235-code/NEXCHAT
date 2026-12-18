@@ -9,6 +9,121 @@
   var _memoryMediaUrlMap = new Map();
   var _inFlightMediaDownloads = new Map();
 
+  function pruneLocalStorageForQuota(protectedKey) {
+    try {
+      var keysToDrop = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k === protectedKey) continue;
+        if (k.indexOf('nex_vcache_') === 0 || k.indexOf('nexchat_media_') === 0 || k.indexOf('nex_offline_analytics') === 0) {
+          keysToDrop.push(k);
+        }
+      }
+      keysToDrop.forEach(function (k) { try { localStorage.removeItem(k); } catch (_) {} });
+      var msgKeys = [];
+      for (var j = 0; j < localStorage.length; j++) {
+        var mk = localStorage.key(j);
+        if (!mk || mk === protectedKey) continue;
+        if (mk.indexOf('nexchat_messages_') === 0 || mk.indexOf('chronex_history_') === 0 || mk.indexOf('nex_cached_contacts_') === 0) {
+          msgKeys.push({ k: mk, len: (localStorage.getItem(mk) || '').length });
+        }
+      }
+      msgKeys.sort(function (a, b) { return b.len - a.len; });
+      msgKeys.slice(0, Math.ceil(msgKeys.length / 2)).forEach(function (item) {
+        try { localStorage.removeItem(item.k); } catch (_) {}
+      });
+    } catch (_) {}
+  }
+
+  function stripLargeDataUris(val, depth) {
+    var d = typeof depth === 'number' ? depth : 0;
+    if (d > 5 || val == null) return val;
+    if (typeof val === 'string') {
+      if (val.indexOf('data:') === 0 && val.length > 2048) return '';
+      return val;
+    }
+    if (Array.isArray(val)) {
+      return val.map(function (x) { return stripLargeDataUris(x, d + 1); });
+    }
+    if (typeof val === 'object') {
+      var copy = {};
+      var keys = Object.keys(val);
+      for (var i = 0; i < keys.length; i++) {
+        copy[keys[i]] = stripLargeDataUris(val[keys[i]], d + 1);
+      }
+      return copy;
+    }
+    return val;
+  }
+
+  // Install global Quota-Safe localStorage.setItem & native /api Fetch Router
+  if (typeof global !== 'undefined' && global.Storage && global.Storage.prototype && !global.__nexQuotaGuardInstalled) {
+    global.__nexQuotaGuardInstalled = true;
+    var origSetItem = global.Storage.prototype.setItem;
+    global.Storage.prototype.setItem = function (key, value) {
+      try {
+        return origSetItem.call(this, key, value);
+      } catch (err) {
+        var msg = (err && (err.name + ' ' + err.message)) || '';
+        if (msg.indexOf('QuotaExceeded') !== -1 || err?.code === 22 || err?.code === 1014 || msg.toLowerCase().indexOf('quota') !== -1) {
+          if (this === global.localStorage) {
+            pruneLocalStorageForQuota(key);
+            try {
+              var compactVal = String(value || '');
+              if (compactVal.length > 65000 && (String(key).indexOf('nexchat_messages_') === 0 || String(key).indexOf('chronex_history_') === 0)) {
+                var arr = JSON.parse(compactVal);
+                if (Array.isArray(arr)) compactVal = JSON.stringify(stripLargeDataUris(arr.slice(-15)));
+              }
+              return origSetItem.call(this, key, compactVal);
+            } catch (_) {
+              return;
+            }
+          }
+          return;
+        }
+        throw err;
+      }
+    };
+  }
+
+  if (typeof global !== 'undefined' && typeof global.fetch === 'function' && !global.__nexFetchGuardInstalled) {
+    global.__nexFetchGuardInstalled = true;
+    var origFetch = global.fetch.bind(global);
+    global.fetch = function (input, init) {
+      var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      var resolvedInput = input;
+      try {
+        var portNum = Number(global.location && global.location.port ? global.location.port : 0);
+        var isCapOrLocal = Boolean(
+          (global.Capacitor && typeof global.Capacitor.isNativePlatform === 'function' && global.Capacitor.isNativePlatform()) ||
+          (global.location && (global.location.protocol === 'capacitor:' || global.location.protocol === 'ionic:' || global.location.protocol === 'file:')) ||
+          (global.location && global.location.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549)
+        );
+        if (isCapOrLocal && typeof input === 'string' && input.indexOf('/api/') === 0) {
+          reqUrl = 'https://nexchat-drab.vercel.app' + input;
+          resolvedInput = reqUrl;
+        }
+      } catch (_) {}
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && typeof reqUrl === 'string' && /^https?:\/\//i.test(reqUrl)) {
+        return Promise.resolve(new Response(JSON.stringify({ offline: true, ok: false }), {
+          status: 503,
+          statusText: 'Offline',
+          headers: { 'Content-Type': 'application/json' }
+        }));
+      }
+      return origFetch(resolvedInput, init).catch(function (err) {
+        if (typeof reqUrl === 'string' && (reqUrl.indexOf('/api/email-status') !== -1 || reqUrl.indexOf('/api/notify') !== -1 || reqUrl.indexOf('ipify.org') !== -1)) {
+          return new Response(JSON.stringify({ offline: true, ok: false }), {
+            status: 503,
+            statusText: 'Network Unavailable',
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        throw err;
+      });
+    };
+  }
+
   function safeJsonParse(raw, fallback) {
     if (!raw || typeof raw !== 'string') return fallback;
     try {
@@ -314,11 +429,12 @@
   function saveMessagesToCache(chatId, messages) {
     if (!chatId || !Array.isArray(messages)) return Promise.resolve([]);
     var sanitized = sanitizeSerializable(messages.slice(-200)) || [];
+    var compactForLocal = stripLargeDataUris(sanitized.slice(-40));
     try {
-      localStorage.setItem('nexchat_messages_' + chatId, JSON.stringify(sanitized.slice(-80)));
+      localStorage.setItem('nexchat_messages_' + chatId, JSON.stringify(compactForLocal));
     } catch (_) {
       try {
-        localStorage.setItem('nexchat_messages_' + chatId, JSON.stringify(sanitized.slice(-30)));
+        localStorage.setItem('nexchat_messages_' + chatId, JSON.stringify(compactForLocal.slice(-15)));
       } catch (__) {}
     }
     return openCacheEngineDB().then(function (db) {
@@ -679,8 +795,16 @@
     if (welcomePanel) welcomePanel.style.setProperty('display', 'none', 'important');
     if (detailView) detailView.style.setProperty('display', 'flex', 'important');
 
-    var headerName = document.getElementById('activeChatName') || document.getElementById('chatName');
-    if (headerName) headerName.textContent = chatName || 'Cached Chat';
+    var headerNameEl = document.getElementById('chatName');
+    if (headerNameEl) headerNameEl.textContent = chatName || 'Cached Chat';
+    var legacyHeaderNameEl = document.getElementById('activeChatName');
+    if (legacyHeaderNameEl) legacyHeaderNameEl.textContent = chatName || 'Cached Chat';
+    var statusTextEl = document.getElementById('statusText');
+    if (statusTextEl && !statusTextEl.textContent.trim()) {
+      statusTextEl.textContent = (typeof navigator !== 'undefined' && !navigator.onLine) ? 'offline' : 'online';
+    }
+    var chatPicEl = document.getElementById('chatProfilePic');
+    if (chatPicEl && chatPic) chatPicEl.src = chatPic;
     var activeHdr = document.getElementById('activeChatHeader');
     if (activeHdr) activeHdr.style.display = 'flex';
 
