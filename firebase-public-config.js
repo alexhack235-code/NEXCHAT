@@ -1,3 +1,13 @@
+/**
+ * Firebase Console > Authentication > Settings > Authorized domains:
+ * Make sure ALL of the following domains are added:
+ *   - nexchat-47326.firebaseapp.com
+ *   - nexchat-47326.web.app
+ *   - nexchat-drab.vercel.app
+ *   - localhost
+ * (Also ensure GitHub OAuth App Authorization callback URL is:
+ *  https://nexchat-47326.firebaseapp.com/__/auth/handler)
+ */
 export const firebaseConfig = {
   apiKey: "AIzaSyCfT1UFmoGSAanbIDTLYGeFfPE7uCa74Fw",
   authDomain: "nexchat-47326.firebaseapp.com",

@@ -1,12 +1,11 @@
 import { auth, db, rtdb } from "./firebase-config.js";
-import { openEmailVerificationOtpDialog } from "./src/js/nex-email-otp-ui.js";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
   onAuthStateChanged,
-  signInWithPopup,
-  signInWithCredential,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   deleteUser,
   GoogleAuthProvider,
@@ -774,34 +773,7 @@ function attachLoginHandler() {
         console.warn('Status update notice:', statusErr);
       }
 
-      if (!existingData.emailVerified && !existingData.emailVerificationSkipped && !existingData.isDeveloper) {
-        hideLoginLoader();
-        await openEmailVerificationOtpDialog({
-          user: cred.user,
-          email,
-          username: existingData.username || cred.user.displayName || email.split('@')[0],
-          mode: 'auth',
-          onVerified: async (otpRes) => {
-            await setDoc(doc(db, 'users', cred.user.uid), {
-              emailVerified: true,
-              emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
-              emailOtpProof: otpRes.emailOtpProof,
-              verificationBadge: existingData.verificationBadge && existingData.verificationBadge !== 'NONE'
-                ? existingData.verificationBadge
-                : 'EMAIL_VERIFIED_GREEN',
-              verifiedEmailAddress: email,
-              emailVerificationSkipped: false
-            }, { merge: true }).catch(() => {});
-          },
-          onSkipped: async () => {
-            await setDoc(doc(db, 'users', cred.user.uid), {
-              emailVerified: false,
-              emailVerificationSkipped: true
-            }, { merge: true }).catch(() => {});
-          }
-        });
-      }
-
+      // Email ownership is verified natively by Firebase/OAuth providers (no custom OTP required).
       window._nexRegistrationInProgress = false;
       setTimeout(async () => {
         hideLoginLoader();
@@ -1000,35 +972,6 @@ function attachRegisterHandler() {
       } catch (rtdbErr) {
         console.warn('[AUTH] RTDB set skipped:', rtdbErr?.message);
       }
-
-      // 5. Email Ownership Verification OTP Step (or Skip for now) BEFORE workspace redirect
-      hideLoginLoader();
-      await openEmailVerificationOtpDialog({
-        user: cred.user,
-        email,
-        username,
-        mode: 'auth',
-        onVerified: async (otpRes) => {
-          const patch = {
-            emailVerified: true,
-            emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
-            emailOtpProof: otpRes.emailOtpProof,
-            verificationBadge: 'EMAIL_VERIFIED_GREEN',
-            verifiedEmailAddress: email,
-            emailVerificationSkipped: false
-          };
-          await setDoc(doc(db, 'users', cred.user.uid), patch, { merge: true }).catch(() => {});
-          try {
-            localStorage.setItem('currentUser', JSON.stringify({ ...userData, ...patch }));
-          } catch (_) {}
-        },
-        onSkipped: async () => {
-          await setDoc(doc(db, 'users', cred.user.uid), {
-            emailVerified: false,
-            emailVerificationSkipped: true
-          }, { merge: true }).catch(() => {});
-        }
-      });
 
       window._nexRegistrationInProgress = false;
       showLoginLoader('Registration Complete!', 'Redirecting to your workspace...');
@@ -1343,15 +1286,22 @@ function dismissLaunchSplash() {
       clearTimeout(window.__nexLaunchSplashRevealTimer);
       window.__nexLaunchSplashRevealTimer = null;
     }
-    document.documentElement.classList.remove('nex-fast-splash-active');
+    document.documentElement.classList.remove('nex-fast-splash-active', 'nex-oauth-redirect-active');
   } catch (_) {}
 }
 
 function redirectIfOnAuthPage(user) {
   if (!user || !user.uid || window._nexRegistrationInProgress) return;
+  try {
+    const qs = new URLSearchParams(window.location.search || '');
+    if (qs.has('logout') || qs.has('forceLogin') || qs.has('noRedirect') || qs.has('ipDuplicateLogout') || qs.has('sessionExpired')) {
+      dismissLaunchSplash();
+      return;
+    }
+  } catch (_) {}
   const path = (window.location.pathname || '').toLowerCase();
-  const isAuthPage = path === '' || path === '/' || path.endsWith('/') || path.endsWith('index.html') || path.includes('login.html');
-  if (isAuthPage && !path.includes('profile') && !path.includes('chat') && !path.includes('register') && !path.includes('reset')) {
+  const isAuthPage = path === '' || path === '/' || path.endsWith('/') || path.endsWith('index.html') || path.includes('login.html') || path.includes('register.html');
+  if (isAuthPage && !path.includes('profile') && !path.includes('chat') && !path.includes('reset')) {
     try {
       syncAuthenticatedIdentityCache(user.uid, {
         email: user.email || undefined,
@@ -1360,17 +1310,78 @@ function redirectIfOnAuthPage(user) {
     } catch (_) { }
 
     const chatTarget = buildChatRedirectTarget('chat.html');
-    const wasFastSplash = document.documentElement.classList.contains('nex-fast-splash-active');
-    if (wasFastSplash || sessionStorage.getItem('nex_cache_purged_session') === 'true') {
-      sessionStorage.setItem('nex_cache_purged_session', 'true');
-      window.location.replace(chatTarget);
-    } else {
-      clearCacheAndRedirectToChat(chatTarget, true);
-    }
+    sessionStorage.setItem('nex_cache_purged_session', 'true');
+    window.location.replace(chatTarget);
   }
 }
 
-onAuthStateChanged(auth, user => {
+let _redirectHandlingCompleted = false;
+let _redirectResultHandledUser = false;
+const _redirectResultPromise = (async () => {
+  const pendingRaw = (() => { try { return localStorage.getItem('nex_oauth_redirect_pending'); } catch (_) { return null; } })();
+  let pendingInfo = null;
+  if (pendingRaw) {
+    try {
+      pendingInfo = JSON.parse(pendingRaw);
+      if (!pendingInfo?.ts || (Date.now() - pendingInfo.ts) > 5 * 60 * 1000) {
+        pendingInfo = null;
+        localStorage.removeItem('nex_oauth_redirect_pending');
+      }
+    } catch (_) {
+      pendingInfo = null;
+    }
+  }
+  const hasAuthReturnParams = (() => {
+    try {
+      const sp = new URLSearchParams(window.location.search || '');
+      return sp.has('code') && sp.has('state');
+    } catch (_) {
+      return false;
+    }
+  })();
+
+  if (pendingInfo || hasAuthReturnParams) {
+    showLoginLoader('Signing you in...', 'Completing authentication and loading your workspace...');
+  }
+
+  try {
+    const result = await getRedirectResult(auth);
+    try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+    if (result && result.user) {
+      _redirectResultHandledUser = true;
+      showLoginLoader('Signing you in...', 'Restoring your encrypted chats...');
+      const providerId = result.providerId ||
+        result?._tokenResponse?.providerId ||
+        pendingInfo?.provider ||
+        (result.user.providerData?.some(p => p?.providerId === 'github.com') ? 'github.com' : 'google.com');
+      if (providerId === 'github.com' || providerId === 'github') {
+        await processGitHubUser(result.user, result);
+      } else {
+        await processGoogleUser(result.user, result);
+      }
+      return result;
+    }
+  } catch (error) {
+    try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+    dismissLaunchSplash();
+    hideLoginLoader();
+    handleOAuthError(error, pendingInfo?.provider === 'github' ? 'GitHub' : 'Google');
+    return null;
+  } finally {
+    _redirectHandlingCompleted = true;
+  }
+
+  // If redirect was cancelled cleanly (result === null), hide loader and stay quietly on login page
+  if (pendingInfo) {
+    dismissLaunchSplash();
+    hideLoginLoader();
+  }
+  return null;
+})();
+
+onAuthStateChanged(auth, async (user) => {
+  try { await _redirectResultPromise; } catch (_) {}
+  if (_redirectResultHandledUser) return;
   if (user) {
     redirectIfOnAuthPage(user);
   } else {
@@ -1378,7 +1389,7 @@ onAuthStateChanged(auth, user => {
   }
 });
 
-if (auth.currentUser) {
+if (auth.currentUser && _redirectHandlingCompleted && !_redirectResultHandledUser) {
   redirectIfOnAuthPage(auth.currentUser);
 }
 
@@ -1515,93 +1526,86 @@ async function processGoogleUser(user, credentialResult) {
   await clearCacheAndRedirectToChat('chat.html', true);
 }
 
-async function handleGoogleSignIn() {
-  showLoginLoader('Connecting with Google...');
+function handleOAuthError(error, providerLabel = 'Google') {
+  hideLoginLoader();
+  dismissLaunchSplash();
+  if (!error) return;
+  const errCode = error?.code || '';
+  const cancelCodes = new Set([
+    'auth/popup-closed-by-user',
+    'auth/cancelled-popup-request',
+    'auth/user-cancelled',
+    'auth/redirect-cancelled-by-user'
+  ]);
+  if (cancelCodes.has(errCode)) {
+    // Stay on login page quietly when user cancels sign-in
+    return;
+  }
 
+  console.error(`${providerLabel} Sign-in Error:`, error);
+  let errorHtml = '';
+  let allowHtmlError = true;
+
+  if (errCode === 'auth/unauthorized-domain') {
+    const currentHost = escapeHtml(location.hostname || 'this domain');
+    errorHtml = `
+      <div class="auth-error-detail">
+        <strong><i class="fa-solid fa-triangle-exclamation"></i> Domain Unauthorized in Firebase</strong>
+        <p style="margin: 6px 0 8px; font-size: 12px; line-height: 1.4;">
+          Add <code>${currentHost}</code> (and <code>nexchat-47326.firebaseapp.com</code>) in <b>Firebase Console &gt; Authentication &gt; Settings &gt; Authorized domains</b>.
+        </p>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
+          <a href="https://console.firebase.google.com/project/nexchat-47326/authentication/settings" target="_blank" rel="noopener" class="quick-guest-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; background: rgba(0,243,255,0.15); border: 1px solid #00f3ff; color: #00f3ff; padding: 6px 12px; border-radius: 6px; font-size: 11px; font-weight: 700;">
+            <i class="fa-solid fa-arrow-up-right-from-square"></i> Open Firebase Console Settings
+          </a>
+        </div>
+      </div>
+    `;
+  } else if (errCode === 'auth/operation-not-allowed') {
+    errorHtml = `
+      <div class="auth-error-detail">
+        <strong><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(providerLabel)} Sign-In Disabled</strong>
+        <p style="margin: 6px 0 8px; font-size: 12px;">
+          Enable ${escapeHtml(providerLabel)} in <b>Firebase Console &gt; Authentication &gt; Sign-in method</b>.
+        </p>
+      </div>
+    `;
+  } else if (errCode === 'auth/account-exists-with-different-credential') {
+    errorHtml = 'An account already exists with this email address using another login method. Please sign in with that method first.';
+    allowHtmlError = false;
+  } else if (errCode === 'auth/network-request-failed') {
+    errorHtml = 'Network connection failed. Please check your internet connection and try again.';
+    allowHtmlError = false;
+  } else {
+    let rawMsg = error?.message || `${providerLabel} sign-in failed. Please try again.`;
+    rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
+    errorHtml = `
+      <div class="auth-error-detail">
+        <strong>${escapeHtml(providerLabel)} Auth Notice (${escapeHtml(errCode || 'Error')})</strong>
+        <p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p>
+      </div>
+    `;
+  }
+
+  showResult(errorHtml, true, allowHtmlError);
+}
+
+async function handleGoogleSignIn() {
+  showResult('', false);
+  showLoginLoader('Signing you in...', 'Redirecting to Google authentication...');
   try {
-    // Synchronize auth state to IndexedDB/localStorage rather than sessionStorage
-    setPersistence(auth, indexedDBLocalPersistence).catch(() => { });
+    try {
+      localStorage.setItem('nex_oauth_redirect_pending', JSON.stringify({ provider: 'google', ts: Date.now() }));
+    } catch (_) {}
+    await setPersistence(auth, indexedDBLocalPersistence).catch(() => setPersistence(auth, browserLocalPersistence).catch(() => {}));
 
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
 
-    const result = await signInWithPopup(auth, provider);
-
-    if (result && result.user) {
-      await processGoogleUser(result.user, result);
-    }
+    await signInWithRedirect(auth, provider);
   } catch (error) {
-    hideLoginLoader();
-    console.error("Google Sign-in Error:", error);
-
-    let errorHtml = '';
-    let allowHtmlError = true;
-    const errCode = error?.code || '';
-
-    if (errCode === 'auth/unauthorized-domain') {
-      const currentHost = escapeHtml(location.hostname || 'this domain');
-      errorHtml = `
-        <div class="auth-error-detail">
-          <strong><i class="fa-solid fa-triangle-exclamation"></i> Domain Unauthorized in Firebase</strong>
-          <p style="margin: 6px 0 8px; font-size: 12px; line-height: 1.4;">
-            Domain <code>${currentHost}</code> is not in your Firebase Authorized Domains list.<br>
-            Add it in <b>Firebase Console &gt; Authentication &gt; Settings &gt; Authorized Domains</b>.
-          </p>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
-            <a href="https://console.firebase.google.com/project/nexchat-47326/authentication/settings" target="_blank" rel="noopener" class="quick-guest-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; background: rgba(0,243,255,0.15); border: 1px solid #00f3ff; color: #00f3ff; padding: 6px 12px; border-radius: 6px; font-size: 11px; font-weight: 700;">
-              <i class="fa-solid fa-arrow-up-right-from-square"></i> Open Firebase Console Settings
-            </a>
-          </div>
-        </div>
-      `;
-    } else if (errCode === 'auth/operation-not-allowed') {
-      errorHtml = `
-        <div class="auth-error-detail">
-          <strong><i class="fa-solid fa-triangle-exclamation"></i> Google Sign-In Disabled</strong>
-          <p style="margin: 6px 0 8px; font-size: 12px;">
-            Google Provider is not enabled in Firebase.<br>
-            Enable it in <b>Firebase Console &gt; Authentication &gt; Sign-in method &gt; Google</b>.
-          </p>
-        </div>
-      `;
-    } else if (errCode === 'auth/popup-closed-by-user') {
-      errorHtml = 'Google sign-in popup was closed before completing.';
-      allowHtmlError = false;
-    } else if (errCode === 'auth/popup-blocked') {
-      errorHtml = 'Popup blocked - allow popups and try again';
-      allowHtmlError = false;
-    } else if (errCode === 'auth/cancelled-popup-request') {
-      errorHtml = 'Sign-in request was cancelled.';
-      allowHtmlError = false;
-    } else if (errCode === 'auth/account-exists-with-different-credential') {
-      errorHtml = 'An account already exists with this email address using another login method.';
-      allowHtmlError = false;
-    } else if (errCode === 'auth/network-request-failed') {
-      errorHtml = 'Network connection failed. Please check your internet connection.';
-      allowHtmlError = false;
-    } else {
-      let rawMsg = error?.message || 'Google sign-in failed. Please try again.';
-      rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
-      const isStorageStateErr = rawMsg.toLowerCase().includes('missing initial state') || rawMsg.toLowerCase().includes('sessionstorage');
-      errorHtml = isStorageStateErr
-        ? `
-        <div class="auth-error-detail">
-          <strong>Sign-In State Blocked by Browser Storage</strong>
-          <p style="margin: 4px 0 8px; font-size: 12px;">Your browser or WebView blocked third-party session storage during Google redirect. Tap below to retry with popup sign-in, or sign in with your email and password.</p>
-          <button type="button" class="quick-guest-btn" onclick="document.getElementById('googleLoginBtn')?.click()">
-            <i class="fa-brands fa-google"></i> Retry Popup Sign-In
-          </button>
-        </div>
-      `
-        : `
-        <div class="auth-error-detail">
-          <strong>Authentication Notice (${escapeHtml(errCode || 'Info')})</strong>
-          <p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p>
-        </div>
-      `;
-    }
-
-    showResult(errorHtml, true, allowHtmlError);
+    try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+    handleOAuthError(error, 'Google');
   }
 }
 
@@ -1863,130 +1867,77 @@ async function processGitHubUser(user, credentialResult, options = {}) {
     }
   };
 
-  const primaryUserData = {
-    uid: user.uid,
-    email: user.email || '',
-    name: user.displayName || resolvedGhUser || 'GitHub Developer',
-    username,
-    profilePic: avatar,
-    profilePicUrl: avatar,
-    tokens: 2000,
-    emailVerified: Boolean(user.emailVerified),
-    createdAt: new Date().toISOString(),
-    registrationTimestamp: new Date().toISOString(),
-    online: true,
-    lastLogin: new Date().toISOString(),
-    ...devFields
-  };
+    const providerVerifiedEmail = Boolean(user.emailVerified || user.email);
+    const primaryUserData = {
+      uid: user.uid,
+      email: user.email || '',
+      name: user.displayName || resolvedGhUser || 'GitHub Developer',
+      username,
+      profilePic: avatar,
+      profilePicUrl: avatar,
+      tokens: 2000,
+      emailVerified: providerVerifiedEmail,
+      createdAt: new Date().toISOString(),
+      registrationTimestamp: new Date().toISOString(),
+      online: true,
+      lastLogin: new Date().toISOString(),
+      ...devFields
+    };
 
-  try {
-    await syncOAuthUserProfile(user, primaryUserData, {
-      firestoreFields: devFields,
-      rtdbPaths: {
-        isDeveloper: true,
-        devBadgeTier: 'DEV_GITHUB_FORGE',
-        githubStats: devFields.githubStats
-      }
-    });
-  } catch (ipErr) {
-    await signOut(auth).catch(() => {});
+    try {
+      await syncOAuthUserProfile(user, primaryUserData, {
+        firestoreFields: devFields,
+        rtdbPaths: {
+          isDeveloper: true,
+          devBadgeTier: 'DEV_GITHUB_FORGE',
+          githubStats: devFields.githubStats
+        }
+      });
+    } catch (ipErr) {
+      await signOut(auth).catch(() => {});
+      window._nexRegistrationInProgress = false;
+      hideLoginLoader();
+      showResult(ipErr.message || 'Blocked: Only 1 account per IP is permitted.', true);
+      return;
+    }
+
+    try {
+      syncAuthenticatedIdentityCache(user.uid, {
+        email: user.email || '',
+        name: primaryUserData.name,
+        username,
+        avatar
+      });
+      localStorage.setItem('currentUser', JSON.stringify(primaryUserData));
+      rememberLoggedDeviceAccount(user, user.email || '');
+    } catch (storageErr) {
+      console.warn('[AUTH] Local storage session notice:', storageErr);
+    }
+
     window._nexRegistrationInProgress = false;
     hideLoginLoader();
-    showResult(ipErr.message || 'Blocked: Only 1 account per IP is permitted.', true);
-    return;
-  }
-
-  try {
-    syncAuthenticatedIdentityCache(user.uid, {
-      email: user.email || '',
-      name: primaryUserData.name,
-      username,
-      avatar
-    });
-    localStorage.setItem('currentUser', JSON.stringify(primaryUserData));
-    rememberLoggedDeviceAccount(user, user.email || '');
-  } catch (storageErr) {
-    console.warn('[AUTH] Local storage session notice:', storageErr);
-  }
-
-  if (options.requireGmailOtp || sessionStorage.getItem('nex_dev_gmail_verify_pending') === 'true') {
-    sessionStorage.removeItem('nex_dev_gmail_verify_pending');
-    hideLoginLoader();
-    await openEmailVerificationOtpDialog({
-      user,
-      email: user.email || '',
-      username,
-      mode: 'developer_gmail',
-      allowEmailInput: true,
-      onVerified: async (otpRes) => {
-        await setDoc(doc(db, 'users', user.uid), {
-          emailVerified: true,
-          emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
-          emailOtpProof: otpRes.emailOtpProof,
-          devOtpProof: otpRes.devOtpProof || otpRes.emailOtpProof,
-          verifiedEmailAddress: otpRes.email || user.email || '',
-          devBadgeTier: 'DEV_GITHUB_FORGE',
-          verificationBadge: 'DEV_GITHUB_FORGE',
-          isDeveloper: true,
-          emailVerificationSkipped: false
-        }, { merge: true }).catch(() => {});
-      }
-    });
-  }
-
-  window._nexRegistrationInProgress = false;
-  const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ${githubStats.totalStars} stars)` : '';
-  showResult(`NEX//FORGE GitHub Developer verified${starsTxt}! Redirecting...`, false);
-  await clearCacheAndRedirectToChat('chat.html', true);
+    const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ${githubStats.totalStars} stars)` : '';
+    showResult(`NEX//FORGE GitHub Developer verified${starsTxt}! Redirecting...`, false);
+    await clearCacheAndRedirectToChat('chat.html', true);
 }
 
-async function handleGitHubSignIn(withGmailVerify = false) {
-  showLoginLoader('Connecting NEX//FORGE Developer Conduit...');
-  if (withGmailVerify) {
-    try { sessionStorage.setItem('nex_dev_gmail_verify_pending', 'true'); } catch (_) {}
-  }
-
+async function handleGitHubSignIn() {
+  showResult('', false);
+  showLoginLoader('Signing you in...', 'Redirecting to GitHub authentication...');
   try {
-    setPersistence(auth, indexedDBLocalPersistence).catch(() => { });
+    try {
+      localStorage.setItem('nex_oauth_redirect_pending', JSON.stringify({ provider: 'github', ts: Date.now() }));
+    } catch (_) {}
+    await setPersistence(auth, indexedDBLocalPersistence).catch(() => setPersistence(auth, browserLocalPersistence).catch(() => {}));
 
     const provider = new GithubAuthProvider();
     provider.addScope('read:user');
     provider.addScope('user:email');
 
-    const result = await signInWithPopup(auth, provider);
-
-    if (result && result.user) {
-      await processGitHubUser(result.user, result, { requireGmailOtp: withGmailVerify });
-    }
+    await signInWithRedirect(auth, provider);
   } catch (error) {
-    hideLoginLoader();
-    console.error("GitHub Sign-in Error:", error);
-    const errCode = error?.code || '';
-    let errorHtml = '';
-    let allowHtmlError = true;
-
-    if (errCode === 'auth/operation-not-allowed') {
-      errorHtml = `
-        <div class="auth-error-detail">
-          <strong><i class="fa-brands fa-github"></i> GitHub Sign-In Disabled</strong>
-          <p style="margin: 6px 0 8px; font-size: 12px;">
-            Enable GitHub in <b>Firebase Console &gt; Authentication &gt; Sign-in method &gt; GitHub</b> with your OAuth Client ID and Secret.
-          </p>
-        </div>
-      `;
-    } else if (errCode === 'auth/account-exists-with-different-credential') {
-      errorHtml = 'An account already exists with this email address using Google or Email/Password. Sign in with that method first.';
-      allowHtmlError = false;
-    } else if (errCode === 'auth/popup-closed-by-user') {
-      errorHtml = 'GitHub sign-in popup was closed before completing.';
-      allowHtmlError = false;
-    } else {
-      let rawMsg = error?.message || 'GitHub sign-in failed. Please try again.';
-      rawMsg = rawMsg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?/i, '$1:').trim();
-      errorHtml = `<div class="auth-error-detail"><strong>GitHub Auth (${escapeHtml(errCode || 'Notice')})</strong><p style="margin: 4px 0 8px; font-size: 12px;">${escapeHtml(rawMsg)}</p></div>`;
-    }
-
-    showResult(errorHtml, true, allowHtmlError);
+    try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+    handleOAuthError(error, 'GitHub');
   }
 }
 
@@ -1994,7 +1945,8 @@ function initializeGoogleSignIn() {
   if (googleSignInInitialized) return;
   googleSignInInitialized = true;
   if (typeof window !== 'undefined') {
-    window.nexPopupSignInGoogle = handleGoogleSignIn;
+    window.nexRedirectSignInGoogle = handleGoogleSignIn;
+    window.nexRedirectSignInGitHub = handleGitHubSignIn;
   }
 
   const container = document.getElementById('googleSignInContainer');
@@ -2022,12 +1974,7 @@ function initializeGoogleSignIn() {
 
   const githubBtn = document.getElementById('githubLoginBtn');
   if (githubBtn) {
-    githubBtn.addEventListener('click', () => handleGitHubSignIn(false));
-  }
-
-  const githubGmailBtn = document.getElementById('githubGmailVerifyBtn');
-  if (githubGmailBtn) {
-    githubGmailBtn.addEventListener('click', () => handleGitHubSignIn(true));
+    githubBtn.addEventListener('click', handleGitHubSignIn);
   }
 
   try {

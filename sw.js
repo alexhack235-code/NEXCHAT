@@ -69,6 +69,8 @@ self.addEventListener('fetch', (event) => {
       url.pathname.endsWith('.html') ||
       url.pathname === '/' ||
       url.pathname.endsWith('/version.json') ||
+      url.pathname.startsWith('/__/auth/') ||
+      url.pathname.startsWith('/__/firebase/') ||
       url.pathname.startsWith('/api/') ||
       url.pathname.endsWith('chat.js') ||
       url.pathname.endsWith('chat2.js') ||

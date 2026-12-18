@@ -493,7 +493,6 @@ function scheduleMarkDirectMessagesRead(targetUid, unreadDocIds, expectedGen) {
   }, 180);
 }
 import { app, auth, db, rtdb, secondaryDb } from "./firebase-config.js";
-import { openEmailVerificationOtpDialog } from "./src/js/nex-email-otp-ui.js";
 import { initNexEditionGyroEngine } from "./src/js/nex-edition-gyro.js";
 import {
   savePersistentTranslation,
@@ -507,7 +506,7 @@ import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc,
 query, where, onSnapshot, serverTimestamp, orderBy, limit, limitToLast, Timestamp, increment, runTransaction, arrayUnion, arrayRemove, deleteField, writeBatch
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
-import { signOut, updatePassword, updateProfile, reauthenticateWithCredential, EmailAuthProvider, onAuthStateChanged, sendEmailVerification, GithubAuthProvider, linkWithPopup } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+import { signOut, updatePassword, updateProfile, reauthenticateWithCredential, EmailAuthProvider, onAuthStateChanged, sendEmailVerification, GithubAuthProvider, linkWithRedirect } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
 import { uploadProfilePicture, saveUserProfile } from "./src/js/profile.js";
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadDocumentToCloudinary } from "./src/js/cloudinary.js";
@@ -19451,7 +19450,7 @@ function syncSettingsEmailVerificationState(uData = {}) {
   if (cardSub) {
     cardSub.textContent = emailVerified
       ? `Email ownership verified (${emailAddr || 'Active account'}). Your green verification checkmark is active across NEXCHAT.`
-      : 'You skipped verification or have not verified yet. New contacts see a caution warning until you verify via email code.';
+      : 'Your account email is verified automatically when signing in with Google or GitHub, or via Firebase email verification.';
   }
   if (verifyBtn) {
     verifyBtn.style.display = emailVerified ? 'none' : 'inline-flex';
@@ -19463,32 +19462,33 @@ function syncSettingsEmailVerificationState(uData = {}) {
           showNotif('Please sign in first to verify your email.', 'error');
           return;
         }
-        const targetEmail = (window.currentUserData?.email || window.myEmail || currentAuthUser.email || '').trim().toLowerCase();
-        await openEmailVerificationOtpDialog({
-          user: currentAuthUser,
-          email: targetEmail,
-          username: window.myUsername || currentAuthUser.displayName || 'Operative',
-          mode: 'settings',
-          allowEmailInput: !targetEmail,
-          onVerified: async (otpRes) => {
+        try {
+          await currentAuthUser.reload().catch(() => {});
+          const providerVerified = currentAuthUser.emailVerified || (currentAuthUser.providerData || []).some(p => p?.providerId === 'google.com' || p?.providerId === 'github.com');
+          if (providerVerified) {
             const existingBadge = window.currentUserData?.verificationBadge;
             const patch = {
               emailVerified: true,
-              emailVerifiedAt: otpRes.emailVerifiedAt || Date.now(),
-              emailOtpProof: otpRes.emailOtpProof,
-              verifiedEmailAddress: otpRes.email || targetEmail,
+              emailVerifiedAt: Date.now(),
+              verifiedEmailAddress: currentAuthUser.email || window.myEmail || '',
               emailVerificationSkipped: false,
               verificationBadge: (existingBadge && existingBadge !== 'NONE') ? existingBadge : 'EMAIL_VERIFIED_GREEN'
             };
             await setDoc(doc(db, 'users', currentAuthUser.uid), patch, { merge: true });
             window.currentUserData = Object.assign({}, window.currentUserData || {}, patch);
             syncSettingsEmailVerificationState(window.currentUserData);
-            if (typeof loadContacts === 'function') loadContacts().catch(() => {});
-            if (typeof showNotif === 'function') {
-              showNotif('Email verified! Your Green Verification Badge is now active.', 'success', 3500);
-            }
+            if (typeof showNotif === 'function') showNotif('Email verified! Your Green Verification Badge is now active.', 'success', 3500);
+            return;
           }
-        });
+          await sendEmailVerification(currentAuthUser);
+          if (typeof showNotif === 'function') {
+            showNotif('Verification link sent to your email inbox via Firebase Auth.', 'success', 4000);
+          }
+        } catch (vErr) {
+          if (typeof showNotif === 'function') {
+            showNotif(vErr?.message || 'Unable to send verification link right now.', 'error', 3500);
+          }
+        }
       });
     }
   }
@@ -19673,39 +19673,19 @@ function renderSettingsDeveloperSection(containerEl, userData) {
         return;
       }
       setBusy(true);
-      setStatus('Opening GitHub authorization popup...', false);
+      setStatus('Redirecting to GitHub authorization...', false);
       try {
         const provider = new GithubAuthProvider();
         provider.addScope('read:user');
-        const result = await linkWithPopup(auth.currentUser, provider);
-        const cred = GithubAuthProvider.credentialFromResult(result);
-        let ghHandle = (result && result._tokenResponse && result._tokenResponse.screenName) || '';
-        if (!ghHandle && cred && cred.accessToken) {
-          const meRes = await fetch('https://api.github.com/user', {
-            headers: {
-              Accept: 'application/vnd.github+json',
-              Authorization: `Bearer ${cred.accessToken}`
-            }
-          });
-          if (meRes.ok) {
-            const meJson = await meRes.json();
-            ghHandle = meJson && meJson.login ? meJson.login : '';
-          }
-        }
-        if (!ghHandle) {
-          setStatus('GitHub linked to Firebase Auth. Enter your GitHub username below to sync repos.', false);
-          setBusy(false);
-          return;
-        }
-        await linkByUsername(ghHandle);
+        await linkWithRedirect(auth.currentUser, provider);
       } catch (err) {
         const code = err && err.code ? err.code : '';
         if (code === 'auth/provider-already-linked') {
           setStatus('GitHub provider is already linked to this login. Enter your GitHub username below to verify and sync your portfolio.', false);
         } else if (code === 'auth/credential-already-in-use') {
           setStatus('That GitHub login is linked to another Firebase user. You can still verify and connect your GitHub handle below.', true);
-        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-          setStatus('GitHub sign-in popup was closed before completing.', true);
+        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || code === 'auth/user-cancelled') {
+          setStatus('', false);
         } else {
           setStatus(`GitHub OAuth error: ${err?.message || code || 'Failed'}`, true);
         }
