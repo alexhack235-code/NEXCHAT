@@ -552,10 +552,24 @@ async function open(groupId, messagesContainer, options = {}) {
     }
   }
 
-  // Ensure initial scroll settles cleanly once if not yet scrolled
-  if (_scroller && !_scroller._hasInitialScroll && _scroller.isNearBottom()) {
+  // Ensure initial scroll restores lastReadMessageId / scrollOffset if user scrolled up previously, else settle at bottom
+  const savedGrpScroll = (typeof window !== 'undefined' && typeof window.getChatScrollStateSync === 'function')
+    ? window.getChatScrollStateSync(groupId)
+    : null;
+  if (_scroller) {
     requestAnimationFrame(() => {
-      if (seq === _groupOpenSeq && _scroller && _scroller.isNearBottom()) {
+      if (seq !== _groupOpenSeq || !_scroller) return;
+      if (savedGrpScroll && !savedGrpScroll.atBottom && (savedGrpScroll.lastReadMessageId || savedGrpScroll.scrollOffset > 0)) {
+        if (savedGrpScroll.lastReadMessageId) {
+          _scroller.scrollToItem(savedGrpScroll.lastReadMessageId, 'auto');
+        }
+        if (savedGrpScroll.scrollOffset > 0 && messagesContainer) {
+          messagesContainer.scrollTop = Math.min(savedGrpScroll.scrollOffset, Math.max(0, messagesContainer.scrollHeight - messagesContainer.clientHeight));
+          _scroller._scrollTop = messagesContainer.scrollTop;
+          _scroller._isNearBottom = false;
+          _scroller._syncScrollToBottomButton?.();
+        }
+      } else if (!_scroller._hasInitialScroll && _scroller.isNearBottom()) {
         _scroller.scrollToBottom(false);
       }
     });
@@ -663,6 +677,28 @@ async function loadOlder() {
 }
 
 function _cleanupActiveSession() {
+  try {
+    const activeGid = groupStore.getState()?.currentGroupId;
+    if (activeGid && _container && typeof window !== 'undefined' && typeof window.saveChatScrollStateSync === 'function') {
+      const distFromBottom = Math.max(0, _container.scrollHeight - _container.scrollTop - _container.clientHeight);
+      const visibleEls = Array.from(_container.querySelectorAll('.nex-vs-item[data-vs-id]'));
+      const cRect = _container.getBoundingClientRect();
+      let lastVisibleId = '';
+      for (let i = visibleEls.length - 1; i >= 0; i--) {
+        const r = visibleEls[i].getBoundingClientRect();
+        if (r.top <= cRect.bottom + 8) {
+          lastVisibleId = visibleEls[i].dataset.vsId || '';
+          break;
+        }
+      }
+      window.saveChatScrollStateSync(activeGid, {
+        lastReadMessageId: lastVisibleId,
+        scrollOffset: _container.scrollTop || 0,
+        distFromBottom,
+        atBottom: distFromBottom <= 80
+      });
+    }
+  } catch (_) {}
   _isOpen = false;
   cleanupAllPollListeners();
   cleanupAllExpiredMessageTimers();

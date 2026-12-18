@@ -2,7 +2,7 @@
   'use strict';
 
   var CACHE_DB_NAME = 'NEXCHATCacheEngineDB';
-  var CACHE_DB_VERSION = 1;
+  var CACHE_DB_VERSION = 2;
   var MEDIA_CACHE_STORAGE = 'nexchat-media-cache-v1';
 
   var _cacheDbPromise = null;
@@ -181,6 +181,14 @@
           }
           if (!db.objectStoreNames.contains('mediaBlobs')) {
             db.createObjectStore('mediaBlobs', { keyPath: 'mediaId' });
+          }
+          if (!db.objectStoreNames.contains('scrollState')) {
+            db.createObjectStore('scrollState', { keyPath: 'chatId' });
+          }
+          if (!db.objectStoreNames.contains('callLogs')) {
+            var callStore = db.createObjectStore('callLogs', { keyPath: 'callId' });
+            callStore.createIndex('timestamp', 'timestamp', { unique: false });
+            callStore.createIndex('uid', 'uid', { unique: false });
           }
         };
         req.onsuccess = function () { resolve(req.result); };
@@ -439,17 +447,22 @@
       } catch (__) {}
     }
     return openCacheEngineDB().then(function (db) {
-      if (db) {
+      if (!db) return sanitized;
+      return new Promise(function (resolve) {
         try {
           var tx = db.transaction(['messagesCache'], 'readwrite');
+          tx.oncomplete = function () { resolve(sanitized); };
+          tx.onerror = function () { resolve(sanitized); };
+          tx.onabort = function () { resolve(sanitized); };
           tx.objectStore('messagesCache').put({
             chatId: String(chatId),
             messages: sanitized,
             updatedAt: Date.now()
           });
-        } catch (_) {}
-      }
-      return sanitized;
+        } catch (_) {
+          resolve(sanitized);
+        }
+      });
     });
   }
 
@@ -849,7 +862,85 @@
     });
   }
 
+  function deleteMediaFromCache(mediaId, remoteUrl) {
+    var keys = [mediaId, remoteUrl].filter(Boolean).map(String);
+    keys.forEach(function (k) {
+      var u = _memoryMediaUrlMap.get(k);
+      if (u && u.indexOf('blob:') === 0) { try { URL.revokeObjectURL(u); } catch (_) {} }
+      _memoryMediaUrlMap.delete(k);
+    });
+    openCacheEngineDB().then(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction(['mediaBlobs'], 'readwrite');
+        var store = tx.objectStore('mediaBlobs');
+        keys.forEach(function (k) { try { store.delete(k); } catch (_) {} });
+      } catch (_) {}
+    });
+  }
+
+  function getChatScrollStateSync(chatId) {
+    if (!chatId) return null;
+    try {
+      var raw = localStorage.getItem('nexchat_scroll_' + chatId);
+      var parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveChatScrollStateSync(chatId, state) {
+    if (!chatId || !state || typeof state !== 'object') return null;
+    var record = {
+      chatId: String(chatId),
+      lastReadMessageId: String(state.lastReadMessageId || ''),
+      scrollOffset: Math.max(0, Number(state.scrollOffset) || 0),
+      distFromBottom: Math.max(0, Number(state.distFromBottom) || 0),
+      atBottom: Boolean(state.atBottom),
+      unreadCount: Math.max(0, Number(state.unreadCount) || 0),
+      updatedAt: Date.now()
+    };
+    try { localStorage.setItem('nexchat_scroll_' + chatId, JSON.stringify(record)); } catch (_) {}
+    openCacheEngineDB().then(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction(['scrollState'], 'readwrite');
+        tx.objectStore('scrollState').put(record);
+      } catch (_) {}
+    });
+    return record;
+  }
+
+  function loadLocalCallLogs(uid, opts) {
+    var owner = String(uid || (getStoredSession() && getStoredSession().uid) || 'local_device');
+    var lim = Math.max(1, Number(opts && opts.limit) || 100);
+    var off = Math.max(0, Number(opts && opts.offset) || 0);
+    return openCacheEngineDB().then(function (db) {
+      if (!db) return [];
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(['callLogs'], 'readonly');
+          var req = tx.objectStore('callLogs').getAll();
+          req.onsuccess = function () {
+            var rows = Array.isArray(req.result) ? req.result : [];
+            resolve(rows.filter(function (r) { return !owner || r.uid === owner || r.uid === 'local_device'; }));
+          };
+          req.onerror = function () { resolve([]); };
+        } catch (_) { resolve([]); }
+      });
+    }).then(function (all) {
+      if (!all.length) {
+        try { all = JSON.parse(localStorage.getItem('nexchat_call_logs_' + owner) || '[]') || []; } catch (_) { all = []; }
+      }
+      all.sort(function (a, b) { return (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0); });
+      var slice = all.slice(off, off + lim);
+      return { items: slice, total: all.length, hasMore: off + slice.length < all.length };
+    });
+  }
+
   function installGlobals() {
+    global.NEX_BACKUP_ENABLED = false;
     global.NexCacheEngine = {
       openCacheEngineDB: openCacheEngineDB,
       showErrorConsoleBanner: showErrorConsoleBanner,
@@ -861,6 +952,7 @@
       getLastSyncTime: getLastSyncTime,
       setLastSyncTime: setLastSyncTime,
       readChatsFromLocalCacheSync: readChatsFromLocalCacheSync,
+      loadChatsFromCacheSync: readChatsFromLocalCacheSync,
       loadChatsFromCacheStorage: loadChatsFromCacheStorage,
       saveChatsToCacheStorage: saveChatsToCacheStorage,
       loadMessagesFromCacheSync: loadMessagesFromCacheSync,
@@ -870,6 +962,10 @@
       loadMediaFromCache: loadMediaFromCache,
       saveMediaToCache: saveMediaToCache,
       resolveOrCacheMediaUrl: resolveOrCacheMediaUrl,
+      deleteMediaFromCache: deleteMediaFromCache,
+      getChatScrollStateSync: getChatScrollStateSync,
+      saveChatScrollStateSync: saveChatScrollStateSync,
+      loadLocalCallLogs: loadLocalCallLogs,
       getOutboxQueue: getOutboxQueue,
       setOutboxQueue: setOutboxQueue,
       enqueueOutboxMessage: enqueueOutboxMessage,
@@ -888,12 +984,17 @@
     global.setLastSyncTime = setLastSyncTime;
     global.loadChatsFromCacheStorage = loadChatsFromCacheStorage;
     global.saveChatsToCacheStorage = saveChatsToCacheStorage;
+    global.loadMessagesFromCacheSync = loadMessagesFromCacheSync;
     global.loadMessagesFromCache = loadMessagesFromCache;
     global.loadMessagesFromCacheStorage = loadMessagesFromCacheStorage;
     global.saveMessagesToCache = saveMessagesToCache;
     global.loadMediaFromCache = loadMediaFromCache;
     global.saveMediaToCache = saveMediaToCache;
     global.resolveOrCacheMediaUrl = resolveOrCacheMediaUrl;
+    global.deleteMediaFromCache = deleteMediaFromCache;
+    global.getChatScrollStateSync = getChatScrollStateSync;
+    global.saveChatScrollStateSync = saveChatScrollStateSync;
+    global.loadLocalCallLogs = loadLocalCallLogs;
     global.getOutboxQueue = getOutboxQueue;
     global.enqueueOutboxMessage = enqueueOutboxMessage;
     global.removeOutboxMessage = removeOutboxMessage;
@@ -905,6 +1006,23 @@
     }
     if (typeof global.openChat !== 'function') {
       global.openChat = fallbackOpenCachedChat;
+    }
+    if (typeof global.loadCallHistory !== 'function') {
+      global.loadCallHistory = function () {
+        var feed = document.getElementById('callHistoryFeed');
+        if (!feed) return Promise.resolve();
+        var sess = getStoredSession();
+        return loadLocalCallLogs(sess && sess.uid, { limit: 100, offset: 0 }).then(function (res) {
+          var items = res && res.items ? res.items : [];
+          if (!items.length) {
+            feed.innerHTML = '<div style="text-align:center;padding:60px 20px;color:#888;"><p>No Recent Calls</p></div>';
+            return;
+          }
+          feed.innerHTML = items.map(function (c) {
+            return '<div class="call-history-item" data-call-id="' + escapeHtml(c.callId) + '"><div class="call-info-col"><div class="call-contact-name">' + escapeHtml(c.contactName || c.contactId) + '</div><div class="call-status-line">' + escapeHtml(c.type || 'voice') + ' • ' + escapeHtml(c.status || 'completed') + '</div></div></div>';
+          }).join('');
+        });
+      };
     }
     if (typeof global.syncNewMessagesFromFirebase !== 'function') {
       global.syncNewMessagesFromFirebase = function (chatId) {

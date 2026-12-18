@@ -1840,19 +1840,18 @@
             Math.max(0, Number(durationSec) || 0),
             status
           );
-        } else {
-          const { db, collection, addDoc, serverTimestamp } = await this.getFirestoreOps();
-          await addDoc(collection(db, 'callHistory'), {
-            callerId: callerUid,
-            receiverId: receiverUid,
-            from: callerUid,
-            to: receiverUid,
+        } else if (typeof window.saveLocalCallLog === 'function') {
+          const peerId = this.isCaller ? receiverUid : callerUid;
+          await window.saveLocalCallLog({
+            callId: `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            contactId: peerId,
             type: this.callType || 'voice',
+            direction: this.isCaller ? 'out' : (status === 'missed' || status === 'declined' ? 'missed' : 'in'),
             duration: Math.max(0, Number(durationSec) || 0),
             status: status,
             isOutgoing: this.isCaller,
-            timestamp: serverTimestamp()
-          });
+            timestamp: Date.now()
+          }, myUid);
         }
         if (typeof window.loadCallHistory === 'function') {
           const container = document.getElementById('callHistoryContainer');

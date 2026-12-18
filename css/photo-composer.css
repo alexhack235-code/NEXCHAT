@@ -225,6 +225,78 @@
   position: relative;
 }
 
+@keyframes photoComposerShimmerSweep {
+  0% { background-position: -220% 0; }
+  100% { background-position: 220% 0; }
+}
+
+.photo-composer-shimmer {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(84vw, 420px);
+  height: min(46vh, 340px);
+  border-radius: 14px;
+  background: linear-gradient(90deg, #1a2230 20%, #273244 50%, #1a2230 80%);
+  background-size: 200% 100%;
+  animation: photoComposerShimmerSweep 1.3s ease-in-out infinite;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 13px;
+  font-weight: 600;
+  z-index: 2;
+}
+
+.photo-composer-error-card {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px 20px;
+  border-radius: 14px;
+  background: #141b26;
+  border: 1px dashed rgba(248, 113, 113, 0.45);
+  color: #cbd5e1;
+  text-align: center;
+  max-width: 340px;
+  z-index: 2;
+}
+
+.photo-composer-error-card i {
+  font-size: 28px;
+  color: #f87171;
+}
+
+.photo-composer-retry-btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 230, 118, 0.45);
+  background: rgba(0, 230, 118, 0.14);
+  color: #00e676;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.photo-composer-thumb-item.is-loading {
+  background: linear-gradient(90deg, #1a2230 20%, #2a364a 50%, #1a2230 80%);
+  background-size: 200% 100%;
+  animation: photoComposerShimmerSweep 1.2s ease-in-out infinite;
+}
+
+.photo-composer-thumb-item.is-error {
+  border-color: rgba(248, 113, 113, 0.7);
+  background: #1b1318;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #f87171;
+}
+
 .photo-composer-preview-img {
   display: block;
   max-width: 100%;

@@ -1665,16 +1665,16 @@
         });
       });
 
-      const buildStudioStickerPayload = async () => {
+      const buildStudioStickerPayload = async ({ forSend = false } = {}) => {
         let finalAudioUrl = null;
         if (this.studioAudioFile) {
-          try {
-            if (typeof window.uploadAnyMedia === 'function') {
-              const res = await window.uploadAnyMedia(this.studioAudioFile, { folder: 'sticker-audio', uid: window.myUID });
+          if (forSend && this.studioAudioFile.size > 350 * 1024 && typeof window.uploadAnyMedia === 'function') {
+            try {
+              const res = await window.uploadAnyMedia(this.studioAudioFile, { folder: 'sticker-audio', uid: window.myUID, ephemeralRelay: true });
               finalAudioUrl = res?.url || res?.downloadUrl || null;
-            }
-          } catch (_) {}
-          if (!finalAudioUrl && this.studioAudioFile.size <= 350 * 1024) {
+            } catch (_) {}
+          }
+          if (!finalAudioUrl && this.studioAudioFile.size <= 700 * 1024) {
             finalAudioUrl = await new Promise((resolve) => {
               const r = new FileReader();
               r.onload = (ev) => resolve(ev.target.result);
@@ -1685,13 +1685,13 @@
 
         if (this.studioVideoFile) {
           let videoUrl = null;
-          try {
-            if (typeof window.uploadAnyMedia === 'function') {
-              const res = await window.uploadAnyMedia(this.studioVideoFile, { folder: 'video-stickers', uid: window.myUID });
+          if (forSend && this.studioVideoFile.size > 600 * 1024 && typeof window.uploadAnyMedia === 'function') {
+            try {
+              const res = await window.uploadAnyMedia(this.studioVideoFile, { folder: 'video-stickers', uid: window.myUID, ephemeralRelay: true });
               videoUrl = res?.url || res?.downloadUrl || null;
-            }
-          } catch (_) {}
-          if (!videoUrl && this.studioVideoFile.size <= 700 * 1024) {
+            } catch (_) {}
+          }
+          if (!videoUrl && this.studioVideoFile.size <= 1200 * 1024) {
             videoUrl = await new Promise((resolve) => {
               const r = new FileReader();
               r.onload = (ev) => resolve(ev.target.result);
@@ -1724,7 +1724,7 @@
 
       if (saveBtn) {
         saveBtn.addEventListener('click', async () => {
-          const payload = await buildStudioStickerPayload();
+          const payload = await buildStudioStickerPayload({ forSend: false });
           if (!payload.dataUrl) return;
           const newSticker = {
             id: 'stk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
@@ -1747,7 +1747,7 @@
 
       if (sendBtn) {
         sendBtn.addEventListener('click', async () => {
-          const payload = await buildStudioStickerPayload();
+          const payload = await buildStudioStickerPayload({ forSend: true });
           if (!payload.dataUrl) return;
           this.sendStickerToChat(payload.dataUrl, this.studioCaption || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker'), payload);
           this.closeStudioModal();

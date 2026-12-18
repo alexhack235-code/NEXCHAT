@@ -338,17 +338,22 @@
           return;
         }
 
-        // Determine best supported mimeType
+        // Compress voice notes with Opus (~24 kbps -> <= 180 KB/min, well under 300 KB/min limit)
         let mimeType = 'audio/webm;codecs=opus';
         if (!MediaRecorder.isTypeSupported(mimeType)) {
           if (MediaRecorder.isTypeSupported('audio/webm')) mimeType = 'audio/webm';
+          else if (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) mimeType = 'audio/ogg;codecs=opus';
           else if (MediaRecorder.isTypeSupported('audio/ogg')) mimeType = 'audio/ogg';
           else if (MediaRecorder.isTypeSupported('audio/mp4')) mimeType = 'audio/mp4';
           else mimeType = '';
         }
 
-        const options = mimeType ? { mimeType } : {};
-        this.mediaRecorder = new MediaRecorder(this.stream, options);
+        const options = mimeType ? { mimeType, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 };
+        try {
+          this.mediaRecorder = new MediaRecorder(this.stream, options);
+        } catch (_) {
+          this.mediaRecorder = new MediaRecorder(this.stream, mimeType ? { mimeType } : {});
+        }
         this.audioChunks = [];
 
         this.mediaRecorder.ondataavailable = (e) => {
@@ -751,23 +756,30 @@
 
       const duration = Math.max(2, elapsedSec);
 
-      // Read audio blob as Data URL for 100% offline-ready zero-delay playback
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = reader.result;
-        await this.dispatchVoiceMessage(dataUrl, audioBlob, duration, capturedTranscript);
-      };
-      reader.readAsDataURL(audioBlob);
+      // Save Voice Note Blob directly into local IndexedDB mediaBlobs cache (never localStorage)
+      const vnLocalId = `vn_local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      try {
+        if (typeof window.saveMediaToCache === 'function') {
+          await window.saveMediaToCache(vnLocalId, audioBlob, {
+            chatId: window.currentChatUser || 'voice_draft',
+            fileName: `${vnLocalId}.webm`,
+            mimeType: audioBlob.type || 'audio/webm'
+          }).catch(() => {});
+        }
+      } catch (_) {}
+
+      const objectUrl = URL.createObjectURL(audioBlob);
+      await this.dispatchVoiceMessage(objectUrl, audioBlob, duration, capturedTranscript, vnLocalId);
     }
 
-    async dispatchVoiceMessage(dataUrl, blob, durationSec, transcript = '') {
+    async dispatchVoiceMessage(audioUrlOrData, blob, durationSec, transcript = '', localMediaId = '') {
       if (typeof window.dispatchVoiceNoteMessage === 'function') {
-        await window.dispatchVoiceNoteMessage(dataUrl, durationSec, transcript);
+        await window.dispatchVoiceNoteMessage(audioUrlOrData, durationSec, transcript, { blob, localMediaId });
         return;
       }
 
       // Convert to file attachment for standard chat send
-      const ext = dataUrl.includes('audio/ogg') ? 'ogg' : (dataUrl.includes('audio/mp4') ? 'm4a' : 'webm');
+      const ext = (blob?.type || '').includes('ogg') ? 'ogg' : ((blob?.type || '').includes('mp4') ? 'm4a' : 'webm');
       const voiceFile = new File([blob], `voice_note_${Date.now()}.${ext}`, { type: blob.type });
 
       // Attach duration to file

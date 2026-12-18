@@ -1398,6 +1398,32 @@ class GlobalDropEngine {
         const isGif = Boolean(mediaItem.isGif || (!isVideo && this._isGifFile(file)));
         const altText = String(mediaItem.altText || '').trim().slice(0, 400);
 
+        // Compress photo client-side before uploading to prevent large camera upload failures/timeouts
+        let uploadSourceFile = file;
+        if (!isVideo && !isGif && file.type && file.type.startsWith('image/')) {
+          try {
+            if (typeof window.NexPhotoCache?.compressImageBeforeUpload === 'function') {
+              uploadSourceFile = await window.NexPhotoCache.compressImageBeforeUpload(file, {
+                maxDim: 1600,
+                quality: 0.82,
+                maxDirectBytes: 850 * 1024
+              });
+            } else if (file.size > 850 * 1024) {
+              const compressedUrl = await compressImageToDataUrl(file, 1440, 0.82);
+              const blobResp = await fetch(compressedUrl);
+              const compressedBlob = await blobResp.blob();
+              if (compressedBlob && compressedBlob.size > 0 && compressedBlob.size < file.size) {
+                uploadSourceFile = new File([compressedBlob], (file.name || 'drop.jpg').replace(/\.[^/.]+$/, '') + '.jpg', {
+                  type: 'image/jpeg',
+                  lastModified: Date.now()
+                });
+              }
+            }
+          } catch (_) {
+            uploadSourceFile = file;
+          }
+        }
+
         const encodeLocalFallback = async () => {
           if (isGif) {
             const gifDataUrl = await this._readFileAsDataUrl(file);
@@ -1421,7 +1447,7 @@ class GlobalDropEngine {
 
         try {
           const timeoutDuration = isVideo ? 120000 : 18000;
-          const uploadPromise = uploadAnyMedia(file, {
+          const uploadPromise = uploadAnyMedia(uploadSourceFile, {
             folder: 'global_drops',
             uid,
             preferImageKit: !isVideo,

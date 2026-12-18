@@ -12,8 +12,10 @@
  */
 
 const CACHE_DB_NAME = 'NEXCHATCacheEngineDB';
-const CACHE_DB_VERSION = 1;
+const CACHE_DB_VERSION = 2;
 const MEDIA_CACHE_STORAGE = 'nexchat-media-cache-v1';
+const EPHEMERAL_GATEWAY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let _backupEnabled = false;
 
 let _cacheDbPromise = null;
 const _memoryMediaUrlMap = new Map();
@@ -62,6 +64,14 @@ export function openCacheEngineDB() {
         }
         if (!db.objectStoreNames.contains('mediaBlobs')) {
           db.createObjectStore('mediaBlobs', { keyPath: 'mediaId' });
+        }
+        if (!db.objectStoreNames.contains('scrollState')) {
+          db.createObjectStore('scrollState', { keyPath: 'chatId' });
+        }
+        if (!db.objectStoreNames.contains('callLogs')) {
+          const callStore = db.createObjectStore('callLogs', { keyPath: 'callId' });
+          callStore.createIndex('timestamp', 'timestamp', { unique: false });
+          callStore.createIndex('uid', 'uid', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -118,6 +128,8 @@ export function showChatCacheBanner(msg, type = 'warning', onClick = null) {
   const t = el.querySelector('.nex-cache-banner-text');
   if (t) t.textContent = String(msg);
   el.onclick = typeof onClick === 'function' ? onClick : null;
+  const offlineInd = document.getElementById('offlineIndicator');
+  if (offlineInd) offlineInd.style.display = 'none';
 }
 
 export function hideChatCacheBanner() {
@@ -298,14 +310,21 @@ export async function saveMessagesToCache(chatId, messages, maxIdbCount = 10000)
   }
   const db = await openCacheEngineDB();
   if (db) {
-    try {
-      const tx = db.transaction(['messagesCache'], 'readwrite');
-      tx.objectStore('messagesCache').put({
-        chatId: String(chatId),
-        messages: sanitized,
-        updatedAt: Date.now()
-      });
-    } catch (_) {}
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(['messagesCache'], 'readwrite');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+        tx.objectStore('messagesCache').put({
+          chatId: String(chatId),
+          messages: sanitized,
+          updatedAt: Date.now()
+        });
+      } catch (_) {
+        resolve();
+      }
+    });
   }
   return sanitized;
 }
@@ -526,10 +545,12 @@ export async function clearAllDataAndCaches() {
   const db = await openCacheEngineDB();
   if (db) {
     try {
-      const tx = db.transaction(['chatsCache', 'messagesCache', 'mediaBlobs'], 'readwrite');
+      const tx = db.transaction(['chatsCache', 'messagesCache', 'mediaBlobs', 'scrollState', 'callLogs'], 'readwrite');
       tx.objectStore('chatsCache').clear();
       tx.objectStore('messagesCache').clear();
       tx.objectStore('mediaBlobs').clear();
+      tx.objectStore('scrollState').clear();
+      tx.objectStore('callLogs').clear();
     } catch (_) {}
   }
   if (typeof caches !== 'undefined') {
@@ -537,8 +558,268 @@ export async function clearAllDataAndCaches() {
   }
 }
 
+function resolveCallOwnerUid(uid) {
+  if (uid) return String(uid);
+  const sess = getStoredSession();
+  return String(sess?.uid || 'local_device');
+}
+
+export function getChatScrollStateSync(chatId) {
+  if (!chatId) return null;
+  try {
+    const parsed = safeJsonParse(localStorage.getItem(`nexchat_scroll_${chatId}`), null);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch (_) {}
+  return null;
+}
+
+export async function loadChatScrollState(chatId) {
+  if (!chatId) return null;
+  const syncHit = getChatScrollStateSync(chatId);
+  const db = await openCacheEngineDB();
+  if (db) {
+    const idbHit = await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(['scrollState'], 'readonly');
+        const req = tx.objectStore('scrollState').get(String(chatId));
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    if (idbHit && (!syncHit || (idbHit.updatedAt || 0) >= (syncHit.updatedAt || 0))) {
+      return idbHit;
+    }
+  }
+  return syncHit;
+}
+
+export function saveChatScrollStateSync(chatId, state = {}) {
+  if (!chatId || !state || typeof state !== 'object') return null;
+  const record = {
+    chatId: String(chatId),
+    lastReadMessageId: String(state.lastReadMessageId || ''),
+    scrollOffset: Math.max(0, Number(state.scrollOffset) || 0),
+    distFromBottom: Math.max(0, Number(state.distFromBottom) || 0),
+    atBottom: Boolean(state.atBottom),
+    unreadCount: Math.max(0, Number(state.unreadCount) || 0),
+    updatedAt: Date.now()
+  };
+  try {
+    localStorage.setItem(`nexchat_scroll_${chatId}`, JSON.stringify(record));
+  } catch (_) {}
+  openCacheEngineDB().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(['scrollState'], 'readwrite');
+      tx.objectStore('scrollState').put(record);
+    } catch (_) {}
+  }).catch(() => {});
+  return record;
+}
+
+export function sliceMessagesWindowAroundAnchor(messages, lastReadMessageId = '', windowSize = 50, savedScroll = null) {
+  if (!Array.isArray(messages) || messages.length <= windowSize) {
+    return { items: Array.isArray(messages) ? messages : [], total: Array.isArray(messages) ? messages.length : 0, truncatedHeadCount: 0, anchorIndex: -1 };
+  }
+  if (!lastReadMessageId || (savedScroll && savedScroll.atBottom)) {
+    const sliced = messages.slice(-windowSize);
+    return { items: sliced, total: messages.length, truncatedHeadCount: messages.length - sliced.length, anchorIndex: sliced.length - 1 };
+  }
+  const targetId = String(lastReadMessageId);
+  const idx = messages.findIndex((m) => m && String(m.docId || m.id || m.clientMsgId || '') === targetId);
+  if (idx < 0) {
+    const sliced = messages.slice(-windowSize);
+    return { items: sliced, total: messages.length, truncatedHeadCount: messages.length - sliced.length, anchorIndex: sliced.length - 1 };
+  }
+  const halfBefore = Math.floor(windowSize * 0.6);
+  const halfAfter = windowSize - halfBefore;
+  let start = Math.max(0, idx - halfBefore);
+  let end = Math.min(messages.length, idx + halfAfter);
+  if (end - start < windowSize) {
+    if (start === 0) end = Math.min(messages.length, windowSize);
+    else start = Math.max(0, end - windowSize);
+  }
+  const sliced = messages.slice(start, end);
+  return { items: sliced, total: messages.length, truncatedHeadCount: start, anchorIndex: idx - start };
+}
+
+export async function saveLocalCallLog(entry = {}, uid = '') {
+  const ownerUid = resolveCallOwnerUid(uid || entry.uid);
+  const ts = typeof entry.timestamp === 'number'
+    ? entry.timestamp
+    : (entry.timestamp?.toMillis ? entry.timestamp.toMillis() : Date.now());
+  const record = sanitizeSerializable({
+    callId: String(entry.callId || entry.id || `call_${ts}_${Math.random().toString(36).slice(2, 7)}`),
+    uid: ownerUid,
+    contactId: String(entry.contactId || ''),
+    contactName: String(entry.contactName || ''),
+    contactAvatar: String(entry.contactAvatar || ''),
+    type: entry.type === 'video' ? 'video' : 'voice',
+    direction: entry.direction || (entry.isOutgoing ? 'out' : (entry.status === 'missed' || entry.status === 'declined' ? 'missed' : 'in')),
+    duration: Math.max(0, Number(entry.duration) || 0),
+    timestamp: ts,
+    status: String(entry.status || 'completed'),
+    isOutgoing: Boolean(entry.isOutgoing),
+    statusSubtitle: String(entry.statusSubtitle || '')
+  });
+
+  const lsKey = `nexchat_call_logs_${ownerUid}`;
+  try {
+    const prev = safeJsonParse(localStorage.getItem(lsKey), []);
+    const list = Array.isArray(prev) ? prev.filter((x) => x && x.callId !== record.callId) : [];
+    list.unshift(record);
+    list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    localStorage.setItem(lsKey, JSON.stringify(list.slice(0, 100)));
+  } catch (_) {}
+
+  const db = await openCacheEngineDB();
+  if (db) {
+    try {
+      const tx = db.transaction(['callLogs'], 'readwrite');
+      tx.objectStore('callLogs').put(record);
+    } catch (_) {}
+  }
+  return record;
+}
+
+export async function loadLocalCallLogs(uid = '', { limit = 100, offset = 0 } = {}) {
+  const ownerUid = resolveCallOwnerUid(uid);
+  const lsKey = `nexchat_call_logs_${ownerUid}`;
+  let all = [];
+  const db = await openCacheEngineDB();
+  if (db) {
+    all = await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(['callLogs'], 'readonly');
+        const req = tx.objectStore('callLogs').getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? req.result : [];
+          resolve(rows.filter((r) => !ownerUid || r.uid === ownerUid || r.uid === 'local_device'));
+        };
+        req.onerror = () => resolve([]);
+      } catch (_) {
+        resolve([]);
+      }
+    });
+  }
+  if (!all.length) {
+    const syncRows = safeJsonParse(localStorage.getItem(lsKey), []);
+    all = Array.isArray(syncRows) ? syncRows : [];
+  }
+  all.sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  const safeLimit = Math.max(1, Number(limit) || 100);
+  const slice = all.slice(safeOffset, safeOffset + safeLimit);
+  return {
+    items: slice,
+    total: all.length,
+    hasMore: safeOffset + slice.length < all.length
+  };
+}
+
+export async function clearLocalCallLogs(uid = '') {
+  const ownerUid = resolveCallOwnerUid(uid);
+  try {
+    localStorage.removeItem(`nexchat_call_logs_${ownerUid}`);
+    localStorage.removeItem('nexchat_call_logs_local_device');
+  } catch (_) {}
+  const db = await openCacheEngineDB();
+  if (db) {
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(['callLogs'], 'readwrite');
+        const store = tx.objectStore('callLogs');
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? req.result : [];
+          rows.forEach((r) => {
+            if (!ownerUid || r.uid === ownerUid || r.uid === 'local_device') {
+              store.delete(r.callId);
+            }
+          });
+        };
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+  return true;
+}
+
+export async function deleteMediaFromCache(mediaId, remoteUrl = '') {
+  const keys = [mediaId, remoteUrl].filter(Boolean).map(String);
+  keys.forEach((k) => {
+    const u = _memoryMediaUrlMap.get(k);
+    if (u && u.startsWith('blob:')) {
+      try { URL.revokeObjectURL(u); } catch (_) {}
+    }
+    _memoryMediaUrlMap.delete(k);
+  });
+  const db = await openCacheEngineDB();
+  if (db) {
+    try {
+      const tx = db.transaction(['mediaBlobs'], 'readwrite');
+      const store = tx.objectStore('mediaBlobs');
+      keys.forEach((k) => { try { store.delete(k); } catch (_) {} });
+    } catch (_) {}
+  }
+  if (typeof caches !== 'undefined' && remoteUrl && /^https?:\/\//i.test(remoteUrl)) {
+    try {
+      const cs = await caches.open(MEDIA_CACHE_STORAGE);
+      await cs.delete(remoteUrl);
+    } catch (_) {}
+  }
+}
+
+export async function purgeMessageAndMediaFromCache(chatId, docId, mediaHints = []) {
+  if (!docId) return;
+  const targetId = String(docId);
+  const targetChats = chatId ? [String(chatId)] : [];
+  if (!targetChats.length) {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('nexchat_messages_')) targetChats.push(k.slice('nexchat_messages_'.length));
+      }
+    } catch (_) {}
+  }
+  for (const cid of targetChats) {
+    const msgs = await loadMessagesFromCache(cid);
+    const victim = msgs.find((m) => m && (String(m.docId || '') === targetId || String(m.id || '') === targetId || String(m.clientMsgId || '') === targetId));
+    const hints = [...(Array.isArray(mediaHints) ? mediaHints : [])];
+    if (victim?.attachment) {
+      if (victim.attachment.localMediaId) hints.push(victim.attachment.localMediaId);
+      if (victim.attachment.downloadURL) hints.push(victim.attachment.downloadURL);
+      if (victim.attachment.url) hints.push(victim.attachment.url);
+      if (victim.attachment.fileName) hints.push(`${cid}_${targetId}_${victim.attachment.fileName}`);
+    }
+    const next = msgs.filter((m) => m && String(m.docId || '') !== targetId && String(m.id || '') !== targetId && String(m.clientMsgId || '') !== targetId);
+    if (next.length !== msgs.length) {
+      await saveMessagesToCache(cid, next);
+    }
+    for (const h of hints) {
+      await deleteMediaFromCache(h, /^https?:\/\//i.test(String(h)) ? String(h) : '');
+    }
+  }
+}
+
+export function getBackupEnabled() {
+  return _backupEnabled;
+}
+
+export function setBackupEnabled(flag) {
+  _backupEnabled = Boolean(flag);
+  return _backupEnabled;
+}
+
 export function installNexCacheEngineGlobals() {
   if (typeof window === 'undefined') return;
+  window.NEX_BACKUP_ENABLED = _backupEnabled;
+  window.NEX_EPHEMERAL_GATEWAY_TTL_MS = EPHEMERAL_GATEWAY_TTL_MS;
   window.NexCacheEngine = {
     openCacheEngineDB,
     showErrorConsoleBanner,
@@ -549,6 +830,7 @@ export function installNexCacheEngineGlobals() {
     getLastSyncTime,
     setLastSyncTime,
     readChatsFromLocalCacheSync,
+    loadChatsFromCacheSync: readChatsFromLocalCacheSync,
     loadChatsFromCacheStorage,
     saveChatsToCacheStorage,
     loadMessagesFromCacheSync,
@@ -557,14 +839,35 @@ export function installNexCacheEngineGlobals() {
     loadMediaFromCache,
     saveMediaToCache,
     resolveOrCacheMediaUrl,
+    deleteMediaFromCache,
+    purgeMessageAndMediaFromCache,
+    getChatScrollStateSync,
+    loadChatScrollState,
+    saveChatScrollStateSync,
+    sliceMessagesWindowAroundAnchor,
+    saveLocalCallLog,
+    loadLocalCallLogs,
+    clearLocalCallLogs,
+    getBackupEnabled,
+    setBackupEnabled,
     getOutboxQueue,
     enqueueOutboxMessage,
     removeOutboxMessage,
     clearSessionOnlyStorage,
     clearAllDataAndCaches
   };
+  window.loadMessagesFromCacheSync = loadMessagesFromCacheSync;
+  window.loadMessagesFromCacheStorage = loadMessagesFromCache;
   window.loadMessagesFromCache = loadMessagesFromCache;
   window.saveMessagesToCache = saveMessagesToCache;
   window.loadMediaFromCache = loadMediaFromCache;
   window.saveMediaToCache = saveMediaToCache;
+  window.deleteMediaFromCache = deleteMediaFromCache;
+  window.purgeMessageAndMediaFromCache = purgeMessageAndMediaFromCache;
+  window.getChatScrollStateSync = getChatScrollStateSync;
+  window.saveChatScrollStateSync = saveChatScrollStateSync;
+  window.loadChatScrollState = loadChatScrollState;
+  window.saveLocalCallLog = saveLocalCallLog;
+  window.loadLocalCallLogs = loadLocalCallLogs;
+  window.clearLocalCallLogs = clearLocalCallLogs;
 }

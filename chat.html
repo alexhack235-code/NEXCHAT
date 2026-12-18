@@ -2192,11 +2192,12 @@
               <p class="hint">Start the conversation!</p>
             </div>
           </div>
-          <!-- Floating Scroll-To-Bottom Button -->
-          <button type="button" id="chatScrollDownBtn" class="chat-scroll-down-btn" style="display: none;" title="Scroll to latest">
-            <i class="fa-solid fa-arrow-down"></i>
-          </button>
         </div>
+        <!-- Floating Scroll-To-Bottom / Unread Button (outside messages-area so innerHTML renders never remove it) -->
+        <button type="button" id="chatScrollDownBtn" class="chat-scroll-down-btn" style="display: none;" title="Jump to bottom">
+          <span id="chatScrollUnreadLabel" class="chat-scroll-unread-pill" style="display: none;"></span>
+          <i class="fa-solid fa-arrow-down"></i>
+        </button>
 
         <!-- Chat Options Menu -->
         <div id="chatOptionsMenu" class="chat-options-dropdown" style="display: none;">
@@ -5443,7 +5444,7 @@
                   <div style="display: flex; justify-content: space-between; align-items: center;">
                     <div>
                       <strong style="color: #10b981;"><i class="fa-solid fa-file-shield" style="margin-right: 6px;"></i> Client Encrypted Backup (.nexvault)</strong>
-                      <p style="font-size: 12px; color: var(--text-muted); margin: 4px 0 0 0;">Export client-encrypted AES-256-GCM backup or restore locally without cloud servers.</p>
+                      <p style="font-size: 12px; color: var(--text-muted); margin: 4px 0 0 0;">Local-first device storage active (Cloud Auto-Sync OFF: <code>backupEnabled = false</code>). Tap Backup to export manually.</p>
                     </div>
                     <button type="button" id="btnVaultBackup" class="btn-secondary" onclick="window.NexVaultBackup?.openBackupModal();" style="padding: 6px 12px; font-size: 11.5px; border-color: #10b981; color: #10b981;">
                       <i class="fa-solid fa-database"></i> Backup / Restore
@@ -8021,6 +8022,12 @@
 
     <div id="photoComposerStage" class="photo-composer-stage">
       <div class="photo-composer-preview-frame">
+        <div id="photoComposerShimmer" class="photo-composer-shimmer">Loading preview...</div>
+        <div id="photoComposerErrorCard" class="photo-composer-error-card">
+          <i class="fa-solid fa-image"></i>
+          <span id="photoComposerErrorText">Preview could not be loaded</span>
+          <button type="button" id="photoComposerRetryBtn" class="photo-composer-retry-btn"><i class="fa-solid fa-rotate-right"></i> Retry</button>
+        </div>
         <img id="photoComposerPreviewImg" class="photo-composer-preview-img" src="" alt="Photo preview">
       </div>
       <div id="photoComposerMeta" class="photo-composer-meta"></div>
