@@ -426,9 +426,10 @@
     });
   }
 
-  function saveMessagesToCache(chatId, messages) {
+  function saveMessagesToCache(chatId, messages, maxIdbCount) {
     if (!chatId || !Array.isArray(messages)) return Promise.resolve([]);
-    var sanitized = sanitizeSerializable(messages.slice(-200)) || [];
+    var cap = maxIdbCount === 'all' ? messages.length : Math.max(200, Number(maxIdbCount) || 10000);
+    var sanitized = sanitizeSerializable(cap >= messages.length ? messages : messages.slice(-cap)) || [];
     var compactForLocal = stripLargeDataUris(sanitized.slice(-40));
     try {
       localStorage.setItem('nexchat_messages_' + chatId, JSON.stringify(compactForLocal));

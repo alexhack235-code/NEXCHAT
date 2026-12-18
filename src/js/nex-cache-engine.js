@@ -273,9 +273,10 @@ export async function loadMessagesFromCache(chatId) {
   return local;
 }
 
-export async function saveMessagesToCache(chatId, messages) {
+export async function saveMessagesToCache(chatId, messages, maxIdbCount = 10000) {
   if (!chatId || !Array.isArray(messages)) return [];
-  const sanitized = sanitizeSerializable(messages.slice(-200)) || [];
+  const cap = maxIdbCount === 'all' ? messages.length : Math.max(200, Number(maxIdbCount) || 10000);
+  const sanitized = sanitizeSerializable(cap >= messages.length ? messages : messages.slice(-cap)) || [];
   const stripInline = (list) => list.map((m) => {
     if (!m || typeof m !== 'object') return m;
     const copy = { ...m };

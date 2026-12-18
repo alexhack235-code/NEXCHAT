@@ -14009,6 +14009,10 @@ const inviteQrBtn = document.getElementById("groupInviteQrBtn");
 if (inviteQrBtn) {
       inviteQrBtn.style.display = currentChatType === 'group' ? 'block' : 'none';
     }
+const syncHistoryBtn = document.getElementById("groupSyncHistoryMenuBtn");
+if (syncHistoryBtn) {
+      syncHistoryBtn.style.display = currentChatType === 'group' ? 'block' : 'none';
+    }
 const groupLeaveBtn = document.getElementById("groupLeaveBtn");
 if (groupLeaveBtn) {
       groupLeaveBtn.style.display = currentChatType === 'group' ? 'block' : 'none';
@@ -24469,7 +24473,20 @@ showNotif(`[SUCCESS] Joined "${groupData.name}"`, 'success', 3000);
 closeGroupJoinModal();
 if (typeof loadGroups === 'function') await loadGroups();
 if (typeof loadContacts === 'function') loadContacts().catch(() => {});
-await openChat(currentJoinModalGroupId, groupData.name, groupData.profilePic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg'), 'group');
+const joinedGid = currentJoinModalGroupId;
+const joinedGName = groupData.name;
+const joinedGPic = groupData.profilePic || (window.NEUTRAL_GROUP_AVATAR || 'logo.jpg');
+if (typeof window.openGroupHistorySyncModal === 'function') {
+  window.openGroupHistorySyncModal({
+    groupId: joinedGid,
+    groupName: joinedGName,
+    onComplete: () => {
+      openChat(joinedGid, joinedGName, joinedGPic, 'group');
+    }
+  });
+} else {
+  await openChat(joinedGid, joinedGName, joinedGPic, 'group');
+}
 return;
     }
 const existingRequests = await getDocs(query(collection(db, 'groupJoinRequests'), where('groupId', '==', currentJoinModalGroupId), where('userId', '==', uid), where('status', '==', 'pending')));

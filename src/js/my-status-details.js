@@ -530,7 +530,13 @@
     }
     var el = ensureOverlayEl();
     render();
-    el.classList.add('is-open');
+    el.hidden = false;
+    el.removeAttribute('hidden');
+    el.inert = false;
+    el.removeAttribute('data-nex-modal-closed');
+    el.setAttribute('aria-hidden', 'false');
+    el.style.display = 'flex';
+    el.classList.add('is-open', 'open');
     if (typeof global.fetchStatusSlideViewers === 'function') {
       _state.slides.forEach(function (sl) {
         if (!sl || !sl.id) return;
@@ -546,7 +552,11 @@
 
   function closeModal() {
     var el = document.getElementById(OVERLAY_ID);
-    if (el) el.classList.remove('is-open');
+    if (el) {
+      el.classList.remove('is-open', 'open');
+      el.style.display = 'none';
+      el.setAttribute('aria-hidden', 'true');
+    }
   }
 
   global.NexMyStatusDetails = {

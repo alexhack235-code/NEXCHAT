@@ -238,7 +238,7 @@ export async function openGroupChat(groupId) {
     cacheMessages(groupId, sanitizedGroupMsgs).catch(() => {});
     if (typeof window !== 'undefined') {
       window.cacheGroupChatMessages?.(groupId, sanitizedGroupMsgs);
-      window.saveMessagesToCache?.(groupId, sanitizedGroupMsgs);
+      window.saveMessagesToCache?.(groupId, sanitizedGroupMsgs, sanitizedGroupMsgs.length);
       const newestMs = newest?.timestamp?.toMillis ? newest.timestamp.toMillis() : (typeof newest?.timestamp === 'number' ? newest.timestamp : Date.now());
       if (newestMs > 0) window.setLastSyncTime?.(groupId, newestMs);
     }
@@ -252,6 +252,103 @@ export async function openGroupChat(groupId) {
     groupStore.setState({ isLoadingMessages: false });
     _attachRealtimeListener(groupId, null, gen);
   }
+}
+
+/**
+ * Synchronize custom depth of group conversation history for newly joined or returning members
+ * Supports: 500, 1000, 10000, 'all', or 0 (start fresh)
+ */
+export async function syncGroupHistoryDepth(groupId, historyChoice = 1000, onProgress = null) {
+  if (!groupId) return { count: 0, choice: historyChoice };
+  try {
+    localStorage.setItem('nex_group_history_pref_' + groupId, String(historyChoice));
+  } catch (_) {}
+
+  if (String(historyChoice) === '0' || historyChoice === 0) {
+    if (typeof window !== 'undefined') {
+      window.setLastSyncTime?.(groupId, Date.now());
+      window.saveMessagesToCache?.(groupId, [], 500);
+    }
+    if (typeof onProgress === 'function') onProgress({ fetched: 0, done: true });
+    return { count: 0, choice: 0 };
+  }
+
+  const targetMax = String(historyChoice).toLowerCase() === 'all'
+    ? 50000
+    : Math.max(100, Number(historyChoice) || 1000);
+  const BATCH_SIZE = 500;
+  const collected = [];
+  const currentUid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
+  let lastCursorDoc = null;
+  let indexedSupported = true;
+
+  while (collected.length < targetMax) {
+    const remaining = targetMax - collected.length;
+    const stepLimit = Math.min(BATCH_SIZE, remaining);
+    let snap;
+    if (indexedSupported) {
+      try {
+        const q = lastCursorDoc
+          ? query(collection(db, 'groupMessages'), where('groupId', '==', groupId), orderBy('timestamp', 'desc'), startAfter(lastCursorDoc), limit(stepLimit))
+          : query(collection(db, 'groupMessages'), where('groupId', '==', groupId), orderBy('timestamp', 'desc'), limit(stepLimit));
+        snap = await getDocs(q);
+      } catch (idxErr) {
+        indexedSupported = false;
+      }
+    }
+    if (!indexedSupported) {
+      const fbQ = query(collection(db, 'groupMessages'), where('groupId', '==', groupId), limit(Math.min(targetMax, 1500)));
+      snap = await getDocs(fbQ);
+    }
+
+    if (!snap || snap.empty) break;
+    snap.docs.forEach((docSnap) => {
+      const data = docSnap.data();
+      if (_isDeletedTombstone(data) || _isExplicitlyDeletedLocally(docSnap.id)) return;
+      if (currentUid && Array.isArray(data.deletedFor) && data.deletedFor.includes(currentUid)) return;
+      collected.push({ id: docSnap.id, ...data, _docSnap: docSnap });
+    });
+
+    if (typeof onProgress === 'function') {
+      onProgress({ fetched: collected.length, limit: historyChoice, done: false });
+    }
+    lastCursorDoc = snap.docs[snap.docs.length - 1];
+    if (!indexedSupported || snap.docs.length < stepLimit) break;
+  }
+
+  _sortMessages(collected);
+  const sanitized = collected.map(({ _docSnap, ...clean }) => clean);
+  await cacheMessages(groupId, sanitized).catch(() => {});
+  if (typeof window !== 'undefined') {
+    window.cacheGroupChatMessages?.(groupId, sanitized);
+    window.saveMessagesToCache?.(groupId, sanitized, historyChoice === 'all' ? 'all' : targetMax);
+    const newest = collected[collected.length - 1];
+    const newestMs = newest?.timestamp?.toMillis ? newest.timestamp.toMillis() : (typeof newest?.timestamp === 'number' ? newest.timestamp : Date.now());
+    window.setLastSyncTime?.(groupId, Math.max(newestMs, Date.now()));
+  }
+
+  const state = groupStore.getState();
+  if (state.currentGroupId === groupId) {
+    const oldest = collected[0] || null;
+    const newest = collected[collected.length - 1] || null;
+    groupStore.setState({
+      messages: collected,
+      isLoadingMessages: false,
+      hasOlderMessages: indexedSupported && collected.length >= targetMax,
+      oldestLoadedTimestamp: oldest?.timestamp || null,
+      newestLoadedTimestamp: newest?.timestamp || null
+    });
+  }
+
+  _resolveUserProfiles(collected).catch(() => {});
+  if (typeof onProgress === 'function') {
+    onProgress({ fetched: collected.length, limit: historyChoice, done: true });
+  }
+  return { count: collected.length, choice: historyChoice };
+}
+
+if (typeof window !== 'undefined') {
+  window.syncGroupHistoryDepth = syncGroupHistoryDepth;
 }
 
 /**
