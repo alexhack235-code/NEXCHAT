@@ -251,10 +251,20 @@ export function parseMentions(text, members = []) {
   const mentionedUserIds = [];
   let match;
 
+  // Support @all / @everyone to tag every member of the group
+  const wantsAll = /(?:^|\s)@(?:all|everyone)\b/i.test(text);
+  if (wantsAll && Array.isArray(members) && members.length > 0) {
+    mentionedUserIds.push('__all__');
+    members.forEach((m) => {
+      if (m?.uid) mentionedUserIds.push(m.uid);
+    });
+  }
+
   while ((match = mentionRegex.exec(text)) !== null) {
     const username = match[1];
+    if (username.toLowerCase() === 'all' || username.toLowerCase() === 'everyone') continue;
     const member = members.find(m =>
-      m.username.toLowerCase() === username.toLowerCase()
+      m.username && m.username.toLowerCase() === username.toLowerCase()
     );
     if (member) {
       mentionedUserIds.push(member.uid);
@@ -284,6 +294,9 @@ export function highlightMentions(text, mentionedUserIds = [], currentUid = '') 
     .toLowerCase().replace(/\s+/g, '');
   return escapeHtml(text).replace(/@([\w\.-]+)/g, (match, username) => {
     const cleanUser = username.toLowerCase();
+    if (cleanUser === 'all' || cleanUser === 'everyone') {
+      return `<span class="nex-mention nex-mention-self nex-mention-all" style="color:#00f076;font-weight:800;background:rgba(0,240,118,0.14);padding:0 4px;border-radius:4px;" data-username="all">${match}</span>`;
+    }
     const isSelf = (cleanUser === myName || cleanUser === 'you' || cleanUser === currentUid) && mentionedUserIds.includes(currentUid);
     const extraClass = isSelf ? ' nex-mention-self' : '';
     return `<span class="nex-mention${extraClass}" data-username="${escapeHtml(username)}">${match}</span>`;

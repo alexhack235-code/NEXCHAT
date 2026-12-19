@@ -613,6 +613,16 @@ export function highlightMentions(text, mentionedUserIds, currentUid, options = 
   parts.forEach((part) => {
     if (part && part.startsWith('@') && part.length > 1) {
       const cleanHandle = part.slice(1);
+      if (cleanHandle.toLowerCase() === 'all' || cleanHandle.toLowerCase() === 'everyone') {
+        const allSpan = document.createElement('span');
+        allSpan.className = 'nex-mention nex-mention-self nex-mention-all';
+        allSpan.style.cssText = 'color:#00f076;font-weight:800;background:rgba(0,240,118,0.14);padding:0 4px;border-radius:4px;';
+        allSpan.dataset.mentionUsername = 'all';
+        allSpan.textContent = part;
+        allSpan.title = 'Tagged all group members';
+        container.appendChild(allSpan);
+        return;
+      }
       const resolved = typeof options.resolveMember === 'function'
         ? options.resolveMember(cleanHandle, mentionedUserIds)
         : null;
@@ -1302,9 +1312,48 @@ export function renderMessageBubble(message, container, options = {}) {
       }
     }
 
-    // 6. Meta row (timestamp + read receipt)
+    // 6. Meta row (tiny E2EE lock + inline translate + relay TTL + timestamp + read receipt)
     const metaRow = document.createElement('div');
     metaRow.className = 'nex-msg-meta';
+
+    // Tiny E2EE lock icon matching direct chat
+    const e2eeBadge = document.createElement('span');
+    e2eeBadge.className = 'e2ee-secure-badge nex-sealed-badge';
+    e2eeBadge.style.cssText = 'display:inline-flex;align-items:center;opacity:0.9;margin-right:4px;cursor:pointer;';
+    e2eeBadge.innerHTML = '<i class="fa-solid fa-lock" style="font-size:8px;color:#00FFC6;filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i>';
+    e2eeBadge.title = 'AES-256-GCM Encrypted. Click to inspect.';
+    e2eeBadge.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (typeof window !== 'undefined' && typeof window.openE2eeInspector === 'function') {
+        window.openE2eeInspector(message.text, message.envelope);
+      }
+    });
+    metaRow.appendChild(e2eeBadge);
+
+    // Tiny inline translate icon for pure text messages in group chat
+    const isDeletedMsg = Boolean(message.isDeleted || message.deletedForEveryone);
+    const isPureTextGrp = !isDeletedMsg && !isSticker && !isPollMessage && hasText && !message.attachment?.fileType?.startsWith?.('image/');
+    if (isPureTextGrp) {
+      const trBtn = document.createElement('button');
+      trBtn.type = 'button';
+      trBtn.className = 'nex-msg-translate-btn';
+      trBtn.title = 'Translate message';
+      trBtn.setAttribute('aria-label', 'Translate message');
+      trBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;background:transparent;border:0;padding:0 3px;margin-right:2px;cursor:pointer;opacity:0.85;';
+      trBtn.innerHTML = '<i class="fa-solid fa-language" style="font-size:9px;color:#00f2ff;"></i>';
+      metaRow.appendChild(trBtn);
+    }
+
+    // Compact 7-day temporary relay countdown badge when helper is available
+    if (typeof window !== 'undefined' && typeof window.formatServerRelayCountdownBadge === 'function') {
+      const relayHtml = window.formatServerRelayCountdownBadge(message);
+      if (relayHtml) {
+        const relayWrap = document.createElement('span');
+        relayWrap.style.cssText = 'display:inline-flex;align-items:center;margin-right:3px;';
+        relayWrap.innerHTML = relayHtml;
+        metaRow.appendChild(relayWrap);
+      }
+    }
 
     const timeSpan = document.createElement('span');
     timeSpan.className = 'nex-msg-time';

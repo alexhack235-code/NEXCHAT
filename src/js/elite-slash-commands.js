@@ -9,12 +9,12 @@
   'use strict';
 
   const COMMANDS = [
+    { cmd: '/all', title: 'Tag All Group Members', desc: 'Mention everyone in the active group chat at once', icon: 'fa-bullhorn', color: '#00f076' },
+    { cmd: '/achievements', title: 'Group Achievements', desc: 'View unlocked group-to-group badges, XP & level progress', icon: 'fa-trophy', color: '#fbbf24' },
     { cmd: '/canvas', title: 'Nano-Canvas Annotator', desc: 'Open floating scratchpad to sketch diagrams and send to chat', icon: 'fa-paintbrush', color: '#00f2fe' },
     { cmd: '/deaddrop', title: 'Quantum Ephemeral Dead Drop', desc: 'Send secret message protected by hold-to-reveal & tilt sensor', icon: 'fa-atom', color: '#c084fc' },
     { cmd: '/sleep', title: 'Sleep Protocol & Morning Briefing', desc: 'Activate overnight rest mode and queue morning intelligence briefing', icon: 'fa-moon', color: '#a855f7' },
     { cmd: '/zen', title: 'Anti-Flame War Zen Shield', desc: 'Quarantine heated debates and mute notification tension', icon: 'fa-shield-halved', color: '#10b981' },
-    { cmd: '/probing', title: 'Overnight Runtime Probing & Stress', desc: 'Investigate runtime health, memory leaks, and overnight background stability', icon: 'fa-microscope', color: '#38bdf8' },
-    { cmd: '/analyze', title: 'Tactical System & Chat Analysis', desc: 'Analyze APK/WebView runtime, memory, and chat velocity', icon: 'fa-chart-line', color: '#38bdf8' },
     { cmd: '/summarize', title: 'Active Chat Summary', desc: 'Summarize visible conversation messages with ChronEX AI', icon: 'fa-wand-magic-sparkles', color: '#67e8f9' },
     { cmd: '/summarize all', title: 'Full Historical Group Summary', desc: 'Synthesize complete group history including pre-join messages', icon: 'fa-layer-group', color: '#a855f7' },
     { cmd: '/companion', title: 'AI Workflow Companion', desc: 'Toggle mood detection & automated recommendations on/off', icon: 'fa-robot', color: '#10b981' },
@@ -22,7 +22,7 @@
     { cmd: '/split', title: 'Dual-Pane Command Deck', desc: 'Split screen and view two chats side-by-side', icon: 'fa-table-columns', color: '#00f2fe' },
     { cmd: '/code', title: 'Collaborative Code Sandbox', desc: 'Open embedded code editor and runner', icon: 'fa-code', color: '#10b981' },
     { cmd: '/confidential', title: 'Confidential Scratchpad', desc: 'Create anti-shoulder-surfing blur note', icon: 'fa-user-secret', color: '#c084fc' },
-    { cmd: '/timer', title: 'Quantum Dispatch Timer', desc: 'Schedule message or send when online', icon: 'fa-clock', color: '#00f2fe' },
+    { cmd: '/timer', title: 'Local Scheduled Send', desc: 'Schedule message locally (sent at exact time)', icon: 'fa-clock', color: '#00f2fe' },
     { cmd: '/poll', title: 'Interactive Prediction Poll', desc: 'Launch voting poll with token escrow', icon: 'fa-square-poll-vertical', color: '#ffd700' },
     { cmd: '/tldr', title: 'ChronEX AI Summary', desc: 'Summarize recent discussion in 3 bullets', icon: 'fa-wand-magic-sparkles', color: '#67e8f9' },
     { cmd: '/silent', title: 'Silent Dispatch', desc: 'Send next message without notification noise', icon: 'fa-volume-xmark', color: '#cbd5e1' },
@@ -102,7 +102,15 @@
       if (palette) palette.style.display = 'none';
 
       const lower = rawVal.toLowerCase().trim();
-      if (lower.startsWith('/canvas') || lower.startsWith('/draw')) {
+      if (lower === '/all' || lower.startsWith('/all ')) {
+        this.executeCommand({ cmd: '/all', rawArg: rawVal.replace(/^\/all\s*/i, '').trim() });
+      } else if (lower === '/achievements' || lower.startsWith('/ach')) {
+        this.executeCommand({ cmd: '/achievements' });
+      } else if (lower.startsWith('/engine') || lower.startsWith('/probing') || lower.startsWith('/analyze') || lower.startsWith('/debug')) {
+        if (typeof window.showNotif === 'function') {
+          window.showNotif('Internal diagnostic commands are disabled.', 'info', 2200);
+        }
+      } else if (lower.startsWith('/canvas') || lower.startsWith('/draw')) {
         this.executeCommand({ cmd: '/canvas' });
       } else if (lower.startsWith('/deaddrop')) {
         const secret = rawVal.replace(/^\/deaddrop\s*/i, '').trim();
@@ -124,26 +132,10 @@
         } else {
           this.executeCommand({ cmd: '/zen' });
         }
-      } else if (lower.startsWith('/probing')) {
-        const parts = lower.split(/\s+/);
-        const sub = parts[1] || '';
-        if (window.NexRuntimeProbing) {
-          if (sub === 'start' || sub === 'simulate' || sub === 'run') {
-            window.NexRuntimeProbing.startSimulation();
-          } else if (sub === 'stop') {
-            window.NexRuntimeProbing.stopSimulation();
-          } else {
-            window.NexRuntimeProbing.runProbe();
-          }
-        } else {
-          this.executeCommand({ cmd: '/probing' });
-        }
       } else if (lower === '/summarize all' || lower.startsWith('/summarize all') || lower === '/summarize 1000' || lower === '/summarize 1k') {
         this.executeCommand({ cmd: '/summarize all' });
       } else if (lower === '/summarize' || lower.startsWith('/summarize') || lower === '/bulletproof') {
         this.executeCommand({ cmd: '/summarize' });
-      } else if (lower.startsWith('/analyze')) {
-        this.executeCommand({ cmd: '/analyze' });
       } else if (lower.startsWith('/companion')) {
         const parts = lower.split(/\s+/);
         if (parts[1] === 'on') {
@@ -238,6 +230,46 @@
       if (palette) palette.style.display = 'none';
 
       switch (command.cmd) {
+        case '/all': {
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group') {
+            if (typeof window.showNotif === 'function') {
+              window.showNotif('Use /all inside a group chat to tag all members.', 'info', 2500);
+            }
+            break;
+          }
+          const storeState = window.groupStore?.getState?.() || {};
+          const rawMembers = storeState.members instanceof Map ? Array.from(storeState.members.values()) : [];
+          const grpData = storeState.currentGroup || window._currentGroupData || {};
+          const totalCount = rawMembers.length || (Array.isArray(grpData.members) ? grpData.members.length : 0);
+          const handles = rawMembers
+            .map((m) => String(m?.username || m?.displayName || '').replace(/^@/, '').replace(/\s+/g, ''))
+            .filter(Boolean)
+            .slice(0, 25);
+          const suffix = command.rawArg ? ` ${command.rawArg}` : '';
+          const tagLine = handles.length > 0 && handles.length <= 12
+            ? `@all ${handles.map((h) => '@' + h).join(' ')}${suffix} `
+            : `@all${suffix} `;
+          window.NexGroupAchievements?.recordEvent?.('allMentions', groupId);
+          if (input) {
+            input.value = tagLine;
+            input.focus();
+            if (typeof window.adjustTextareaHeight === 'function') window.adjustTextareaHeight();
+            if (typeof window.updateSendButtons === 'function') window.updateSendButtons();
+          }
+          if (typeof window.showNotif === 'function') {
+            window.showNotif(`Tagged all ${totalCount || 'group'} members — press Send to notify everyone.`, 'success', 2500);
+          }
+          break;
+        }
+        case '/achievements':
+          if (window.NexGroupAchievements && typeof window.NexGroupAchievements.openGroupAchievementsModal === 'function') {
+            window.NexGroupAchievements.openGroupAchievementsModal(window.currentChatUser || window._currentGroupId || '');
+          } else if (typeof window.showNotif === 'function') {
+            window.showNotif('Achievements module is loading...', 'info', 1800);
+          }
+          break;
         case '/canvas':
           if (window.NexNanoCanvas) {
             window.NexNanoCanvas.openModal();
@@ -266,16 +298,6 @@
           } else if (typeof showNotif === 'function') {
             showNotif('Zen Shield toggled.', 'info', 1500);
           }
-          break;
-        case '/probing':
-          if (window.NexRuntimeProbing) {
-            window.NexRuntimeProbing.runProbe();
-          } else if (typeof showNotif === 'function') {
-            showNotif('Initializing runtime probing sentinel...', 'info', 2000);
-          }
-          break;
-        case '/analyze':
-          this.renderTacticalAnalysisCard();
           break;
         case '/summarize':
           if (window.chronexBriefEngine && typeof window.chronexBriefEngine.triggerBrief === 'function') {
@@ -319,7 +341,11 @@
           if (window.eliteConfidentialScratchpad) window.eliteConfidentialScratchpad.openModal();
           break;
         case '/timer':
-          if (typeof window.openScheduledDispatchModal === 'function') window.openScheduledDispatchModal();
+          if (window.NexLocalScheduler && typeof window.NexLocalScheduler.openManager === 'function') {
+            window.NexLocalScheduler.openManager();
+          } else if (typeof window.openScheduledDispatchModal === 'function') {
+            window.openScheduledDispatchModal();
+          }
           break;
         case '/poll':
           const pollBtn = document.getElementById('poll-btn');

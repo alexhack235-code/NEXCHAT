@@ -4807,6 +4807,10 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
 
         <div id="nexP2pStreakSection" class="nex-p2p-streak-card"></div>
 
+        <div id="nexP2pFullMetaCard" class="nex-p2p-context-card" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+        <div id="nexP2pAchievementsHost"></div>
+
         <div id="nexP2pDevPortfolioHost" class="nex-p2p-dev-portfolio-host" style="display: none;"></div>
 
         <div class="nex-p2p-context-card">
@@ -4874,6 +4878,8 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
   const bioEl = modal.querySelector('#nexQuickProfileBio');
   const compareStrip = modal.querySelector('#nexP2pCompareStrip');
   const streakSection = modal.querySelector('#nexP2pStreakSection');
+  const fullMetaCard = modal.querySelector('#nexP2pFullMetaCard');
+  const achievementsHost = modal.querySelector('#nexP2pAchievementsHost');
   const devPortfolioHost = modal.querySelector('#nexP2pDevPortfolioHost');
   const fpEl = modal.querySelector('#nexP2pNodeFingerprint');
   const mutualCountEl = modal.querySelector('#nexP2pMutualCount');
@@ -5079,6 +5085,69 @@ window.openUserProfileModal = function openUserProfileModal(targetUid, seedData 
     if (fpEl) {
       const shortNode = uid ? uid.slice(0, 8).toUpperCase() : 'LOCAL';
       fpEl.textContent = `NODE-${shortNode} · AES-256-GCM`;
+    }
+    if (fullMetaCard) {
+      const joinedMs = Number(userObj.createdAtMs || 0);
+      const joinedStr = joinedMs > 1e11 ? new Date(joinedMs).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'Verified Member';
+      const localCachedMsgs = (uid && typeof window.loadMessagesFromCacheSync === 'function')
+        ? (window.loadMessagesFromCacheSync(uid)?.length || 0)
+        : 0;
+      const authBadges = [
+        userObj.emailVerified ? '<span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(34,197,94,0.14);color:#4ade80;border:1px solid rgba(34,197,94,0.3);"><i class="fa-solid fa-envelope-circle-check"></i> Email Verified</span>' : '',
+        userObj.isDeveloper ? '<span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(56,189,248,0.14);color:#38bdf8;border:1px solid rgba(56,189,248,0.3);"><i class="fa-solid fa-code"></i> Developer</span>' : '',
+        '<span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(0,255,198,0.1);color:#00ffc6;border:1px solid rgba(0,255,198,0.28);"><i class="fa-solid fa-lock"></i> E2EE Active</span>'
+      ].filter(Boolean).join('');
+      const handleCopyVal = handleVal ? `@${handleVal}` : (uid || 'local');
+      fullMetaCard.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;">
+          <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:6px;">
+            <div style="font-size:12px;font-weight:800;color:#f8fafc;">${localCachedMsgs}</div>
+            <div style="font-size:9.5px;color:#94a3b8;">Local Msgs</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:6px;">
+            <div style="font-size:12px;font-weight:800;color:#f8fafc;" id="nexP2pLocalCallsCount">-</div>
+            <div style="font-size:9.5px;color:#94a3b8;">Local Calls</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:6px;">
+            <div style="font-size:11px;font-weight:700;color:#7fe1af;">${escapeHtml(joinedStr)}</div>
+            <div style="font-size:9.5px;color:#94a3b8;">Member Since</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">${authBadges}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:#94a3b8;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06);">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">ID: <strong style="color:#e2e8f0;">${escapeHtml(handleCopyVal)}</strong></span>
+          <button type="button" id="nexP2pCopyIdBtn" style="background:rgba(0,240,118,0.1);border:1px solid rgba(0,240,118,0.28);color:#7fe1af;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:700;cursor:pointer;flex-shrink:0;"><i class="fa-regular fa-copy"></i> Copy</button>
+        </div>
+      `;
+      fullMetaCard.querySelector('#nexP2pCopyIdBtn')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        navigator.clipboard?.writeText?.(handleCopyVal).catch(() => {});
+        showNotif?.(`Copied ${handleCopyVal}`, 'success', 1500);
+      });
+      if (uid && typeof window.loadLocalCallLogs === 'function') {
+        window.loadLocalCallLogs(200, 0).then((logs) => {
+          const cnt = Array.isArray(logs) ? logs.filter((l) => l && (l.contactId === uid || l.peerUid === uid)).length : 0;
+          const el = fullMetaCard.querySelector('#nexP2pLocalCallsCount');
+          if (el) el.textContent = String(cnt);
+        }).catch(() => {});
+      }
+    }
+    if (achievementsHost && window.NexGroupAchievements) {
+      const userAch = window.NexGroupAchievements.evaluateUserAchievements({
+        messagesSent: (uid && typeof window.loadMessagesFromCacheSync === 'function') ? (window.loadMessagesFromCacheSync(uid)?.length || 0) : 0,
+        streak: streakInfo.current,
+        longestStreak: streakInfo.longest,
+        isVerified: Boolean(verTier),
+        isDeveloper: Boolean(userObj.isDeveloper),
+        mutualGroups: Number((mutualCountEl?.textContent || '').replace(/\D+/g, '') || (storeGroup ? 1 : 0)),
+        xp: streakInfo.xp
+      });
+      achievementsHost.innerHTML = window.NexGroupAchievements.renderBadgesStripHtml(userAch, 'User Achievements') +
+        (storeGroup ? `<button type="button" id="nexOpenGrpAchFromProfBtn" style="margin-top:6px;width:100%;padding:7px 10px;border-radius:10px;background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);color:#fbbf24;font-size:11.5px;font-weight:700;cursor:pointer;"><i class="fa-solid fa-trophy" style="margin-right:6px;"></i>View Group Achievements (${escapeHtml(storeGroup.name || 'Group')})</button>` : '');
+      achievementsHost.querySelector('#nexOpenGrpAchFromProfBtn')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        window.NexGroupAchievements.openGroupAchievementsModal(storeGroup?.id || currentChatUser || '');
+      });
     }
     if (devPortfolioHost) {
       if (window.NexGitHubPortfolio) {
@@ -10985,7 +11054,7 @@ if (typeof document !== 'undefined') {
     if (btn) {
       ev.preventDefault();
       ev.stopPropagation();
-      const bubble = btn.closest('.message-bubble');
+      const bubble = btn.closest('.message-bubble, .nex-msg-bubble');
       if (bubble) {
         handleInlineMessageTranslate(bubble, null);
       }
@@ -29108,14 +29177,44 @@ if (window.NexEliteConfidentialScratchpad) {
         }
       },
 {
+        cmd: '/all',
+name: 'Tag Everyone',
+desc: 'Mention all members in the active group chat at once',
+action: () => {
+          if (window.eliteSlashCommands && typeof window.eliteSlashCommands.executeCommand === 'function') {
+            window.eliteSlashCommands.executeCommand({ cmd: '/all', rawArg: '' });
+          } else if (currentChatType === 'group') {
+            messageInput.value = '@all ';
+            messageInput.focus();
+            autoResize();
+            updateSendButtons();
+          } else {
+            showNotif('Use /all inside a group chat to tag all members.', 'info', 2400);
+          }
+        }
+      },
+{
+        cmd: '/achievements',
+name: 'Group Achievements',
+desc: 'View unlocked group-to-group badges, XP & level progress',
+action: () => {
+          messageInput.value = '';
+          autoResize();
+          updateSendButtons();
+          window.NexGroupAchievements?.openGroupAchievementsModal?.(currentChatUser || window._currentGroupId || '');
+        }
+      },
+{
         cmd: '/timer',
 name: 'Schedule Send',
-desc: 'Set an automatic delivery timer countdown for message',
+desc: 'Schedule message locally on device (uploaded at send time)',
 action: () => {
           messageInput.value = '';
 autoResize();
 updateSendButtons();
-if (window.NexScheduledMessages) {
+if (window.NexLocalScheduler?.openManager) {
+            window.NexLocalScheduler.openManager();
+          } else if (window.NexScheduledMessages) {
             window.NexScheduledMessages.openSchedulerModal();
           }
         }
@@ -29176,23 +29275,6 @@ action: () => {
 messageInput.focus();
 autoResize();
 updateSendButtons();
-        }
-      },
-{
-        cmd: '/engine',
-name: 'Realtime Engine Status',
-desc: 'Inspect Supabase WebSockets connectivity, latency, and mode',
-action: () => {
-          messageInput.value = '';
-autoResize();
-updateSendButtons();
-          const active = isSupabaseActive();
-          const settings = getActiveSupabaseSettings();
-          const statusMsg = active
-? `Supabase Realtime Active: Phoenix WebSockets Connected (${settings.url})`
-: `Dual-Engine Fallback Active: Local & Firestore synchronization online`;
-showNotif(statusMsg, active ? 'success' : 'info', 4500);
-hapticFeedback('medium');
         }
       },
 {
