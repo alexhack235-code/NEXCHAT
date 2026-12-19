@@ -297,11 +297,11 @@ export async function sendSupabaseMessage({
       }
     } catch (_) {}
 
-    // 2b. Direct Realtime Push to Recipient Inbox on nexchat-main (For badge alerts)
-    const main = await getSupabaseClient();
-    if (main) {
-      try {
-        if (chatType === 'direct' && to) {
+    // 2b. Direct Realtime Push to Recipient Inbox on nexchat-main (fire-and-forget, non-blocking)
+    if (chatType === 'direct' && to) {
+      getSupabaseClient().then((main) => {
+        if (!main) return;
+        try {
           const inboxChannelName = `user_inbox_${to}`;
           let inboxChannel = main.getChannels ? main.getChannels().find(c => c.topic === `realtime:${inboxChannelName}`) : null;
           if (!inboxChannel) {
@@ -322,8 +322,8 @@ export async function sendSupabaseMessage({
               payload: pushPayload,
             }).catch(() => {});
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }).catch(() => {});
     }
 
     // 3. Local-first privacy: Supabase is used strictly as zero-storage Realtime Broadcast relay.

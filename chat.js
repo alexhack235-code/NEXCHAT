@@ -8201,7 +8201,7 @@ if (activeSelectedFile && !override?.bypassThrottle && window.NexChatFileManager
     return;
   }
 }
-// Same-Tick Cleanup & 500ms Send Throttle
+// Same-Tick Cleanup & 80ms Double-Tap Debounce (instant rapid sending)
 if (!override?.bypassThrottle) {
   window._sendThrottled = true;
 }
@@ -8241,7 +8241,7 @@ if (!override?.bypassThrottle) {
       liveSendBtn.style.removeProperty('opacity');
       if (typeof updateSendButtons === 'function') updateSendButtons(true);
     }
-  }, 500);
+  }, 80);
 }
 // Opt-in 0ms Auto-Correct & Typo Polish on Send (OFF by default unless explicitly enabled in Settings)
 if (text && localStorage.getItem('nexchat_instant_polish') === 'true' &&
@@ -8683,8 +8683,9 @@ if (chatSwitchGen !== sendChatGen || currentChatUser !== sendTargetUser || (curr
   return;
 }
 // 1. Instant 0ms Optimistic UI Append with pulsating pending tick
+const _relayState = { failed: false, sent: false };
 appendLocalSentMessage(text, attachment, false, 'sending', clientMsgId, e2eeEnvelope);
-// 2. High-speed Supabase Realtime Broadcast & Persistence
+// 2. High-speed Supabase Realtime Broadcast (zero-storage ephemeral relay)
 sendSupabaseMessage({
         clientMsgId: clientMsgId,
 from: myUID,
@@ -8696,7 +8697,9 @@ isEncrypted: !!e2eeEnvelope,
 replyTo: capturedReplyTo ? { ...capturedReplyTo, id: (typeof activeReplyId !== 'undefined' ? activeReplyId : null) } : null,
 chatType: 'direct',
       }).then(() => {
-        updateLocalSentMessageStatus(clientMsgId, 'sent');
+        if (!_relayState.failed) {
+          updateLocalSentMessageStatus(clientMsgId, 'sent');
+        }
       }).catch(err => {
         console.warn('[SUPABASE] Send notice:', err?.message);
       });
@@ -8792,57 +8795,98 @@ messageData.ttl = window.activeGhostTtl;
         showNotif('Offline - message queued in outbox and will send when online.', 'warning', 3000);
         return;
       }
-      const addedDoc = await addDoc(collection(db, "messages"), messageData);
-      window._pendingFailedMessages.delete(clientMsgId);
-      window.removeOutboxMessage?.(clientMsgId);
+      // Release send lock immediately after local cache + optimistic UI so rapid messaging never stalls.
+      // Relay dispatch, token accounting, and push notification run asynchronously in the background.
+      isSendingMessageLock = false;
       activeClientMsgId = null;
-updateLocalSentMessageStatus(clientMsgId, 'sent');
-      const sentWrapper = document.getElementById(`wrapper-${clientMsgId}`);
-if (sentWrapper && addedDoc?.id) {
-        sentWrapper.id = `msg-wrapper-${addedDoc.id}`;
-sentWrapper.dataset.docId = addedDoc.id;
-        const b = sentWrapper.querySelector('.message-bubble');
-if (b) b.dataset.docId = addedDoc.id;
-      }
-if (window.activeGhostTtl > 0 && typeof attachGhostCountdown === 'function') {
-        const targetWrapper = sentWrapper || document.getElementById(`msg-wrapper-${addedDoc?.id}`) || document.getElementById(`wrapper-${clientMsgId}`);
-if (targetWrapper) attachGhostCountdown(targetWrapper, window.activeGhostTtl, addedDoc?.id);
-      }
-try {
-        await updateDoc(userRef, {
-          tokens: increment(-1),
-lastMessageSentAt: serverTimestamp(),
-contacts: arrayUnion(sendTargetUser)
-        });
-      } catch (uErr) {
-        console.warn("[USER PROFILE UPDATE NOTICE]", uErr?.message);
-      }
-// Dispatch background FCM push to recipient if recipient is outside this chat
-try {
-        if (sendTargetUser && sendTargetUser !== 'chronex-ai') {
-          getDoc(doc(db, 'users', sendTargetUser)).then(async (recipDoc) => {
-            if (recipDoc.exists()) {
-              const rData = recipDoc.data();
-              const pushToken = rData.webPushToken || rData.fcmToken;
-if (pushToken) {
-                const headers = await getNexApiHeaders();
-                fetch('/api/notify', {
-                  method: 'POST',
-headers,
-body: JSON.stringify({
-                    recipientTokens: [pushToken],
-senderName: currentSenderName,
-messagePreview: text || (attachment ? 'Sent an attachment' : 'New message'),
-chatId: myUID,
-senderId: myUID,
-avatar: currentSenderAvatar || '/nex-logo.png'
-                  })
-                }).catch(() => {});
-              }
-            }
-          }).catch(() => {});
+      const _bgClientMsgId = clientMsgId;
+      const _bgMessageData = messageData;
+      const _bgTargetUser = sendTargetUser;
+      const _bgTargetType = sendTargetType;
+      const _bgSenderId = myUID;
+      const _bgUserRef = userRef;
+      const _bgSenderName = currentSenderName;
+      const _bgSenderAvatar = currentSenderAvatar;
+      const _bgText = text;
+      const _bgAttachment = attachment;
+      const _bgGhostTtl = window.activeGhostTtl;
+
+      addDoc(collection(db, "messages"), _bgMessageData).then((addedDoc) => {
+        _relayState.sent = true;
+        window._pendingFailedMessages?.delete?.(_bgClientMsgId);
+        window.removeOutboxMessage?.(_bgClientMsgId);
+        updateLocalSentMessageStatus(_bgClientMsgId, 'sent');
+        const sentWrapper =
+          document.getElementById(`msg-wrapper-${_bgClientMsgId}`) ||
+          document.getElementById(`wrapper-${_bgClientMsgId}`);
+        if (sentWrapper && addedDoc?.id) {
+          sentWrapper.id = `msg-wrapper-${addedDoc.id}`;
+          sentWrapper.dataset.docId = addedDoc.id;
+          const b = sentWrapper.querySelector('.message-bubble');
+          if (b) b.dataset.docId = addedDoc.id;
         }
-      } catch (_) {}
+        if (_bgGhostTtl > 0 && typeof attachGhostCountdown === 'function') {
+          const targetWrapper =
+            sentWrapper ||
+            document.getElementById(`msg-wrapper-${addedDoc?.id}`) ||
+            document.getElementById(`msg-wrapper-${_bgClientMsgId}`) ||
+            document.getElementById(`wrapper-${_bgClientMsgId}`);
+          if (targetWrapper) attachGhostCountdown(targetWrapper, _bgGhostTtl, addedDoc?.id);
+        }
+        // Non-blocking token/timestamp update (contacts remain local-only)
+        try {
+          updateDoc(_bgUserRef, {
+            tokens: increment(-1),
+            lastMessageSentAt: serverTimestamp()
+          }).catch((uErr) => {
+            console.warn("[USER PROFILE UPDATE NOTICE]", uErr?.message);
+          });
+        } catch (_) {}
+        // Non-blocking FCM push notification
+        try {
+          if (_bgTargetUser && _bgTargetUser !== 'chronex-ai') {
+            getDoc(doc(db, 'users', _bgTargetUser)).then(async (recipDoc) => {
+              if (recipDoc.exists()) {
+                const rData = recipDoc.data();
+                const pushToken = rData.webPushToken || rData.fcmToken;
+                if (pushToken) {
+                  const headers = await getNexApiHeaders();
+                  fetch('/api/notify', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({
+                      recipientTokens: [pushToken],
+                      senderName: _bgSenderName,
+                      messagePreview: _bgText || (_bgAttachment ? 'Sent an attachment' : 'New message'),
+                      chatId: _bgSenderId,
+                      senderId: _bgSenderId,
+                      avatar: _bgSenderAvatar || '/nex-logo.png'
+                    })
+                  }).catch(() => {});
+                }
+              }
+            }).catch(() => {});
+          }
+        } catch (_) {}
+      }).catch((sendErr) => {
+        _relayState.failed = true;
+        console.warn("[SEND] Relay write deferred to outbox:", sendErr?.message || sendErr);
+        const pendingPayload = window._pendingFailedMessages?.get?.(_bgClientMsgId);
+        if (pendingPayload && typeof window.enqueueOutboxMessage === 'function') {
+          window.enqueueOutboxMessage({
+            clientMsgId: _bgClientMsgId,
+            kind: 'direct',
+            chatId: _bgTargetUser,
+            chatType: _bgTargetType || 'direct',
+            uid: _bgSenderId,
+            messageData: { ...(pendingPayload.messageData || {}), time: Date.now(), timestamp: Date.now() },
+            text: pendingPayload.text || '',
+            attachment: pendingPayload.attachment || null,
+            createdAt: Date.now()
+          });
+        }
+        updateLocalSentMessageStatus(_bgClientMsgId, 'pending');
+      });
 // Permanent messageActivity server logging removed for strict local-first zero-metadata privacy.
     }
 if (window.messagingFeatures && window.messagingFeatures.hideReplyPreview) {
@@ -11363,13 +11407,15 @@ function updateLocalSentMessageStatus(clientMsgId, status) {
   if (!clientMsgId) return;
   const tickEl = document.getElementById(`tick-${clientMsgId}`);
 if (!tickEl) return;
-if (status === 'sent') {
+// Never downgrade a delivered/read tick back to single-check on a late ACK
+const isAlreadyAdvanced = tickEl.classList.contains('tick-delivered') || tickEl.classList.contains('tick-read');
+if (status === 'sent' && !isAlreadyAdvanced) {
     tickEl.className = 'fa-solid fa-check tick-sent';
 tickEl.title = 'Sent';
 tickEl.style.color = '';
     const existingRetry = tickEl.parentNode?.querySelector('.btn-retry-failed-msg');
 if (existingRetry) existingRetry.remove();
-  } else if (status === 'delivered') {
+  } else if (status === 'delivered' && !tickEl.classList.contains('tick-read')) {
     tickEl.className = 'fa-solid fa-check-double tick-delivered';
 tickEl.title = 'Delivered';
 tickEl.style.color = '';
@@ -11377,10 +11423,10 @@ tickEl.style.color = '';
     tickEl.className = 'fa-solid fa-check-double tick-read';
 tickEl.title = 'Read';
 tickEl.style.color = '';
-  } else if (status === 'sending') {
+  } else if (status === 'sending' || status === 'pending') {
     tickEl.className = 'fa-solid fa-clock tick-pending';
-tickEl.title = 'Sending...';
-tickEl.style.color = '';
+tickEl.title = status === 'pending' ? 'Queued in outbox — waiting for network' : 'Sending...';
+tickEl.style.color = status === 'pending' ? '#fbbf24' : '';
   } else if (status === 'failed') {
     tickEl.className = 'fa-solid fa-circle-exclamation tick-failed';
 tickEl.style.color = '#ef4444';
