@@ -65,7 +65,13 @@ let cachedShardsList = null;
 
 // Temporary cooldown map for unhealthy/unreachable shards (auto-expires)
 const SHARD_UNHEALTHY_COOLDOWN_MS = 5 * 60 * 1000;
-const UNREACHABLE_SHARD_HOSTS = new Set(['qrmboientsnmiievwhqu.supabase.co']);
+// Temporary blocklist for currently inactive/ENOTFOUND shards (remove a host here once resumed in Supabase)
+const UNREACHABLE_SHARD_HOSTS = new Set([
+  'qrmboientsnmiievwhqu.supabase.co', // nexchat-chat-5 (Account 3, ENOTFOUND)
+  'lnlmvpylbhhevqrohhlk.supabase.co', // nexchat-chat-3 (Account 2, ENOTFOUND)
+  'fsvqwiswkxsxqdonpigq.supabase.co', // nexchat-chat-10 (Account 6, ENOTFOUND)
+  'ghrnwfkccvhxienkrqdn.supabase.co'  // nexchat-chat-11 (Account 6, ENOTFOUND)
+]);
 const unhealthyShardsMap = new Map();
 
 function extractShardHost(url) {

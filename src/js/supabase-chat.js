@@ -326,7 +326,13 @@ export async function sendSupabaseMessage({
       } catch (_) {}
     }
 
-    // 3. PostgreSQL Database Persistence on designated Shard
+    // 3. Local-first privacy: Supabase is used strictly as zero-storage Realtime Broadcast relay.
+    // Permanent PostgreSQL inserts are disabled unless explicitly enabled by NEX_SUPABASE_PERSIST_MESSAGES.
+    const persistToPostgres = typeof window !== 'undefined' && window.NEX_SUPABASE_PERSIST_MESSAGES === true;
+    if (!persistToPostgres) {
+      return { ...optimisticMessage, status: 'sent', shard: shardName, relayOnly: true };
+    }
+
     let { data, error } = await client
       .from('messages')
       .insert({
@@ -587,6 +593,8 @@ export async function subscribeToUserInbox(userUid, { onIncomingMessage }) {
  */
 export async function fetchSupabaseRoomMessages(roomId, limit = 50, beforeTimestamp = null, knownUids = []) {
   if (!roomId || isTestAuthOrMockId(roomId)) return [];
+  // Local-first privacy: do not pull permanent message history from Supabase Postgres by default
+  if (typeof window !== 'undefined' && window.NEX_SUPABASE_PERSIST_MESSAGES !== true) return [];
   if (Array.isArray(knownUids)) knownUids.forEach(rememberKnownUid);
 
   const { client, shardName } = await resolveRoomClient(roomId);
@@ -642,7 +650,8 @@ export async function markSupabaseMessagesRead(roomId, readerId) {
       payload: { roomId, readerId, readAt: new Date().toISOString() },
     }).catch(() => {});
 
-    // 2. Update status in Postgres on the shard
+    // 2. Skip permanent Postgres status update unless explicit persistence is enabled
+    if (typeof window !== 'undefined' && window.NEX_SUPABASE_PERSIST_MESSAGES !== true) return;
     const isUuid = (val) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
     let readUpdate = client
       .from('messages')

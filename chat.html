@@ -308,6 +308,8 @@
   <link rel="stylesheet" href="css/app-themes-studio.css?v=1.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/chat-list-templates.css?v=1.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/mobile-ux-audit-fixes.css?v=1.0">
+  <link rel="stylesheet" href="css/nex-shell-smooth.css?v=1.0">
+  <style id="nexCriticalBaseBg">html,body,#root,.app{background-color:#0a0f0d;}body.light-mode,body.light-mode #root,body.light-mode .app{background-color:var(--bg-app,#f3f6f9);}</style>
   <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/photo-composer.css?v=1.0" media="print" onload="this.media='all'">
   <style id="nexPrepaintLockStyle">
@@ -443,6 +445,36 @@
       b.classList.toggle('motion-120hz', !!s.motion120Active);
       b.dataset.glassPreset = s.glassPreset || 'material';
       b.dataset.lowEndReason = s.lowEndReason || 'default-lightweight';
+    })();
+  </script>
+  <div id="nexAppLaunchSplash" aria-label="Loading NEXCHAT">
+    <div class="nex-splash-ring" aria-hidden="true"></div>
+    <div class="nex-splash-wordmark">NEXCHAT</div>
+  </div>
+  <script>
+    (function () {
+      var dismissed = false;
+      function dismissSplash() {
+        if (dismissed) return;
+        dismissed = true;
+        var el = document.getElementById('nexAppLaunchSplash');
+        if (!el) return;
+        el.classList.add('is-fading-out');
+        setTimeout(function () {
+          try { el.style.display = 'none'; } catch (_) {}
+        }, 320);
+      }
+      window.dismissNexLaunchSplash = dismissSplash;
+      window.addEventListener('nex:first-view-ready', dismissSplash, { once: true });
+      if (document.readyState === 'complete') {
+        requestAnimationFrame(function () { setTimeout(dismissSplash, 120); });
+      } else {
+        window.addEventListener('DOMContentLoaded', function () {
+          requestAnimationFrame(function () { setTimeout(dismissSplash, 260); });
+        }, { once: true });
+      }
+      // Hard safety ceiling so splash can never hang
+      setTimeout(dismissSplash, 2200);
     })();
   </script>
   <div class="app" data-active-section="chats">
@@ -2204,6 +2236,7 @@
           <div class="dropdown-header">Options</div>
           <button id="callBtn" class="option-item call-option"><i class="fa-solid fa-phone" style="margin-right: 8px; color: #00ff66;"></i>Call User</button>
           <button id="videoCallBtn" class="option-item video-option"><i class="fa-solid fa-video" style="margin-right: 8px; color: #00f2fe;"></i>Video Call</button>
+          <button type="button" id="scheduleMsgOptionBtn" class="option-item" onclick="document.getElementById('chatOptionsMenu').style.display='none';window.NexLocalScheduler?.openManager();"><i class="fa-regular fa-clock" style="margin-right: 8px; color: #7fe1af;"></i>Schedule Message</button>
           <button id="menuSearchInChatBtn" class="option-item" onclick="document.getElementById('chatSearchToggleBtn')?.click(); window.closeChatOptionsMenu?.();"><i class="fa-solid fa-magnifying-glass" style="margin-right: 8px; color: #00ff66;"></i>Search in Chat</button>
           <button id="menuWallpaperBtn" class="option-item" onclick="document.getElementById('quickWallpaperBtn')?.click(); window.closeChatOptionsMenu?.();"><i class="fa-solid fa-palette" style="margin-right: 8px; color: #a78bfa;"></i>Change Wallpaper</button>
           <button id="groupAdminBtn" class="option-item" style="display: none; background: #00d4ff; color: #000;">Manage Members</button>
@@ -7617,6 +7650,28 @@
       </div>
     </div>
 
+    <!-- PERSISTENT EMBEDDED ROUTE HOST (keeps header/bottom nav & #0a0f0d shell mounted) -->
+    <div id="nexEmbeddedRouteHost" aria-live="polite">
+      <div class="nex-embedded-route-pane" id="nexRoutePaneReels" data-route="reels">
+        <div class="nex-embedded-route-loader" id="nexRouteLoaderReels">
+          <div class="nex-splash-ring" aria-hidden="true"></div>
+          <div class="nex-tab-skeleton-bar"></div>
+          <div class="nex-tab-skeleton-bar short"></div>
+          <span>Loading CamShot Reels...</span>
+        </div>
+        <iframe id="nexRouteFrameReels" class="nex-embedded-route-frame" title="CamShot Reels" allow="autoplay; camera; microphone; fullscreen"></iframe>
+      </div>
+      <div class="nex-embedded-route-pane" id="nexRoutePaneMarket" data-route="marketplace">
+        <div class="nex-embedded-route-loader" id="nexRouteLoaderMarket">
+          <div class="nex-splash-ring" aria-hidden="true"></div>
+          <div class="nex-tab-skeleton-bar"></div>
+          <div class="nex-tab-skeleton-bar short"></div>
+          <span>Loading Marketplace...</span>
+        </div>
+        <iframe id="nexRouteFrameMarket" class="nex-embedded-route-frame" title="NEXCHAT Marketplace" allow="clipboard-write"></iframe>
+      </div>
+    </div>
+
     <!-- BOTTOM NAVIGATION (SUPER-APP 6-TAB BALANCED LAYOUT) -->
     <nav class="bottom-nav">
       <!-- 1. Chats -->
@@ -12895,6 +12950,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 </button>
 
 <script src="src/js/nex-offline-bootstrap.js"></script>
+<script src="src/js/nex-local-scheduler.js"></script>
 <script src="src/js/my-status-details.js"></script>
 <script src="src/js/nex-group-history-onboarding.js"></script>
 <script type="module" src="chat.js"></script>

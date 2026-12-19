@@ -2460,18 +2460,49 @@
         };
 
         // Single authoritative Firestore write to `status_moods/{statusId}` (prevents duplicate upload/feed copies)
-        if (db && doc && setDoc) {
+        const activePrimaryUser = window.auth?.currentUser || window.firebaseAuth?.currentUser || null;
+        const activeSecondaryUser = window.secondaryAuth?.currentUser || null;
+        const writePrimaryMood = async () => {
+          const primaryDb = window.db;
+          const pApi = window.nexFirestore || {};
+          const pDoc = pApi.doc || doc;
+          const pSetDoc = pApi.setDoc || setDoc;
+          if (!primaryDb || !pDoc || !pSetDoc || !activePrimaryUser?.uid) return false;
+          const primaryPayload = { ...moodDoc, userId: activePrimaryUser.uid };
           try {
-            await setDoc(doc(db, 'status_moods', statusId), moodDoc);
-          } catch (fsErr) {
-            console.warn('[MOOD RIPPLE] status_moods write notice:', fsErr?.message || fsErr);
-            const primaryDb = window.db;
-            const primaryUid = window.auth?.currentUser?.uid || window.myUID || user.uid;
-            if (primaryDb && primaryDb !== db) {
-              await setDoc(doc(primaryDb, 'status_moods', statusId), {
-                ...moodDoc,
-                userId: primaryUid
-              }).catch(() => {});
+            await pSetDoc(pDoc(primaryDb, 'status_moods', statusId), primaryPayload);
+            return true;
+          } catch (pErr) {
+            if (pErr?.code === 'permission-denied' || String(pErr?.message || '').toLowerCase().includes('permission')) {
+              await activePrimaryUser.getIdToken(true).catch(() => {});
+              await pSetDoc(pDoc(primaryDb, 'status_moods', statusId), primaryPayload);
+              return true;
+            }
+            throw pErr;
+          }
+        };
+
+        if (db && doc && setDoc) {
+          const isUsingSecondary = Boolean(window.secondaryDb && db === window.secondaryDb && window.secondaryDb !== window.db);
+          if (isUsingSecondary && !activeSecondaryUser?.uid) {
+            // Secondary auth isn't signed in — avoid guaranteed permission-denied write, route straight to primary DB
+            await writePrimaryMood().catch((pErr) => {
+              console.warn('[MOOD RIPPLE] primary status_moods write notice:', pErr?.message || pErr);
+            });
+          } else {
+            try {
+              const targetUid = isUsingSecondary ? activeSecondaryUser.uid : (activePrimaryUser?.uid || user.uid);
+              await setDoc(doc(db, 'status_moods', statusId), { ...moodDoc, userId: targetUid });
+            } catch (fsErr) {
+              console.warn('[MOOD RIPPLE] status_moods write notice:', fsErr?.message || fsErr);
+              if (window.db && window.db !== db) {
+                await writePrimaryMood().catch((pErr) => {
+                  console.warn('[MOOD RIPPLE] primary status_moods fallback notice:', pErr?.message || pErr);
+                });
+              } else if (activePrimaryUser && (fsErr?.code === 'permission-denied' || String(fsErr?.message || '').toLowerCase().includes('permission'))) {
+                await activePrimaryUser.getIdToken(true).catch(() => {});
+                await setDoc(doc(db, 'status_moods', statusId), { ...moodDoc, userId: activePrimaryUser.uid }).catch(() => {});
+              }
             }
           }
         }

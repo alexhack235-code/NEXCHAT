@@ -28,6 +28,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 import { uploadAnyMedia } from './media-upload.js';
 import { buildNexPublicLink } from './nex-public-links.js';
+import { globalDropAlgo } from './global-drop-algo.js';
 import {
   GlobalDropPhotoStudio,
   GlobalDropLightbox,
@@ -1894,6 +1895,12 @@ class GlobalDropEngine {
       });
     }
 
+    // Local-first dwell-time ranking for discovery feeds (strictly on-device, zero Firestore writes)
+    const cronOnlyModes = new Set(['bookmarks', 'loved', 'reshared', 'history', 'following']);
+    if (!cronOnlyModes.has(this.currentMode) && !(this.searchQuery && this.searchQuery.trim())) {
+      list = globalDropAlgo.rankDrops(list);
+    }
+
     this.renderDrops(list);
   }
 
@@ -2108,6 +2115,9 @@ class GlobalDropEngine {
       this._streamObserverMap?.set(container, { observer, generation });
       observer.observe(sentinel);
     }
+
+    // Track visible dwell seconds locally for on-device feed ranking
+    globalDropAlgo.observeRenderedCards(container, visibleDrops);
   }
 
   /**
@@ -3366,6 +3376,7 @@ class GlobalDropEngine {
       item.likes = likesArr;
       item.likesCount = nextCount || likesArr.length;
       item.signalsCount = item.likesCount;
+      globalDropAlgo.recordEngagement(item, nextActive ? 'like' : 'unlike');
     });
 
     try {
@@ -3406,6 +3417,9 @@ class GlobalDropEngine {
     if (btn) {
       btn.classList.toggle('active', nextEchoActive);
       btn.setAttribute('aria-pressed', nextEchoActive ? 'true' : 'false');
+    }
+    if (existingDrop) {
+      globalDropAlgo.recordEngagement(existingDrop, nextEchoActive ? 'echo' : 'unecho');
     }
     let nextCount = 0;
     if (countEl) {

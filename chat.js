@@ -591,6 +591,7 @@ window.firebaseSendEmailVerification = sendEmailVerification;
 window.saveSupabaseSettings = saveSupabaseSettings;
 window.fetchSupabaseRoomMessages = fetchSupabaseRoomMessages;
 window.collection = collection;
+window.addDoc = addDoc;
 window.doc = doc;
 window.getDoc = getDoc;
 window.getDocs = getDocs;
@@ -1278,6 +1279,40 @@ if (typeof window !== 'undefined' && !window.__nexScrollStateUnloadBound) {
   });
 }
 
+function formatServerRelayCountdownBadge(m) {
+  if (!m || typeof m !== 'object') return '';
+  if (m.isLocalOnly || m.chatType === 'ai') return '';
+  const delivered = m.status === 'delivered' || m.status === 'read' || m.delivered === true || m.read === true;
+  if (delivered && (m.ephemeralRelay || m.gatewayExpiresAtMs)) {
+    return '<span class="nex-relay-ttl-badge is-local" title="Delivered — removed from relay server, stored on your phone only"><i class="fa-solid fa-mobile-screen" style="font-size:8px;"></i> On device</span>';
+  }
+  const ttlMs = Number(window.NEX_EPHEMERAL_GATEWAY_TTL_MS || (7 * 86400000));
+  let expMs = Number(m.gatewayExpiresAtMs || 0);
+  if (!expMs) {
+    const rawTs = m.time || m.timestamp || m.createdAt || m.createdAtMs;
+    let baseMs = 0;
+    if (typeof rawTs === 'number' && rawTs > 1e11) baseMs = rawTs;
+    else if (rawTs && typeof rawTs.toMillis === 'function') baseMs = rawTs.toMillis();
+    else if (rawTs && typeof rawTs.toDate === 'function') baseMs = rawTs.toDate().getTime();
+    else if (typeof rawTs === 'string') {
+      const parsed = Date.parse(rawTs);
+      if (Number.isFinite(parsed)) baseMs = parsed;
+    }
+    if (baseMs > 0) expMs = baseMs + ttlMs;
+  }
+  if (!expMs) return '';
+  const remMs = expMs - Date.now();
+  if (remMs <= 0) {
+    return '<span class="nex-relay-ttl-badge is-expired" title="7-day temporary relay copy expired and scheduled for deletion"><i class="fa-regular fa-clock" style="font-size:8px;"></i> Expired</span>';
+  }
+  const remHours = Math.ceil(remMs / 3600000);
+  const remDays = Math.ceil(remMs / 86400000);
+  const label = remHours < 1 ? '<1h' : (remHours < 24 ? `${remHours}h` : `${Math.min(7, remDays)}d`);
+  const cls = remHours <= 24 ? 'nex-relay-ttl-badge is-expiring' : 'nex-relay-ttl-badge';
+  return `<span class="${cls}" title="Temporary relay copy auto-deletes from server in ${label} (stored locally on device)"><i class="fa-regular fa-clock" style="font-size:8px;"></i> ${label}</span>`;
+}
+if (typeof window !== 'undefined') window.formatServerRelayCountdownBadge = formatServerRelayCountdownBadge;
+
 function renderCachedDirectChatHistory(messages, messagesDiv, options = {}) {
   if (!messagesDiv || !messages || !messages.length) return;
   const targetUid = options.chatId || currentChatUser || '';
@@ -1403,7 +1438,7 @@ ${bodyText ? `<div class="message-text-content"${isPollDataText ? ' style="displ
 <div class="message-time-row" style="font-size:10.5px; margin-top:3px; opacity:0.85; display:flex; align-items:center; justify-content:flex-end; gap:4px; align-self:flex-end; position:static;">
 <span class="e2ee-secure-badge nex-sealed-badge" style="display:inline-flex; align-items:center; opacity:0.9; margin-right:auto;" title="NEX Sealed • AES-256-GCM"><i class="fa-solid fa-lock" style="font-size:8px; color:#00FFC6; filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i></span>
 <span class="message-time-text" style="display:inline-flex; align-items:center; gap:3px; font-size:10.5px; color:#00FFC6;">
-<span>${escapeHtml(formattedTime)}</span>${checkmarkHtml}
+${typeof window.formatServerRelayCountdownBadge === 'function' ? window.formatServerRelayCountdownBadge(m) : ''}<span>${escapeHtml(formattedTime)}</span>${checkmarkHtml}
 </span>
 </div>
 </div>
@@ -6514,6 +6549,59 @@ if (section === "calls") {
       callHistoryContainer.style.setProperty("display", "none", "important");
     }
   }
+// Ensure persistent embedded route host (Reels / Market) hides on standard tab switches
+const embeddedRouteHost = document.getElementById("nexEmbeddedRouteHost");
+const isEmbeddedRoute = section === "reels" || section === "camshot" || section === "marketplace";
+if (embeddedRouteHost && !isEmbeddedRoute) {
+  embeddedRouteHost.classList.remove("is-active");
+  embeddedRouteHost.querySelectorAll(".nex-embedded-route-pane").forEach((p) => p.classList.remove("is-active"));
+}
+const _nexMountEmbeddedRoute = (routeKey, url, paneId, frameId, loaderId) => {
+  if (!embeddedRouteHost) {
+    window.location.href = url;
+    return;
+  }
+  const pane = document.getElementById(paneId);
+  const frame = document.getElementById(frameId);
+  const loader = document.getElementById(loaderId);
+  if (!pane || !frame) {
+    window.location.href = url;
+    return;
+  }
+  embeddedRouteHost.classList.add("is-active");
+  embeddedRouteHost.querySelectorAll(".nex-embedded-route-pane").forEach((p) => p.classList.remove("is-active"));
+  pane.classList.add("is-active");
+  pane.classList.remove("nex-view-fade-in");
+  void pane.offsetWidth;
+  pane.classList.add("nex-view-fade-in");
+  if (!frame.dataset.routeSrcLoaded) {
+    frame.dataset.routeSrcLoaded = "loading";
+    frame.addEventListener("load", () => {
+      frame.dataset.routeSrcLoaded = "true";
+      frame.classList.add("is-loaded");
+      if (loader) loader.classList.add("is-hidden");
+    }, { once: true });
+    frame.src = url;
+  } else if (frame.dataset.routeSrcLoaded === "true") {
+    frame.classList.add("is-loaded");
+    if (loader) loader.classList.add("is-hidden");
+  }
+};
+const _nexApplyTabFade = (el) => {
+  if (!el) return;
+  el.classList.remove("nex-view-fade-in");
+  void el.offsetWidth;
+  el.classList.add("nex-view-fade-in");
+};
+const _nexEnsureTabSkeleton = (container, label) => {
+  if (!container) return;
+  if (container.children.length > 0 && !container.querySelector(".nex-tab-loading-skeleton")) return;
+  if (container.querySelector(".nex-tab-loading-skeleton")) return;
+  const skel = document.createElement("div");
+  skel.className = "nex-tab-loading-skeleton";
+  skel.innerHTML = `<div class="nex-splash-ring" aria-hidden="true"></div><div class="nex-tab-skeleton-bar"></div><div class="nex-tab-skeleton-bar short"></div><span>${label}</span>`;
+  container.appendChild(skel);
+};
 switch (section) {
     case "settings":
       if (typeof openSettingsModal === "function") openSettingsModal();
@@ -6537,6 +6625,7 @@ chatMain.style.setProperty("display", "flex", "important");
 if (chatListView) {
         chatListView.style.removeProperty("display");
 chatListView.style.setProperty("display", "flex", "important");
+        _nexApplyTabFade(chatListView);
       }
 break;
 case "status":
@@ -6545,13 +6634,15 @@ console.log("[NEXCHAT] Showing status updates vault");
 if (statusContainer) {
         statusContainer.style.removeProperty("display");
 statusContainer.style.setProperty("display", "flex", "important");
+        _nexApplyTabFade(statusContainer);
+        _nexEnsureTabSkeleton(document.getElementById("statusFeedList"), "Loading Updates...");
       }
 if (typeof loadStatusFeed === "function") loadStatusFeed();
 break;
 case "reels":
 case "camshot":
-console.log("[NEXCHAT] Navigating to CamShot Reels");
-window.location.href = "reels.html";
+console.log("[NEXCHAT] Showing CamShot Reels in persistent shell");
+_nexMountEmbeddedRoute("reels", "reels.html", "nexRoutePaneReels", "nexRouteFrameReels", "nexRouteLoaderReels");
 break;
 case "communities":
 case "groups":
@@ -6559,6 +6650,7 @@ console.log("[NEXCHAT] Showing groups communities");
 if (groupsContainer) {
         groupsContainer.style.removeProperty("display");
 groupsContainer.style.setProperty("display", "flex", "important");
+        _nexApplyTabFade(groupsContainer);
       }
 if (typeof loadGroups === "function") loadGroups();
 break;
@@ -6567,12 +6659,13 @@ console.log("[NEXCHAT] Showing announcements");
 if (announcementsContainer) {
         announcementsContainer.style.removeProperty("display");
 announcementsContainer.style.setProperty("display", "flex", "important");
+        _nexApplyTabFade(announcementsContainer);
       }
 if (typeof loadAnnouncements === "function") loadAnnouncements();
 break;
 case "marketplace":
-console.log("[NEXCHAT] Opening Marketplace");
-window.location.href = "advertisement.html";
+console.log("[NEXCHAT] Showing Marketplace in persistent shell");
+_nexMountEmbeddedRoute("marketplace", "advertisement.html", "nexRoutePaneMarket", "nexRouteFrameMarket", "nexRouteLoaderMarket");
 break;
 case "global-drop":
 if (typeof window.showGlobalDropView === "function") {
@@ -6593,12 +6686,14 @@ if (typeof window.showGlobalDropView === "function") {
     gdFab.classList.remove("hidden");
   }
 }
+_nexApplyTabFade(document.getElementById("globalDropContainer"));
 break;
 case "calls":
 console.log("[NEXCHAT] Showing call history");
 if (callHistoryContainer) {
         callHistoryContainer.style.removeProperty("display");
 callHistoryContainer.style.setProperty("display", "block", "important");
+        _nexApplyTabFade(callHistoryContainer);
 if (typeof loadCallHistory === "function") loadCallHistory();
       }
 break;
@@ -8748,18 +8843,7 @@ avatar: currentSenderAvatar || '/nex-logo.png'
           }).catch(() => {});
         }
       } catch (_) {}
-try {
-        await addDoc(collection(db, 'messageActivity'), {
-          userId: myUID,
-recipientId: sendTargetUser,
-sentAt: new Date(),
-messageLength: (text || "").length,
-hasAttachment: !!attachment,
-tokensCost: 1
-        });
-      } catch (trackErr) {
-        console.warn('Warning: Could not track message activity:', trackErr);
-      }
+// Permanent messageActivity server logging removed for strict local-first zero-metadata privacy.
     }
 if (window.messagingFeatures && window.messagingFeatures.hideReplyPreview) {
       window.messagingFeatures.hideReplyPreview();
@@ -9123,6 +9207,8 @@ to: currentChatUser,
 text: "",
 attachment: clipAttachment,
 time: serverTimestamp(),
+gatewayExpiresAtMs: Date.now() + (window.NEX_EPHEMERAL_GATEWAY_TTL_MS || (7 * 86400000)),
+ephemeralRelay: true,
 read: false,
 status: "sent",
 type: "video_note",
@@ -12960,7 +13046,8 @@ timeTextNode.style.alignItems = 'center';
 timeTextNode.style.gap = '3px';
 timeTextNode.style.fontSize = '10.5px';
 timeTextNode.style.color = isOwn ? 'rgba(255, 255, 255, 0.75)' : '#8696a0';
-timeTextNode.innerHTML = '<span>' + formattedTime + '</span>' + editedDiffBadge + checkmarkHTML;
+const relayCountdownHtml = formatServerRelayCountdownBadge(m);
+timeTextNode.innerHTML = relayCountdownHtml + '<span>' + formattedTime + '</span>' + editedDiffBadge + checkmarkHTML;
 timeSpan.appendChild(timeTextNode);
 // Only append bottom timeSpan if not a standalone image/sticker (where badge overlay is already rendered)
 const isMediaOnly = (isStk || (m.attachment && (m.attachment.fileType?.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|avif)$/i.test(m.attachment.fileName || '')))) && (!m.text || !m.text.trim());
@@ -14659,6 +14746,8 @@ try {
 endedAt: serverTimestamp(),
 updatedAt: serverTimestamp()
           });
+          const _timedOutCallId = activeCallDocId;
+          setTimeout(() => deleteDoc(doc(db, 'calls', _timedOutCallId)).catch(() => {}), 2500);
 const targetUserId = currentChatUserId || currentChatUser;
           const callHistoryId = await saveCallToHistory(myUID, targetUserId, callTypeText, 60, 'missed');
 console.log('[CALL] Missed call logged to history:', callHistoryId);
@@ -15635,6 +15724,7 @@ try {
 rejectedAt: serverTimestamp(),
 updatedAt: serverTimestamp()
       });
+      setTimeout(() => deleteDoc(doc(db, 'calls', callId)).catch(() => {}), 2000);
     } catch (err) {
       console.error('Error rejecting call:', err);
 showNotif('Unable to reject call', 'error');
@@ -15691,13 +15781,17 @@ if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
     }).catch(err => console.warn('Could not enumerate devices:', err));
   }
 if (activeCallDocId) {
-    const callRef = doc(db, 'calls', activeCallDocId);
+    const _endedCallId = activeCallDocId;
+    const callRef = doc(db, 'calls', _endedCallId);
 updateDoc(callRef, {
       status: 'ended',
 endedAt: serverTimestamp(),
 duration: Math.floor(callDuration),
 updatedAt: serverTimestamp()
-    }).catch(err => console.warn('Could not update call status:', err));
+    }).catch(err => console.warn('Could not update call status:', err))
+      .finally(() => {
+        setTimeout(() => deleteDoc(doc(db, 'calls', _endedCallId)).catch(() => {}), 2500);
+      });
 activeCallDocId = null;
   }
 detachCallDocListener();
@@ -21627,26 +21721,13 @@ messagesArea.style.backgroundImage = 'none';
 return;
     }
 if (!myUID || !uid) return;
-let bgUrl = null;
-if (chatType === 'group') {
-      const gDoc = await getDoc(doc(db, 'groupBackgrounds', chatId));
-if (gDoc.exists() && gDoc.data().backgroundUrl) bgUrl = gDoc.data().backgroundUrl;
-    } else {
-      // Check both sender and recipient direct chat background slots
-const dDoc1 = await getDoc(doc(db, 'directMessageBackgrounds', `${myUID}_${chatId}`));
-if (dDoc1.exists() && dDoc1.data().backgroundUrl) {
-        bgUrl = dDoc1.data().backgroundUrl;
-      } else {
-        const dDoc2 = await getDoc(doc(db, 'directMessageBackgrounds', `${chatId}_${myUID}`));
-if (dDoc2.exists() && dDoc2.data().backgroundUrl) bgUrl = dDoc2.data().backgroundUrl;
-      }
-    }
-if (bgUrl) {
-      applyBackgroundImage(bgUrl);
-try { localStorage.setItem(`chat_bg_${uid}`, bgUrl); } catch (_) {}
-    } else {
-      loadUserBackground();
-    }
+// Wallpapers are strictly local-first (never fetched from Firestore/CDN)
+const localChatBg = localStorage.getItem(`chat_bg_${uid}`);
+if (localChatBg) {
+  applyBackgroundImage(localChatBg);
+} else {
+  loadUserBackground();
+}
   } catch (error) {
     console.warn("Could not load chat background:", error);
 loadUserBackground();
@@ -21655,23 +21736,14 @@ loadUserBackground();
 async function loadUserBackground() {
   try {
     const savedBg = localStorage.getItem("nexchat_background");
-if (savedBg) {
+    if (savedBg) {
       applyBackgroundImage(savedBg);
-updateBackgroundPreview(savedBg);
-return;
+      updateBackgroundPreview(savedBg);
+    } else {
+      applyBackgroundImage(null);
     }
-if (!myUID || !auth?.currentUser) return;
-const bgDoc = await getDoc(doc(db, "userBackgrounds", myUID));
-if (bgDoc.exists() && bgDoc.data().backgroundUrl) {
-        const bgUrl = bgDoc.data().backgroundUrl;
-applyBackgroundImage(bgUrl);
-updateBackgroundPreview(bgUrl);
-localStorage.setItem("nexchat_background", bgUrl);
-      } else {
-        applyBackgroundImage(null);
-      }
-    } catch (error) {
-    console.warn("?? Failed to load user background:", error);
+  } catch (error) {
+    console.warn("Failed to load local user background:", error);
   }
 }
 window.loadChatBackground = loadChatBackground;
@@ -23147,34 +23219,22 @@ const timestamp = Date.now();
     const bgPath = currentChatType === 'group'
 ? `chatBackgrounds/groups/${currentChatUser}/${timestamp}_${file.name}`
 : `chatBackgrounds/direct/${myUID}_${currentChatUser}/${timestamp}_${file.name}`;
-let bgUrl = '';
-    try {
-      const upRes = await uploadAnyMedia(file, { folder: 'chat-backgrounds', uid: myUID });
-      bgUrl = upRes.url || upRes.downloadUrl;
-    } catch (bgErr) {
-      bgUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = e => resolve(e.target.result);
-        reader.readAsDataURL(file);
-      });
-    }
-const collection_name = currentChatType === 'group' ? 'groupBackgrounds' : 'directMessageBackgrounds';
-    const doc_id = currentChatType === 'group' ? currentChatUser : `${myUID}_${currentChatUser}`;
-await setDoc(doc(db, collection_name, doc_id), {
-      backgroundUrl: bgUrl,
-uploadedAt: serverTimestamp(),
-fileName: file.name,
-chatId: currentChatUser,
-chatType: currentChatType,
-owner: myUID
-    }, { merge: true });
+// Store chat background strictly on local device (no cloud upload, no Firestore copy)
+const bgUrl = await new Promise((resolve) => {
+  const reader = new FileReader();
+  reader.onload = e => resolve(e.target.result);
+  reader.readAsDataURL(file);
+});
+if (typeof window.saveMediaToCache === 'function') {
+  await window.saveMediaToCache(`chat_bg_${currentChatUser}`, file, { chatId: currentChatUser, fileName: file.name, mimeType: file.type }).catch(() => {});
+}
 applyBackgroundImage(bgUrl);
-localStorage.setItem(`chat_bg_${currentChatUser}`, bgUrl);
-showNotif("Neural Atmosphere Calibrated!", "success");
+try { localStorage.setItem(`chat_bg_${currentChatUser}`, bgUrl); } catch (_) {}
+showNotif("Background saved locally on your device!", "success");
 if (fileInput) fileInput.value = "";
   } catch (error) {
-    console.error("? Background Upload Failure:", error);
-showNotif("Upload Failed: " + error.message, "error");
+    console.error("Background save failure:", error);
+showNotif("Save failed: " + error.message, "error");
   }
 });
 document.getElementById("removeChatBackgroundBtn")?.addEventListener("click", async () => {
@@ -23184,18 +23244,12 @@ return;
   }
 if (!confirm("Remove this chat's background?")) return;
 try {
-    showNotif("Removing chat background...", "info");
-const collection_name = currentChatType === 'group' ? 'groupBackgrounds' : 'directMessageBackgrounds';
-    const doc_id = currentChatType === 'group' ? currentChatUser : `${myUID}_${currentChatUser}`;
-await updateDoc(doc(db, collection_name, doc_id), {
-      backgroundUrl: null,
-removedAt: serverTimestamp()
-    });
-localStorage.removeItem(`chat_bg_${currentChatUser}`);
-loadUserBackground();
-showNotif("Chat background removed!", "success");
+    localStorage.removeItem(`chat_bg_${currentChatUser}`);
+    window.deleteMediaFromCache?.(`chat_bg_${currentChatUser}`).catch?.(() => {});
+    loadUserBackground();
+    showNotif("Chat background removed!", "success");
   } catch (error) {
-    console.error("? Failed to remove chat background:", error);
+    console.error("Failed to remove chat background:", error);
 showNotif("Failed to remove chat background", "error");
   }
 });
@@ -23211,45 +23265,33 @@ if (!file) {
 return;
   }
 try {
-    showNotif("Uploading background image...", "info");
-let bgUrl = '';
-    try {
-      const upRes = await uploadAnyMedia(file, { folder: 'backgrounds', uid: myUID });
-      bgUrl = upRes.url || upRes.downloadUrl;
-    } catch (bgErr) {
-      bgUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = e => resolve(e.target.result);
-        reader.readAsDataURL(file);
-      });
+    showNotif("Saving background locally...", "info");
+    const bgUrl = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = e => resolve(e.target.result);
+      reader.readAsDataURL(file);
+    });
+    if (typeof window.saveMediaToCache === 'function') {
+      await window.saveMediaToCache('nexchat_background', file, { fileName: file.name, mimeType: file.type }).catch(() => {});
     }
-await setDoc(doc(db, "userBackgrounds", myUID), {
-      backgroundUrl: bgUrl,
-uploadedAt: serverTimestamp(),
-fileName: file.name
-    }, { merge: true });
-applyBackgroundImage(bgUrl);
-localStorage.setItem("nexchat_background", bgUrl);
-showNotif("Background updated!", "success");
-fileInput.value = "";
+    applyBackgroundImage(bgUrl);
+    try { localStorage.setItem("nexchat_background", bgUrl); } catch (_) {}
+    showNotif("Background saved on this device!", "success");
+    fileInput.value = "";
   } catch (error) {
-    console.error("? Failed to upload background:", error);
-showNotif("Failed to upload background", "error");
+    console.error("Failed to save background:", error);
+showNotif("Failed to save background", "error");
   }
 });
 document.getElementById("removeBackgroundBtn")?.addEventListener("click", async () => {
   if (!confirm("Remove background image?")) return;
 try {
-    showNotif("Removing background...", "info");
-await updateDoc(doc(db, "userBackgrounds", myUID), {
-      backgroundUrl: null,
-removedAt: serverTimestamp()
-    });
-removeBackgroundImage();
-localStorage.removeItem("nexchat_background");
-showNotif("Background removed!", "success");
+    removeBackgroundImage();
+    localStorage.removeItem("nexchat_background");
+    window.deleteMediaFromCache?.('nexchat_background').catch?.(() => {});
+    showNotif("Background removed!", "success");
   } catch (error) {
-    console.error("? Failed to remove background:", error);
+    console.error("Failed to remove background:", error);
 showNotif("Failed to remove background", "error");
   }
 });
@@ -25545,6 +25587,7 @@ try {
     const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
     const fallbackSession = typeof window.getStoredSession === 'function' ? window.getStoredSession() : null;
     const effectiveUid = activeUser?.uid || myUID || fallbackSession?.uid || '';
+    const writeUid = activeUser?.uid || effectiveUid;
     if (!effectiveUid) {
       if (typeof window.showErrorConsoleBanner === 'function') {
         window.showErrorConsoleBanner('Session expired - tap to re-login', 'warning', () => {
@@ -25565,7 +25608,7 @@ try {
     const resolvedType = mediaType ? (mediaType.startsWith('image/') ? 'image' : (mediaType.startsWith('video/') ? 'video' : 'text')) : (imageUrl ? 'image' : 'text');
     const trimmerPayload = (resolvedType === 'video' && window.NexTransmitterTrimmer) ? window.NexTransmitterTrimmer.getTrimmingPayload() : null;
     const statusData = {
-      userId: effectiveUid,
+      userId: writeUid,
       username: String(activeUser?.displayName || myUsername || fallbackSession?.name || 'User').slice(0, 100),
       profilePic: safeAvatar,
       privacyMode: selectedPrivacy,
@@ -28310,6 +28353,7 @@ if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
 const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
 const fallbackSession = typeof window.getStoredSession === 'function' ? window.getStoredSession() : null;
 const effectiveUid = activeUser?.uid || myUID || fallbackSession?.uid || '';
+const writeUid = activeUser?.uid || effectiveUid;
 if (!effectiveUid) {
         if (typeof window.showErrorConsoleBanner === 'function') {
           window.showErrorConsoleBanner('Session expired - tap to re-login', 'warning', () => {
@@ -28328,7 +28372,7 @@ const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.lengt
       const statusDoc = {
         duration: selectedDuration,
         privacyMode: selectedPrivacy,
-        userId: effectiveUid,
+        userId: writeUid,
         username: String(activeUser?.displayName || myUsername || fallbackSession?.name || 'User').slice(0, 100),
         profilePic: safeProfilePic,
         content: String(contentText || '').slice(0, 10000),

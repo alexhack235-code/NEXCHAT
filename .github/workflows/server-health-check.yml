@@ -1,0 +1,25 @@
+name: Server & Supabase Health Check
+
+on:
+  schedule:
+    # Run every 12 hours to monitor server availability and latency
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check all NEXCHAT servers & Supabase shards
+        env:
+          SUPABASE_MAIN_URL: ${{ secrets.SUPABASE_MAIN_URL }}
+          SUPABASE_MAIN_ANON_KEY: ${{ secrets.SUPABASE_MAIN_ANON_KEY }}
+        run: node scripts/supabase-health-check.mjs

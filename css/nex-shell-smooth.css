@@ -1,0 +1,242 @@
+/* ==========================================================================
+   NEXCHAT PERSISTENT SHELL & ZERO-BLACKOUT NAVIGATION
+   Keeps #0a0f0d base painted, header & bottom nav mounted, and applies 150ms
+   fade transitions + inline skeletons across all tab/route switches.
+   ========================================================================== */
+
+html,
+body,
+#root,
+.app {
+  background-color: #0a0f0d !important;
+}
+
+body.light-mode,
+body.light-mode #root,
+body.light-mode .app {
+  background-color: var(--bg-app, #f3f6f9) !important;
+}
+
+/* Smooth 150ms fade transition between tabs (no hard blackout cut) */
+@keyframes nexViewFadeIn {
+  from {
+    opacity: 0.08;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.nex-view-fade-in {
+  animation: nexViewFadeIn 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: opacity, transform;
+}
+
+html.nex-low-end .nex-view-fade-in {
+  animation: nexViewFadeInLow 150ms ease forwards;
+}
+
+@keyframes nexViewFadeInLow {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+/* Initial Launch Splash Overlay (stays visible until first view renders, fades out smoothly) */
+#nexAppLaunchSplash {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: #0a0f0d;
+  color: #f8fafc;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 280ms ease;
+  pointer-events: auto;
+}
+
+#nexAppLaunchSplash.is-fading-out {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.nex-splash-ring {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(0, 240, 118, 0.18);
+  border-top-color: #00f076;
+  animation: nexSplashSpin 0.8s linear infinite;
+}
+
+@keyframes nexSplashSpin {
+  to { transform: rotate(360deg); }
+}
+
+.nex-splash-wordmark {
+  font-family: 'Orbitron', 'Inter', system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: #00f076;
+}
+
+/* Inline Content Skeleton / Spinner (shown inside tab area while fetching) */
+.nex-tab-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 220px;
+  padding: 28px 18px;
+  background: #0a0f0d;
+  color: #94a3b8;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.nex-tab-skeleton-bar {
+  width: min(320px, 86%);
+  height: 14px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(0,240,118,0.12) 50%, rgba(255,255,255,0.04) 75%);
+  background-size: 200% 100%;
+  animation: nexShellShimmer 1.3s ease-in-out infinite;
+}
+
+.nex-tab-skeleton-bar.short {
+  width: min(210px, 60%);
+}
+
+@keyframes nexShellShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Persistent Embedded Route Host (Reels & Market stay cached inside shell; zero page reload flash) */
+#nexEmbeddedRouteHost {
+  position: relative;
+  display: none;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: calc(100dvh - var(--bottom-nav-height, 66px) - var(--safe-area-bottom, 0px));
+  background: #0a0f0d;
+  overflow: hidden;
+  z-index: 30;
+}
+
+#nexEmbeddedRouteHost.is-active {
+  display: flex;
+  flex-direction: column;
+}
+
+.nex-embedded-route-pane {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #0a0f0d;
+  display: none;
+}
+
+.nex-embedded-route-pane.is-active {
+  display: block;
+}
+
+.nex-embedded-route-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #0a0f0d;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.nex-embedded-route-frame.is-loaded {
+  opacity: 1;
+}
+
+.nex-embedded-route-loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #0a0f0d;
+  color: #94a3b8;
+  font-size: 13px;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.nex-embedded-route-loader.is-hidden {
+  opacity: 0;
+}
+
+/* Ensure bottom nav stays persistently pinned on embedded routes */
+body[data-active-section="reels"] .bottom-nav,
+body[data-active-section="marketplace"] .bottom-nav {
+  display: flex !important;
+  z-index: 90 !important;
+}
+
+/* Per-message 7-day temporary relay server deletion countdown pill */
+.nex-relay-ttl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(0, 240, 118, 0.1);
+  border: 1px solid rgba(0, 240, 118, 0.22);
+  color: rgba(127, 225, 175, 0.92);
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.nex-relay-ttl-badge.is-local {
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.24);
+  color: rgba(125, 211, 252, 0.92);
+}
+
+.nex-relay-ttl-badge.is-expiring {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
+.nex-relay-ttl-badge.is-expired {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+/* Global Drop local algorithm badge */
+.nex-gd-algo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #7fe1af;
+  background: rgba(0, 240, 118, 0.08);
+  border: 1px solid rgba(0, 240, 118, 0.2);
+}
