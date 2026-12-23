@@ -31,10 +31,6 @@
           "value": "camera=(self), microphone=(self), geolocation=(self), accelerometer=(self), gyroscope=(self), fullscreen=(self)"
         },
         {
-          "key": "Access-Control-Allow-Origin",
-          "value": "https://nexchat-drab.vercel.app"
-        },
-        {
           "key": "Cache-Control",
           "value": "public, max-age=0, must-revalidate"
         }

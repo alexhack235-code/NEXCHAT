@@ -1,6 +1,6 @@
 # NEXCHAT
 
-**NEXCHAT** (`1.0.0-rc.1`, Android/iOS package ID `nexotech.nexapp`) is a local-first messaging, voice/video, and media application built around a single web UI (`Vite` + vanilla JS/CSS modules), a shared **Rust + C + Assembly** native engine (**NEXIUM**), a **Rust WebAssembly** core (`nexium_physics.wasm`), and a multi-layer client/edge defense pipeline (**Fortress**).
+**NEXCHAT** (`1.0.0`, Android/iOS package ID `nexotech.nexapp`) is a local-first messaging, voice/video, and media application built around a single web UI (`Vite` + vanilla JS/CSS modules), a shared **Rust + C + Assembly** native engine (**NEXIUM**), a **Rust WebAssembly** core (`nexium_physics.wasm`), and a multi-layer client/edge defense pipeline (**Fortress**).
 
 This document explains how the codebase actually works today—including the real architectural trade-offs, scrolling & physics optimizations, unit economics, measured benchmark timings, and current platform limits—without marketing exaggeration or exposed secrets.
 

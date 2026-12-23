@@ -1,7 +1,7 @@
 # NEXCHAT Launch Readiness & Remaining Work (`ready.md`)
 
-**Package ID:** `nexotech.nexapp` | **Version:** `1.0.0-rc.1-main` (`versionCode 2` in `android/app/build.gradle`, `"version": "1.0.0-rc.1"` in `package.json`)  
-**Signed Release APK:** `android/app/build/outputs/apk/mainEdition/release/app-mainEdition-release.apk` & `dist-apk/NEXCHAT-release.apk` (`75,133,001` bytes / `71.65 MB`, signed v2, SHA-256 `801d20eda19d05efb4c9712128b37a6d9859db285cd88c0bfa0b47998689bdcb`, includes `libnexium_c_core.so`, `libnexium_rust_android.so`, and `nexium_physics.wasm`)
+**Package ID:** `nexotech.nexapp` | **Version:** `1.0.0-main` (`versionCode 3` in `android/app/build.gradle`, `"version": "1.0.0"` in `package.json`)  
+**Signed Release APKs (`dist-apk/`):** `NEXCHAT-Main-release.apk` (`75,512,073` B), `NEXCHAT-Ultra-release.apk` (`75,512,085` B), `NEXCHAT-Super-release.apk` (`75,512,085` B) (signed v2, SHA-256 `801d20eda19d05efb4c9712128b37a6d9859db285cd88c0bfa0b47998689bdcb`, includes `libnexium_c_core.so`, `libnexium_rust_android.so`, and `nexium_physics.wasm`)
 
 ---
 
@@ -18,12 +18,13 @@
 - [ ] **Deploy Updated Firestore Rules, Hosting & Fix Static CORS Header**
   - Deploy updated `firestore.rules` (recipient delete-after-delivery/expiry) and `firestore2.rules` (status initial bounds parity) via Firebase CLI (`firebase deploy --only firestore` against `nexchat-47326` and `nexo-tech-2402c`).
   - Verify **Google** and **GitHub** providers are enabled in Firebase Console (`nexchat-47326` -> Authentication -> Sign-in method) and GitHub OAuth App callback URL matches `https://nexchat-47326.firebaseapp.com/__/auth/handler`.
-  - Fix static `Access-Control-Allow-Origin: https://nexchat-drab.vercel.app` on `/(.*)` in `vercel.json:32-35` so it does not override dynamic multi-origin CORS (`capacitor://localhost`, `ionic://localhost`, `https://localhost`, `nexchat-47326.web.app`) in `api/_security.js`, and check Firebase Hosting `/api/**` parity (`firebase.json`).
-  - Deploy updated `dist/` build to Vercel/Hosting and confirm env vars for `nexchatlab@gmail.com` + primary sender on `/api/send-email-alert`.
+  - [x] Fixed static `Access-Control-Allow-Origin: https://nexchat-drab.vercel.app` on `/(.*)` in `vercel.json` so `api/_security.js` emits dynamic multi-origin CORS (`capacitor://localhost`, `ionic://localhost`, `https://localhost`, `nexchat-47326.web.app`).
+  - [x] Added `.npmrc` (`legacy-peer-deps=true`) & verified `Ready Production` Vercel build.
+  - [ ] Confirm live env vars for `nexchatlab@gmail.com` + primary sender on `/api/send-email-alert` and check Firebase Hosting `/api/**` parity (`firebase.json`).
   - *(Optional if shipping `ultra` / `superEdition` flavors)* Register `nexotech.nexapp.ultra` and `nexotech.nexapp.super` with SHA-1/SHA-256 in Firebase Console and re-download `google-services.json`.
 
-- [x] **Version Bump for Upgrade Installs**
-  - Updated `package.json` (`1.0.0-rc.1`) and `android/app/build.gradle` (`versionCode 2`, `versionName "1.0.0-rc.1"`). *(Bump to `"1.0.0"` / `versionCode 3` or `"1.1.0"` when tagging final public store launch.)*
+- [x] **Version Bump for `v1.0.0` Release**
+  - Updated `package.json` (`1.0.0`), `android/app/build.gradle` (`versionCode 3`, `versionName "1.0.0"`), and `ios/App/App.xcodeproj/project.pbxproj` (`CURRENT_PROJECT_VERSION = 3`).
 
 ---
 
