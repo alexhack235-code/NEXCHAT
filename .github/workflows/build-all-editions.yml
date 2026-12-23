@@ -73,20 +73,25 @@ jobs:
         with:
           name: nexchat-web-dist
           path: dist/
-      - name: Compile Main, Ultra, Super x64 EXEs
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compile Zero-Bloat Windows Native Host (Rust + Win32 + x64 ASM)
         shell: pwsh
         run: |
-          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /platform:x64 /optimize+ /out:dist-desktop\NEXCHAT.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll scripts\NexChatDesktopHost.cs
-          & $csc /nologo /platform:x64 /optimize+ /define:EDITION_ULTRA /out:dist-desktop\NEXCHAT_Ultra.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll scripts\NexChatDesktopHost.cs
-          & $csc /nologo /platform:x64 /optimize+ /define:EDITION_SUPER /out:dist-desktop\NEXCHAT_Super.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll scripts\NexChatDesktopHost.cs
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          cargo test --manifest-path crates/nexium_engine/Cargo.toml
+          cargo build --manifest-path crates/nexium_engine/Cargo.toml --release
+          cargo build --manifest-path crates/nexium_desktop_win/Cargo.toml --release
+          New-Item -ItemType Directory -Force -Path dist-desktop | Out-Null
+          Copy-Item -Force crates/nexium_desktop_win/target/release/nexium_desktop_win.exe dist-desktop/NEXCHAT_Desktop.exe
+          Copy-Item -Force crates/nexium_engine/target/release/nexium_engine.dll dist-desktop/nexium_engine.dll
+          & dist-desktop/NEXCHAT_Desktop.exe --audit
       - uses: actions/upload-artifact@v4
         with:
           name: nexchat-windows-editions
-          path: dist-desktop/NEXCHAT*.exe
+          path: dist-desktop/*
 
   build-linux-editions:
-    name: Linux Bundles (Main, Ultra, Super)
+    name: Linux Native Bundles (Main, Ultra, Super)
     needs: build-web
     runs-on: ubuntu-latest
     steps:
@@ -95,19 +100,19 @@ jobs:
         with:
           name: nexchat-web-dist
           path: dist/
-      - name: Package Linux Edition Launchers
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Zero-Bloat Linux Native Host (Rust + POSIX C + ASM)
         run: |
-          mkdir -p dist-linux
+          sudo apt-get update && sudo apt-get install -y clang lld llvm
+          chmod +x scripts/build-linux-desktop.sh
+          ./scripts/build-linux-desktop.sh
           for ed in main ultra super; do
             pkg="dist-linux/nexchat-${ed}-linux"
             mkdir -p "$pkg"
+            cp dist-linux/NEXCHAT_Desktop "$pkg/NEXCHAT_Desktop"
             cp -r dist "$pkg/dist"
-            cat <<EOF > "$pkg/launch-nexchat-${ed}.sh"
-          #!/usr/bin/env bash
-          DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-          npx --yes http-server "\$DIR/dist" -p 18492 -o "/?edition=${ed^^}"
-          EOF
-            chmod +x "$pkg/launch-nexchat-${ed}.sh"
+            printf '%s\n' '#!/usr/bin/env bash' 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' "exec \"\$DIR/NEXCHAT_Desktop\" --dist \"\$DIR/dist\" --edition \"${ed^^}\"" > "$pkg/launch-nexchat-${ed}.sh"
+            chmod +x "$pkg/launch-nexchat-${ed}.sh" "$pkg/NEXCHAT_Desktop"
             tar -czf "dist-linux/NEXCHAT-${ed^}-linux-x64.tar.gz" -C dist-linux "nexchat-${ed}-linux"
           done
       - uses: actions/upload-artifact@v4
@@ -129,12 +134,19 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - run: npm install --legacy-peer-deps && npm install @capacitor/ios --no-save --legacy-peer-deps
-      - run: |
-          npx cap add ios || true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: npm install --legacy-peer-deps
+      - name: Build Native iOS Rust + C + ARM64 ASM Libraries
+        run: |
+          chmod +x scripts/build-rust-ios.sh
+          ./scripts/build-rust-ios.sh
+      - name: Sync Capacitor iOS and Build Main, Ultra, Super
+        run: |
           npx cap sync ios
           for ed in MAIN ULTRA SUPER; do
-            xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -sdk iphoneos CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="build-ios-$ed"
+            xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphoneos CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="build-ios-$ed"
           done
       - uses: actions/upload-artifact@v4
         with:

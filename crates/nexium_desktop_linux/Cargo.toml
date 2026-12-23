@@ -1,0 +1,19 @@
+[package]
+name = "nexium_desktop_linux"
+version = "1.0.0"
+edition = "2021"
+description = "Zero-bloat NEXCHAT Linux desktop shell (Rust + POSIX C + x86_64/ARM64 ASM + crates/nexium_engine)"
+
+[[bin]]
+name = "nexium_desktop_linux"
+path = "src/main.rs"
+
+[dependencies]
+nexium_engine = { path = "../nexium_engine" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

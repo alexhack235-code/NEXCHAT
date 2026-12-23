@@ -20,6 +20,16 @@ dist-apk
 dist-apk/
 android
 android/
+ios
+ios/
+crates
+crates/
+dist-desktop
+dist-desktop/
+dist-linux
+dist-linux/
+backend
+backend/
 scratch
 scratch/
 .system_generated

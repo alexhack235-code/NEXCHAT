@@ -59,12 +59,12 @@ fn to_ascii_lower(b: u8) -> u8 {
 /// ABI version tag so JS/telemetry can confirm live Rust WASM execution.
 #[no_mangle]
 pub extern "C" fn nex_physics_abi_version() -> u32 {
-    101
+    103
 }
 
 #[no_mangle]
 pub extern "C" fn wasm_scratch_ptr() -> *mut u8 {
-    unsafe { (&raw mut SCRATCH_BUF).cast::<u8>() }
+    (&raw mut SCRATCH_BUF).cast::<u8>()
 }
 
 #[no_mangle]
@@ -382,7 +382,7 @@ pub extern "C" fn downsample_waveform_peaks(sample_count: u32, bar_count: u32) -
         return bc as u32;
     }
 
-    let ptr_f32 = unsafe { (&raw const SCRATCH_BUF).cast::<f32>() };
+    let ptr_f32 = (&raw const SCRATCH_BUF).cast::<f32>();
     let mut b = 0;
     while b < bc {
         let s0 = (b * sc) / bc;
@@ -406,9 +406,361 @@ pub extern "C" fn downsample_waveform_peaks(sample_count: u32, bar_count: u32) -
     bc as u32
 }
 
+// ─── Zero-GC Packed CSR + Prefix Binary-Search Index (25k–50k+ Stickers) ───
+const MAX_STICKER_POSTINGS: usize = 262_144;
+const CSR_BUCKETS: usize = 36 * 36; // [a-z0-9] x [a-z0-9] + fallback bucket 1296
+const CSR_TOTAL: usize = CSR_BUCKETS + 1;
+
+static mut POSTING_KEYS: [u64; MAX_STICKER_POSTINGS] = [0u64; MAX_STICKER_POSTINGS];
+static mut POSTING_RANKS: [u32; MAX_STICKER_POSTINGS] = [0u32; MAX_STICKER_POSTINGS];
+static mut POSTING_SLOTS: [u16; MAX_STICKER_POSTINGS] = [0u16; MAX_STICKER_POSTINGS];
+static mut CSR_START: [u32; CSR_TOTAL] = [0u32; CSR_TOTAL];
+static mut CSR_END: [u32; CSR_TOTAL] = [0u32; CSR_TOTAL];
+static mut PREFIX_COUNT: usize = 0;
+static mut PREFIX_SORTED: bool = false;
+
+#[inline(always)]
+fn char_bucket_36(b: u8) -> usize {
+    if b >= b'a' && b <= b'z' {
+        (b - b'a') as usize
+    } else if b >= b'A' && b <= b'Z' {
+        (b - b'A') as usize
+    } else if b >= b'0' && b <= b'9' {
+        26 + (b - b'0') as usize
+    } else {
+        36
+    }
+}
+
+#[inline(always)]
+fn csr_bucket_for_key(key: u64) -> usize {
+    let c0 = char_bucket_36(((key >> 56) & 0xff) as u8);
+    let c1 = char_bucket_36(((key >> 48) & 0xff) as u8);
+    if c0 < 36 && c1 < 36 {
+        c0 * 36 + c1
+    } else {
+        CSR_BUCKETS
+    }
+}
+
+#[inline(always)]
+fn pack_lower_prefix_u64(ptr: *const u8, len: usize) -> u64 {
+    let n = len.min(8);
+    let mut acc: u64 = 0;
+    let mut i = 0;
+    while i < n {
+        let b = to_ascii_lower(unsafe { *ptr.add(i) });
+        acc |= (b as u64) << ((7 - i) * 8);
+        i += 1;
+    }
+    acc
+}
+
+#[inline(always)]
+unsafe fn posting_less_at(i: usize, j_key: u64, j_rank: u32, j_slot: u16) -> bool {
+    let ki = POSTING_KEYS[i];
+    if ki != j_key {
+        return ki < j_key;
+    }
+    let ri = POSTING_RANKS[i];
+    if ri != j_rank {
+        return ri > j_rank;
+    }
+    POSTING_SLOTS[i] < j_slot
+}
+
+#[inline(always)]
+unsafe fn posting_swap(a: usize, b: usize) {
+    if a == b {
+        return;
+    }
+    let tk = POSTING_KEYS[a];
+    let tr = POSTING_RANKS[a];
+    let ts = POSTING_SLOTS[a];
+    POSTING_KEYS[a] = POSTING_KEYS[b];
+    POSTING_RANKS[a] = POSTING_RANKS[b];
+    POSTING_SLOTS[a] = POSTING_SLOTS[b];
+    POSTING_KEYS[b] = tk;
+    POSTING_RANKS[b] = tr;
+    POSTING_SLOTS[b] = ts;
+}
+
+unsafe fn sift_down(mut root: usize, end: usize) {
+    loop {
+        let child = root * 2 + 1;
+        if child >= end {
+            break;
+        }
+        let mut max_idx = root;
+        if posting_less_at(max_idx, POSTING_KEYS[child], POSTING_RANKS[child], POSTING_SLOTS[child]) {
+            max_idx = child;
+        }
+        let right = child + 1;
+        if right < end
+            && posting_less_at(max_idx, POSTING_KEYS[right], POSTING_RANKS[right], POSTING_SLOTS[right])
+        {
+            max_idx = right;
+        }
+        if max_idx == root {
+            break;
+        }
+        posting_swap(root, max_idx);
+        root = max_idx;
+    }
+}
+
+unsafe fn sort_range_heapsort(n: usize) {
+    if n <= 1 {
+        return;
+    }
+    let mut start = n / 2;
+    while start > 0 {
+        start -= 1;
+        sift_down(start, n);
+    }
+    let mut end = n;
+    while end > 1 {
+        end -= 1;
+        posting_swap(0, end);
+        sift_down(0, end);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sticker_index_reset() {
+    unsafe {
+        PREFIX_COUNT = 0;
+        PREFIX_SORTED = false;
+        let mut b = 0usize;
+        while b < CSR_TOTAL {
+            CSR_START[b] = 0;
+            CSR_END[b] = 0;
+            b += 1;
+        }
+    }
+}
+
+/// Indexes all words (`len >= 2`, prefixes `2..=8`) from UTF-8 tags stored in `SCRATCH_BUF[0..tags_len]`.
+#[no_mangle]
+pub extern "C" fn sticker_index_add(slot: u32, is_fav: u32, recent_score: u32, tags_len: u32) -> u32 {
+    let tl = (tags_len as usize).min(SCRATCH_HALF);
+    if slot >= 65535 || tl < 2 {
+        return unsafe { PREFIX_COUNT as u32 };
+    }
+    let mut local_keys = [0u64; 32];
+    let mut local_n = 0usize;
+
+    let mut i = 0usize;
+    while i < tl {
+        let b = unsafe { to_ascii_lower(SCRATCH_BUF[i]) };
+        let is_tok = (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'_' || b == b'-';
+        if !is_tok {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < tl {
+            let c = unsafe { to_ascii_lower(SCRATCH_BUF[i]) };
+            let ok = (c >= b'a' && c <= b'z') || (c >= b'0' && c <= b'9') || c == b'_' || c == b'-';
+            if !ok {
+                break;
+            }
+            i += 1;
+        }
+        let tok_len = i - start;
+        if tok_len >= 2 {
+            let max_end = tok_len.min(8);
+            let mut end = 2usize;
+            while end <= max_end {
+                let mut k: u64 = 0;
+                let mut j = 0usize;
+                while j < end {
+                    let ch = unsafe { to_ascii_lower(SCRATCH_BUF[start + j]) };
+                    k |= (ch as u64) << ((7 - j) * 8);
+                    j += 1;
+                }
+                let mut dup = false;
+                let mut d = 0usize;
+                while d < local_n {
+                    if local_keys[d] == k {
+                        dup = true;
+                        break;
+                    }
+                    d += 1;
+                }
+                if !dup {
+                    if local_n < local_keys.len() {
+                        local_keys[local_n] = k;
+                        local_n += 1;
+                    }
+                    unsafe {
+                        if PREFIX_COUNT < MAX_STICKER_POSTINGS {
+                            let exact_bonus = if end == tok_len { 40u32 } else { (end as u32) * 3 };
+                            let fav_bits = if is_fav != 0 { 1u32 << 28 } else { 0 };
+                            let rec_bits = (recent_score.min(4095)) << 16;
+                            POSTING_KEYS[PREFIX_COUNT] = k;
+                            POSTING_RANKS[PREFIX_COUNT] = fav_bits | rec_bits | exact_bonus;
+                            POSTING_SLOTS[PREFIX_COUNT] = slot as u16;
+                            PREFIX_COUNT += 1;
+                            PREFIX_SORTED = false;
+                        }
+                    }
+                }
+                end += 1;
+            }
+        }
+    }
+    unsafe { PREFIX_COUNT as u32 }
+}
+
+fn ensure_prefix_sorted() {
+    unsafe {
+        if PREFIX_SORTED {
+            return;
+        }
+        let n = PREFIX_COUNT;
+        let mut b = 0usize;
+        while b < CSR_TOTAL {
+            CSR_START[b] = 0;
+            CSR_END[b] = 0;
+            b += 1;
+        }
+        if n > 1 {
+            sort_range_heapsort(n);
+        }
+        // Build O(1) 2-char CSR directory across sorted array
+        let mut idx = 0usize;
+        while idx < n {
+            let bucket = csr_bucket_for_key(POSTING_KEYS[idx]);
+            let start = idx as u32;
+            let k2 = POSTING_KEYS[idx] >> 48;
+            while idx < n && (POSTING_KEYS[idx] >> 48) == k2 && csr_bucket_for_key(POSTING_KEYS[idx]) == bucket {
+                idx += 1;
+            }
+            if bucket < CSR_BUCKETS {
+                CSR_START[bucket] = start;
+                CSR_END[bucket] = idx as u32;
+            } else {
+                if CSR_END[CSR_BUCKETS] == 0 {
+                    CSR_START[CSR_BUCKETS] = start;
+                }
+                CSR_END[CSR_BUCKETS] = idx as u32;
+            }
+        }
+        PREFIX_SORTED = true;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sticker_index_commit() -> u32 {
+    ensure_prefix_sorted();
+    unsafe { PREFIX_COUNT as u32 }
+}
+
+/// Queries packed prefix in `SCRATCH_BUF[0..prefix_len]` via O(1) CSR 2-char bucket + O(log K) binary search.
+#[no_mangle]
+pub extern "C" fn sticker_index_query(prefix_len: u32, offset: u32, limit: u32) -> u32 {
+    let plen = (prefix_len as usize).min(16);
+    if plen < 2 {
+        return 0;
+    }
+    ensure_prefix_sorted();
+    let capped = plen.min(8);
+    let key = pack_lower_prefix_u64((&raw const SCRATCH_BUF).cast::<u8>(), capped);
+
+    let bucket = csr_bucket_for_key(key);
+    let (mut lo, mut hi) = if bucket < CSR_BUCKETS {
+        unsafe { (CSR_START[bucket] as usize, CSR_END[bucket] as usize) }
+    } else {
+        unsafe { (0usize, PREFIX_COUNT) }
+    };
+    if lo >= hi {
+        return 0;
+    }
+
+    let bucket_end = hi;
+    while lo < hi {
+        let mid = lo + ((hi - lo) >> 1);
+        let mk = unsafe { POSTING_KEYS[mid] };
+        if mk < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+
+    let lim = (limit as usize).clamp(1, 30);
+    let mut cursor = lo.saturating_add(offset as usize);
+    let mut written = 0usize;
+    let out_u16 = unsafe { (&raw mut SCRATCH_BUF).cast::<u8>().add(SCRATCH_HALF).cast::<u16>() };
+    while cursor < bucket_end && written < lim {
+        let mk = unsafe { POSTING_KEYS[cursor] };
+        if mk != key {
+            break;
+        }
+        unsafe {
+            *out_u16.add(written) = POSTING_SLOTS[cursor];
+        }
+        written += 1;
+        cursor += 1;
+    }
+    written as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_packed_sticker_prefix_and_25k_scale() {
+        // Run sequentially in one test since linear-memory SCRATCH_BUF is single-threaded in WASM
+        sticker_index_reset();
+        let tags0 = b"smile happy yellow";
+        let tags1 = b"smirk cool sunglasses";
+        let tags2 = b"fire lit hot";
+        unsafe {
+            SCRATCH_BUF[..tags0.len()].copy_from_slice(tags0);
+            sticker_index_add(10, 0, 2, tags0.len() as u32);
+            SCRATCH_BUF[..tags1.len()].copy_from_slice(tags1);
+            sticker_index_add(11, 1, 1, tags1.len() as u32);
+            SCRATCH_BUF[..tags2.len()].copy_from_slice(tags2);
+            sticker_index_add(12, 0, 9, tags2.len() as u32);
+        }
+        sticker_index_commit();
+        let q = b"smi";
+        unsafe { SCRATCH_BUF[..q.len()].copy_from_slice(q); }
+        let cnt = sticker_index_query(q.len() as u32, 0, 15);
+        assert_eq!(cnt, 2);
+        let s0 = unsafe { *((&raw const SCRATCH_BUF[SCRATCH_HALF]).cast::<u16>()) };
+        let s1 = unsafe { *((&raw const SCRATCH_BUF[SCRATCH_HALF]).cast::<u16>().add(1)) };
+        assert_eq!(s0, 11);
+        assert_eq!(s1, 10);
+
+        sticker_index_reset();
+        for i in 0..25_000u32 {
+            let tag: &[u8] = match i % 5 {
+                0 => b"smile happy joy",
+                1 => b"smirk cool swag",
+                2 => b"fire lit hot",
+                3 => b"love heart adore",
+                _ => b"lol haha funny",
+            };
+            unsafe { SCRATCH_BUF[..tag.len()].copy_from_slice(tag); }
+            sticker_index_add(i, if i == 24_995 { 1 } else { 0 }, i % 30, tag.len() as u32);
+        }
+        let postings = sticker_index_commit();
+        assert!(postings >= 150_000);
+        unsafe { SCRATCH_BUF[..q.len()].copy_from_slice(q); }
+        let page0 = sticker_index_query(q.len() as u32, 0, 20);
+        let first_slot = unsafe { *((&raw const SCRATCH_BUF[SCRATCH_HALF]).cast::<u16>()) };
+        assert_eq!(page0, 20);
+        assert_eq!(first_slot, 24_995);
+
+        let page1 = sticker_index_query(q.len() as u32, 20, 15);
+        let page1_first = unsafe { *((&raw const SCRATCH_BUF[SCRATCH_HALF]).cast::<u16>()) };
+        assert_eq!(page1, 15);
+        assert_eq!(page1_first, 596);
+    }
 
     #[test]
     fn test_rubber_band_and_window() {

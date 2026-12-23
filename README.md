@@ -1,546 +1,237 @@
-# ⚡ NEXSHOT // The Unified Next-Gen Cyber Ecosystem
+# NEXCHAT
 
-[![Version](https://img.shields.io/badge/version-2.6.0--quantum--glass-00f076.svg?style=for-the-badge)](https://github.com/alexhack235-code/NEXCHAT)
-[![Architecture](https://img.shields.io/badge/architecture-Quantum--Secured-00d4ff.svg?style=for-the-badge)](https://github.com/alexhack235-code/NEXCHAT)
-[![Storage](https://img.shields.io/badge/storage-Multi--Vault%20Decentralized-f59e0b.svg?style=for-the-badge)](https://github.com/alexhack235-code/NEXCHAT)
-[![AI Brain](https://img.shields.io/badge/AI%20Engine-ChronEX%20Neural-a855f7.svg?style=for-the-badge)](https://github.com/alexhack235-code/NEXCHAT)
+**NEXCHAT** (`1.0.0-rc.1`, Android/iOS package ID `nexotech.nexapp`) is a local-first messaging, voice/video, and media application built around a single web UI (`Vite` + vanilla JS/CSS modules), a shared **Rust + C + Assembly** native engine (**NEXIUM**), a **Rust WebAssembly** core (`nexium_physics.wasm`), and a multi-layer client/edge defense pipeline (**Fortress**).
 
-> **`[ THE FUTURE IS RIGHT HERE ]`**  
-> **NEXSHOT** represents the state-of-the-art technological convergence of **NEXCHAT** (Quantum-Encrypted Neural Messaging & Dual-Engine Real-Time Chat) and **CAMSHOT** (Pro Cinematic Reels, Multi-Vault Decentralized Storage & Studio Camera Tools).
-
-<p align="center">
-  <img src="assets/nexchat_system_architecture_diagram.png" alt="NEXCHAT Full-Stack System Architecture & Cryptographic Flow Diagram" width="100%" style="border-radius: 12px; border: 1px solid rgba(0, 255, 102, 0.3); box-shadow: 0 10px 40px rgba(0,0,0,0.8);" />
-</p>
+This document explains how the codebase actually works today—including the real architectural trade-offs, scrolling & physics optimizations, unit economics, measured benchmark timings, and current platform limits—without marketing exaggeration or exposed secrets.
 
 ---
 
-## 🌟 The Convergence Formula
+## Executive Summary (For Developers & Investors)
+
+- **Write UI Once, Accelerate Everywhere:** One HTML/CSS/JS frontend (`Vite`) paired with one shared **Rust + C + Assembly** native engine (`crates/nexium_engine`) and an **`8,897`-byte** `no_std` Rust WebAssembly physics/index binary (`nexium_physics.wasm`) targets **Web, Android, iOS, Windows, and Linux**.
+- **Near-Zero Cloud Storage Burn (Local-First Ephemeral Relay):** Unlike traditional cloud messengers that store years of user chat history, voice notes, and stickers on centralized databases, NEXCHAT's cloud relays keep items transient (delete-on-delivery where supported, max `7`-day message TTL, `24`-hour Status TTL). Long-term state stays encrypted on the user's device, keeping server storage costs flat as users scale.
+- **~`619 KB` Windows Desktop Runtime vs. ~`150 MB+` Electron:** Desktop targets reuse the OS browser shell over a `127.0.0.1` native Rust/Win32/ASM host (`NEXCHAT_Desktop.exe` `392,704` B + `nexium_engine.dll` `226,304` B) instead of bundling V8, Node.js, and a second Chromium binary.
+- **Built for Emerging / Low-End Mobile Hardware:** Defaults to `nex-low-end` render rules out of the box, caps mounted chat history to ~50 bidirectional messages, strips scroll-time blurs on mobile, and keeps `5,050` built-in stickers indexed in `< 0.001 ms` lookup latency without bloating the APK.
+
+---
+
+## 1. Why Web + WebAssembly + Native Hosts (Instead of 4 Separate Apps)
+
+Building separate UIs in Kotlin/Jetpack Compose, SwiftUI, WinUI, and GTK for every chat screen, sticker picker, swipe gesture, and encryption flow creates 4× the bugs and feature drift.
+
+NEXCHAT takes a split approach:
+1. **One UI Codebase (`dist/`):** Vite builds the HTML/CSS/JS bundles (`chat.html`, `index.html`, `reels.html`, etc.) and `scripts/prepare_dist.js` prepares static assets and stamps per-deploy build IDs (`version.json` + `sw.js`).
+2. **One Portable Native Math/Index Core (`public/wasm/nexium_physics.wasm`, `8,897` bytes):** Compiled from `backend/rust_physics_wasm` (`no_std` Rust). Every platform—browser, Android, iOS, Windows, and Linux—runs the exact same zero-GC physics springs, 50-message chat windowing math, and 25k+ sticker prefix binary search.
+3. **Thin OS-Native Hosts (`crates/nexium_*`, `android/`, `ios/`):** Instead of shipping a ~150+ MB Electron + Node.js bundle on desktop or doing crypto/storage inside JavaScript on mobile, each OS host provides direct access to CPU instructions, kernel scheduler priorities, OS memory pressure callbacks, and native local vaults:
+
+| Target | Shell / WebView | Native Engine Layer | Binary Footprint / Status |
+| :--- | :--- | :--- | :--- |
+| **Web / PWA** | Browser (Chromium / Safari / Firefox) | `nexium_physics.wasm` + IndexedDB + `sw.js` | Deployed via Vercel / Firebase Hosting |
+| **Android** | Capacitor 8 WebView (`MainActivity.java`) | `libnexium_c_core.so` (C + ARM64 ASM) + `libnexium_rust_android.so` (`352,960` B) | Signed ARM64 APKs (`mainEdition`, `ultra`, `superEdition`) |
+| **iOS** | Capacitor 8 `WKWebView` + Swift (`CapApp-SPM`) | `NexNativeCorePlugin.swift` + `nexium_ios_core.c` + ARM64 NEON ASM + `libnexium_engine.a` | Scaffolded (`ios/`); compiled on macOS / GitHub `macos-latest` |
+| **Windows** | Edge / Chrome `--app` loopback host (no Electron) | `NEXCHAT_Desktop.exe` (`392,704` B) + `nexium_engine.dll` (`226,304` B) + MS x64 ASM | Built & audited locally via `npm run win:desktop` |
+| **Linux** | Chromium / Chrome / Brave / `xdg-open` loopback host | `nexium_desktop_linux` (Rust + POSIX C + x86_64/AArch64 ASM) | Cross-assembled cleanly; ELF linked on Linux / `ubuntu-latest` |
+
+### Honest Architectural Limits
+- **Rendering is still DOM/WebView:** C, Rust, and Assembly speed up cryptography, disk I/O, audio peaks, physics stepping, and sticker indexing, which takes load off the JS thread—**but Blink (`WebView`) / `WebKit` still paints HTML & CSS**. If a screen leaves expensive CSS blurs, oversized unwindowed DOM lists, or heavy background timers running, WebView will still drop frames. That is why the native engine is paired with DOM windowing and mobile GPU CSS rules (Section 4).
+- **Bundle Size Still Matters:** `dist/chat.js` is currently ~`1,111.34 kB` (`dist/chunk-multilingual-dictionary-*.js` ~`845.20 kB`), with heavy features split onto on-demand loaders (`window.NexOnDemandLoader`).
+- **CamShot Reels Lock:** `reels.html` remains gated behind `#reelsUnderDevLock` for public users while under active development.
+
+---
+
+## 2. How the NEXIUM Engine Works
+
+The native architecture centers on one shared Rust library (`crates/nexium_engine`) plus target-specific C, Assembly, and WASM modules unified in JavaScript by [src/js/nex-native-core.js](src/js/nex-native-core.js) and [src/js/nex-rust-physics.js](src/js/nex-rust-physics.js).
 
 ```text
- ┌───────────────────────────────────┐       ┌───────────────────────────────────┐
- │              NEXCHAT              │       │              CAMSHOT              │
- │  • Real-Time Neural Messaging     │   ✕   │  • 4K Studio Reels & Camera Tools │
- │  • Dual-Engine Realtime Sync      │       │  • Multi-Vault Cloud Storage Pool │
- │  • High-Speed Voice & Call Hub    │       │  • Interactive Creator Ecosystem  │
- └───────────────────────────────────┘       └───────────────────────────────────┘
-                                   │           │
-                                   ▼           ▼
-                     ═════════════════════════════════════
-                                   NEXSHOT
-                     ═════════════════════════════════════
-                     "THE FUTURE IS RIGHT HERE"
+  JavaScript UI (chat.js / nex-cache-engine.js / nex-sticker-suggest.js)
+         │
+         ├──► src/js/nex-rust-physics.js ──► public/wasm/nexium_physics.wasm (8.9 KB)
+         │      • 4x harmonic spring physics, rubber-band swipe damping
+         │      • 50-message bidirectional window bounds
+         │      • 262,144-posting O(1)+O(log K) CSR prefix sticker index
+         │
+         └──► src/js/nex-native-core.js
+                ├── Android (Capacitor JNI) ──► libnexium_c_core.so + libnexium_rust_android.so
+                ├── iOS (Capacitor Swift)   ──► NexNativeCorePlugin.swift + nexium_ios_core.c/.S
+                └── Windows / Linux Desktop ──► http://127.0.0.1:<port>/__nex_native/*
+                                                  └── crates/nexium_engine + Win32/POSIX + ASM
 ```
 
----
+### A. Shared Rust Core (`crates/nexium_engine`)
+- **`crypto.rs`:** RFC 8439 ChaCha20-Poly1305 AEAD envelope sealing/opening (`seal_hex` / `open_hex`) and SHA-256 hashing.
+- **`journal.rs`:** App-private binary `.njl` local ephemeral TTL journal (`append`, `read_window`, `delete_message`, `purge_expired`, `wipe_all`). Keeps local chat buffers self-expiring instead of growing unbounded.
+- **`sticker_trie.rs`:** Packed `u64` prefix index (`partition_point` lookup) sorted by `favourite > recentScore` for native Android/iOS/Desktop queries.
+- **`desktop_host.rs`:** Shared single-port static `dist/` HTTP server + `/__nex_native/*` JSON-RPC bridge (`capabilities`, `cpu-profile`, `telemetry`, `boost-priority`, `trim-memory`, `sha256`, `seal`, `open`, `journal/*`, `waveform-peaks`, `sticker-trie/*`) with path-traversal sanitization and `--audit` self-test.
+- **`ffi.rs` + `include/nexium_engine.h`:** C ABI (`nexium_*`) consumed by both Android JNI (`backend/rust_android_core`) and iOS Swift (`ios/App/App/NexNativeBridge.h`).
 
-## 🏛️ Ecosystem Architecture Diagrams
+### B. Rust WebAssembly Core (`backend/rust_physics_wasm/src/lib.rs`, ABI `103`)
+- Uses a fixed **32 KB zero-GC scratch buffer** (`SCRATCH_BUF`) and static linear-memory tables (zero runtime heap allocator, zero GC pauses):
+  - **Spring Channels (`MAX_SLOTS = 8`):** 4× sub-stepped semi-implicit Euler harmonic springs (`spring_slot_set`, `spring_slot_step`, `snap_sheet_target`).
+  - **Bidirectional Chat Windowing:** `compute_window_start` / `compute_window_end` slices long conversations to ~50 messages around the anchor/read cursor.
+  - **25,000–50,000+ Sticker Prefix Index:** Stores up to `262,144` postings in Structure-of-Arrays layout (`POSTING_KEYS`, `POSTING_RANKS`, `POSTING_SLOTS`) using big-endian packed `u64` prefixes (`2..=8` chars), sorted with deterministic Heap Sort (`sort_range_heapsort`) and indexed by a **`36 × 36` (`1,296` buckets) 2-char CSR directory** (`CSR_START`, `CSR_END`).
+  - Because `POSTING_*` live in `.bss` (zero-initialized static memory), expanding capacity to `25k–50k` stickers adds `0` bytes of raw tables to `nexium_physics.wasm` on disk (`8,897` bytes total).
 
-### 1. High-Level System Architecture
-
-```mermaid
-graph TB
-    subgraph ClientLayer["🖥️ CLIENT & INTERACTION LAYER"]
-        UI_Login["Login Portal (index.html)<br/>• NEXSHOT Fusion Intro<br/>• Quantum Auth Gate"]
-        UI_Chat["NEXCHAT Neural Hub (chat.html)<br/>• Realtime Messaging<br/>• File/Archive/Media Sharing"]
-        UI_Reels["CAMSHOT Reels Studio (reels.html)<br/>• 4K Vertical Video Feed<br/>• Bounties & Creator Tools"]
-        UI_Terminal["Hacker Terminal (terminal.html)<br/>• Diagnostic CLI<br/>• System Status Logs"]
-        UI_NextApp["Next.js Modern Web App (/app)<br/>• App Router & React Server Components"]
-    end
-
-    subgraph SecurityShield["🛡️ FORTRESS SECURITY SHIELD"]
-        SEC_XSS["XSS & Sanitization Filter"]
-        SEC_LLM["LLM Prompt Injection Guard"]
-        SEC_Rate["Dynamic Rate Limiter"]
-        SEC_Device["QR Device Pairing Bridge"]
-    end
-
-    subgraph MessagingCore["⚡ DUAL-ENGINE SYNCHRONIZATION"]
-        ENG_Supa["Engine A: Supabase Realtime<br/>Phoenix WebSockets (< 15ms Latency)"]
-        ENG_Fire["Engine B: Google Cloud Firestore<br/>Dual-Persistence & Offline Mirroring"]
-    end
-
-    subgraph StorageVault["☁️ MULTI-VAULT STORAGE PIPELINE"]
-        VAULT_Cld["Cloudinary Vault Pool (Vaults 1-10)<br/>Auto-Failover for 4K Video & Photos"]
-        VAULT_Blob["Media Blob Vercel Storage<br/>High-Speed Voice Notes & Documents"]
-        VAULT_Fire["Firebase Cloud Storage<br/>Direct Binary Fallback"]
-    end
-
-    subgraph AIBrain["🤖 ChronEX NEURAL AI CORE"]
-        AI_Quota["Daily Quota Limiter<br/>(Strict 10 Requests / 24 Hours)"]
-        AI_Intent["Intent Classification Engine"]
-        AI_Gemini["Tier 1: Multi-Key Google Gemini Pool"]
-        AI_OpenAI["Tier 2: OpenAI ChatGPT Engine"]
-        AI_Local["Tier 3: Local Ollama Model Runner"]
-        AI_Offline["Tier 4: Offline JavaScript Neural Fallback"]
-    end
-
-    ClientLayer --> SecurityShield
-    SecurityShield --> MessagingCore
-    SecurityShield --> StorageVault
-    SecurityShield --> AIBrain
-```
+### C. OS-Specific C & Assembly Layers
+- **Android (`android/app/src/main/cpp/`):**
+  - `nexium_asm_arm64.S`: Reads ARM64 hardware timer (`mrs x0, cntvct_el0` / `cntfrq_el0`), prefetches cache lines (`prfm pldl1keep`), and executes 4-lane NEON SIMD `fabs`/`fmaxnmv` waveform peak detection + 16-byte NEON XOR.
+  - `nexium_c_core.c`: Reads `/proc/self/statm`, `/proc/meminfo`, CPU max frequencies, and `sysinfo` for hardware tier classification, applies `setpriority(PRIO_PROCESS, 0, -4)` on active threads, and ties into Android `ComponentCallbacks2.onTrimMemory` inside `NexNativeCorePlugin.java`.
+- **Windows (`crates/nexium_desktop_win/`):**
+  - `asm/nexium_win_asm.S`: MS x64 ABI assembly reading `rdtsc`, checking `cpuid` flags (`SSE2`, `AES-NI`, `AVX`, `AVX2`), and computing 4-lane SSE2 waveform peaks with `prefetcht0`.
+  - `src/win32_cpu.rs`: Calls `kernel32.dll` (`GetSystemInfo`, `GlobalMemoryStatusEx`, `SetPriorityClass` `0x8000` when active / `0x4000` backgrounded, `SetProcessWorkingSetSizeEx` on tab hide) without needing heavy SDK libraries.
+- **Linux (`crates/nexium_desktop_linux/`):**
+  - `asm/nexium_linux_asm.S`: Multi-arch System V `x86_64` (`rdtsc`, `cpuid`, SSE2 peaks) and `aarch64` (`cntvct_el0`, NEON peaks) assembly.
+  - `c/nexium_linux_sys.c`: POSIX `sysinfo`, `/proc/meminfo`, `sysconf`, `setpriority`, and glibc `malloc_trim(0)`.
+- **iOS (`crates/nexium_ios/` + `ios/App/App/`):**
+  - `asm/nexium_ios_arm64.S`: Mach-O ARM64 NEON assembly (`_nex_ios_arm64_cntvct`, `_nex_ios_arm64_peak_abs_f32`, `_nex_ios_arm64_xor_bytes`) plus `x86_64` simulator fallback.
+  - `c/nexium_ios_core.c`: `sysctlbyname`, `os_proc_available_memory()`, Mach `task_info(TASK_VM_INFO)`, and `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE)`.
+  - `NexNativeCorePlugin.swift` + `NexiumBridgeViewController.swift`: Registers `NexNativeCore` in Capacitor 8, excludes the `.njl` vault (`Application Support/NEXCHAT`) from iCloud backup, and hooks `UIApplication.didReceiveMemoryWarningNotification`.
 
 ---
 
-### 2. Dual-Engine Real-Time Messaging Lifecycle
+## 3. Physics, Scrolling & Low-End Speed Engine (`NexRustPhysics` + GPU Compositing)
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User as Sender
-    participant Shield as Fortress Security Guard
-    participant UI as Chat UI (Optimistic Engine)
-    participant Supa as Supabase Realtime (WebSockets)
-    participant Fire as Cloud Firestore (Persistence)
-    actor Peer as Recipient
+Standard messaging web apps lag on budget Android phones because scroll listeners allocate GC objects on every frame, long threads dump thousands of DOM nodes at once, and CSS `backdrop-filter: blur(...)` forces full-screen GPU re-rasterization per scroll pixel.
 
-    User->>Shield: Submit Text / Document / Folder / Photo
-    Shield->>Shield: Inspect text & MIME safety (Block executables / threats)
-    Shield-->>UI: Sanitization cleared
-    UI->>UI: Instant 0ms Optimistic Bubble Render (Clock pending icon)
-    
-    par Real-Time Broadcast
-        UI->>Supa: Broadcast via phoenix:channel
-        Supa-->>Peer: Instant WebSocket Delivery (< 15ms)
-        Peer->>Peer: Render incoming bubble & play haptic pop
-    and Redundant Cloud Persistence
-        UI->>Fire: Persist message record to messages collection
-        Fire-->>UI: Timestamp & Cloud ACK
-        UI->>UI: Update status tick from pending to sent (Double tick)
-    end
-```
+NEXCHAT replaces that with a coordinated **Rust WASM Physics Engine + Windowed DOM + GPU Compositor** pipeline:
 
----
+### A. Zero-GC Rust WASM Physics & Motion (`backend/rust_physics_wasm/src/lib.rs`, `src/js/nex-rust-physics.js`)
+Instead of allocating JS animation objects during touch drags, physics state lives in fixed static arrays (`MAX_SLOTS = 8` spring channels + `32 KB` `SCRATCH_BUF` in linear WASM memory):
+- **4× Sub-Stepped Harmonic Springs (`spring_slot_set`, `spring_slot_step`, `spring_slot_retarget`):** Integrates semi-implicit Euler springs at `dt * 0.25` sub-steps (`stiffness` `40..1800`, `damping` `4..160`) with continuous velocity handoff (`spring_slot_retarget`) so interrupted swipes never snap abruptly. Used by chat bubble swipe-to-reply snapback (`chat.js`).
+- **Hyperbolic Rubber-Band Damping (`rubber_band_offset`):** Computes `(max_pull * dx) / (dx + knee)` (`72px` max pull, `54px` knee) inside `requestAnimationFrame` for the delegated swipe-to-reply gesture (`translate3d(dampedX, 0, 0)`), giving progressive resistance instead of linear or jittery clamping.
+- **Flick Momentum & Sheet Snap Physics (`velocity_ema`, `momentum_project`, `snap_sheet_target`):** Smooths pointer velocity via EMA (`prev * 0.35 + inst * 0.65`) during free-height dragging of the keyboard-replacement Sticker Hub (`src/js/sticker-hub-drawer.js`), classifying upward expand, custom free height, or dismiss threshold (`vel_y < -0.95 && dy < -30`) without layout thrashing. All `setPointerCapture` drags attach `pointercancel` and `lostpointercapture` cleanup so interrupted touches never freeze the UI.
 
-### 3. Multi-Vault Media Storage & Failover Architecture
+### B. Deterministic Scroll Windowing & DOM Hygiene (`chat.js`, `chat.css`)
+- **50-Message Bidirectional Chat Window (`_computeChatMessageWindow` + WASM `compute_window_start` / `compute_window_end`):** Even in multi-thousand-message threads, NEXCHAT mounts only a ~50-message slice (`60%` above, `40%` below the `lastReadMessageId` scroll anchor) and streams adjacent chunks as the user scrolls up or down.
+- **Scroll Position Deduplication (`_persistActiveChatScrollState`):** Suppresses redundant scroll writes unless scroll delta exceeds `12px` or visible message anchor changes, and debounces IndexedDB cache flushes (`_debouncedSaveMessagesToCache`).
+- **Row Containment & Offscreen Deferral:** Message rows use `contain: layout style paint` and `content-visibility: auto`; offscreen voice notes use `preload="none"` and hydrate lazily via a shared `IntersectionObserver` (`180px` rootMargin).
+- **Smooth Scroll Coordination:** Desktop smooth scrolling uses `Lenis` (`window.lenis`) paired with automatic pause/resume hooks in `nex-battery-lifecycle.js` when backgrounded.
+- **Zero Scroll Blur on Mobile (`@media (max-width: 768px)`):** Disables heavy `backdrop-filter: blur(...)` inside mobile scrollable message lists, headers, and bottom sheets while moving sheet transitions exclusively onto GPU `translate3d` and `opacity`.
 
-```mermaid
-flowchart TD
-    Start([User Attaches File]) --> TypeCheck{File Classifier}
-    
-    TypeCheck -->|Video / Reels| CldVideo[Upload via Video Vault Pipeline]
-    TypeCheck -->|Photo / Picture| CldImg[Upload via Image Vault Pipeline]
-    TypeCheck -->|Folder Archive .zip/.rar| DocPipe[Upload via Document & Archive Pipeline]
-    TypeCheck -->|Document PDF/Doc/XLS| DocPipe
-    
-    CldVideo --> Vault1{Cloudinary Vault 1}
-    CldImg --> Vault1
-    
-    Vault1 -->|Success| StorageDone([Return Permanent Secure URL])
-    Vault1 -->|Network / Quota Exceeded| Vault2{Cloudinary Vault 2}
-    Vault2 -->|Success| StorageDone
-    Vault2 -->|Failover| VaultN{Cloudinary Vaults 3 - 10}
-    VaultN -->|Success| StorageDone
-    VaultN -->|All Vaults Exhausted| BlobFallback[Fallback to Media Blob Engine]
-    
-    DocPipe --> BlobFallback
-    BlobFallback -->|Success| StorageDone
-    BlobFallback -->|Failure / Offline| FireStorage[Fallback to Firebase Storage Resumable]
-    FireStorage --> StorageDone
-```
+### C. Low-End Hardware Tiering, Sticker Matrix & Battery Lifecycle
+1. **Default Lightweight Mode (`src/js/low-end-perf.js`):**
+   - If `nex_low_end_mode` has not been customized, it defaults to `nex-low-end` (`active: true`) rather than turning on heavy effects everywhere. Flagship profiles (`>= 14 GB` RAM + `>= 8` cores) or explicit user opt-in in Settings (`nex_liquid_glass_fx`, `nex_120hz_motion`) can unlock richer visual modes.
+2. **Zero-Bloat 5,050+ Sticker Auto-Suggest (`src/js/nex-sticker-matrix.js`, `src/js/nex-sticker-suggest.js`):**
+   - Instead of packing 5,000+ `.webp` files (~125+ MB), `NexStickerMatrix` stores lightweight metadata for **5,050 parametric vector stickers** (101 moods × 10 shapes × 5 palettes) plus user-imported WhatsApp/Telegram packs.
+   - When typing a word prefix (`>= 2` chars like `smi`), `nexium_physics.wasm` O(1) CSR + O(log K) binary search returns matching slot IDs in **`~0.000579 ms`**, and `<svg>` data URLs are generated **only for the 20 visible horizontal strip tiles** (+15 on scroll) behind a `120`-entry LRU cache that purges automatically on `nex:native-trim-memory`.
+3. **Battery & Background Sleep Lifecycle (`src/js/nex-battery-lifecycle.js`):**
+   - Coordinates `@capacitor/app` `appStateChange`, `visibilitychange`, `pagehide`/`pageshow`, and `online`/`offline`.
+   - When backgrounded (unless media/call playback is active), it pauses `gsap.globalTimeline`, stops `Lenis`, suspends idle Web `AudioContext`s, lowers native thread priority, trims desktop working sets / purges expired `.njl` journal items, and stops unnecessary typing-indicator network writes.
+   - We intentionally **do not** request `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` or `MANAGE_EXTERNAL_STORAGE` in [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml), keeping background battery usage friendly and Play Store compliant while using app-private internal storage (direct POSIX I/O without Scoped Storage FUSE overhead).
 
 ---
 
-### 4. ChronEX AI Intelligence Pipeline & Daily Rate Limiter
+## 4. How the Offline & Local-First Engine Works
 
-```mermaid
-flowchart LR
-    PromptIn([User AI Directive]) --> Guard[Fortress LLM Guard]
-    Guard --> QuotaCheck{Daily Quota Check<br/>10 Requests / 24h}
-    
-    QuotaCheck -->|Quota Exceeded| RejectMsg["⚠️ MODEL QUOTA REACHED !<br/>WILL BE REFRESHED WITHIN 24 HRS"]
-    RejectMsg --> Display[Display Notice & Suppress Token Burn]
-    
-    QuotaCheck -->|Quota Available| Intent[Intent & Entity Classifier]
-    Intent --> Routing{Multi-Tier Router}
-    
-    Routing -->|Tier 1| GeminiPool[Google Gemini Multi-Key Pool]
-    GeminiPool -->|Failover| ChatGPT[OpenAI ChatGPT Engine]
-    ChatGPT -->|Failover| Ollama[Local Ollama Engine]
-    Ollama -->|Failover| OfflineJS[Built-In Offline JS Engine]
-    
-    GeminiPool --> Success[Generate Response]
-    ChatGPT --> Success
-    Ollama --> Success
-    OfflineJS --> Success
-    
-    Success --> IncrementQuota[Increment Daily Usage Counter]
-    IncrementQuota --> RenderBubble([Render Formatted AI Markdown Bubble])
-```
+NEXCHAT operates under a strict **Local-First Privacy Model**: cloud backends act as ephemeral relays (delete-on-delivery where permitted, 7-day max relay TTL for messages, 24-hour TTL for Status), while the user's device holds local state and cleans it on uninstall.
+
+1. **Quota-Safe Storage & Fetch Guard (`src/js/nex-offline-bootstrap.js`):**
+   - Wraps `Storage.prototype.setItem` globally: if `localStorage` hits `QuotaExceededError`, it automatically evicts `nex_vcache_*`, old media cache keys, and compacts oversized `nexchat_messages_*` snapshots (stripping `data:` URIs > 2 KB) instead of crashing the UI.
+   - Intercepts relative `/api/*` `fetch()` calls when running inside Capacitor (`capacitor://`, `ionic://`, `file://`) or the desktop loopback shell (`127.0.0.1:18492..18549`) to route cleanly to the live API origin, and fails fast with synthetic HTTP `503` JSON when `navigator.onLine === false`.
+2. **Cache-First Engine + Native `.njl` Mirror (`src/js/nex-cache-engine.js`, `src/js/offline-queue.js`):**
+   - **IndexedDB (`NEXCHATCacheEngineDB` v2 + `nexchat_offline_db`):** Stores `chatsCache`, `messagesCache`, `mediaBlobs`, `scrollState`, `callLogs`, and the outbound `offline_queue`.
+   - **Native Journal:** On Android/iOS/Desktop, `nex-cache-engine.js` mirrors transient records into `crates/nexium_engine`'s binary `.njl` vault with TTL auto-purge.
+   - **Reconnect Flush:** `OfflineQueueEngine` tracks `online`/`offline` beacons and automatically flushes queued outbound payloads in timestamp order when connectivity returns.
+3. **Service Worker Strategy (`sw.js`):**
+   - Only handles lightweight same-origin static assets (`STATIC_FILES`).
+   - Strictly bypasses cross-origin CDNs/SDKs (to avoid tripping strict `connect-src` CSP), HTML page navigations, `/__/auth/*`, `/api/*`, `version.json`, and core JS/CSS bundles so users always receive fresh code updates.
 
 ---
 
-## 📁 Repository Directory Structure
+## 5. How Fortress Security Works (Client + Server Edge)
 
-```text
-NEXCHAT/
-├── index.html                   # Cyber Login Gate & NEXSHOT Fusion Cinematic Intro Overlay
-├── login.css                    # Futuristic styling for login, streams, and fusion keyframes
-├── auth.js                      # Authentication controller, Web Audio synthesizer & intro engine
-├── chat.html                    # NEXCHAT core communication portal
-├── chat.css                     # Comprehensive design system, cyberpunk chat styling & animations
-├── chat.js                      # Chat engine: presence, attachments, typing, voice notes & DB sync
-├── reels.html                   # CAMSHOT Studio: Vertical 4K creator reels & video playback
-├── reels.css                    # Reels layout, responsive video swiper, bounties & creator drawer
-├── reels.js                     # Reels player, feed ingestion, like/comment algorithms & sound hub
-├── terminal.html                # Cyberpunk hacker terminal for diagnostics & real-time telemetry
-├── landing.html                 # Product showcase, feature tours & interactive demonstrations
-├── chronex-ai-service.js        # ChronEX AI Brain: Multi-tier LLM router & 10 req/day quota engine
-├── messaging-features.js        # Auxiliary chat utilities: voice waveforms, reply previews, polls
-├── firebase-config.js           # Firebase Client Initialization (Auth, Firestore, RTDB, Storage)
-├── supabase-schema.sql          # PostgreSQL schema & Realtime publication setup for Supabase
-│
-├── src/
-│   └── js/
-│       ├── security-shield.js   # FORTRESS Security Guard (XSS, Injection & Sanitization)
-│       ├── security-guard.js    # Device trust evaluation & anti-tamper safeguards
-│       ├── cloudinary.js        # Multi-Vault Cloudinary Media Storage Pipeline (Vaults 1-10)
-│       ├── media-upload.js      # Universal media upload orchestrator & blob wrappers
-│       ├── reels-vault.js       # Dedicated storage management for CAMSHOT reels videos
-│       ├── status-vault.js      # Ephemeral 24h status media storage management
-│       ├── reels-sounds.js      # Soundtrack library & audio mixer for CAMSHOT reels
-│       ├── supabase-chat.js     # Supabase Realtime broadcast client & message subscriber
-│       ├── supabase-config.js   # Dynamic Supabase WebSocket configuration & connection tester
-│       ├── presence.js          # Peer presence & real-time typing indicators
-│       ├── livekit-call.js      # WebRTC voice/video calling integration via LiveKit
-│       ├── link-device.js       # Multi-device synchronization via encrypted QR handshakes
-│       └── wallpaper-presets.js # Dynamic cyberpunk wallpaper engine
-│
-├── app/                         # Next.js App Router (Full-Stack Modern Extension)
-│   ├── layout.tsx               # Root Next.js layout & global theme hydration
-│   ├── globals.css              # Universal design tokens and utility classes
-│   ├── profile/page.tsx         # User profile manager, badges, token ledger
-│   ├── reels/page.tsx           # Modern React-based reels stream
-│   ├── status/page.tsx          # Status stories view
-│   ├── upload/page.tsx          # Cloud video & poster upload workflow
-│   └── api/
-│       └── reels/route.ts       # Serverless REST endpoints for reels feed management
-│
-├── api/                         # Vercel Serverless Functions
-│   ├── _security.js             # API request validation & signature checking
-│   ├── ai.js                    # Server-side AI proxy
-│   ├── reels.js                 # Reels ingestion handler
-│   ├── upload.js                # Secure server-side media upload endpoint
-│   └── serve-blob.js            # Media streaming proxy
-│
-└── components/                  # Reusable React & Web Components
-    └── NEXLogo.tsx              # Dynamic Vector Brand Emblem
-```
+Fortress runs as a two-sided defense: fast pre-checks on-device + authoritative enforcement on Vercel/Node serverless handlers.
+
+### Client Shield (`src/js/security-shield.js` — v13.0.0)
+- Runs locally in both online and `offline_only` modes before outbound messages, Global Drops, or Reels comments are dispatched.
+- Scans inputs against **XSS** (`<script>`, event attributes, `javascript:` URIs), **SQLi** (`UNION SELECT`, boolean tautologies), shell/Node execution patterns, **prompt-injection**, and accidental **secret leaks**.
+- Collects lightweight interaction signals (keystroke timing intervals, paste detection, touch/mouse presence) without sending raw keystroke logs over the network.
+
+### Server-Side Edge Engine (`api/_security.js` + `api/_fortress/*` — Layers 1–66)
+All API endpoints run through shared security middleware:
+- **Multi-Origin CORS & Security Headers (`applySecurityHeaders`, `handleCors`):** Permits web production hosts alongside Capacitor mobile schemes (`capacitor://localhost`, `ionic://localhost`, `https://localhost`).
+- **Authentication & Constant-Time Checks:** Verifies Firebase ID tokens and HMAC/secret comparisons via `constantTimeEqual` to eliminate timing leaks.
+- **Sliding-Window Rate Limit + Strike Escalation:** Caps bursts at `60` requests/minute per IP; repeated violations trigger progressive auto-jail (`5 min` → `30 min` → `24 hr`, with a human-review appeal record).
+- **Binary / Shellcode Heuristics (`simdScan` & `inspectBytes`):** Inspects suspicious hex/binary payloads for NOP sleds (`0x90`), register-zeroing sequences (`0x31 0xc0`), syscall opcodes, and `/bin/sh` markers, returning deterministic risk scores without executing untrusted payloads.
 
 ---
 
-## ⚡ Core Feature Modules
+## 6. How the Backend & Serverless API Work (`api/`)
 
-### 1. 💬 NEXCHAT Neural Messaging
-* **Dual-Engine Realtime Synchronization:** Combines the sub-15ms WebSocket speed of Supabase with the resilient offline-first persistence of Google Cloud Firestore.
-* **Universal File & Document Sharing:** Native pipeline supporting pictures (`.jpg`, `.png`, `.webp`), compressed folder archives (`.zip`, `.rar`, `.tar`, `.7z`), documents (`.pdf`, `.docx`, `.xlsx`, `.txt`), and voice notes up to 50MB.
-* **Interactive Media Cards:** High-definition photo viewers, gold-badged folder archive download containers, and document preview chips.
-* **Multi-Device Link Pairing:** Instant QR-code device linking with cryptographic token handshakes.
+NEXCHAT uses a hybrid serverless + BaaS architecture (zero long-running stateful chat DB storing permanent history):
 
-### 2. 🔒 End-to-End Cryptographic Envelope & Inspector (E2EE)
-* **Hardware-Accelerated WebCrypto:** Pure client-side cryptography via the browser's native `crypto.subtle` API.
-* **Asymmetric Key Exchange:** **ECDH (Elliptic Curve Diffie-Hellman)** on the **NIST P-256 curve** for zero-knowledge peer key derivation.
-* **Symmetric Cipher:** **AES-256-GCM** with fresh, cryptographically secure 96-bit random Initialization Vectors (IVs) per message.
-* **Tamper-Proof Integrity:** 128-bit Authentication Tags (GCM MAC) to detect any payload tampering.
-* **Interactive Envelope Inspector:** Click the `🔒 E2EE` badge on any message to open the live inspector modal displaying raw ciphertext (Hex/Base64), IVs, curve parameters, and verification tags.
+| Layer / File | Role |
+| :--- | :--- |
+| **Real-Time Messaging & Sync** | **Supabase Realtime** (WebSockets + Postgres channels) paired with **Dual Cloud Firestore** (`firestore.rules` primary + `firestore2.rules` secondary shard) with strict TTLs and recipient delete-after-delivery enforcement. |
+| **Native OAuth (`nexotech.nexapp`)** | Release-signed Android Google Credential Manager + Chrome Custom Tabs OAuth for GitHub (`/__/auth/handler`) via `@capacitor-firebase/authentication`. |
+| **`api/chat.js`** | ChronEX AI chat, summarization, translation (`_translate.js`), and TTS (`_tts.js`) proxy with server-side quota enforcement. |
+| **`api/transcribe.js`** | Audio voice-note speech-to-text transcription. |
+| **`api/upload.js`, `api/serve-blob.js`, `api/imagekit-auth.js`** | Ephemeral media upload signing and delivery across Vercel Blob, Cloudinary, ImageKit, and `/api/telegram-stickers` (official Bot API sticker pack proxy, keeping bot tokens off the client). |
+| **`api/send-email-alert.js`** | Split SMTP email routing with per-recipient rate limits (`5 / 15 min`) and HTML templates: routes registration welcomes, badges, moderation/spam warnings, and Reels waitlist alerts through `nexchatlab@gmail.com` while keeping operational resets/alerts isolated via server env vars. |
+| **`api/heal.js` & `api/health.js`** | Auto-heal diagnostics, push notification dispatch (`_notify.js`), LiveKit WebRTC room tokens (`_livekit-token.js`), cloud defense status, CDN ping, and registration abuse guard (`_register-guard.js`). |
+| **`api/reels.js`** | Reels metadata/admin verification (`verifyReelsAdmin`). |
+| **`vite.config.js` (`vercelApiDevPlugin`)** | Executes `api/*.js` routes directly inside `npm run dev` so local development mirrors Vercel production endpoints. |
 
-### 3. 🤖 NEXBOT Studio // AI Bot Creator & Code Extension Suite
-* **Natural Prompt-to-Bot Synthesizer:** Type natural directives (e.g. *"Create a bot for no reply when away or busy"*) to automatically synthesize persona archetypes, system brain instructions, wildcard triggers, and simulated latency.
-* **Dedicated Code Extension & Runner Tab (`bot-tab-extension`):** Multi-target code generation offering:
-  * **In-App Client Extension:** Executable JavaScript hook that runs directly inside NEXCHAT to intercept incoming peer messages and auto-respond.
-  * **Node.js / Baileys WhatsApp Runner:** Standalone WhatsApp Web bot script with QR terminal authentication.
-  * **Vercel Serverless Function:** Ready-to-deploy edge webhook (`api/whatsapp-webhook.js`).
-  * **Chrome Web Extension:** Manifest V3 content script for web messenger automation.
-* **Interactive Live Execution Simulator:** Test runner with real-time event trace: message ingestion, trigger analysis, and live auto-reply dispatch.
-* **One-Click Ecosystem Hub Registration:** Persists custom bots directly into the Vercel-Style Extension Consent Hub.
-
-### 4. 🧩 Vercel-Style Ecosystem Extension Consent Hub
-* **Zero-Trust OAuth Permission Management:** Interactive modal displaying granular permission scopes (`read:profile`, `write:media_vault`, `sync:chat_feed`, `security:telemetry`).
-* **Automated Gmail Security Alerts:** Real-time email dispatch alerting the account owner whenever an extension permission is approved or revoked.
-* **Dynamic Extension Discovery:** Browse, authorize, or revoke ecosystem applications like NEX-REELS, NEX-METROPOLIS 3D, and custom NEXBOT agents.
-
-### 5. 🛡️ SuperAdmin Security Command Center (`admin-dashboard.html`)
-* **Cryptographic SHA-256 Master Key Gate:** Protected by 256-bit hash verification with multi-tier fail-safe caching (`sessionStorage`, `localStorage`, and in-memory fallback), preventing lock-screen looping.
-* **Terminal CLI Integration (`terminal.html`):** Seamless `admin <password>` CLI command authentication that verifies the master key and sets session timestamps before launching the command center.
-* **Responsive Anti-Lock CSS:** Guarded modal styling (`#adminAuthGateModal:not(.auth-unlocked)`) ensuring mobile viewports (<= 768px, <= 480px) cleanly unlock without clipping or flexbox centering traps.
-* **Live User Moderation & Sanctions:** Real-time user ledger with instant account banning/unbanning, muting, token grants, and verification badge issuance.
-* **Interactive Radar & Threat Telemetry:** Canvas radar map displaying active nodes, signal strengths, IP footprints, and WAF security scanner logs.
-
-### 6. ⚡ Cyber Streak Matrix & Neural Token System
-* **7-Day Cyber Streak Rewards:** Daily reward progression (Day 1: +25 to Day 7: +500 tokens) with streak multipliers and Streak Shield auto-preservation.
-* **Atomic Balance Management:** Protected Firestore atomic increments (`increment(tokens)`) with strict-mode cross-module variable binding (`window.tokens`, `user_tokens`).
-* **Starter Grant Auto-Healer:** Safe baseline resolution protecting user tokens from reset bugs, automatically restoring balances to the verified baseline (1,920 + 100 = 2,020 tokens).
-
-### 7. 🧼 Settings Suite Sanitization & Security Hardening
-* **Zero Credential Leakage:** All raw backend Supabase Anon Keys, project URLs, and WAF vault keys have been completely purged from client inputs and settings DOM.
-* **Clean User Dashboard:** Replaced with live connection status (`Connected & Synchronized`), real-time latency ping testing, and privacy toggles.
-* **Purged Admin Triggers:** Administrative consoles are strictly unlinked from regular user menus.
-
-### 7. 👻 Ghost Ephemeral Countdown Protocol
-* **Quantum Self-Destruct Timers:** Ephemeral message countdowns (10s, 30s, 5m, 1h, 24h).
-* **Permanent Data Scrubbing:** Automatically scrubs plaintext and cryptographic envelopes from both client storage and Firestore databases upon expiration.
-
-### 8. 🎬 CAMSHOT 4K Creator Reels
-* **Next-Gen Reels Experience:** Smooth vertical feed navigation with hardware-accelerated transitions.
-* **Multi-Vault Cloud Pipeline:** Zero-backend upload architecture sequentially rotating across multiple storage vaults for 99.99% availability.
-* **Creator Bounty & Monetization Hub:** Token reward mechanics for creator engagement and viral trends.
-* **Soundtrack Studio:** Integrated audio mixing with custom sound overlays.
-
-### 9. 🎮 GamingHub & 3D WebGL Metropolis Cyberverse
-* **Three.js Cyberverse:** 3D soldier combat, cyber vehicles, real-time physics engine, and proximity audio spaces.
-* **GamingHub Portal:** Multi-game launcher connecting instant browser games and WebGL metaverse experiences.
-
-### 10. ✨ NEXSHOT Fusion Cinematic Intro
-* **Visual Convergence:** Cinematic intro overlay on the login portal where **NEXCHAT** (Cyan/Emerald stream) and **CAMSHOT** (Gold/Iris stream) collide at a central singularity to manifest **NEXSHOT**.
-* **Tagline:** `[ THE FUTURE IS RIGHT HERE ]`
-* **Zero-Asset Web Audio Synthesizer:** Pure mathematical frequency synthesis producing ambient start chimes, sub-bass collision impacts, and harmonic quantum chords.
-* **User Control:** One-click Skip Intro button, audio mute toggle, session memory, and an on-demand Replay trigger.
-
-### 11. 🧠 ChronEX AI Brain & Gemini Super Intelligence
-* **10 Requests/Day Rate Limit:** Rolling 24-hour window quota enforcement. If a user exceeds the daily threshold, the model gracefully informs:
-  > `MODEL QUOTA REACHED ! WILL BE REFRESHED WITHIN 24 HRS`
-* **Multi-Tier Model Routing:** Sequential automatic failover across Google Gemini (Tier 1 Key Pool), OpenAI ChatGPT, Local Ollama, and offline rule-based neural modules.
-* **Super Intelligence Cognitive Engine:** Upgraded system instructions for quantum software architecture, algorithm deductions, and code synthesis.
-
-### 12. 🛡️ FORTRESS Security Shield
-* **Pre-Flight Sanitization:** Scans all outbound chat messages and incoming directives against XSS payloads and malicious code injection.
-* **LLM Guard:** Blocks jailbreaks and prompt injection attempts before queries reach the AI brain.
-* **Anti-Executable Filter:** Automatically rejects dangerous executable binaries (`.exe`, `.bat`, `.cmd`, `.sh`, `.msi`) from attachment queues.
-
-### 13. 🎙️ NEX-VOICE // Quantum Waveform Voice Note Studio & ChronEX Transcriber
-* **Hardware-Accelerated Voice Capture:** Web Audio API `AudioContext` and `MediaRecorder` pipeline (WebM/Opus, Ogg, WAV fallback).
-* **Live Neon Waveform Visualizer:** 10 dynamic bars reacting to live microphone frequency amplitudes (`AnalyserNode.getByteFrequencyData`).
-* **Live Recording HUD:** Pulsing red beacon, live stopwatch timer (`MM:SS`), Cancel, Stop, and Send buttons.
-* **ChronEX AI Speech-to-Text Transcriber:** In-chat audio player sub-bar with an interactive `🤖 ChronEX Transcribe` button and playback speed toggles (`1x`, `1.5x`, `2x`).
-
-### 14. 🕵️ NEX-STEGANO // Quantum Pixel Steganography Enclave
-* **Lossless LSB Steganography:** Encodes encrypted secret text messages directly into the Least Significant Bits of pixel color channels (R, G, B) of any image.
-* **Zero-Knowledge Passcode Encryption:** Optional XOR/PIN cipher keyed to the user's secret passphrase before bit packing.
-* **In-Chat Auto-Detection:** Automatically scans incoming images for the `NEXSTEG01` signature and displays a glowing `🕵️ Stegano Enclave [Decrypt]` badge.
-
-### 15. 🎨 NEX-CANVAS // Tactical Whiteboard & Neon Laser Doodle
-* **Tactical Cyber Drawing Studio:** High-DPI canvas whiteboard accessible directly from the attachment hub or header.
-* **Neon Brush Palette:** Laser Cyan (`#00f3ff`), Matrix Emerald (`#00ff66`), Solar Gold (`#ffd700`), Cyber Violet (`#c026d3`), Crimson Glitch (`#ff0055`), and Ghost White (`#ffffff`).
-* **Laser Bloom Glow:** Real-time canvas bloom via `shadowBlur = 14` and `shadowColor`.
-* **Direct Encrypted Dispatch:** Instantly renders canvas vectors to a PNG attachment and broadcasts into active conversations.
-
-### 16. 🛡️ Ghost Panic Lock & Matrix Decoy Terminal (`Ctrl+Shift+L` / Panic Shield)
-* **Instant Privacy Cloak:** Triggered via hotkey (`Ctrl+Shift+L` or `Alt+G`) or header shield button (`#ghostPanicLockBtn`).
-* **60 FPS Matrix Digital Rain:** Fullscreen animated canvas rain rendering green katakana and hexadecimal glyphs.
-* **Master PIN Disarm:** Numeric PIN gate (`1337`) to disarm the shield and restore workspace.
-* **Decoy Mode Toggle:** One-click switch to a decoy server trace terminal (`KERNEL_DAEMON_TRACE [PID 4092]`), hiding chat activity from casual observers.
-
-### 17. ⚡ NEX-SANDBOX // Interactive In-Chat Code & Extension Runner
-* **In-Chat Run Buttons:** Every code block generated by ChronEX AI or shared in chat includes an interactive `▶️ Run in Sandbox` button.
-* **Dual-Pane Execution Modal:** Monaco-style code editor alongside an isolated `<iframe>` execution environment with `sandbox="allow-scripts allow-modals"`.
-* **Real-Time Console Stream:** Intercepts `console.log`, `console.warn`, and `console.error` and streams formatted output to an in-app terminal log.
-
-### 18. 🌐 CHRONEX BABEL // Real-Time Quantum Neural Translator & Audio Speaker
-* **In-Chat Neural Translation:** Every message bubble features a `🌐 Translate` chip that automatically converts incoming and outgoing text into 11+ languages (Spanish, Japanese, French, German, Chinese, Russian, Arabic, etc.).
-* **Dual-View Rendering:** Displays the translation in a sleek neon cyan chip right under the original text with language identification badges.
-* **Native Text-to-Speech:** Click the mini speaker button on any translated message to hear native pronunciation via `window.speechSynthesis`.
-* **Translation Hub Modal:** Interactive translation playground with live speech synthesis pronunciation.
-
-### 19. ⏳ QUANTUM TIME-CAPSULE // Cryptographic Time-Lock Message Vault
-* **Temporal Cryptography:** Seal confidential messages and coordinates into a cryptographic time-capsule with custom unlock countdowns (10s demo, 1m, 1h, 24h, 7d).
-* **Live In-Chat Countdown:** Recipient sees an Obsidian & Gold Time Capsule container with a live running clock badge (`LOCKED: 00:09`).
-* **Dynamic Unlock Event:** When the countdown reaches zero, the padlock unlocks with an audio chime and particle burst to reveal the decrypted secret.
-
-### 20. 👻 NEX-BIO // Biometric Ghost Chat Vault & Secret Cloaking
-* **Total Sidebar Cloaking:** Hide sensitive 1-on-1 direct messages or group chats completely from the sidebar conversation feed.
-* **Secret Access Protocol:** Triple-click on the NEXCHAT logo, press `Alt + H`, or type `/ghost` in search to summon the Biometric Ghost Authenticator.
-* **Master PIN Gate:** Protected by Master PIN `1337` or device WebAuthn sensors.
-* **Vault Ledger:** View cloaked conversations, jump directly into secure chat, or restore them to the public list.
-
-### 21. 🎛️ CYBER-HUD THEME STUDIO // Visual Aura & Matrix Shaders
-* **5 Futuristic Visual Aura Themes:**
-  * `Matrix Zero-Day` (Emerald phosphor code rain)
-  * `Cyberpunk 2099` (Electric neon cyan & hot pink glow)
-  * `Solaris Obsidian Gold` (Deep space obsidian with champagne gold accents)
-  * `Ghost Phantom` (Monochrome tactical slate)
-  * `Crimson WAF` (Cybernetic defense red alert)
-* **Real-Time CRT Scanline Shader:** Overlay authentic cathode-ray monitor lines across the app.
-* **Optic Chromatic Aberration:** Real-time RGB prism color separation text shadow.
-* **Glassmorphism Blur Slider:** Adjust backdrop blur dynamically from 0px to 40px with full persistence.
-
-### 22. 🌍 AUTO-TRANSLATE ON LOAD // Foreign Group & Cross-Border Chat Intelligence
-* **Zero-Click Incoming Translation:** Overcomes language barriers in international groups and multi-lingual direct chats by automatically translating foreign messages into the user's preferred language as soon as they load or arrive in real time over WebSockets.
-* **Settings Hub Integration (`tab-chats`):**
-  * `Auto-Translate On Load` master switch to enable continuous automatic translation.
-  * `Target Language Selector`: Choose between English, Spanish, French, German, Japanese, Chinese, Russian, Arabic, Italian, Portuguese, and Korean.
-  * `Display Original Subtitle`: Toggle visibility of the original foreign text in subtle font below the translated card.
-* **Per-Chat / Per-Group Tactical Override:** Quickly toggle auto-translation ON/OFF for any specific chat or foreign group from the Chat Options dropdown menu (`...`).
-* **Active Header Status Badge:** Displays a glowing `#headerAutoTranslateBadge` (`🌐 TRANSLATED` / `🌐 ENGLISH`) in the active chat header next to online status.
-* **Multi-Tier Translation Engine:**
-  1. *Sub-millisecond Lexicon & Compound Clause Matrix:* Instant 0ms local translation for conversational phrases and greetings without network lag.
-  2. *ChronEX Neural AI Engine (Gemini Pool):* Deep contextual sentence synthesis when active.
-  3. *Free Public Translation API Fallback:* Automatic online translation for arbitrary foreign prose.
-  4. *Synthetic Contextual Tagging:* Graceful fallback for airgapped and offline testing environments.
-* **Interactive In-Bubble Card (`.auto-translated-card`):** Displays a neon cyan badge, translated prose, optional original subtitle, and a native Web Speech API pronunciation button (`🔊`) to listen to native pronunciation.
-
-### 23. 📍 NEX-LOCATION // Regional Operatives & People in Your Country Recommendation Hub
-* **IP-to-Country Precision Matching:** Resolves the client's public IP, country, country code, flag, city, and timezone via high-speed edge telemetry (`/api/geo-lookup`).
-* **Location Discovery Modal (`#locationDiscoveryModal`):** Instant access via the header crosshairs button (`#locationDiscoveryBtnHeader`).
-* **Localized People Recommendations:**
-  * Displays operatives, developers, and crypto architects in the user's immediate city or country.
-  * Interactive cards with online beacons, distance estimates (e.g. `1.8 km away`), and country flag badges.
-  * **Interactive Actions:** Send haptic **`👋 Wave`** notifications or launch **`💬 Direct Chat`** sessions with a single click.
-* **Sector Filtering:** Filter between `🌍 In Your Country`, `📍 In Your City`, and `🌐 Global Operatives` with live search.
-
-### 24. 🛡️ NEX-ANTI-VPN SHIELD // Multi-Vector Hardware & IP Bypass Defense
-* **Hardened Against VPN Spoofing:** Defeats VPN and proxy masking using an intelligent 4-tier cross-correlation engine:
-  1. *WebRTC Physical Adapter Probe:* Spawns an internal STUN candidate listener to catch physical network adapter IPs that bypass VPN routing tunnels.
-  2. *IANA Timezone vs IP Discrepancy:* Compares `Intl.DateTimeFormat().resolvedOptions().timeZone` with expected country timezone prefixes (e.g. flagging an `America/Los_Angeles` clock on a `Nigeria (NG)` exit node).
-  3. *Cloud Datacenter ASN Check:* Flags traffic originating from known datacenter/hosting IP blocks (DigitalOcean, AWS, Cloudflare WARP, Hetzner, etc.).
-  4. *GPS vs Geo-IP Distance:* Cross-checks hardware location against IP geolocation coordinates to detect anomalies greater than 350 km.
-* **VPN Risk Scoring & Strict Mode:** Computes real-time threat score (0% to 100%) and updates the security HUD with verified hardware integrity badges.
-
-### 25. ⚡ COUNTRY CDN // Edge Router & Telemetry Matrix
-* **10 Global Edge POP Nodes:** Automatically routes media uploads, audio notes, and WebSocket broadcasts through the geographically optimal edge node:
-  * `AF-West (Lagos Edge 7)` - West Africa
-  * `AF-South (Johannesburg Edge 8)` - Southern Africa
-  * `US-East (Virginia Edge 1)` & `US-West (Oregon Edge 2)` - North America
-  * `EU-West (Frankfurt Edge 3)` & `EU-North (Stockholm Edge 4)` - Europe
-  * `AP-South (Mumbai Edge 5)` & `AP-East (Tokyo Edge 6)` - Asia Pacific
-  * `SA-East (São Paulo Edge 9)` - South America
-  * `OC-South (Sydney Edge 10)` - Oceania
-* **Live Latency & Health Gauge:** Real-time ping testing (`/api/cdn-ping`), throughput telemetry, and manual edge POP selection.
-
-### 26. 🌐 34+ WORLD LANGUAGE MATRIX // Global Neural Translation
-* **Expanded to 34+ Top Global Languages:**
-  * English, Spanish, French, German, Japanese, Chinese, Russian, Arabic, Italian, Portuguese, Korean,
-  * Hindi, Bengali, Turkish, Vietnamese, Indonesian, Dutch, Polish, Ukrainian, Swahili, Tagalog/Filipino, Greek,
-  * Swedish, Czech, Hebrew, Thai, Romanian, Hungarian, Urdu, Persian, Malay, Yoruba, Igbo, and Hausa.
-* **Expanded Speech Synthesis & Dialects:** Native voice codes mapped for all 34 languages (e.g. `hi-IN`, `tr-TR`, `vi-VN`, `id-ID`, `sw-KE`, `el-GR`, `yo-NG`, `ha-NG`, `ig-NG`).
+> **Security Hygiene:** All API keys, SMTP App Passwords, Firebase Admin keys, Android release keystore credentials (`android/keystore.properties`), `android/app/google-services.json`, and `email-config.json` are excluded from git and client bundles via `.gitignore` and configured solely via environment variables / local private files.
 
 ---
 
-## ⚙️ Environment Configuration
+## 7. Measured Timings & Binary Sizes (Observed in Repo Builds)
 
-Copy `.env.example` to `.env` and populate with your own project credentials:
+All values below were directly measured from the compiled artifacts in this repository:
+
+| Metric / Artifact | Measured Result | Context / Command |
+| :--- | :--- | :--- |
+| **Rust WASM Sticker Lookup (`25,000` stickers)** | **`0.000579 ms`** (~579 ns/query) | Average across 10,000 `"smi"` queries over `235,000` CSR postings in `dist/wasm/nexium_physics.wasm` (ABI `103`); index commit `172.76 ms`. |
+| **Parametric Matrix Catalog** | **`5,050` offline stickers** | `src/js/nex-sticker-matrix.js`; `881` bytes SVG on first render, lazy-rendered per visible tile. |
+| **`public/wasm/nexium_physics.wasm`** | **`8,897` bytes** | `scripts/build-rust-wasm.ps1` (`wasm32-unknown-unknown --release`, zero-GC `no_std`). |
+| **Windows Native Host** | **`392,704` B + `226,304` B** | `dist-desktop/NEXCHAT_Desktop.exe` + `dist-desktop/nexium_engine.dll` (`scripts/build-win-desktop.ps1`, `--audit` exit `0`). |
+| **Android Rust Core (ARM64)** | **`352,960` bytes** | `android/app/src/main/jniLibs/arm64-v8a/libnexium_rust_android.so` (`scripts/build-rust-android.ps1`). |
+| **Rust Unit Tests** | **`3/3` WASM + `4/4` Engine pass** | `cargo test` on `backend/rust_physics_wasm` and `crates/nexium_engine` (including 25k scale tests). |
+| **Vite Production Bundle** | **`19.15 s` build** (`dist/chat.js` `1,111.34 kB`) | `npm run build` (`vite build && node scripts/prepare_dist.js`). |
+
+*(Note: Hardware timings reflect this Windows development machine — 8 cores, ~16 GB RAM — and real-world Android/iOS timings vary by device SoC. No code claims microsecond sub-clock fantasies; `~579 ns` lookup means keystroke matching stays far below a `16.6 ms` 60Hz frame budget.)*
+
+---
+
+## 8. Building & Running Locally
+
+### Prerequisites
+- **Node.js `22+`** & `npm` (`.npmrc` sets `legacy-peer-deps=true` for Firebase v9 + Capacitor 8 compatibility)
+- **Rust (`rustup` + `cargo`)** with targets `wasm32-unknown-unknown`, `aarch64-linux-android`, `x86_64-pc-windows-msvc` (plus `aarch64-apple-ios`, `aarch64-apple-ios-sim` for iOS)
+- **LLVM / Clang**, **Android SDK + NDK `28.2.13676358` + JDK 17/21** (Android), **MSVC Build Tools** (Windows native desktop), and **Xcode on macOS** (for iOS `.ipa` linking)
+
+### Core Commands
 
 ```bash
-cp .env.example .env
-```
-
-### Sanitized `.env.example` Specification
-
-```ini
-# ChronEX AI Configuration
-AI_PROVIDER=gemini
-GEMINI_API_KEY_1=<your_primary_gemini_api_key>
-GEMINI_API_KEY_2=<your_secondary_gemini_api_key>
-OPENAI_API_KEY=<your_openai_api_key_optional>
-AI_TEMPERATURE=0.7
-AI_MAX_TOKENS=2048
-
-# Multi-Vault Storage (Cloudinary Unsigned Credentials)
-CLOUDINARY_CLOUD_NAME=<your_cloudinary_cloud_name>
-CLOUDINARY_UPLOAD_PRESET=<your_unsigned_upload_preset>
-
-# Vercel Blob Storage Tokens (Optional Fallback)
-BLOB_READ_WRITE_TOKEN=<your_vercel_blob_token>
-BLOB_READ_WRITE_TOKEN_MEDIA=<your_media_blob_token>
-
-# Application Config
-PORT=3000
-DEBUG=false
-```
-
-> 🔒 **Security Notice:** Never commit `.env` or personal credentials to public source control. Keep `.gitignore` updated.
-
----
-
-## 🛠️ Advanced Subsystems & Recent Architectural Upgrades (v2.6.0)
-
-### 11. 🛡️ Autonomous Local Code Healer & Self-Repair Engine (`code-healer/`)
-
-NEXCHAT now includes an embedded autonomous AI code healing and AST verification pipeline designed for zero-latency, local self-repair:
-
-```
-┌────────────┐     ┌──────────────┐     ┌────────────────┐     ┌─────────────┐     ┌──────────────┐
-│  1. SCAN   │ ──► │ 2. DIAGNOSE  │ ──► │ 3. SYNTHESIZE  │ ──► │ 4. AST CHECK│ ──► │ 5. PATCH DISK │
-└────────────┘     └──────────────┘     └────────────────┘     └─────────────┘     └──────────────┘
-```
-
-* **Multi-Model Fallback Cluster:** Automatically rotates requests across high-speed LPUs (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b` via Groq) and Google Gemini with <1.5s repair latency.
-* **Strict Node.js VM AST Validation:** All generated code is validated inside isolated Node.js `vm.Script` sandboxes before modifying files, preventing syntax corruption.
-* **Interactive Live Console (`:3300`):** Full web GUI dashboard (`code-healer/web-view.html`) with real-time SSE progress streams and one-click patching.
-* **Anti-Matter Agent Integration:** Native tool bindings registered into Anti-Matter's ToolRegistry (`heal_code_file`, `scan_codebase_anomalies`, `launch_healer_webview`).
-* **NPM Commands:**
-  ```bash
-  npm run heal <filepath>   # Auto-diagnose and repair a file
-  npm run heal:scan         # Full codebase anomaly & syntax scan
-  npm run heal:web          # Launch web view dashboard on :3300
-  ```
-
----
-
-### 12. 💎 Telegram-Style Frosted Glassmorphism Design System (`glassy.md`)
-
-Modeled directly after Telegram iOS, Android, and macOS settings panels, NEXCHAT features an optical glass design system:
-
-* **Layered Optical Depth:**
-  * **Specular Border Inset:** `inset 0 1px 0 rgba(255, 255, 255, 0.12)` simulates light catching physical cut glass edges.
-  * **Translucent Crystal Base:** `rgba(18, 25, 38, 0.72)` deep dark crystal background tint.
-  * **Backdrop Diffusion:** `blur(20px) saturate(180%)` eliminates muddy banding over wallpapers.
-  * **Elevation Shadows:** `0 8px 32px rgba(0, 0, 0, 0.38)` floating ambient depth.
-* **Grouped Settings Islands:** Settings options group into rounded capsule cards (`border-radius: 16px;`) with hairline glass separators (`rgba(255, 255, 255, 0.05)`).
-* **Hardware Acceleration:** Hardware-composited with `transform: translateZ(0)` and automatic `@media (prefers-reduced-transparency)` accessibility fallbacks.
-
----
-
-### 13. ⚡ Core Architecture Compaction & Modular Decoupling (`chat2.js`)
-
-To eliminate monolithic bloat and improve application responsiveness, the core controller architecture was completely restructured:
-
-* **21,500+ Lines of Bloat Eliminated:** Compressed unnatural statement spacing and artificial whitespace across `chat.js`, shrinking payload size by over 40%.
-* **Modular Decoupling into `chat2.js`:** Extracted non-core subsystems into standalone modular units:
-  * **Storage & Network Intelligence:** Cache recalculation, auto-download quotas, and network telemetry.
-  * **Biometric Passkeys (WebAuthn):** Hardware security key enrollment and passkey authentication.
-  * **Linked Devices Manager:** Multi-device session authorization and QR bridge sync.
-  * **Enhanced Sound Alerts & Audio DSP:** Web Audio synthesizer and luxury sound banks.
-  * **In-Chat Live Search Engine:** Real-time query matching with DOM highlight clearing.
-* **Elimination of Competing Routing Loops:** Removed race-condition polling intervals, permanently preventing self-chat auto-routing (`u_active` / `User`), and integrated dynamic initials SVG avatar generation.
-
----
-
-### 14. 🖥️ Windows Desktop Keep-Alive Daemon (`scripts/windows_keepalive_probe.ps1`)
-
-For uninterrupted long-running development and headless test runs, a lightweight native daemon script prevents Windows display sleep and system timeouts:
-* Leverages Win32 `SetThreadExecutionState` (`ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`).
-* Emits periodic F15 virtual key pulses every 45 seconds with zero active typing interference.
-
----
-
-## 🚀 Getting Started
-
-### Option A: Static Web Application (Zero-Build)
-NEXCHAT is designed to run directly on any static web server without build steps:
-
-```bash
-# Using Python
-python -m http.server 3000
-
-# Using Node.js live-server
-npx serve -l 3000
-```
-Navigate to `http://localhost:3000/index.html` to experience the login gate and the **NEXSHOT** fusion animation.
-
-### Option B: Modern Next.js Full-Stack App
-```bash
-# Install dependencies
+# 1. Install dependencies & run local dev server (with live /api/* dev plugin)
 npm install
-
-# Start Next.js development server
 npm run dev
+
+# 2. Rebuild Rust WebAssembly core (public/wasm/nexium_physics.wasm)
+npm run wasm:build
+
+# 3. Build production web bundle (dist/)
+npm run build
+
+# 4. Build & audit zero-bloat Windows native desktop host (dist-desktop/NEXCHAT_Desktop.exe)
+npm run win:desktop
+
+# 5. Build Linux native host (run on Linux / Ubuntu CI)
+npm run linux:desktop
+
+# 6. Rebuild Android Rust .so + sync Capacitor + assemble APKs
+npm run rust:android
+npm run android:sync
+npm run android:build
+
+# 7. Build iOS native Rust/C/ARM64 XCFramework + sync (run on macOS / CI)
+npm run rust:ios
+npm run ios:sync
 ```
-Navigate to `http://localhost:3000` to interact with the App Router interface.
 
----
-
-## 📄 License & Attribution
-
-* **Architected & Engineered by:** **NEXO-TECH** & **NEXCHAT Dev Teams**
-* **Branding:** NEXCHAT, CAMSHOT, and NEXSHOT are proprietary original marks of the project.
-* **License:** [MIT License](LICENSE) (or Private Workspace License)
+### Related Engineering Docs in Repo
+- [ready.md](ready.md) — Pre-launch QA checklist, device verification items, and remaining deploy blockers.
+- [ENGINE_AND_STICKER_SPEC.md](ENGINE_AND_STICKER_SPEC.md) — Low-level CPU engine inventory & TikTok-style prefix sticker spec.
+- [STICKER_CATALOG_SPEC.md](STICKER_CATALOG_SPEC.md) — 25k–100k+ CSR sticker scale architecture.
+- [clean-up.md](clean-up.md) — Phased workspace cleanup runbook for developers and coding agents.

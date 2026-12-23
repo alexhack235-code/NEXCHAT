@@ -37,6 +37,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
+  <link rel="stylesheet" href="css/nex-sticker-suggest.css">
   <script>
     // NEXCHAT STABLE BUILD GUARD (AUTO-REFRESH ON NEW DEPLOYMENT)
     (function() {
@@ -4899,7 +4900,42 @@
                   #tab-stickers .ext-sticker-del { position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 999px; border: none; background: rgba(239,68,68,0.85); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; display: none; align-items: center; justify-content: center; }
                   #tab-stickers .ext-sticker-thumb:hover .ext-sticker-del { display: inline-flex; }
                   #tab-stickers .ext-sticker-empty { grid-column: 1 / -1; text-align: center; padding: 18px; color: #94a3b8; font-size: 0.8rem; }
+                  #tab-stickers .sticker-suggest-card { background: rgba(15,23,42,0.55); border: 1px solid rgba(148,163,184,0.22); border-radius: 14px; padding: 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+                  #tab-stickers .sticker-suggest-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.82rem; color: #e2e8f0; padding: 4px 0; }
+                  #tab-stickers .sticker-suggest-subgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.14); }
                 </style>
+
+                <!-- TIKTOK-STYLE PREFIX STICKER AUTO-SUGGEST SETTINGS -->
+                <div class="sticker-suggest-card">
+                  <div class="sticker-suggest-row">
+                    <div>
+                      <strong style="color: #10b981;"><i class="fa-solid fa-bolt"></i> TikTok-Style Prefix Sticker Auto-Suggest</strong>
+                      <div style="font-size: 0.74rem; color: #94a3b8; margin-top: 2px;">Typing word prefixes like <code>smi</code> suggests matching stickers in &lt;1ms via Rust SIMD index (20 paged + 15 on scroll). Local-first, zero lag.</div>
+                    </div>
+                    <label class="switch" title="Master toggle for Prefix Sticker Auto-Suggest">
+                      <input type="checkbox" id="chkStickerSuggestEnabled" checked>
+                      <span class="slider round"></span>
+                    </label>
+                  </div>
+                  <div class="sticker-suggest-subgrid">
+                    <label class="sticker-suggest-row" style="cursor:pointer;">
+                      <span>Direct Chat</span>
+                      <input type="checkbox" id="chkStickerSuggestDirect" checked>
+                    </label>
+                    <label class="sticker-suggest-row" style="cursor:pointer;">
+                      <span>Group Chat</span>
+                      <input type="checkbox" id="chkStickerSuggestGroup" checked>
+                    </label>
+                    <label class="sticker-suggest-row" style="cursor:pointer;">
+                      <span>Global Drop</span>
+                      <input type="checkbox" id="chkStickerSuggestGlobalDrop" checked>
+                    </label>
+                    <label class="sticker-suggest-row" style="cursor:pointer;">
+                      <span>Reels Comments</span>
+                      <input type="checkbox" id="chkStickerSuggestReels" checked>
+                    </label>
+                  </div>
+                </div>
 
                 <div class="settings-section">
                   <div class="settings-section-header">
@@ -13035,6 +13071,8 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 <script src="src/js/nex-group-prank-fx.js"></script>
 <script src="src/js/elite-slash-commands.js"></script>
 <script type="module" src="src/js/nex-group-farming.js"></script>
+<script type="module" src="src/js/nex-sticker-matrix.js"></script>
+<script type="module" src="src/js/nex-sticker-suggest.js"></script>
 <script type="module" src="chat.js"></script>
 <script type="module" src="chat2.js"></script>
 <script type="module" src="src/js/nex-mobile-audit-runtime.js?v=1.0"></script>

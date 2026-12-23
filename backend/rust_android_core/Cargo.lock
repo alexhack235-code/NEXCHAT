@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "nexium_engine"
+version = "1.0.0"
+
+[[package]]
 name = "nexium_rust_android"
 version = "1.0.0"
+dependencies = [
+ "nexium_engine",
+]

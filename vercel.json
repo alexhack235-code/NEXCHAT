@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "installCommand": "npm install --legacy-peer-deps",
   "cleanUrls": true,
   "headers": [
     {
@@ -318,7 +319,7 @@
   "functions": {
     "api/*.js": {
       "maxDuration": 10,
-      "excludeFiles": "{Builds/**,dist-apk/**,android/**,Temp/**,Packages/**,UserSettings/**,Library/**,native/**,backend/**,chrome_test_profile*/**,*.exe,*.dll,*.pdb,*.node,*.lib}"
+      "excludeFiles": "{Builds/**,dist-apk/**,dist-desktop/**,dist-linux/**,android/**,ios/**,crates/**,Temp/**,Packages/**,UserSettings/**,Library/**,native/**,backend/**,chrome_test_profile*/**,*.exe,*.dll,*.pdb,*.node,*.lib}"
     }
   }
 }

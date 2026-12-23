@@ -46,6 +46,7 @@ chrome_test_profile*/
 *.png
 !assets/*.png
 !android/**/*.png
+!ios/**/*.png
 *.log
 .vscode/*
 !.vscode/extensions.json
@@ -82,6 +83,9 @@ logs/
 *.pdb
 dist-desktop/
 backend/rust_core/.win_libs/
+ios/App/NativeLibs/
+ios/App/build-ios-*/
+ios/App/App/public/
 
 # Local Firebase cache, Python bytecode & heavy Unity source/build folder
 .firebase/

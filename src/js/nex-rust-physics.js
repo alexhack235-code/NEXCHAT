@@ -309,6 +309,85 @@ export function downsamplePeaks(samples, barCount = 40) {
   return out;
 }
 
+const _jsPrefixBuckets = new Map();
+let _jsPrefixEntries = [];
+
+function _jsPackKey(prefixLower) {
+  return prefixLower.slice(0, 8);
+}
+
+export function syncStickerPrefixIndex(items) {
+  const list = Array.isArray(items) ? items : [];
+  const ex = _wasmExports;
+  if (ex?.memory && ex?.wasm_scratch_ptr && ex?.sticker_index_reset && ex?.sticker_index_add && ex?.sticker_index_commit && _utf8Encoder) {
+    ex.sticker_index_reset();
+    const ptr = ex.wasm_scratch_ptr();
+    const mem = new Uint8Array(ex.memory.buffer, ptr, 16384);
+    for (let slot = 0; slot < list.length && slot < 65000; slot++) {
+      const item = list[slot];
+      const tags = String(item?.tags || '');
+      if (tags.length < 2) continue;
+      const { written } = _utf8Encoder.encodeInto(tags, mem);
+      ex.sticker_index_add(slot, item?.isFav ? 1 : 0, Math.max(0, item?.recentScore | 0), written);
+    }
+    return ex.sticker_index_commit() >>> 0;
+  }
+
+  _jsPrefixBuckets.clear();
+  _jsPrefixEntries = list;
+  for (let slot = 0; slot < list.length; slot++) {
+    const item = list[slot];
+    const tags = String(item?.tags || '').toLowerCase();
+    const tokens = tags.split(/[^a-z0-9_-]+/);
+    const seen = new Set();
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (!tok || tok.length < 2) continue;
+      const maxEnd = Math.min(tok.length, 8);
+      for (let end = 2; end <= maxEnd; end++) {
+        const key = tok.slice(0, end);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        let bucket = _jsPrefixBuckets.get(key);
+        if (!bucket) {
+          bucket = [];
+          _jsPrefixBuckets.set(key, bucket);
+        }
+        const rank = (item?.isFav ? (1 << 28) : 0) + (Math.min(4095, Math.max(0, item?.recentScore | 0)) << 16) + (end === tok.length ? 40 : end * 3);
+        bucket.push({ slot, rank });
+      }
+    }
+  }
+  _jsPrefixBuckets.forEach((bucket) => {
+    bucket.sort((a, b) => b.rank - a.rank || a.slot - b.slot);
+  });
+  return list.length;
+}
+
+export function queryStickerPrefixSlots(prefixRaw, offset = 0, limit = 20) {
+  const clean = String(prefixRaw || '').trim().toLowerCase();
+  if (clean.length < 2) return [];
+  const off = Math.max(0, offset | 0);
+  const lim = Math.max(1, Math.min(30, limit | 0));
+  const ex = _wasmExports;
+  if (ex?.memory && ex?.wasm_scratch_ptr && ex?.sticker_index_query && _utf8Encoder) {
+    const ptr = ex.wasm_scratch_ptr();
+    const mem = new Uint8Array(ex.memory.buffer, ptr, 16384);
+    const { written } = _utf8Encoder.encodeInto(clean.slice(0, 16), mem);
+    const count = ex.sticker_index_query(written, off, lim) >>> 0;
+    if (!count) return [];
+    const outView = new Uint16Array(ex.memory.buffer, ptr + 16384, count);
+    return Array.from(outView);
+  }
+
+  const bucket = _jsPrefixBuckets.get(_jsPackKey(clean));
+  if (!bucket || off >= bucket.length) return [];
+  const slice = bucket.slice(off, off + lim);
+  const out = new Array(slice.length);
+  for (let i = 0; i < slice.length; i++) out[i] = slice[i].slot;
+  return out;
+}
+
 export const nexRustPhysics = {
   ensureReady: ensureRustPhysicsReady,
   getEngineMode,
@@ -319,6 +398,8 @@ export const nexRustPhysics = {
   fastHash32,
   scoreQueryMatch,
   downsamplePeaks,
+  syncStickerPrefixIndex,
+  queryStickerPrefixSlots,
   runSpringAnimation,
   cancelSpring
 };

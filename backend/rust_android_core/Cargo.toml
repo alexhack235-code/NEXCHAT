@@ -2,11 +2,14 @@
 name = "nexium_rust_android"
 version = "1.0.0"
 edition = "2021"
-description = "NEXCHAT Native Android Rust Core: RFC 8439 ChaCha20-Poly1305 AEAD, SHA-256, and Local-First Ephemeral Vault Journal"
+description = "NEXCHAT Native Android JNI wrapper delegating to shared crates/nexium_engine"
 
 [lib]
 name = "nexium_rust_android"
 crate-type = ["cdylib"]
+
+[dependencies]
+nexium_engine = { path = "../../crates/nexium_engine" }
 
 [profile.release]
 opt-level = 3
