@@ -13,6 +13,46 @@ This document explains how the codebase actually works today—including the rea
 - **~`619 KB` Windows Desktop Runtime vs. ~`150 MB+` Electron:** Desktop targets reuse the OS browser shell over a `127.0.0.1` native Rust/Win32/ASM host (`NEXCHAT_Desktop.exe` `392,704` B + `nexium_engine.dll` `226,304` B) instead of bundling V8, Node.js, and a second Chromium binary.
 - **Built for Emerging / Low-End Mobile Hardware:** Defaults to `nex-low-end` render rules out of the box, caps mounted chat history to ~50 bidirectional messages, strips scroll-time blurs on mobile, and keeps `5,050` built-in stickers indexed in `< 0.001 ms` lookup latency without bloating the APK.
 
+## Why NEXCHAT Is Different
+
+Most messaging apps pick one of two painful compromises: either a sluggish pure-JS wrapper with zero OS awareness, or four completely separate native apps plus massive cloud databases storing years of user history. NEXCHAT threads the needle:
+
+1. **Zero-Server-History Economics & Privacy:** Cloud relays (`Supabase Realtime` + dual `Cloud Firestore`) handle transient delivery only (delete-on-delivery where permitted, `7`-day message TTL, `24`-hour Status TTL). Long-term state lives on the user's device via WebCrypto `ECDH P-256 + AES-256-GCM` (`src/js/e2ee-crypto-vault.js`) and native Rust `ChaCha20-Poly1305` + `.njl` binary TTL journals—keeping infrastructure bills flat while giving privacy-first communities real ownership.
+2. **Real Hardware-Tier Performance Without Rewriting UI 4×:** Heavy math—harmonic gesture springs, swipe rubber-banding, 50-message chat windowing, 25k+ CSR sticker lookup, SSE2/NEON audio waveforms, and ChaCha20-Poly1305 storage—runs inside compiled `nexium_physics.wasm` (`8,897` B) and `crates/nexium_engine`, freeing the WebView UI thread to scroll cleanly even on budget Android phones.
+3. **Desktop Without Electron Bloat:** Instead of shipping ~`150 MB+` of duplicate Node + Chromium runtime, Windows (`NEXCHAT_Desktop.exe` `392,704` B + `nexium_engine.dll` `226,304` B) and Linux (`nexium_desktop_linux`) launch a native Rust + C + ASM host that serves `dist/` locally and handles `/__nex_native/*` crypto, CPU QoS priority, working-set RAM trims, and sticker indexing directly on hardware.
+4. **Offline-First Language & Sticker Intelligence:** Local n-gram/slip correction + dedicated `dictionary-pidgin.js` (`169 KB`), Swahili, Hinglish, Arabic, and Tagalog lexicons (`src/js/autocorrect/`) help users type seamlessly offline, while `NexStickerMatrix` delivers **5,050** instant built-in stickers lazily rendered on demand without swelling app downloads.
+5. **Two-Sided Fortress Defense (`v13.0.0`):** Combines on-device pre-dispatch sanitization (`src/js/security-shield.js`) with edge rate limiting, progressive IP strike jails, constant-time token checks, and binary heuristic inspection (`api/_security.js`).
+
+---
+
+## Complete Application Interface & Product Capabilities
+
+Below is the actual implemented feature surface across NEXCHAT (`chat.html`, `index.html`, `reels.html`, `vault.html`, `link-device.html`, `terminal.html`, `admin-dashboard.html`, and modular `src/js/*` suites), so engineers or reviewers evaluating the app can see the complete architecture rather than assuming a minimal chat shell:
+
+### 1. Messaging, Groups & Broadcast Surfaces
+- **Direct & Group Messaging (`chat.js`, `src/js/supabase-chat.js`, `src/js/smart-threads-engine.js`):** Real-time dual-engine transport (Supabase Realtime + Firestore relay), swipe-to-reply (`translate3d` rubber-band damping), multi-select message actions (`nex-multi-select.js`), scheduled messages & vanish timers (`scheduled-messages.js`, `chat-vanish-engine.js`, `scheduled-burn.js`), threaded replies, and reaction bars.
+- **Group Engagement & Moderation (`src/js/nex-group-farming.js`, `nex-group-achievements.js`, `nex-group-prank-fx.js`, `broadcast-channels.js`):** Group farming economy & leaderboards, achievement badges, slow-mode/anti-spam rules, admin prank/mute effects (`/mute` sticker-swarm feedback), and one-to-many Broadcast Channels.
+- **Global Drop & Feeds (`src/js/global-drop-engine.js`, `global-drop-studio.js`, `global-drop-algo.js`):** Social micro-feed composer supporting up to 4 media crops/spoilers, polls, code snippets, voice drops, `@mention` lookup, and geolocation discovery.
+- **Ephemeral 24h Status Vault (`src/js/status-vault.js`, `nex-status-audio-studio.js`, `nex-status-trimmer.js`, `status-music-picker.js`, `mood-ripple-status.js`):** Photo, video-trimmed, and audio-backed 24-hour Status stories with auto-expiring Firestore rules (`firestore2.rules`).
+- **CamShot Reels (`reels.html`, `reels.js`, `src/js/reels-*.js`):** Short-form video studio with audio DSP/EQ, greenscreen, comment replies, creator profiles, and algorithm telemetry — *intentionally gated behind `#reelsUnderDevLock` for public users until full launch.*
+
+### 2. Privacy Vaults, Client E2EE & Peer-to-Peer Transfer
+- **On-Device Encryption (`src/js/e2ee-crypto-vault.js`, `nex-crypto-master-vault.js`, `elite-safety-numbers.js`, `zk-delivery-receipts.js`):** WebCrypto `ECDH P-256` key agreement + `AES-256-GCM` (`96`-bit IVs) envelope encryption paired with Rust `ChaCha20-Poly1305` local vault storage.
+- **Stealth, Locks & Access Controls (`src/js/locked-chats-manager.js`, `archived-chats-engine.js`, `chat-passcode-gate.js`, `calculator-lock.js`, `biometric-lock.js`, `decoy-vault.js`, `ghost-panic-lock.js`):** Per-chat locks, calculator disguise gate, biometric unlock, decoy vault profiles, panic lock, anti-peeker sensor (`perimeter-peeker-sentinel.js`), and shredder/anti-forensic helpers (`shredder-core.js`, `anti-forensic-watermark.js`).
+- **P2P & Local Sync (`src/js/p2p-airdrop-engine.js`, `p2p-beam.js`, `p2p-file-swarm.js`, `offline-mesh-sync.js`, `link-device.js`, `qr-pairing.js`):** QR multi-device linking, local file/airdrop radar, and resilient offline/mesh sync queues.
+
+### 3. Voice, Video Calls, Audio DSP & Creation Tools
+- **Live Calls & Spatial Rooms (`src/js/webrtc-call.js`, `livekit-call.js`, `audio-spaces.js`, `group-audio-stage.js`, `screen-share-pip.js`, `watch-together.js`):** 1:1 WebRTC calls, LiveKit rooms, audio stages, PiP screen share, and synchronized Watch Together sessions.
+- **Voice Processing & Waveform Engine (`src/js/voice-recorder.js`, `voice-waveform-engine.js`, `voice-transcriber.js`, `cyber-audio-dsp.js`, `chronex-live-vc-dsp.js`, `quantum-stegano-voice.js`):** ARM64 NEON / x64 SSE2 / WASM peak waveform computation, real-time voice DSP filters, steganography audio synthesis, and speech-to-text transcription.
+- **Creative & Utility Drawers (`src/js/image-annotator.js`, `nex-nano-canvas.js`, `kanban-board.js`, `code-sandbox.js`, `github-developer-portfolio.js`, `chronex-smart-escrow.js`, `terminal.html`):** Built-in photo markup studio, mini code sandbox, Kanban board, escrow utilities, and developer diagnostics terminal.
+
+### 4. Stickers, Offline Typing Intelligence & Lazy Loading
+- **Unified Sticker Hub & 25k+ Index (`src/js/sticker-store.js`, `sticker-hub-drawer.js`, `external-sticker-importer.js`, `nex-sticker-matrix.js`, `nex-sticker-suggest.js`):**
+  - Free-height draggable keyboard-replacement drawer (`Emoji | GIF | Sticker`) with tap-to-inspect preview sheet and Die-Cut Sticker Studio.
+  - WhatsApp (`.wastickers`, `.zip`, `.webp`) and Telegram (`t.me/addstickers/...`) importer into IndexedDB.
+  - Built-in **5,050** offline parametric stickers + **25,000+ capacity** WASM CSR lookup (`0.000579 ms`) across Direct Chat, Group Chat, Global Drop, and Reels comments with per-surface ON/OFF toggles in Settings.
+- **Offline Autocorrect & Pidgin/Multilingual Lexicons (`src/js/autocorrect/`, `src/js/i18n.js`, `fast-translator-core.js`, `predictive-input.js`):** Local `autocorrect-engine.js`, n-gram context, layout-slip corrector, fuzzy matcher, personal vocab, and split dictionaries (`dictionary-pidgin.js`, `dictionary-swahili.js`, `dictionary-hinglish.js`, `dictionary-arabic.js`, `dictionary-tagalog.js`, `dictionary-indonesian.js`, `dictionary-ru.js`, etc.) + `NexOnDemandLoader` so heavy suites only load when opened.
+
 ---
 
 ## 1. Why Web + WebAssembly + Native Hosts (Instead of 4 Separate Apps)
