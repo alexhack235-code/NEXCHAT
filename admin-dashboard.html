@@ -5093,6 +5093,49 @@
           </table>
         </div>
 
+        <!-- Reels Priority Waitlist & Special Reserves Desk -->
+        <div style="margin-top: 24px; background: rgba(16, 20, 32, 0.85); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 14px; padding: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h4 style="font-size: 15px; font-weight: 800; color: #fbbf24; font-family: 'Space Grotesk', sans-serif; margin: 0; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-ticket"></i> Reels Priority Waitlist &amp; Special Reserves (via nexchatlab@gmail.com)
+              </h4>
+              <div style="font-size: 11.5px; color: var(--text-dim); margin-top: 3px;">
+                Grant Special Reserves or broadcast Reels Launch invites to every waitlisted user from <code>nexchatlab@gmail.com</code>.
+              </div>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" id="refreshWaitlistBtn" class="admin-btn secondary" style="font-size: 11.5px;">
+                <i class="fa-solid fa-arrows-rotate"></i> Refresh Waitlist
+              </button>
+              <button type="button" id="notifyAllWaitlistLaunchBtn" class="admin-btn primary" style="font-size: 11.5px; background: linear-gradient(135deg, #f59e0b, #eab308); color: #090d16;">
+                <i class="fa-solid fa-paper-plane"></i> Launch Reels: Email All Waitlisted
+              </button>
+            </div>
+          </div>
+
+          <div class="admin-table-container">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>Queue #</th>
+                  <th>User / Email</th>
+                  <th>Note</th>
+                  <th>Reserve Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminReelsWaitlistBody">
+                <tr>
+                  <td colspan="5" style="text-align: center; padding: 18px; color: var(--text-dim);">
+                    Loading Reels waitlist entries...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- Dedicated Cloudinary Multi-Vault Array (10 Distributed Accounts) -->
         <div style="margin-top: 24px; background: rgba(10, 16, 30, 0.75); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 14px; padding: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
@@ -5627,11 +5670,19 @@
         </div>
 
         <div class="stat-card">
-          <div class="stat-label">PRIMARY SENDER ACCOUNT</div>
-          <div class="stat-val" id="emailerSenderAccount" style="color: var(--neon-cyan); font-size: 14px; word-break: break-all;">
+          <div class="stat-label">PRIMARY SENDER (GENERAL / AUTH)</div>
+          <div class="stat-val" id="emailerSenderAccount" style="color: var(--neon-cyan); font-size: 13.5px; word-break: break-all;">
             oyewoletodoroki@gmail.com
           </div>
-          <div style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">NEXCHAT Sentinel Enclave</div>
+          <div style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Password Reset, Device Alerts, Offline Digests</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-label">DEDICATED LAB SENDER (OPS / REELS)</div>
+          <div class="stat-val" id="emailerLabSenderAccount" style="color: var(--neon-gold); font-size: 13.5px; word-break: break-all;">
+            nexchatlab@gmail.com
+          </div>
+          <div style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Badges, Ban/Spam Warnings, Reels Waitlist</div>
         </div>
 
         <div class="stat-card">
@@ -5682,13 +5733,20 @@
                   Template Type:
                 </label>
                 <select id="emailTemplateType" class="admin-input" style="font-size: 12.5px;">
-                  <option value="test_email" selected>[TEST] System Test Verification</option>
-                  <option value="password_reset">[SECURITY] Cryptographic Key &amp; PIN Reset</option>
-                  <option value="device_linked">[ALERT] Device Link Security Alert</option>
-                  <option value="offline_message">[DIGEST] Encrypted Offline Chat Digest</option>
-                  <option value="extension_consent_approved">[CONSENT] Extension Access: GRANTED</option>
-                  <option value="extension_consent_denied">[BLOCKED] Extension Access: BLOCKED</option>
-                  <option value="account_sanction">[SANCTION] Account Moderation Notice</option>
+                  <option value="test_email" selected>[TEST] Primary System Test (oyewoletodoroki)</option>
+                  <option value="test_email_lab">[TEST] Official Ops Test (nexchatlab)</option>
+                  <option value="welcome_account">Welcome: New User Registration (nexchatlab)</option>
+                  <option value="badge_awarded">Badge Awarded Notification (nexchatlab)</option>
+                  <option value="email_verified_confirm">[VERIFIED] Email Verification + Green Badge (nexchatlab)</option>
+                  <option value="reels_waitlist_reserve">[WAITLIST] Reels Priority Reserve Receipt (nexchatlab)</option>
+                  <option value="reels_reserve_unlocked">[LAUNCH] Reels Special Reserve Unlocked (nexchatlab)</option>
+                  <option value="spam_warning">[WARNING] Formal Spam / Strike Notice (nexchatlab)</option>
+                  <option value="account_sanction">[SANCTION] Account Suspended / Blocked Notice (nexchatlab)</option>
+                  <option value="password_reset">[SECURITY] Cryptographic Key &amp; PIN Reset (primary)</option>
+                  <option value="device_linked">[ALERT] Device Link Security Alert (primary)</option>
+                  <option value="offline_message">[DIGEST] Encrypted Offline Chat Digest (primary)</option>
+                  <option value="extension_consent_approved">[CONSENT] Extension Access: GRANTED (primary)</option>
+                  <option value="extension_consent_denied">[BLOCKED] Extension Access: BLOCKED (primary)</option>
                 </select>
               </div>
 
@@ -5786,14 +5844,6 @@
         </div>
 
         <div class="stat-card">
-          <div class="stat-label">WATCH RETENTION WEIGHT</div>
-          <div class="stat-val" id="telemetryWatchWeight" style="color: var(--neon-cyan); font-size: 15px;">
-            1.5x Multiplier
-          </div>
-          <div style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Completion Rate Bias</div>
-        </div>
-
-        <div class="stat-card">
           <div class="stat-label">VIRALITY HALF-LIFE DECAY</div>
           <div class="stat-val" id="telemetryDecayCurve" style="color: var(--neon-gold); font-size: 15px;">
             24 Hours Standard
@@ -5831,21 +5881,7 @@
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 18px;">
-            <!-- Control 1: Watch-Time Retention Multiplier -->
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; padding: 14px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="font-size: 12.5px; font-weight: 700; color: #fff;">
-                  Watch-Time Completion Retention Multiplier
-                </label>
-                <span class="badge" id="algoWatchWeightBadge" style="background: rgba(0, 242, 255, 0.2); color: var(--neon-cyan);">1.5x</span>
-              </div>
-              <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 10px; line-height: 1.4;">
-                Amplifies feed ranking for reels with >85% audience completion rate versus immediate swipe-aways.
-              </div>
-              <input type="range" id="algoWatchWeightSlider" class="cyber-range-slider" min="0.5" max="3.0" step="0.1" value="1.5">
-            </div>
-
-            <!-- Control 2: Virality Half-Life Decay Curve -->
+            <!-- Control 1: Virality Half-Life Decay Curve -->
             <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; padding: 14px;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                 <label style="font-size: 12.5px; font-weight: 700; color: #fff;">
@@ -6335,18 +6371,12 @@
               Regulates algorithmic token minting velocity and auto-halts anomalous high-frequency transfers (>10,000 coins in 60s).
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+            <div style="display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 14px;">
               <div>
                 <label style="display: block; font-size: 11px; font-weight: 700; color: #cbd5e1; margin-bottom: 6px;">
                   Daily Login Streak Cap:
                 </label>
                 <input type="number" id="econStreakCapInput" class="admin-input" value="250" style="font-size: 12px;">
-              </div>
-              <div>
-                <label style="display: block; font-size: 11px; font-weight: 700; color: #cbd5e1; margin-bottom: 6px;">
-                  Watch-Time Bounty Rate (hr):
-                </label>
-                <input type="number" id="econWatchCapInput" class="admin-input" value="50" style="font-size: 12px;">
               </div>
             </div>
 
@@ -8061,6 +8091,7 @@
           </label>
           <select id="modalUserStatusSelect" class="admin-select" style="width: 100%;">
             <option value="active">Active (Full Unrestricted Access)</option>
+            <option value="warning">Warning (Formal Spam / Policy Strike Email)</option>
             <option value="suspended">Suspended (Timed Access Hold)</option>
             <option value="banned">Banned (Chat, Reels &amp; Profile Revoked)</option>
             <option value="blocked">Blocked (Hard IP &amp; Device Blacklist)</option>
@@ -8798,9 +8829,157 @@
       window.__realEdgeLatency = null;
       window.__translationStatus = 'Active (10/10)';
 
+      async function getAdminEmailAuthHeaders() {
+        const headers = { 'Content-Type': 'application/json' };
+        try {
+          if (auth && auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+            const token = await auth.currentUser.getIdToken();
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+          }
+        } catch (_) {}
+        return headers;
+      }
+
+      async function fetchReelsWaitlist() {
+        const tbody = document.getElementById('adminReelsWaitlistBody');
+        if (!db || !tbody) return;
+        try {
+          const snap = await db.collection('reels_waitlist').limit(150).get();
+          recordFirestoreOp('reads', snap.size || 1);
+          const entries = [];
+          snap.forEach(docSnap => entries.push({ id: docSnap.id, ...(docSnap.data() || {}) }));
+          entries.sort((a, b) => Number(a.queueNumber || 99999) - Number(b.queueNumber || 99999));
+          window._cachedReelsWaitlist = entries;
+
+          if (!entries.length) {
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:18px;color:var(--text-dim);">No users on Reels waiting list yet.</td></tr>';
+            return;
+          }
+
+          tbody.innerHTML = '';
+          entries.forEach(entry => {
+            const tr = document.createElement('tr');
+            const granted = Boolean(entry.reserveGranted || entry.specialReserve || entry.status === 'approved');
+            const emailStr = entry.email || 'No email';
+            const displayName = entry.displayName || entry.username || emailStr.split('@')[0];
+            tr.innerHTML = `
+              <td style="font-family:monospace;font-weight:800;color:#fbbf24;">#${escapeHtml(String(entry.queueNumber || '---'))}</td>
+              <td>
+                <div style="font-weight:700;color:#fff;">${escapeHtml(displayName)}</div>
+                <div style="font-size:11px;color:#38bdf8;font-family:monospace;">${escapeHtml(emailStr)}</div>
+              </td>
+              <td style="font-size:11.5px;color:var(--text-dim);max-width:220px;">${escapeHtml(entry.note || '—')}</td>
+              <td>
+                <span class="badge" style="background:${granted ? 'rgba(0,255,102,0.16)' : 'rgba(245,158,11,0.15)'};color:${granted ? '#00ff66' : '#fbbf24'};">
+                  ${granted ? 'SPECIAL RESERVE ACTIVE' : 'WAITING LIST'}
+                </span>
+              </td>
+              <td>
+                <button type="button" class="admin-btn ${granted ? 'secondary' : 'primary'} grant-waitlist-reserve-btn" data-uid="${escapeHtml(entry.id)}" style="font-size:11px;padding:5px 10px;">
+                  <i class="fa-solid ${granted ? 'fa-envelope' : 'fa-unlock-keyhole'}"></i> ${granted ? 'Resend Launch Email' : 'Grant Reserve & Email'}
+                </button>
+              </td>
+            `;
+            tbody.appendChild(tr);
+          });
+
+          tbody.querySelectorAll('.grant-waitlist-reserve-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const targetUid = btn.getAttribute('data-uid');
+              const entry = (window._cachedReelsWaitlist || []).find(x => x.id === targetUid);
+              if (!entry || !entry.email) return;
+              btn.disabled = true;
+              try {
+                const reserveCode = entry.reserveCode || `REELS-${String(targetUid).slice(0, 6).toUpperCase()}`;
+                await db.collection('reels_waitlist').doc(targetUid).set({
+                  status: 'approved',
+                  reserveGranted: true,
+                  specialReserve: true,
+                  reserveCode,
+                  approvedAt: new Date().toISOString(),
+                  approvedBy: auth?.currentUser?.email || 'SuperAdmin'
+                }, { merge: true });
+
+                const headers = await getAdminEmailAuthHeaders();
+                const res = await fetch('/api/send-email-alert', {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify({
+                    type: 'reels_reserve_unlocked',
+                    toEmail: entry.email,
+                    data: {
+                      username: entry.displayName || entry.username || 'Creator',
+                      queueNumber: String(entry.queueNumber || '001'),
+                      reserveCode,
+                      isSpecialReserve: true,
+                      unlocked: true,
+                      appUrl: 'https://nexchat-drab.vercel.app/reels.html'
+                    }
+                  })
+                });
+                const json = await res.json().catch(() => ({}));
+                logAudit(`Granted Reels Special Reserve to ${entry.email} (Email live: ${Boolean(json.liveDispatched)}).`, res.ok ? 'ok' : 'alert');
+                alert(res.ok ? `Special Reserve granted & email sent via nexchatlab@gmail.com to ${entry.email}!` : `Saved in Firestore, email notice: ${json.error || res.status}`);
+                fetchReelsWaitlist();
+              } catch (err) {
+                alert('Waitlist reserve error: ' + err.message);
+              } finally {
+                btn.disabled = false;
+              }
+            });
+          });
+        } catch (err) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:18px;color:var(--neon-red);">Waitlist query notice: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+
+      document.getElementById('refreshWaitlistBtn')?.addEventListener('click', fetchReelsWaitlist);
+      document.getElementById('notifyAllWaitlistLaunchBtn')?.addEventListener('click', async () => {
+        const list = (window._cachedReelsWaitlist || []).filter(e => e && e.email);
+        if (!list.length) {
+          alert('No waitlisted emails found yet.');
+          return;
+        }
+        if (!confirm(`Send Reels Launch / Special Reserve invite from nexchatlab@gmail.com to all ${list.length} waitlisted email(s)?`)) return;
+        const headers = await getAdminEmailAuthHeaders();
+        let sentCount = 0;
+        for (const entry of list) {
+          try {
+            const reserveCode = entry.reserveCode || `REELS-${String(entry.id).slice(0, 6).toUpperCase()}`;
+            await db.collection('reels_waitlist').doc(entry.id).set({
+              status: 'approved',
+              reserveGranted: true,
+              specialReserve: true,
+              reserveCode,
+              approvedAt: new Date().toISOString()
+            }, { merge: true });
+            const r = await fetch('/api/send-email-alert', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                type: 'reels_reserve_unlocked',
+                toEmail: entry.email,
+                data: {
+                  username: entry.displayName || entry.username || 'Creator',
+                  queueNumber: String(entry.queueNumber || '001'),
+                  reserveCode,
+                  isSpecialReserve: true,
+                  unlocked: true
+                }
+              })
+            });
+            if (r.ok) sentCount++;
+          } catch (_) {}
+        }
+        logAudit(`Reels Launch Broadcast: sent ${sentCount}/${list.length} invites via nexchatlab@gmail.com.`, 'ok');
+        alert(`Sent ${sentCount} of ${list.length} Reels launch invites from nexchatlab@gmail.com!`);
+        fetchReelsWaitlist();
+      });
+
       function loadDashboardData() {
         try { fetchUsers(); } catch(e) { console.warn('[USERS INIT]', e); }
         try { fetchReels(); } catch(e) { console.warn('[REELS INIT]', e); }
+        try { fetchReelsWaitlist(); } catch(e) { console.warn('[WAITLIST INIT]', e); }
         try { subscribeLiveChat(); } catch(e) { console.warn('[CHAT INIT]', e); }
         try { fetchAnnouncements(); } catch(e) { console.warn('[ANNOUNCEMENTS INIT]', e); }
         try { renderIpSlots(); } catch(e) { console.warn('[IP SLOTS INIT]', e); }
@@ -9107,7 +9286,6 @@
 
         // 2. Pillar 1: Algorithmic Velocity & Virality Tuners
         const DEFAULT_ALGO = {
-          watchTimeMultiplier: 1.5,
           viralityDecayHours: 24,
           engagementVelocityWeight: 1.8,
           trendingAudioBias: true,
@@ -9120,9 +9298,6 @@
           if (saved) currentAlgoConfig = { ...DEFAULT_ALGO, ...JSON.parse(saved) };
         } catch(e) {}
 
-        const watchSlider = document.getElementById('algoWatchWeightSlider');
-        const watchBadge = document.getElementById('algoWatchWeightBadge');
-        const watchTelemetry = document.getElementById('telemetryWatchWeight');
         const decayGroup = document.getElementById('algoDecayGroup');
         const decayBadge = document.getElementById('algoDecayBadge');
         const decayTelemetry = document.getElementById('telemetryDecayCurve');
@@ -9134,18 +9309,6 @@
         const shadowSwitch = document.getElementById('algoShadowGovSwitch');
         const shadowStatus = document.getElementById('algoShadowGovStatus');
         const shadowTelemetry = document.getElementById('telemetryShadowGov');
-
-        if (watchSlider) {
-          watchSlider.value = currentAlgoConfig.watchTimeMultiplier;
-          if (watchBadge) watchBadge.textContent = `${currentAlgoConfig.watchTimeMultiplier}x`;
-          if (watchTelemetry) watchTelemetry.textContent = `${currentAlgoConfig.watchTimeMultiplier}x Multiplier`;
-          watchSlider.addEventListener('input', (e) => {
-            currentAlgoConfig.watchTimeMultiplier = parseFloat(e.target.value);
-            if (watchBadge) watchBadge.textContent = `${currentAlgoConfig.watchTimeMultiplier}x`;
-            if (watchTelemetry) watchTelemetry.textContent = `${currentAlgoConfig.watchTimeMultiplier}x Multiplier`;
-            updateAlgoSimulation();
-          });
-        }
 
         if (decayGroup) {
           decayGroup.querySelectorAll('button').forEach(btn => {
@@ -9215,7 +9378,7 @@
               console.warn('[ALGO SYNC]', err.message);
             }
           }
-          addMerkleAuditBlock('UPDATE_ALGO_MATRIX', `Watch:${currentAlgoConfig.watchTimeMultiplier}x, Decay:${currentAlgoConfig.viralityDecayHours}h`);
+          addMerkleAuditBlock('UPDATE_ALGO_MATRIX', `Decay:${currentAlgoConfig.viralityDecayHours}h`);
           logAudit('Algorithmic Recommendation Matrix saved and broadcasted to client feed.', 'ok');
           alert('[ALGORITHM MATRIX APPLIED] Dynamic weights broadcasted to all active Reels clients.');
         });
@@ -9224,10 +9387,6 @@
         document.getElementById('btnResetAlgoConfig')?.addEventListener('click', () => {
           currentAlgoConfig = { ...DEFAULT_ALGO };
           localStorage.setItem('nex_algo_config', JSON.stringify(currentAlgoConfig));
-          if (watchSlider) {
-            watchSlider.value = DEFAULT_ALGO.watchTimeMultiplier;
-            if (watchBadge) watchBadge.textContent = '1.5x';
-          }
           if (engSlider) {
             engSlider.value = DEFAULT_ALGO.engagementVelocityWeight;
             if (engBadge) engBadge.textContent = '1.8x';
@@ -9254,7 +9413,7 @@
           const shadowDamp = (currentAlgoConfig.shadowGovernorEnabled && isFlagged) ? 0.5 : 1.0;
 
           const baseEngagement = (likes * currentAlgoConfig.engagementVelocityWeight) +
-                                 (views * 0.05 * currentAlgoConfig.watchTimeMultiplier) +
+                                 (views * 0.05) +
                                  (comments * 3.0) +
                                  (shares * 5.0);
 
@@ -10933,6 +11092,7 @@ For support or further inquiries, reply directly to this chat.`;
         saveSanctionsBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Applying Sanctions...';
 
         try {
+          const isWarningOnly = (status === 'warning');
           const isBanned = (status === 'banned');
           const isSuspended = (status === 'suspended');
           const isBlocked = (status === 'blocked');
@@ -10952,18 +11112,26 @@ For support or further inquiries, reply directly to this chat.`;
           }
 
           // 1. Update User Document in Firestore
-          await db.collection('users').doc(uid).set({
-            status: status,
-            banned: isBanned,
-            suspended: isSuspended,
-            blocked: isBlocked,
-            suspendedUntil: suspendedUntil,
-            suspensionReason: reason,
+          const userUpdate = {
             role: role,
             tokens: tokens,
             sanctionedAt: new Date().toISOString(),
             sanctionedBy: 'SuperAdmin'
-          }, { merge: true });
+          };
+          if (isWarningOnly) {
+            userUpdate.status = 'active';
+            userUpdate.warningCount = firebase.firestore.FieldValue.increment(1);
+            userUpdate.lastWarningReason = reason;
+            userUpdate.lastWarningAt = new Date().toISOString();
+          } else {
+            userUpdate.status = status;
+            userUpdate.banned = isBanned;
+            userUpdate.suspended = isSuspended;
+            userUpdate.blocked = isBlocked;
+            userUpdate.suspendedUntil = suspendedUntil;
+            userUpdate.suspensionReason = reason;
+          }
+          await db.collection('users').doc(uid).set(userUpdate, { merge: true });
 
           // 2. If purge reels requested, set all authored reels to suspended/takedown
           if (purgeReels) {
@@ -10980,26 +11148,43 @@ For support or further inquiries, reply directly to this chat.`;
             }
           }
 
-          // 3. Dispatch Security Alert Email if requested
+          // 3. Dispatch Moderation Warning or Sanction Email from nexchatlab@gmail.com
           if (sendEmail && activeSanctionUser.email) {
             try {
-              await fetch('/api/send-email-alert', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  to: activeSanctionUser.email,
-                  type: 'account_sanction',
-                  username: activeSanctionUser.username || 'User',
-                  details: {
-                    status: status.toUpperCase(),
-                    reason: reason,
-                    duration: duration,
-                    suspendedUntil: suspendedUntil,
-                    timestamp: new Date().toISOString()
+              const headers = await getAdminEmailAuthHeaders();
+              const emailType = isWarningOnly ? 'spam_warning' : 'account_sanction';
+              const nextStrikeCount = Number(activeSanctionUser.warningCount || 0) + 1;
+              const emailPayload = isWarningOnly
+                ? {
+                    type: 'spam_warning',
+                    toEmail: activeSanctionUser.email,
+                    data: {
+                      username: activeSanctionUser.username || 'User',
+                      reason: reason,
+                      strikeCount: nextStrikeCount,
+                      maxStrikes: 3,
+                      details: 'Please stop repetitive spam/promotional activity to avoid suspension or permanent block.'
+                    }
                   }
-                })
+                : {
+                    type: 'account_sanction',
+                    toEmail: activeSanctionUser.email,
+                    data: {
+                      username: activeSanctionUser.username || 'User',
+                      status: status.toUpperCase(),
+                      reason: reason,
+                      duration: duration,
+                      suspendedUntil: suspendedUntil || 'Pending Review',
+                      timestamp: new Date().toISOString()
+                    }
+                  };
+              const emailRes = await fetch('/api/send-email-alert', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(emailPayload)
               });
-              logAudit(`Dispatched security sanction email to ${activeSanctionUser.email}.`, 'ok');
+              const emailJson = await emailRes.json().catch(() => ({}));
+              logAudit(`Dispatched ${emailType} via nexchatlab@gmail.com to ${activeSanctionUser.email} (live=${Boolean(emailJson.liveDispatched)}).`, emailRes.ok ? 'ok' : 'alert');
             } catch (eErr) {
               console.warn('[EMAIL SANCTION DISPATCH]', eErr.message);
             }
@@ -11097,6 +11282,32 @@ For support or further inquiries, reply directly to this chat.`;
 
           addMerkleAuditBlock('ISSUE_VERIFICATION_BADGE', `User @${activeBadgeUser.username || uid} issued badge: ${selectedTier}`);
           logAudit(`Issued verification badge [${selectedTier}] to user @${activeBadgeUser.username || uid}. Signature: ${certHash}`, 'ok');
+
+          if (selectedTier !== 'NONE' && activeBadgeUser.email) {
+            try {
+              const headers = await getAdminEmailAuthHeaders();
+              const badgeMeta = window.NexVerificationCatalog?.getBadgeMeta?.(selectedTier) || null;
+              const badgeRes = await fetch('/api/send-email-alert', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  type: 'badge_awarded',
+                  toEmail: activeBadgeUser.email,
+                  data: {
+                    username: activeBadgeUser.username || activeBadgeUser.displayName || 'User',
+                    badgeName: badgeMeta?.label || selectedTier,
+                    badgeKey: selectedTier,
+                    certHash,
+                    issuedBy: auth?.currentUser?.email || 'NEXCHAT Verification Council'
+                  }
+                })
+              });
+              const badgeJson = await badgeRes.json().catch(() => ({}));
+              logAudit(`Dispatched badge notification via nexchatlab@gmail.com to ${activeBadgeUser.email} (live=${Boolean(badgeJson.liveDispatched)}).`, badgeRes.ok ? 'ok' : 'alert');
+            } catch (bMailErr) {
+              console.warn('[BADGE EMAIL DISPATCH]', bMailErr.message);
+            }
+          }
 
           alert(`[VERIFICATION BADGE ISSUED] Successfully assigned ${selectedTier} to @${activeBadgeUser.username || 'user'}.`);
           closeAdminVerificationBadgeModal();
@@ -12170,6 +12381,7 @@ For support or further inquiries, reply directly to this chat.`;
         const statusEl = document.getElementById('emailerStatusText');
         const badge = document.getElementById('tabEmailerBadge');
         const senderEl = document.getElementById('emailerSenderAccount');
+        const labSenderEl = document.getElementById('emailerLabSenderAccount');
         const latencyEl = document.getElementById('emailerLatencyVal');
 
         const startTime = performance.now();
@@ -12184,10 +12396,11 @@ For support or further inquiries, reply directly to this chat.`;
           if (res.ok) {
             const data = await res.json();
             if (data.configured) {
-              if (statusEl) statusEl.innerHTML = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#00f076;box-shadow:0 0 10px #00f076;"></span> ONLINE (${data.provider.toUpperCase()})`;
-              if (senderEl && data.user) senderEl.textContent = data.user;
-              if (badge) badge.textContent = 'Active SMTP';
-              logEmailer(`SMTP Dispatcher Verified: Connected to ${data.server} as ${data.user} (${elapsed}ms).`, 'ok');
+              if (statusEl) statusEl.innerHTML = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#00f076;box-shadow:0 0 10px #00f076;"></span> ${data.dualSendersReady ? 'DUAL SENDERS ONLINE' : 'ONLINE (' + String(data.provider || 'gmail_smtp').toUpperCase() + ')'}`;
+              if (senderEl) senderEl.textContent = data.primarySender || data.user || 'oyewoletodoroki@gmail.com';
+              if (labSenderEl) labSenderEl.textContent = data.nexchatLabSender || 'not configured';
+              if (badge) badge.textContent = data.dualSendersReady ? '2 Active Senders' : 'Active SMTP';
+              logEmailer(`SMTP Verified: Primary=${data.primarySender || 'n/a'} | Lab=${data.nexchatLabSender || 'n/a'} (${elapsed}ms).`, 'ok');
               return true;
             }
           }
@@ -12208,16 +12421,24 @@ For support or further inquiries, reply directly to this chat.`;
           const extWrap = document.getElementById('fieldExtensionNameWrap');
           const explainer = document.getElementById('templateExplainerText');
 
-          if (msgWrap) msgWrap.style.display = (val === 'offline_message') ? 'block' : 'none';
-          if (extWrap) extWrap.style.display = (val.startsWith('extension_consent')) ? 'block' : 'none';
+          if (msgWrap) msgWrap.style.display = (val === 'offline_message' || val === 'spam_warning' || val === 'account_sanction') ? 'block' : 'none';
+          if (extWrap) extWrap.style.display = (val.startsWith('extension_consent') || val === 'badge_awarded') ? 'block' : 'none';
 
           if (explainer) {
-            if (val === 'test_email') explainer.textContent = 'Dispatches a live high-fidelity HTML email verification ping with inline NEXCHAT emblem.';
-            else if (val === 'password_reset') explainer.textContent = 'Sends a 6-digit cryptographic PIN with direct one-click link to reset.html.';
-            else if (val === 'device_linked') explainer.textContent = 'Sends an urgent security alert containing client hardware & network telemetry with emergency kill-switch.';
-            else if (val === 'offline_message') explainer.textContent = 'Sends an encrypted preview digest of missed chat messages with direct routing to chat.html.';
-            else if (val === 'extension_consent_approved') explainer.textContent = 'Sends an OAuth-style permission confirmation with authorized access scopes.';
-            else if (val === 'extension_consent_denied') explainer.textContent = 'Sends a security notice confirming that third-party extension access was rejected.';
+            if (val === 'test_email') explainer.textContent = 'Dispatches test ping from primary sender (oyewoletodoroki@gmail.com).';
+            else if (val === 'test_email_lab') explainer.textContent = 'Dispatches test ping from dedicated ops sender (nexchatlab@gmail.com).';
+            else if (val === 'welcome_account') explainer.textContent = 'Sent automatically via nexchatlab@gmail.com when a new user registers or signs in for the first time.';
+            else if (val === 'badge_awarded') explainer.textContent = 'Sent via nexchatlab@gmail.com whenever a user is awarded a Verification Badge.';
+            else if (val === 'email_verified_confirm') explainer.textContent = 'Sent via nexchatlab@gmail.com confirming Email Verification & Green Badge activation.';
+            else if (val === 'reels_waitlist_reserve') explainer.textContent = 'Sent via nexchatlab@gmail.com confirming a user’s Reels priority waitlist reserve.';
+            else if (val === 'reels_reserve_unlocked') explainer.textContent = 'Sent via nexchatlab@gmail.com notifying waitlisted users that Reels launched / Special Reserve is unlocked.';
+            else if (val === 'spam_warning') explainer.textContent = 'Sent via nexchatlab@gmail.com warning a user about spam/abuse before ban or suspension.';
+            else if (val === 'account_sanction') explainer.textContent = 'Sent via nexchatlab@gmail.com notifying a user of account suspension or block.';
+            else if (val === 'password_reset') explainer.textContent = 'Sent via primary sender with 6-digit PIN & link to reset.html.';
+            else if (val === 'device_linked') explainer.textContent = 'Sent via primary sender with paired device security details.';
+            else if (val === 'offline_message') explainer.textContent = 'Sent via primary sender with privacy-safe offline message digest.';
+            else if (val === 'extension_consent_approved') explainer.textContent = 'Sent via primary sender confirming third-party extension scopes.';
+            else if (val === 'extension_consent_denied') explainer.textContent = 'Sent via primary sender confirming third-party extension denial.';
           }
         });
       }
@@ -12262,7 +12483,58 @@ For support or further inquiries, reply directly to this chat.`;
 
           if (templateType === 'test_email') {
             endpoint = '/api/send-email-alert';
-            payload = { type: 'test_email', toEmail: recipient };
+            payload = { type: 'test_email', toEmail: recipient, data: { senderProfile: 'primary' } };
+          } else if (templateType === 'test_email_lab') {
+            endpoint = '/api/send-email-alert';
+            payload = { type: 'test_email', toEmail: recipient, data: { senderProfile: 'nexchatlab' } };
+          } else if (templateType === 'welcome_account') {
+            payload = {
+              type: 'welcome_account',
+              toEmail: recipient,
+              data: { username, authMethod: 'Email Registration' }
+            };
+          } else if (templateType === 'badge_awarded') {
+            payload = {
+              type: 'badge_awarded',
+              toEmail: recipient,
+              data: {
+                username,
+                badgeName: extension || 'Verified Gold Tier',
+                badgeKey: 'TIER_GOLD',
+                certHash: 'sha256:verified-admin-dispatch',
+                issuedBy: 'NEXCHAT Verification Council'
+              }
+            };
+          } else if (templateType === 'email_verified_confirm') {
+            payload = {
+              type: 'email_verified_confirm',
+              toEmail: recipient,
+              data: { username, badgeName: 'Green Verified Email Badge' }
+            };
+          } else if (templateType === 'reels_waitlist_reserve') {
+            payload = {
+              type: 'reels_waitlist_reserve',
+              toEmail: recipient,
+              data: { username, queueNumber: '420', reserveCode: 'REELS-VIP-420' }
+            };
+          } else if (templateType === 'reels_reserve_unlocked') {
+            payload = {
+              type: 'reels_reserve_unlocked',
+              toEmail: recipient,
+              data: { username, queueNumber: '420', reserveCode: 'REELS-VIP-420', isSpecialReserve: true, unlocked: true }
+            };
+          } else if (templateType === 'spam_warning') {
+            payload = {
+              type: 'spam_warning',
+              toEmail: recipient,
+              data: { username, reason: message, strikeCount: 1, maxStrikes: 3 }
+            };
+          } else if (templateType === 'account_sanction') {
+            payload = {
+              type: 'account_sanction',
+              toEmail: recipient,
+              data: { username, status: 'BLOCKED', reason: message, duration: '7d', suspendedUntil: 'Under Admin Review' }
+            };
           } else if (templateType === 'password_reset') {
             const pin = Math.floor(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000)).toString();
             payload = {
@@ -12330,9 +12602,10 @@ For support or further inquiries, reply directly to this chat.`;
             };
           }
 
+          const emailAuthHeaders = await getAdminEmailAuthHeaders();
           const res = await fetch(endpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: emailAuthHeaders,
             body: JSON.stringify(payload)
           });
 

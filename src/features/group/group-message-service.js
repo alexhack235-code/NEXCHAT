@@ -8,6 +8,7 @@ import { groupStore } from './group-store.js';
 import { cacheMessages, getCachedMessages, cacheUserProfile, getCachedUserProfiles } from './group-cache.js';
 import { hasPermission, PERMISSIONS, checkSlowMode } from './group-permissions.js';
 import { parseMentions } from './components/mention-autocomplete.js';
+import { normalizeReactionEmoji, normalizeReactionEntries, toggleReaction } from './components/message-reactions.js';
 
 /**
  * GroupMessageService - Message sending, receiving, and pagination
@@ -62,7 +63,7 @@ function _areMessageListsEquivalent(a, b) {
     if ((mA.status || '') !== (mB.status || '')) return false;
     if ((mA.pollId || '') !== (mB.pollId || '')) return false;
     if ((mA.readBy?.length || 0) !== (mB.readBy?.length || 0)) return false;
-    if (JSON.stringify(mA.reactions || []) !== JSON.stringify(mB.reactions || [])) return false;
+    if (JSON.stringify(normalizeReactionEntries(mA.reactions)) !== JSON.stringify(normalizeReactionEntries(mB.reactions))) return false;
     if (JSON.stringify(mA.attachment || null) !== JSON.stringify(mB.attachment || null)) return false;
   }
   return true;
@@ -512,9 +513,14 @@ export async function sendMessage(params = {}) {
   const currentSenderUsername = (typeof window !== 'undefined' && window.myUsername) || currentUser.displayName || 'user';
   const currentSenderAvatar = (typeof window !== 'undefined' && window.myProfilePic) || currentUser.photoURL || 'favicon.png';
 
-  // 1. Parse mentions synchronously
+  // 1. Apply active prank text transforms (e.g. /quack, /drama, /tiny, /echo) & parse mentions
+  const preGroupData = state.currentGroup || (typeof window !== 'undefined' ? window._currentGroupData : null);
+  let effectiveText = text || '';
+  if (effectiveText && typeof window !== 'undefined' && window.NexGroupPrankFX?.transformOutgoingText) {
+    effectiveText = window.NexGroupPrankFX.transformOutgoingText(effectiveText, preGroupData, uid);
+  }
   const members = state.members ? Array.from(state.members.values()) : [];
-  const mentionResult = parseMentions(text || '', members);
+  let mentionResult = parseMentions(effectiveText, members);
 
   // 2. Optimistic UI - add to store immediately (0ms instant render in container)
   const optimisticId = `optimistic_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -528,7 +534,7 @@ export async function sendMessage(params = {}) {
     senderName: currentSenderName,
     senderUsername: currentSenderUsername,
     senderAvatar: currentSenderAvatar,
-    text: mentionResult.text || (text || '').trim(),
+    text: mentionResult.text || effectiveText.trim(),
     timestamp: new Date(),
     edited: false,
     readBy: [uid],
@@ -582,14 +588,51 @@ export async function sendMessage(params = {}) {
     throw new Error('You are suspended from this group');
   }
 
-  // Check mute status
-  if (groupData.mutedMembers && groupData.mutedMembers[uid]) {
-    const muteExpiry = groupData.mutedMembers[uid];
-    const expiryDate = muteExpiry.toDate ? muteExpiry.toDate() : new Date(muteExpiry);
-    if (expiryDate > new Date()) {
-      const msgs = groupStore.getState().messages.filter(m => m.id !== optimisticId);
-      groupStore.setState({ messages: msgs });
-      throw new Error('You are muted in this group');
+  // Check mute status (/mute all or individual /mute @user) BEFORE any Firestore write
+  const prankFx = typeof window !== 'undefined' ? window.NexGroupPrankFX : null;
+  let muteStatus = null;
+  if (prankFx && typeof prankFx.isUserGroupMuted === 'function') {
+    muteStatus = prankFx.isUserGroupMuted(groupData, uid);
+  } else {
+    const fallbackStaff = (groupData.creatorId === uid || groupData.createdBy === uid || groupData.creator === uid || groupData.ownerId === uid) ||
+      (Array.isArray(groupData.admins) && groupData.admins.includes(uid)) ||
+      (Array.isArray(groupData.moderators) && groupData.moderators.includes(uid));
+    if (groupData.settings?.muteAll === true && !fallbackStaff) {
+      muteStatus = { muted: true, mode: 'all', isStaff: false, stickerTheme: groupData.settings?.muteStickerTheme || 'classic', reason: 'SHHH! Silence spell is active (/mute all)' };
+    } else if (groupData.mutedMembers && groupData.mutedMembers[uid]) {
+      const muteExpiry = groupData.mutedMembers[uid];
+      const expiryDate = muteExpiry === -1 ? new Date(Date.now() + 86400000) : (muteExpiry.toDate ? muteExpiry.toDate() : new Date(muteExpiry));
+      if (muteExpiry !== 0 && expiryDate > new Date()) {
+        muteStatus = { muted: true, mode: 'user', isStaff: fallbackStaff, stickerTheme: 'classic', reason: 'SHHH! You are muted in this group!' };
+      }
+    }
+  }
+  if (muteStatus && muteStatus.muted === true) {
+    const msgs = groupStore.getState().messages.filter(m => m.id !== optimisticId);
+    groupStore.setState({ messages: msgs });
+    if (prankFx && typeof prankFx.triggerFunnyStickerSwarm === 'function') {
+      prankFx.triggerFunnyStickerSwarm({
+        mode: 'mute',
+        theme: muteStatus.stickerTheme || 'classic',
+        reason: muteStatus.reason || 'You are muted in this group!'
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.showNotif === 'function') {
+      window.showNotif(muteStatus.reason || 'You are muted in this group', 'info', 2600);
+    }
+    throw new Error(muteStatus.reason || 'You are muted in this group');
+  }
+
+  // Re-apply prank transform if groupData was freshly fetched and had /quack enabled
+  if (effectiveText && prankFx && typeof prankFx.transformOutgoingText === 'function') {
+    const reTransformed = prankFx.transformOutgoingText(effectiveText, groupData, uid, { skipOneShot: true });
+    if (reTransformed !== effectiveText) {
+      effectiveText = reTransformed;
+      mentionResult = parseMentions(effectiveText, members);
+      const updatedMsgs = (groupStore.getState().messages || []).map((m) =>
+        m.id === optimisticId ? { ...m, text: mentionResult.text || effectiveText.trim(), mentionedUserIds: mentionResult.mentionedUserIds || [] } : m
+      );
+      groupStore.setState({ messages: updatedMsgs });
     }
   }
 
@@ -700,7 +743,7 @@ export async function sendMessage(params = {}) {
     const isGifAtt = !!(attachment && (attachment.isGif || attachment.isGifSticker || attachment.fileType === 'image/gif' || /\.gif([?#].*)?$/i.test(attachment.fileName || attachment.url || attachment.downloadURL || '')));
     const lastLabel = isStickerAttachment ? (isGifAtt ? 'GIF' : 'Sticker') : (isGifAtt ? 'GIF' : 'Attachment');
     updateDoc(doc(db, 'groups', groupId), {
-      lastMessage: text || (attachment ? lastLabel : ''),
+      lastMessage: effectiveText || (attachment ? lastLabel : ''),
       lastMessageTime: serverTimestamp()
     }).catch((groupUpErr) => {
       console.warn('[GroupMsg] Group metadata update notice:', groupUpErr);
@@ -711,7 +754,7 @@ export async function sendMessage(params = {}) {
       senderId: uid,
       type: 'group_message',
       groupId,
-      messageLength: (text || '').length,
+      messageLength: (effectiveText || '').length,
       cost: 1,
       timestamp: serverTimestamp()
     }).catch(() => {});
@@ -729,96 +772,147 @@ export async function sendMessage(params = {}) {
 }
 
 /**
- * Add a reaction to a message
+ * Resolve a group message reference across both top-level `groupMessages` and nested `groups/{groupId}/messages`.
  * @param {string} messageId
- * @param {string} emoji
- * @returns {Promise<void>}
+ * @param {string} [groupIdHint]
+ * @returns {Promise<{ref: any, snap: any, collectionType: 'groupMessages'|'subgroup'}|null>}
  */
-export async function addReaction(messageId, emoji) {
-  const uid = auth.currentUser?.uid;
-  if (!uid || !messageId || !emoji) return;
-
-  const msgRef = doc(db, 'groupMessages', messageId);
-  const msgSnap = await getDoc(msgRef);
-  if (!msgSnap.exists()) return;
-
-  const data = msgSnap.data();
-  const rawReactions = data.reactions || [];
-
-  // Strictly 1 reaction per user: normalize by UID
-  const userMap = new Map();
-  if (Array.isArray(rawReactions)) {
-    rawReactions.forEach(r => {
-      if (r && r.uid && (r.emoji || r.key)) {
-        userMap.set(r.uid, r.emoji || r.key);
-      }
-    });
-  } else if (typeof rawReactions === 'object') {
-    Object.entries(rawReactions).forEach(([em, uids]) => {
-      if (Array.isArray(uids)) {
-        uids.forEach(u => { if (u) userMap.set(u, em); });
-      }
-    });
+async function _resolveGroupMessageRef(messageId, groupIdHint = '') {
+  if (!messageId || !db) return null;
+  const topRef = doc(db, 'groupMessages', messageId);
+  const topSnap = await getDoc(topRef);
+  if (topSnap.exists()) {
+    return { ref: topRef, snap: topSnap, collectionType: 'groupMessages' };
   }
-
-  const previousEmoji = userMap.get(uid);
-  if (previousEmoji === emoji) {
-    // TOGGLE OFF: User tapped their current reaction
-    userMap.delete(uid);
-  } else {
-    // SWITCH / ADD: User selected a new reaction (replaces any previous one)
-    userMap.set(uid, emoji);
+  const gid = groupIdHint || groupStore.getState().currentGroupId || '';
+  if (gid) {
+    const subRef = doc(db, 'groups', gid, 'messages', messageId);
+    const subSnap = await getDoc(subRef);
+    if (subSnap.exists()) {
+      return { ref: subRef, snap: subSnap, collectionType: 'subgroup' };
+    }
   }
-
-  const updatedReactions = Array.from(userMap.entries()).map(([u, em]) => ({
-    emoji: em,
-    uid: u
-  }));
-
-  await updateDoc(msgRef, { reactions: updatedReactions });
+  return null;
 }
 
 /**
- * Delete a message
+ * Add or toggle a reaction on a group message (supports both `groupMessages` and `groups/{groupId}/messages`).
+ * Supports independent WhatsApp-style (emoji, uid) multi-emoji toggling.
  * @param {string} messageId
+ * @param {string} rawEmoji
  * @returns {Promise<void>}
  */
-export async function deleteMessage(messageId) {
-  const uid = auth.currentUser?.uid;
-  if (!uid || !messageId) return;
+export async function addReaction(messageId, rawEmoji) {
+  const uid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
+  const normalizedEmoji = normalizeReactionEmoji(rawEmoji);
+  if (!uid || !messageId || !normalizedEmoji) return;
 
   const state = groupStore.getState();
   const groupId = state.currentGroupId;
+  const resolved = await _resolveGroupMessageRef(messageId, groupId);
+  if (!resolved) return;
 
-  // Check permission
-  const msgSnap = await getDoc(doc(db, 'groupMessages', messageId));
-  if (!msgSnap.exists()) return;
+  const { ref: msgRef, snap: msgSnap } = resolved;
+  const data = msgSnap.data() || {};
+  const rawReactions = data.reactions || [];
+  const updatedReactions = toggleReaction(rawReactions, normalizedEmoji, uid);
 
-  const msgData = msgSnap.data();
+  // Optimistically sync groupStore so UI updates immediately
+  const prevMessages = Array.isArray(state.messages) ? state.messages : [];
+  const nextMessages = prevMessages.map((m) => (m && m.id === messageId ? { ...m, reactions: updatedReactions } : m));
+  groupStore.setState({ messages: nextMessages });
+
+  try {
+    await updateDoc(msgRef, { reactions: updatedReactions });
+    const targetGid = data.groupId || groupId;
+    if (targetGid) {
+      const last40 = nextMessages.slice(-PAGE_SIZE);
+      cacheMessages(targetGid, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+    }
+  } catch (err) {
+    // Revert optimistic store update on permission/network failure
+    if (groupStore.getState().currentGroupId === groupId) {
+      groupStore.setState({ messages: prevMessages });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Delete a group message (for everyone if sender/mod/admin, or for me for any member)
+ * @param {string} messageId
+ * @param {Object} [options]
+ * @param {boolean} [options.forEveryone=true]
+ * @returns {Promise<void>}
+ */
+export async function deleteMessage(messageId, options = {}) {
+  const uid = auth.currentUser?.uid || (typeof window !== 'undefined' && window.myUID) || null;
+  if (!uid || !messageId) return;
+
+  const forEveryone = options.forEveryone !== false;
+  const state = groupStore.getState();
+  const groupId = state.currentGroupId;
+
+  const resolved = await _resolveGroupMessageRef(messageId, groupId);
+  if (!resolved) return;
+
+  const { ref: msgRef, snap: msgSnap } = resolved;
+  const msgData = msgSnap.data() || {};
   const isOwn = msgData.from === uid || msgData.senderId === uid;
   const targetGroupId = msgData.groupId || groupId;
 
-  if (!isOwn) {
-    const groupDoc = await getDoc(doc(db, 'groups', targetGroupId));
-    if (!groupDoc.exists()) return;
-    if (!hasPermission(groupDoc.data(), uid, PERMISSIONS.DELETE_ANY_MESSAGE)) {
-      throw new Error('You do not have permission to delete this message');
+  if (forEveryone) {
+    if (!isOwn) {
+      const groupDoc = targetGroupId ? await getDoc(doc(db, 'groups', targetGroupId)) : null;
+      if (!groupDoc || !groupDoc.exists()) return;
+      if (!hasPermission(groupDoc.data(), uid, PERMISSIONS.DELETE_ANY_MESSAGE)) {
+        throw new Error('You do not have permission to delete this message');
+      }
     }
+
+    _markExplicitDeleted(messageId);
+    let tombstoned = false;
+    try {
+      await updateDoc(msgRef, {
+        isDeleted: true,
+        deletedForEveryone: true,
+        text: 'This message was deleted',
+        attachment: null,
+        deletedAt: serverTimestamp()
+      });
+      tombstoned = true;
+      setTimeout(() => {
+        deleteDoc(msgRef).catch(() => {});
+      }, 12000);
+    } catch (_) {
+      if (!tombstoned) {
+        await deleteDoc(msgRef);
+      }
+    }
+  } else {
+    _markExplicitDeleted(messageId);
+    await updateDoc(msgRef, {
+      deletedFor: arrayUnion(uid)
+    });
   }
 
-  _markExplicitDeleted(messageId);
-  await deleteDoc(doc(db, 'groupMessages', messageId));
-
-  // Ensure paginated messages outside the latest realtime window also disappear immediately
+  // Ensure store + cache remove the deleted message immediately
   const latestState = groupStore.getState();
-  if (latestState.currentGroupId === targetGroupId && Array.isArray(latestState.messages)) {
-    const filtered = latestState.messages.filter(m => m.id !== messageId);
+  if ((!targetGroupId || latestState.currentGroupId === targetGroupId) && Array.isArray(latestState.messages)) {
+    const filtered = latestState.messages.filter(m => m && m.id !== messageId);
     if (filtered.length !== latestState.messages.length) {
       groupStore.setState({ messages: filtered });
-      const last40 = filtered.slice(-PAGE_SIZE);
-      cacheMessages(targetGroupId, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+      const cacheGid = targetGroupId || latestState.currentGroupId;
+      if (cacheGid) {
+        const last40 = filtered.slice(-PAGE_SIZE);
+        cacheMessages(cacheGid, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+      }
     }
   }
+}
+
+export async function deleteMessageForMe(messageId) {
+  return deleteMessage(messageId, { forEveryone: false });
 }
 
 /**
@@ -1003,7 +1097,7 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
             oldMsg.pollId !== data.pollId ||
             JSON.stringify(oldMsg.poll || null) !== JSON.stringify(data.poll || null) ||
             JSON.stringify(oldMsg.attachment || null) !== JSON.stringify(data.attachment || null) ||
-            JSON.stringify(oldMsg.reactions || []) !== JSON.stringify(data.reactions || []) ||
+            JSON.stringify(normalizeReactionEntries(oldMsg.reactions)) !== JSON.stringify(normalizeReactionEntries(data.reactions)) ||
             (oldMsg.readBy?.length || 0) !== (data.readBy?.length || 0);
 
           if (hasDiff) {

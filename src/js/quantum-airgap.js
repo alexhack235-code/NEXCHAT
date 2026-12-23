@@ -21,6 +21,10 @@
       this._dismissTimer = null;
       this._lastTouchTs = 0;
       this._suppressNextClickUntil = 0;
+      this._suppressClickTarget = null;
+      this._peekTriggeredForPress = false;
+      this._lastSuppressedClickTarget = null;
+      this._lastSuppressedClickAt = 0;
       this.touchStartX = 0;
       this.touchStartY = 0;
       this.isPeeking = false;
@@ -293,6 +297,18 @@
         if (!list || list._hasAirGapLongPressBound) return;
         list._hasAirGapLongPressBound = true;
 
+        const resetPendingPress = (clearSuppression = false) => {
+          if (this.longPressTimer) {
+            clearTimeout(this.longPressTimer);
+            this.longPressTimer = null;
+          }
+          if (clearSuppression) {
+            this._suppressNextClickUntil = 0;
+            this._suppressClickTarget = null;
+            this._peekTriggeredForPress = false;
+          }
+        };
+
         const onPointerStart = (e) => {
           if (e.type === 'touchstart') {
             this._lastTouchTs = Date.now();
@@ -300,6 +316,7 @@
             if (Date.now() - this._lastTouchTs < 800) return;
             if (typeof e.button === 'number' && e.button !== 0) return;
           }
+          resetPendingPress(true);
           if (e.target.closest('button, a, input, textarea, .chat-menu-btn, .swipe-action-btn')) return;
           const chatItem = e.target.closest('.chat-item, .chat-list-item, li[data-chat-id]');
           if (!chatItem) return;
@@ -307,10 +324,11 @@
           this.touchStartX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
           this.touchStartY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
 
-          if (this.longPressTimer) clearTimeout(this.longPressTimer);
           this.longPressTimer = setTimeout(() => {
             this.longPressTimer = null;
+            this._peekTriggeredForPress = true;
             this._suppressNextClickUntil = Date.now() + 650;
+            this._suppressClickTarget = chatItem;
             this.triggerAirGapPeek(chatItem);
           }, 520);
         };
@@ -320,23 +338,30 @@
           const currentX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
           const currentY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
           if (Math.hypot(currentX - this.touchStartX, currentY - this.touchStartY) > 8) {
-            clearTimeout(this.longPressTimer);
-            this.longPressTimer = null;
+            resetPendingPress(!this._peekTriggeredForPress);
           }
         };
 
         const onPointerEnd = () => {
-          if (this.longPressTimer) {
-            clearTimeout(this.longPressTimer);
-            this.longPressTimer = null;
-          }
+          resetPendingPress(!this._peekTriggeredForPress);
         };
 
         const onClickCapture = (e) => {
-          if (Date.now() < this._suppressNextClickUntil) {
+          const targetItem = this._suppressClickTarget;
+          if (!targetItem || Date.now() >= this._suppressNextClickUntil) {
+            this._suppressNextClickUntil = 0;
+            this._suppressClickTarget = null;
+            return;
+          }
+          const clickedItem = e.target?.closest?.('.chat-item, .chat-list-item, li[data-chat-id]');
+          if (clickedItem === targetItem || targetItem.contains?.(e.target)) {
             e.preventDefault();
             e.stopPropagation();
+            this._lastSuppressedClickTarget = targetItem;
+            this._lastSuppressedClickAt = Date.now();
             this._suppressNextClickUntil = 0;
+            this._suppressClickTarget = null;
+            this._peekTriggeredForPress = false;
           }
         };
 
@@ -344,6 +369,7 @@
         list.addEventListener('touchmove', onPointerMove, { passive: true });
         list.addEventListener('touchend', onPointerEnd, { passive: true });
         list.addEventListener('touchcancel', onPointerEnd, { passive: true });
+        list.addEventListener('pointercancel', onPointerEnd, { passive: true });
         list.addEventListener('scroll', onPointerEnd, { passive: true });
         list.addEventListener('click', onClickCapture, true);
 
@@ -582,6 +608,9 @@
     }
 
     dismissAirGapLens() {
+      this._suppressNextClickUntil = 0;
+      this._suppressClickTarget = null;
+      this._peekTriggeredForPress = false;
       const modal = document.getElementById('quantumPeekLensModal');
       if (!modal || (!this.isPeeking && modal.style.display === 'none')) return;
       this.isPeeking = false;

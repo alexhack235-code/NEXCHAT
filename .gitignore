@@ -82,3 +82,9 @@ logs/
 *.pdb
 dist-desktop/
 backend/rust_core/.win_libs/
+
+# Local Firebase cache, Python bytecode & heavy Unity source/build folder
+.firebase/
+scripts/__pycache__/
+scripts/scan-report.json
+unity/

@@ -1,0 +1,585 @@
+/* ==========================================================================
+   AstroShift: Beyond Earth — Cinematic Tactical HUD, Modals & Realism UI
+   Exclusive Stylesheet: assets/astroshift/astroshift.css
+   ========================================================================== */
+
+/* Tactical Left Dock: Story Directive, Sector Takeover, AI Comms */
+#astroshift-tactical-left {
+  position: fixed;
+  left: 14px;
+  top: 222px;
+  width: 296px;
+  max-height: calc(100vh - 445px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 120;
+  pointer-events: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 242, 255, 0.4) transparent;
+}
+
+.astro-hud-card {
+  background: rgba(5, 13, 25, 0.88);
+  border: 1px solid rgba(0, 242, 255, 0.35);
+  border-radius: 10px;
+  padding: 9px 11px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), inset 0 0 14px rgba(0, 242, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.astro-hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: #00f2ff;
+}
+
+.astro-mini-btn {
+  background: rgba(0, 242, 255, 0.14);
+  border: 1px solid rgba(0, 242, 255, 0.45);
+  color: #00f2ff;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  white-space: nowrap;
+}
+
+.astro-mini-btn:hover:not(:disabled) {
+  background: rgba(0, 242, 255, 0.28);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 242, 255, 0.45);
+}
+
+.astro-mini-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Story Directive Card */
+#story-directive-text {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #d6e9ff;
+}
+
+#story-stats-line {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  color: #8fb0cc;
+  letter-spacing: 0.4px;
+}
+
+/* Sector Takeover HUD */
+.takeover-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  font-family: 'Orbitron', sans-serif;
+}
+
+#takeover-status-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  background: rgba(255, 51, 85, 0.2);
+  border: 1px solid rgba(255, 51, 85, 0.65);
+  color: #ff6688;
+}
+
+#takeover-status-badge[data-status="ALLIED"],
+#takeover-status-badge[data-status="CONQUERED"],
+#takeover-status-badge[data-status="HARVESTED"] {
+  background: rgba(0, 255, 136, 0.16);
+  border-color: #00ff88;
+  color: #00ff88;
+}
+
+.takeover-track {
+  width: 100%;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#takeover-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff3366, #ffaa00, #00ff88);
+  transition: width 0.2s ease;
+}
+
+.takeover-nodes-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.takeover-pips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tnode-pip {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid #ff3355;
+  background: rgba(255, 51, 85, 0.35);
+  box-shadow: 0 0 8px rgba(255, 51, 85, 0.35);
+  transition: all 0.2s ease;
+}
+
+.tnode-pip.captured {
+  border-color: #00ff88;
+  background: #00ff88;
+  box-shadow: 0 0 10px rgba(0, 255, 136, 0.7);
+}
+
+/* AI Comms Panel */
+#ai-comms-panel {
+  max-height: 145px;
+  overflow-y: auto;
+}
+
+#ai-comms-log {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* AI Warning Banner (Top-Center Alert) */
+#ai-warning-banner {
+  position: fixed;
+  top: 108px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100vw - 260px));
+  background: linear-gradient(90deg, rgba(42, 16, 4, 0.94), rgba(64, 18, 6, 0.95));
+  border: 2px solid #ffb700;
+  border-radius: 12px;
+  padding: 10px 16px;
+  z-index: 120;
+  display: none;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 0 32px rgba(255, 183, 0, 0.45);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+#ai-warning-banner.visible {
+  display: flex;
+}
+
+#ai-warning-banner.critical {
+  background: linear-gradient(90deg, rgba(64, 6, 18, 0.96), rgba(95, 8, 28, 0.96));
+  border-color: #ff2255;
+  box-shadow: 0 0 40px rgba(255, 34, 85, 0.68);
+  animation: astroCriticalPulse 0.9s infinite alternate;
+}
+
+@keyframes astroCriticalPulse {
+  from { box-shadow: 0 0 22px rgba(255, 34, 85, 0.55); }
+  to { box-shadow: 0 0 45px rgba(255, 34, 85, 0.95); }
+}
+
+.ai-warning-icon {
+  font-size: 22px;
+  color: #ffb700;
+  flex-shrink: 0;
+}
+
+#ai-warning-banner.critical .ai-warning-icon {
+  color: #ff3366;
+}
+
+#ai-warning-title {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: 0.7px;
+}
+
+#ai-warning-text {
+  font-size: 12px;
+  color: #ffe8b8;
+  line-height: 1.35;
+}
+
+/* Bottom-Center Solar & Shield Tactical Bar */
+#solar-shield-controls {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  background: rgba(5, 13, 25, 0.9);
+  border: 1px solid rgba(0, 242, 255, 0.38);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.solar-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+#neutron-timer-badge {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 242, 255, 0.35);
+  background: rgba(8, 18, 32, 0.85);
+  color: #8fa3b8;
+  letter-spacing: 0.6px;
+}
+
+.solar-action-btn {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 187, 0, 0.55);
+  background: rgba(45, 28, 4, 0.85);
+  color: #ffcc33;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.18s ease;
+}
+
+.solar-action-btn:hover {
+  background: rgba(255, 187, 0, 0.25);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 187, 0, 0.45);
+}
+
+.solar-action-btn.active {
+  background: linear-gradient(90deg, #ffaa00, #ffe066);
+  color: #000000;
+  border-color: #ffe066;
+  box-shadow: 0 0 18px rgba(255, 204, 51, 0.7);
+}
+
+.shield-action-btn {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 242, 255, 0.55);
+  background: rgba(6, 26, 40, 0.88);
+  color: #00f2ff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.18s ease;
+}
+
+.shield-action-btn:hover {
+  background: rgba(0, 242, 255, 0.22);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 242, 255, 0.45);
+}
+
+.shield-action-btn.active {
+  background: linear-gradient(90deg, #00d4ff, #00ff88);
+  color: #000000;
+  border-color: #00ff88;
+  box-shadow: 0 0 18px rgba(0, 242, 255, 0.75);
+}
+
+.events-chip-btn {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(221, 119, 255, 0.55);
+  background: rgba(32, 10, 48, 0.86);
+  color: #dd77ff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.18s ease;
+}
+
+.events-chip-btn:hover {
+  background: rgba(221, 119, 255, 0.24);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(221, 119, 255, 0.45);
+}
+
+#solar-range-hint {
+  font-size: 10px;
+  color: #9bb8d4;
+  letter-spacing: 0.4px;
+}
+
+/* Expanded #modal-planets System Tabs & Scroll Grid */
+#modal-planets {
+  max-width: 900px !important;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.planets-tabs-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid rgba(0, 242, 255, 0.2);
+  padding-bottom: 10px;
+}
+
+.planets-tab-btn {
+  background: rgba(6, 16, 30, 0.88);
+  border: 1px solid rgba(0, 242, 255, 0.3);
+  color: #8fa3b8;
+  padding: 7px 13px;
+  border-radius: 8px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.planets-tab-btn.active {
+  background: rgba(0, 242, 255, 0.2);
+  border-color: #00f2ff;
+  color: #00f2ff;
+  box-shadow: 0 0 12px rgba(0, 242, 255, 0.3);
+}
+
+#planets-systems-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* Realism Preset Strip inside #modal-settings */
+.realism-preset-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: rgba(0, 242, 255, 0.08);
+  border: 1px solid rgba(0, 242, 255, 0.28);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.realism-preset-label {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  color: #00f2ff;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* Interactive Story, Takeover & Destruction Modals (z-index 460-480) */
+.astro-overlay-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 14, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.astro-overlay-modal.visible {
+  display: flex;
+}
+
+#takeover-decision-modal {
+  z-index: 465;
+}
+
+#story-choice-modal {
+  z-index: 470;
+}
+
+#story-ending-modal {
+  z-index: 475;
+}
+
+#ship-destroyed-overlay {
+  z-index: 480;
+  background: radial-gradient(circle at center, rgba(60, 4, 14, 0.88), rgba(4, 2, 8, 0.94));
+}
+
+.astro-modal-card {
+  background: linear-gradient(155deg, rgba(8, 18, 34, 0.97), rgba(4, 10, 20, 0.98));
+  border: 2px solid #00f2ff;
+  border-radius: 18px;
+  padding: 24px 26px;
+  max-width: 600px;
+  width: 100%;
+  max-height: 88vh;
+  overflow-y: auto;
+  box-shadow: 0 0 45px rgba(0, 242, 255, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.astro-modal-card.danger {
+  border-color: #ff2255;
+  box-shadow: 0 0 50px rgba(255, 34, 85, 0.55);
+}
+
+.astro-modal-badge {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  color: #00f2ff;
+  letter-spacing: 1px;
+}
+
+.astro-modal-title {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 21px;
+  font-weight: 900;
+  color: #ffffff;
+  margin: 0;
+}
+
+.astro-modal-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #a6c0d8;
+}
+
+.takeover-choice-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.takeover-opt-btn {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 242, 255, 0.35);
+  background: rgba(8, 22, 42, 0.9);
+  color: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: all 0.18s ease;
+}
+
+.takeover-opt-btn:hover {
+  border-color: #00f2ff;
+  background: rgba(0, 242, 255, 0.16);
+  transform: translateY(-1px);
+}
+
+.takeover-opt-btn strong {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 12px;
+}
+
+.takeover-opt-btn span {
+  font-size: 11px;
+  color: #9ab5ce;
+}
+
+.ending-stats-box {
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(0, 242, 255, 0.25);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #c6dff5;
+}
+
+/* Mobile / Narrow Viewport Exemptions for R2/R3 Critical HUD (SPEC §4.1) */
+@media (max-width: 1024px), (hover: none) and (pointer: coarse) {
+  #astroshift-tactical-left,
+  #ai-comms-panel,
+  #takeover-hud,
+  #story-hud-directive {
+    display: flex !important;
+  }
+
+  #astroshift-tactical-left {
+    top: 76px;
+    left: 12px;
+    width: min(240px, calc(100vw - 24px));
+    max-height: 220px;
+  }
+
+  #ai-warning-banner {
+    display: none;
+    top: 16px;
+    left: 12px;
+    right: 78px;
+    width: auto;
+    transform: none;
+    z-index: 120;
+  }
+  #ai-warning-banner.visible {
+    display: flex !important;
+  }
+
+  #solar-shield-controls {
+    display: flex !important;
+    bottom: 18px;
+    right: 14px;
+    left: auto;
+    transform: none;
+    max-width: calc(100vw - 185px);
+    z-index: 120;
+  }
+}

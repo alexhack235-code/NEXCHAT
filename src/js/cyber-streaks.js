@@ -1,19 +1,16 @@
 /**
- * NEXCHAT CYBER STREAKS & DAILY LOOTBOX CRATES ENGINE
+ * NEXCHAT CYBER STREAKS ENGINE
  * 
  * Capabilities:
  * - Real-time daily streak calculation (Streak Count, Level, & Milestones)
  * - Anti-break Streak Freeze Shield system
- * - Streak status & countdown HUD with 1-click "Streak Nudge"
- * - Daily 24-Hour Encrypted Cyber Crate with particle animations & rewards
- * - Dynamic token rewards credited directly into user balance
+ * - Streak status HUD with 1-click "Streak Nudge"
  */
 
 (function () {
   'use strict';
 
   const STORAGE_KEY = 'nex_streaks_data';
-  const LOOTBOX_KEY = 'nex_lootbox_last_claim';
   const STREAK_FREEZE_KEY = 'nex_streak_freezes_count';
 
   class CyberStreaksEngine {
@@ -21,9 +18,6 @@
       this.streaks = this.loadStreaks();
       this.freezes = parseInt(localStorage.getItem(STREAK_FREEZE_KEY) || '1', 10);
       this.currentPartnerId = null;
-      this.countdownInterval = null;
-      this.readyDotTimeout = null;
-      this.isLootboxModalOpen = false;
 
       this.init();
     }
@@ -39,22 +33,6 @@
     bindDOM() {
       this.injectModals();
       this.bindHeaderTriggers();
-      this.updateLootboxButtonBadge();
-      this.scheduleReadyDotRefresh();
-      if (typeof document !== 'undefined' && !this._visibilityBound) {
-        this._visibilityBound = true;
-        document.addEventListener('visibilitychange', () => {
-          if (document.hidden) {
-            this.stopCountdownTimer();
-          } else {
-            this.updateLootboxButtonBadge();
-            if (this.isLootboxModalOpen) {
-              this.updateCountdownDisplay();
-              this.startCountdownTimer();
-            }
-          }
-        });
-      }
     }
 
     loadStreaks() {
@@ -245,10 +223,6 @@
         modal.inert = true;
         modal.setAttribute('inert', '');
         modal.style.display = 'none';
-        if (modal.id === 'cyberLootboxModal') {
-          this.isLootboxModalOpen = false;
-          this.stopCountdownTimer();
-        }
       }
     }
 
@@ -316,70 +290,6 @@
           this.setCyberModalState(modal, false);
         });
       }
-
-      // 2. Daily Cyber Lootbox Modal
-      if (!document.getElementById('cyberLootboxModal')) {
-        const lootboxModal = document.createElement('div');
-        lootboxModal.id = 'cyberLootboxModal';
-        lootboxModal.className = 'cyber-modal-backdrop';
-        lootboxModal.setAttribute('role', 'dialog');
-        lootboxModal.setAttribute('aria-modal', 'true');
-        lootboxModal.style.display = 'none';
-
-        lootboxModal.innerHTML = `
-          <div class="cyber-modal-window lootbox-modal-window">
-            <div class="cyber-modal-header">
-              <div class="flex items-center gap-2">
-                <i class="fa-solid fa-box-open text-[#00ff66] text-lg"></i>
-                <h3 class="font-bold text-white text-base">Daily Cryptographic Lootbox</h3>
-              </div>
-              <button type="button" class="cyber-modal-close" id="closeLootboxModalBtn"><i class="fa-solid fa-xmark"></i></button>
-            </div>
-
-            <div class="lootbox-stage" id="lootboxStage">
-              <div class="lootbox-crate-graphic" id="lootboxCrate">
-                <div class="crate-glow"></div>
-                <div class="crate-cube">
-                  <i class="fa-solid fa-cube"></i>
-                </div>
-              </div>
-
-              <div id="lootboxCountdown" class="lootbox-countdown-text">
-                Next Crate Available: <strong id="lootboxCountdownTimer">24:00:00</strong>
-              </div>
-
-              <button type="button" id="claimLootboxBtn" class="lootbox-claim-btn">
-                <i class="fa-solid fa-lock-open"></i> DECRYPT CRATE NOW
-              </button>
-            </div>
-
-            <!-- Reward Unveiling Container -->
-            <div id="lootboxRewardsWrap" class="lootbox-rewards-wrap" style="display: none;">
-              <h4 class="text-white font-bold text-center text-sm mb-3">CRATE DECRYPTED! REWARDS CLAIMED</h4>
-              <div class="lootbox-rewards-grid" id="lootboxRewardsGrid">
-                <!-- Injected dynamically -->
-              </div>
-              <button type="button" id="ackLootboxRewardBtn" class="lootbox-claim-btn mt-4">
-                <i class="fa-solid fa-check"></i> AWESOME
-              </button>
-            </div>
-          </div>
-        `;
-        document.body.appendChild(lootboxModal);
-        this.setCyberModalState(lootboxModal, false);
-
-        document.getElementById('closeLootboxModalBtn')?.addEventListener('click', () => {
-          this.setCyberModalState(lootboxModal, false);
-        });
-
-        document.getElementById('claimLootboxBtn')?.addEventListener('click', () => {
-          this.decryptLootbox();
-        });
-
-        document.getElementById('ackLootboxRewardBtn')?.addEventListener('click', () => {
-          this.setCyberModalState(lootboxModal, false);
-        });
-      }
     }
 
     bindFirstTapTrigger(btn, action) {
@@ -432,23 +342,8 @@
         headerActions.insertBefore(badge, headerActions.firstChild);
       }
 
-      // 2. Daily Lootbox button in header or nav
-      if (headerActions && !document.getElementById('dailyLootboxBtn')) {
-        const lootboxBtn = document.createElement('button');
-        lootboxBtn.type = 'button';
-        lootboxBtn.id = 'dailyLootboxBtn';
-        lootboxBtn.className = 'header-icon-btn daily-lootbox-btn';
-        lootboxBtn.title = 'Daily Cyber Lootbox (Claim Free Tokens & Badges)';
-        lootboxBtn.innerHTML = `
-          <i class="fa-solid fa-cube text-[#00ff66]"></i>
-          <span class="lootbox-ready-dot" id="lootboxReadyDot" style="display: none;"></span>
-        `;
-        headerActions.appendChild(lootboxBtn);
-      }
-
       // Ensure first-tap reliability on Cyber Streak & Daily Streak buttons
       this.bindFirstTapTrigger(document.getElementById('chatStreakBadge'), () => this.openStreakModal());
-      this.bindFirstTapTrigger(document.getElementById('dailyLootboxBtn'), () => this.openLootboxModal());
 
       const dailyStreakAction = () => {
         document.getElementById('mobileDropdownMenu')?.classList.remove('show');
@@ -523,170 +418,15 @@
       if (window.showNotif) window.showNotif('Streak nudge sent to chat!', 'success', 2000);
     }
 
-    // ─── Daily Lootbox Operations ───
-    isLootboxAvailable() {
-      const lastClaim = parseInt(localStorage.getItem(LOOTBOX_KEY) || '0', 10);
-      const now = Date.now();
-      const twentyFourHours = 24 * 60 * 60 * 1000;
-      return (now - lastClaim) >= twentyFourHours;
-    }
-
-    updateLootboxButtonBadge() {
-      const dot = document.getElementById('lootboxReadyDot');
-      if (dot) {
-        dot.style.display = this.isLootboxAvailable() ? 'block' : 'none';
-      }
-    }
-
-    scheduleReadyDotRefresh() {
-      if (this.readyDotTimeout) {
-        clearTimeout(this.readyDotTimeout);
-        this.readyDotTimeout = null;
-      }
-      const lastClaim = parseInt(localStorage.getItem(LOOTBOX_KEY) || '0', 10);
-      const diff = (lastClaim + 24 * 60 * 60 * 1000) - Date.now();
-      if (diff > 0) {
-        this.readyDotTimeout = setTimeout(() => {
-          this.readyDotTimeout = null;
-          this.updateLootboxButtonBadge();
-        }, Math.min(diff + 50, 2147483647));
-      }
-    }
-
-    updateCountdownDisplay() {
-      const timerEl = document.getElementById('lootboxCountdownTimer');
-      const claimBtn = document.getElementById('claimLootboxBtn');
-      const countdownBox = document.getElementById('lootboxCountdown');
-      if (!timerEl) return;
-
-      const lastClaim = parseInt(localStorage.getItem(LOOTBOX_KEY) || '0', 10);
-      const now = Date.now();
-      const diff = (lastClaim + 24 * 60 * 60 * 1000) - now;
-
-      if (diff <= 0) {
-        timerEl.textContent = 'READY NOW!';
-        if (claimBtn) {
-          claimBtn.disabled = false;
-          claimBtn.classList.add('ready');
-        }
-        if (countdownBox) countdownBox.classList.add('ready');
-        this.updateLootboxButtonBadge();
-      } else {
-        const h = Math.floor(diff / (1000 * 60 * 60));
-        const m = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-        const s = Math.floor((diff % (1000 * 60)) / 1000);
-        timerEl.textContent = `${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
-        if (claimBtn) {
-          claimBtn.disabled = true;
-          claimBtn.classList.remove('ready');
-        }
-      }
-    }
-
-    startCountdownTimer() {
-      if (this.countdownInterval) return;
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (!this.isLootboxModalOpen) return;
-      this.countdownInterval = setInterval(() => {
-        if ((typeof document !== 'undefined' && document.hidden) || !this.isLootboxModalOpen) {
-          this.stopCountdownTimer();
-          return;
-        }
-        this.updateCountdownDisplay();
-      }, 1000);
-    }
-
-    stopCountdownTimer() {
-      if (this.countdownInterval) {
-        clearInterval(this.countdownInterval);
-        this.countdownInterval = null;
-      }
-    }
-
-    openLootboxModal() {
-      const modal = document.getElementById('cyberLootboxModal');
-      const stage = document.getElementById('lootboxStage');
-      const rewardsWrap = document.getElementById('lootboxRewardsWrap');
-
-      if (stage) stage.style.display = 'block';
-      if (rewardsWrap) rewardsWrap.style.display = 'none';
-
-      this.isLootboxModalOpen = true;
-      this.setCyberModalState(modal, true);
-      this.updateCountdownDisplay();
-      this.startCountdownTimer();
-      if (window.playLuxuryPopSound) window.playLuxuryPopSound();
-    }
-
-    decryptLootbox() {
-      if (!this.isLootboxAvailable()) {
-        if (window.showNotif) window.showNotif('Crate is recharging! Check countdown timer.', 'info');
-        return;
-      }
-
-      const crate = document.getElementById('lootboxCrate');
-      if (crate) crate.classList.add('opening');
-
-      if (window.playLuxuryPopSound) window.playLuxuryPopSound();
-
-      setTimeout(() => {
-        // Calculate random rewards
-        const tokenReward = Math.floor(Math.random() * (250 - 75 + 1)) + 75; // 75 - 250 tokens
-        const badges = ['[CYBER] Cyber Phantom', '[SHIELD] Enclave Sentinel', '[FIRE] Firestarter', '[LEGEND] Quantum Pioneer'];
-        const randomBadge = badges[Math.floor(Math.random() * badges.length)];
-
-        // Credit Tokens
-        if (typeof window.tokens !== 'undefined') {
-          window.tokens += tokenReward;
-        }
-        const tokenEl = document.getElementById('tokenCount');
-        if (tokenEl && typeof window.formatBalanceDisplay === 'function') {
-          tokenEl.textContent = window.formatBalanceDisplay(window.tokens || 1000);
-        }
-
-        // Add 1 Streak Freeze
-        this.freezes += 1;
-        localStorage.setItem(STREAK_FREEZE_KEY, String(this.freezes));
-
-        // Save last claim
-        localStorage.setItem(LOOTBOX_KEY, String(Date.now()));
-        this.updateLootboxButtonBadge();
-        this.scheduleReadyDotRefresh();
-
-        // Render rewards
-        const stage = document.getElementById('lootboxStage');
-        const rewardsWrap = document.getElementById('lootboxRewardsWrap');
-        const rewardsGrid = document.getElementById('lootboxRewardsGrid');
-
-        if (stage) stage.style.display = 'none';
-        if (crate) crate.classList.remove('opening');
-
-        if (rewardsGrid) {
-          rewardsGrid.innerHTML = `
-            <div class="lootbox-reward-card">
-              <div class="reward-icon tokens"><i class="fa-solid fa-coins"></i></div>
-              <div class="reward-val">+${tokenReward} TOKENS</div>
-              <div class="reward-desc">Credited to your balance</div>
-            </div>
-            <div class="lootbox-reward-card">
-              <div class="reward-icon badge"><i class="fa-solid fa-shield-halved"></i></div>
-              <div class="reward-val">${randomBadge}</div>
-              <div class="reward-desc">Unlocked for your profile</div>
-            </div>
-            <div class="lootbox-reward-card">
-              <div class="reward-icon shield"><i class="fa-solid fa-snowflake"></i></div>
-              <div class="reward-val">+1 STREAK FREEZE</div>
-              <div class="reward-desc">Protects streak if inactive</div>
-            </div>
-          `;
-        }
-
-        if (rewardsWrap) rewardsWrap.style.display = 'block';
-
-        if (window.showNotif) window.showNotif(`[REWARD] Unboxed ${tokenReward} Tokens & ${randomBadge}!`, 'success', 3500);
-
-      }, 1400);
-    }
+    // Safe no-op stubs for deprecated countdown/lootbox methods
+    isLootboxAvailable() { return false; }
+    updateLootboxButtonBadge() {}
+    scheduleReadyDotRefresh() {}
+    updateCountdownDisplay() {}
+    startCountdownTimer() {}
+    stopCountdownTimer() {}
+    openLootboxModal() {}
+    decryptLootbox() {}
   }
 
   // Export globally

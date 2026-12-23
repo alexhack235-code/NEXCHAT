@@ -243,7 +243,7 @@
         console.warn('[MOOD RIPPLE] uploadAnyMedia fallback:', err?.message || err);
       }
     }
-    return blobToDataUrl(blob);
+    return blobToDataUrl(file);
   }
 
   function pickRecorderMimeType() {
@@ -2430,7 +2430,7 @@
         await window.ensureSecondaryAuth?.();
         const user = getUserMeta();
         const statusId = `mood_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const caption = (this.composerModal?.querySelector('#nexMoodCaptionInput')?.value || '').trim();
+        const caption = (this.composerModal?.querySelector('#nexMoodCaptionInput')?.value || '').trim().slice(0, 300);
         const audioUrl = await uploadMoodAudio(this.recordedBlob, 'status_moods', user.uid);
         const now = Date.now();
         const expiresAtMs = now + 86400000;
@@ -2452,8 +2452,8 @@
           caption,
           moodTimeline: this.moodTimeline.slice(0, 60),
           vibeReplies: [],
-          avgF0: this.f0Count ? Math.round(this.f0Accum / this.f0Count) : 0,
-          peakRms: Number(this.peakRms.toFixed(3)),
+          avgF0: Math.max(0, Math.min(5000, this.f0Count ? Math.round(this.f0Accum / this.f0Count) : 0)),
+          peakRms: Math.max(0, Math.min(10, Number(this.peakRms.toFixed(3)) || 0)),
           createdAtMs: now,
           expiresAtMs,
           createdAt: typeof serverTimestamp === 'function' ? serverTimestamp() : now

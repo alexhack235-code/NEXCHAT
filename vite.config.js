@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import { resolve } from 'path'
-import { readdirSync } from 'fs'
+import { readdirSync, existsSync } from 'fs'
 import { fileURLToPath } from 'url'
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url))
@@ -95,12 +95,25 @@ function vercelApiDevPlugin() {
     }
   };
 
+  const handleCleanReelsRewrite = (req, _res, next) => {
+    const rawUrl = req.url || '';
+    const qIndex = rawUrl.indexOf('?');
+    const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+    const query = qIndex >= 0 ? rawUrl.slice(qIndex) : '';
+    if (pathname === '/reels' || pathname === '/reels/') {
+      req.url = `/reels.html${query}`;
+    }
+    next();
+  };
+
   return {
     name: 'vercel-api-dev-middleware',
     configureServer(server) {
+      server.middlewares.use(handleCleanReelsRewrite);
       server.middlewares.use(handleApi);
     },
     configurePreviewServer(server) {
+      server.middlewares.use(handleCleanReelsRewrite);
       server.middlewares.use(handleApi);
     }
   };
@@ -158,6 +171,29 @@ function resolveManualChunk(id) {
   }
   if (normalized.includes('/js/cyber-features-suite.js')) {
     return 'chunk-cyber-suite';
+  }
+  if (normalized.endsWith('/chat2.js')) {
+    return 'chunk-chat-secondary';
+  }
+  if (
+    normalized.includes('/src/js/cyber-') ||
+    normalized.includes('/src/js/quantum-') ||
+    normalized.includes('/src/js/stealth-')
+  ) {
+    return 'chunk-cyber-quantum';
+  }
+  if (normalized.includes('/src/js/supabase-') || normalized.includes('/src/js/livekit-call.js')) {
+    return 'chunk-realtime-media';
+  }
+  if (
+    normalized.includes('/src/js/nex-cache-engine.js') ||
+    normalized.includes('/src/js/nex-crypto-master-vault.js') ||
+    normalized.includes('/src/js/nex-rust-physics.js') ||
+    normalized.includes('/src/js/nex-native-core.js') ||
+    normalized.includes('/src/js/nex-battery-lifecycle.js') ||
+    normalized.includes('/src/js/nex-photo-preview-cache.js')
+  ) {
+    return 'chunk-nex-core';
   }
   if (normalized.includes('/src/js/i18n.js')) {
     return 'chunk-i18n';

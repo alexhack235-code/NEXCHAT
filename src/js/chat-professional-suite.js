@@ -3693,9 +3693,13 @@ ${text}`;
 
         // Trigger reaction handler if available
         const wrapper = bubble.closest('.message-wrapper');
-        const docId = wrapper ? (wrapper.dataset.docId || wrapper.id?.replace('wrapper-', '')) : null;
+        const docId = wrapper
+          ? (wrapper.dataset.docId || wrapper.dataset.msgId || wrapper.dataset.messageId || wrapper.id?.replace(/^(wrapper-|msg-)/, '') || null)
+          : (bubble.dataset?.docId || bubble.dataset?.msgId || bubble.dataset?.messageId || bubble.id?.replace(/^msg-/, '') || null);
+        const bubbleElement = bubble
+          || (docId ? (document.querySelector(`#msg-${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(docId) : docId}`) || document.querySelector(`[data-msg-id="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(docId) : docId}"] .message-bubble, [data-message-id="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(docId) : docId}"] .message-bubble, [data-doc-id="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(docId) : docId}"] .message-bubble`)) : null);
         if (docId && typeof window.handleMessageReaction === 'function') {
-          window.handleMessageReaction(docId, glyphType);
+          window.handleMessageReaction(docId, glyphType, bubbleElement);
         }
       });
 

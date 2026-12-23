@@ -1387,21 +1387,22 @@ class GlobalDropEngine {
     }
 
     try {
-      // 1. Upload media files to Cold-Vault (with safe offline/data fallback)
-      const uploadedMediaItems = [];
-      let detectedMediaType = 'none';
+      // 1. Upload media files with bounded concurrency (up to 3 parallel uploads) + pre-compression
+      const selectedItems = this.selectedMediaItems.slice(0, 4);
+      const uploadedSlots = new Array(selectedItems.length).fill(null);
       let inlineDataBudgetBytes = 850000;
+      const MAX_CONCURRENT_UPLOADS = 3;
 
-      for (const mediaItem of this.selectedMediaItems.slice(0, 4)) {
-        const file = mediaItem.file;
-        if (!file) continue;
+      const processMediaItem = async (mediaItem, index) => {
+        const file = mediaItem?.file;
+        if (!file) return;
         const isVideo = Boolean(mediaItem.isVideo || this._isVideoFile(file));
         const isGif = Boolean(mediaItem.isGif || (!isVideo && this._isGifFile(file)));
         const altText = String(mediaItem.altText || '').trim().slice(0, 400);
 
-        // Compress photo client-side before uploading to prevent large camera upload failures/timeouts
+        // Pre-compress photo client-side before uploading (skip tiny/already-compressed or non-raster images)
         let uploadSourceFile = file;
-        if (!isVideo && !isGif && file.type && file.type.startsWith('image/')) {
+        if (!isVideo && !isGif && file.type && file.type.startsWith('image/') && file.size > 160 * 1024) {
           try {
             if (typeof window.NexPhotoCache?.compressImageBeforeUpload === 'function') {
               uploadSourceFile = await window.NexPhotoCache.compressImageBeforeUpload(file, {
@@ -1409,7 +1410,7 @@ class GlobalDropEngine {
                 quality: 0.82,
                 maxDirectBytes: 850 * 1024
               });
-            } else if (file.size > 850 * 1024) {
+            } else {
               const compressedUrl = await compressImageToDataUrl(file, 1440, 0.82);
               const blobResp = await fetch(compressedUrl);
               const compressedBlob = await blobResp.blob();
@@ -1447,20 +1448,34 @@ class GlobalDropEngine {
         };
 
         try {
-          const timeoutDuration = isVideo ? 120000 : 18000;
+          const timeoutDuration = isVideo ? 30000 : 14000;
+          const uploadController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          let timeoutId = null;
           const uploadPromise = uploadAnyMedia(uploadSourceFile, {
             folder: 'global_drops',
             uid,
             preferImageKit: !isVideo,
-            preferCloudinary: isVideo
+            preferCloudinary: isVideo,
+            timeoutMs: timeoutDuration,
+            signal: uploadController ? uploadController.signal : null
           });
-          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Media upload timed out')), timeoutDuration));
-          const res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
-            console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
-            const fb = await encodeLocalFallback();
-            if (fb) return fb;
-            throw err;
+          const timeoutPromise = new Promise((_, reject) => {
+            timeoutId = setTimeout(() => {
+              try { uploadController?.abort(); } catch (_) {}
+              reject(new Error('Media upload timed out'));
+            }, timeoutDuration);
           });
+          let res;
+          try {
+            res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
+              console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
+              const fb = await encodeLocalFallback();
+              if (fb) return fb;
+              throw err;
+            });
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
+          }
 
           const url = res?.url || res?.downloadUrl;
           if (!url || url.startsWith('blob:') || (isVideo && url.startsWith('data:') && url.length > 750000)) {
@@ -1468,30 +1483,47 @@ class GlobalDropEngine {
               ? 'Video upload failed across cloud vaults or exceeded inline fallback size. Please check connection and retry.'
               : 'Media upload returned an invalid temporary URL.');
           }
-          uploadedMediaItems.push({
+          uploadedSlots[index] = {
             url,
             type: isVideo ? 'video' : 'image',
             name: file.name || (isVideo ? 'drop_video.mp4' : (isGif ? 'drop_anim.gif' : 'drop_image.jpg')),
             alt: altText
-          });
-          if (isVideo) detectedMediaType = 'video';
-          else if (detectedMediaType !== 'video') detectedMediaType = 'image';
+          };
         } catch (mErr) {
           console.error('[GLOBAL DROP] Media vault error:', mErr);
           const fb = await encodeLocalFallback().catch(() => null);
           if (fb?.url) {
-            uploadedMediaItems.push({
+            uploadedSlots[index] = {
               url: fb.url,
               type: 'image',
               name: file.name || (isGif ? 'drop_anim.gif' : 'drop_image.jpg'),
               alt: altText
-            });
-            if (detectedMediaType !== 'video') detectedMediaType = 'image';
+            };
           } else {
             throw new Error(mErr?.message || 'Could not upload media to vault. Please retry.');
           }
         }
+      };
+
+      let nextItemIndex = 0;
+      const workerCount = Math.min(MAX_CONCURRENT_UPLOADS, selectedItems.length);
+      const workerPromises = Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const currentIndex = nextItemIndex++;
+          if (currentIndex >= selectedItems.length) break;
+          await processMediaItem(selectedItems[currentIndex], currentIndex);
+        }
+      });
+      const workerResults = await Promise.allSettled(workerPromises);
+      const firstRejected = workerResults.find(r => r.status === 'rejected');
+      if (firstRejected) {
+        throw firstRejected.reason;
       }
+
+      const uploadedMediaItems = uploadedSlots.filter(Boolean);
+      let detectedMediaType = uploadedMediaItems.some(m => m.type === 'video')
+        ? 'video'
+        : (uploadedMediaItems.length > 0 ? 'image' : 'none');
 
       // 2. Upload voice blob if present
       let voiceUrl = null;
@@ -5476,10 +5508,20 @@ class GlobalDropEngine {
     if (!file) return '';
     const MAX_INLINE_DATA_URL_CHARS = 260000;
     let timeoutId = null;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     try {
-      const uploadPromise = uploadAnyMedia(file, { folder: 'global_drops_profiles', uid, preferImageKit: true });
+      const uploadPromise = uploadAnyMedia(file, {
+        folder: 'global_drops_profiles',
+        uid,
+        preferImageKit: true,
+        timeoutMs: 14000,
+        signal: controller ? controller.signal : null
+      });
       const timeoutPromise = new Promise((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error('Profile media upload timed out')), 18000);
+        timeoutId = setTimeout(() => {
+          try { controller?.abort(); } catch (_) {}
+          reject(new Error('Profile media upload timed out'));
+        }, 14000);
       });
       const res = await Promise.race([uploadPromise, timeoutPromise]);
       const url = res?.url || res?.downloadUrl;

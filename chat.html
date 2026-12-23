@@ -262,7 +262,8 @@
     .chronex-code-pre { margin: 0; padding: 12px; overflow-x: auto; font-family: 'Fira Code', monospace; font-size: 12.5px; line-height: 1.5; color: #e2e8f0; }
     .chronex-voice-player-bar { display: flex; align-items: center; gap: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(0, 255, 102, 0.3); border-radius: 12px; padding: 8px 12px; margin: 8px 0; transition: all 0.25s ease; }
     .chronex-voice-player-bar:hover { border-color: #00ff66; background: rgba(0, 255, 102, 0.05); }
-    .chronex-voice-play-btn { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #00ff66 0%, #00d4ff 100%); border: none; color: #000; font-size: 12px; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; box-shadow: 0 0 5px rgba(0, 255, 102, 0.2); transition: transform 0.15s ease; }
+    .chronex-voice-play-btn { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #00ff66 0%, #00d4ff 100%); border: none; color: #000; font-size: 12px; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; box-shadow: none; transition: transform 0.15s ease; }
+    html.nex-glow-enabled .chronex-voice-play-btn { box-shadow: 0 0 5px rgba(0, 255, 102, 0.2); }
     .chronex-voice-play-btn:hover { transform: scale(1.08); }
     .chronex-voice-track { flex: 1; display: flex; flex-direction: column; gap: 4px; }
     .chronex-voice-waveform { display: flex; align-items: center; gap: 2.5px; height: 16px; }
@@ -275,7 +276,8 @@
     .chronex-voice-meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #94a3b8; font-family: monospace; }
     .voice-speed-chip { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15); color: #00f2ff; border-radius: 4px; padding: 1px 5px; cursor: pointer; font-weight: 700; font-size: 9.5px; }
     .chronex-voice-core-pill { font-size: 9.5px; font-weight: 800; color: #00ff66; background: rgba(0, 255, 102, 0.12); border: 1px solid #00ff66; border-radius: 10px; padding: 2px 8px; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
-    .chronex-neural-dot { width: 5px; height: 5px; border-radius: 50%; background: #00ff66; box-shadow: 0 0 3px rgba(0, 255, 102, 0.35); animation: pulseDot 1.2s infinite; }
+    .chronex-neural-dot { width: 5px; height: 5px; border-radius: 50%; background: #00ff66; box-shadow: none; animation: pulseDot 1.2s infinite; }
+    html.nex-glow-enabled .chronex-neural-dot { box-shadow: 0 0 3px rgba(0, 255, 102, 0.35); }
     @keyframes pulseDot { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
     @keyframes burstFloatUp { 0% { transform: translateY(0) scale(0.6); opacity: 1; } 100% { transform: translateY(-120px) scale(1.4); opacity: 0; } }
     .stegano-container {
@@ -315,6 +317,54 @@
   <link rel="stylesheet" href="css/mobile-ux-audit-fixes.css?v=1.0">
   <link rel="stylesheet" href="css/nex-shell-smooth.css?v=1.0">
   <style id="nexCriticalBaseBg">html,body,#root,.app{background-color:#0a0f0d;}body.light-mode,body.light-mode #root,body.light-mode .app{background-color:var(--bg-app,#f3f6f9);}</style>
+  <style id="nexInlineGlowGateStyle">
+    html:not(.nex-glow-enabled) .nex-sheet-glow-green,
+    html:not(.nex-glow-enabled) .nex-sheet-glow-cyan,
+    html:not(.nex-glow-enabled) .nex-chronex-avatar-glow,
+    html:not(.nex-glow-enabled) .nex-chronex-badge-glow,
+    html:not(.nex-glow-enabled) .nex-theme-card-glow,
+    html:not(.nex-glow-enabled) .nex-countdown-glow,
+    html:not(.nex-glow-enabled) .nex-beacon-glow,
+    html:not(.nex-glow-enabled) .nex-install-icon-glow,
+    html:not(.nex-glow-enabled) .nex-cipher-card-glow,
+    html:not(.nex-glow-enabled) .nex-profile-img-glow,
+    html:not(.nex-glow-enabled) .nex-mesh-dot-glow,
+    html:not(.nex-glow-enabled) .nex-translate-btn-glow,
+    html:not(.nex-glow-enabled) .nex-capsule-btn-glow {
+      box-shadow: none !important;
+    }
+    html:not(.nex-glow-enabled) .nex-slash-palette-glow {
+      box-shadow: 0 10px 40px rgba(0,0,0,0.8) !important;
+    }
+    html:not(.nex-glow-enabled) .nex-e2ee-card-glow {
+      box-shadow: 0 20px 60px rgba(0,0,0,0.8) !important;
+    }
+    html:not(.nex-glow-enabled) .nex-translate-card-glow,
+    html:not(.nex-glow-enabled) .nex-capsule-card-glow {
+      box-shadow: 0 20px 60px rgba(0,0,0,0.95) !important;
+    }
+    html:not(.nex-glow-enabled) .nex-ghost-fingerprint-glow {
+      filter: none !important;
+    }
+    html.nex-glow-enabled .nex-sheet-glow-green { box-shadow: 0 0 15px rgba(0, 255, 102, 0.4); }
+    html.nex-glow-enabled .nex-sheet-glow-cyan { box-shadow: 0 0 15px rgba(0, 242, 254, 0.4); }
+    html.nex-glow-enabled .nex-chronex-avatar-glow { box-shadow: 0 0 12px rgba(37, 211, 102, 0.3); }
+    html.nex-glow-enabled .nex-chronex-badge-glow { box-shadow: 0 0 10px rgba(0, 255, 102, 0.5); }
+    html.nex-glow-enabled .nex-theme-card-glow { box-shadow: 0 0 15px rgba(0, 255, 102, 0.15); }
+    html.nex-glow-enabled .nex-countdown-glow { box-shadow: 0 0 12px rgba(0, 255, 136, 0.2); }
+    html.nex-glow-enabled .nex-beacon-glow { box-shadow: 0 0 10px #00f3ff; }
+    html.nex-glow-enabled .nex-install-icon-glow { box-shadow: 0 0 20px rgba(0, 255, 102, 0.4); }
+    html.nex-glow-enabled .nex-cipher-card-glow { box-shadow: 0 0 50px rgba(0, 255, 102, 0.15); }
+    html.nex-glow-enabled .nex-slash-palette-glow { box-shadow: 0 10px 40px rgba(0,0,0,0.8), 0 0 20px rgba(0, 242, 254, 0.2); }
+    html.nex-glow-enabled .nex-profile-img-glow { box-shadow: 0 0 35px var(--accent-primary-dim); }
+    html.nex-glow-enabled .nex-mesh-dot-glow { box-shadow: 0 0 4px rgba(0, 229, 117, 0.3); }
+    html.nex-glow-enabled .nex-e2ee-card-glow { box-shadow: 0 20px 60px rgba(0,0,0,0.8), 0 0 40px rgba(0, 255, 102, 0.15); }
+    html.nex-glow-enabled .nex-translate-card-glow { box-shadow: 0 20px 60px rgba(0,0,0,0.95), 0 0 35px rgba(6, 182, 212, 0.25); }
+    html.nex-glow-enabled .nex-translate-btn-glow { box-shadow: 0 4px 18px rgba(6, 182, 212, 0.4); }
+    html.nex-glow-enabled .nex-capsule-card-glow { box-shadow: 0 20px 60px rgba(0,0,0,0.95), 0 0 35px rgba(255, 215, 0, 0.2); }
+    html.nex-glow-enabled .nex-capsule-btn-glow { box-shadow: 0 4px 18px rgba(255, 215, 0, 0.4); }
+    html.nex-glow-enabled .nex-ghost-fingerprint-glow { filter: drop-shadow(0 0 14px rgba(192, 132, 252, 0.6)); }
+  </style>
   <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/photo-composer.css?v=1.0" media="print" onload="this.media='all'">
   <style id="nexPrepaintLockStyle">
@@ -325,6 +375,7 @@
       animation: none !important;
     }
   </style>
+  <script src="/src/js/nex-glow-manager.js"></script>
   <script>
     (function () {
       try {
@@ -554,7 +605,7 @@
 
           <button id="fullscreen-btn-header" class="header-icon-btn" title="Fullscreen"><i class="fa-solid fa-expand"></i></button>
           <button id="status-btn-header" class="header-icon-btn" title="Status Vault" onclick="window.handleNavigation('status')"><i class="fa-solid fa-circle-notch"></i></button>
-          <button id="reels-btn-header" class="header-icon-btn" title="CamShot" onclick="window.location.href='reels.html'"><i class="fa-solid fa-clapperboard"></i></button>
+          <button id="reels-btn-header" class="header-icon-btn" title="CamShot" onclick="window.handleNavigation && window.handleNavigation('reels')"><i class="fa-solid fa-clapperboard"></i></button>
           <button id="extensions-btn-header" class="header-icon-btn extensions-trigger" title="NEX Ecosystem Extensions (Vercel Hub)"><i class="fa-solid fa-cubes-stacked"></i><span class="extension-pulse-dot"></span></button>
           <button id="installHeaderBtn" class="header-icon-btn" title="Install NEXCHAT"><i class="fa-solid fa-download"></i></button>
           <button id="shop-btn-header" class="header-icon-btn" title="Buy Tokens"
@@ -1642,9 +1693,9 @@
             <!-- 1. ChronEX AI Pre-seeded Instant Chat -->
             <li class="chat-list-item chat-item chronex-ai-item" data-chat-id="chronex-ai" data-chat-type="ai" data-name="Chronex AI">
               <div class="chat-avatar-container" style="position: relative;">
-                <img src="chronex-ai.jpg" class="chat-avatar" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366; box-shadow: 0 0 12px rgba(37, 211, 102, 0.3);">
+                <img src="chronex-ai.jpg" class="chat-avatar nex-chronex-avatar-glow" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366;">
                 <span class="chat-online-beacon" style="display: block;"></span>
-                <span class="avatar-achievement-badge" style="background: linear-gradient(135deg, #00ff66, #00d4ff); color: #041019; box-shadow: 0 0 10px rgba(0,255,102,0.5);"><i class="fa-solid fa-bolt"></i><span>AI</span></span>
+                <span class="avatar-achievement-badge nex-chronex-badge-glow" style="background: linear-gradient(135deg, #00ff66, #00d4ff); color: #041019;"><i class="fa-solid fa-bolt"></i><span>AI</span></span>
               </div>
               <div class="chat-item-content">
                 <div class="chat-item-header">
@@ -1670,92 +1721,6 @@
           <button type="button" id="mobileFabNewChat" class="mobile-fab whatsapp-chat-fab nex-unified-fab" title="Create Chat or Ask ChronEX AI" aria-label="New Chat and AI Menu" aria-haspopup="dialog" aria-expanded="false">
             <span class="nex-fab-n" style="font-family:'Space Grotesk',sans-serif; font-weight:900; font-size:22px; color:#0A0F1E; line-height:1; display:flex; align-items:center; justify-content:center;"><i class="fa-solid fa-plus"></i></span>
           </button>
-        </div>
-
-        <!-- FAB Bottom Action Sheet Modal (200ms ease slide-up) -->
-        <div id="fabActionSheet" class="fab-action-sheet-overlay" style="display: none;" hidden inert aria-hidden="true">
-          <div class="fab-action-sheet-backdrop" id="fabActionSheetBackdrop"></div>
-          <div class="fab-action-sheet-panel" id="fabActionSheetPanel">
-            <div class="fab-action-sheet-handle" id="fabActionSheetHandle"></div>
-            <div class="fab-action-sheet-header">
-              <h3 class="fab-action-sheet-title">Quick Create &amp; AI</h3>
-              <button type="button" class="fab-action-sheet-close" id="closeFabActionSheetBtn" aria-label="Close">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
-            </div>
-            <div class="fab-action-sheet-list">
-              <!-- 0. Ask ChronEX AI (Consolidated from overlapping dual FAB) -->
-              <button type="button" class="fab-action-sheet-item" id="fabSheetAskAi">
-                <div class="fab-sheet-item-icon ai-icon" style="background: linear-gradient(135deg, #00f2fe, #00ff88); color: #041019;">
-                  <i class="fa-solid fa-circle-nodes" style="font-size: 20px;"></i>
-                </div>
-                <div class="fab-sheet-item-meta">
-                  <span class="fab-sheet-item-title">Ask ChronEX AI</span>
-                  <span class="fab-sheet-item-sub">Neural assistant &amp; instant answers</span>
-                </div>
-              </button>
-
-              <!-- 1. Start New Chat (MessageCircle icon, 48px circle, #00FF9D) -->
-              <button type="button" class="fab-action-sheet-item" id="fabSheetNewChat">
-                <div class="fab-sheet-item-icon chat-icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"></path>
-                  </svg>
-                </div>
-                <div class="fab-sheet-item-meta">
-                  <span class="fab-sheet-item-title">Start New Chat</span>
-                  <span class="fab-sheet-item-sub">Search contacts and friends</span>
-                </div>
-              </button>
-
-              <!-- 1b. New Group (Users icon, opens Create Group modal) -->
-              <button type="button" class="fab-action-sheet-item" id="fabSheetNewGroup">
-                <div class="fab-sheet-item-icon group-icon" style="background: linear-gradient(135deg, #00c6ff, #0072ff);">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="9" cy="7" r="4"></circle>
-                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                  </svg>
-                </div>
-                <div class="fab-sheet-item-meta">
-                  <span class="fab-sheet-item-title">New Group</span>
-                  <span class="fab-sheet-item-sub">Create a group &amp; share invite URL</span>
-                </div>
-              </button>
-
-              <!-- 2. New Channel (Megaphone / Broadcast icon, 48px circle, #00C2FF) -->
-              <button type="button" class="fab-action-sheet-item" id="fabSheetNewChannel">
-                <div class="fab-sheet-item-icon channel-icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m3 11 18-5v12L3 14v-3z"></path>
-                    <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>
-                  </svg>
-                </div>
-                <div class="fab-sheet-item-meta">
-                  <span class="fab-sheet-item-title">New Channel</span>
-                  <span class="fab-sheet-item-sub">Broadcast updates to followers</span>
-                </div>
-              </button>
-
-              <!-- 3. Post Reel / CamShot (Video / Clapperboard icon, 48px circle, #FF3B6B) -->
-              <button type="button" class="fab-action-sheet-item" id="fabSheetNewReel">
-                <div class="fab-sheet-item-icon reel-icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m22 8-6 4 6 4V8Z"></path>
-                    <rect width="14" height="12" x="2" y="6" rx="2" ry="2"></rect>
-                  </svg>
-                </div>
-                <div class="fab-sheet-item-meta">
-                  <span class="fab-sheet-item-title">Post Reel / CamShot</span>
-                  <span class="fab-sheet-item-sub">Share immersive short videos</span>
-                </div>
-              </button>
-            </div>
-          </div>
         </div>
 
       </div>
@@ -2546,7 +2511,7 @@
           </div>
 
 <!-- Slash Commands Power Palette -->
-          <div id="slashCommandPalette" class="slash-command-palette" style="display: none; position: absolute; bottom: 65px; left: 16px; right: 16px; max-width: 460px; background: rgba(11, 17, 24, 0.95); backdrop-filter: blur(20px); border: 1px solid rgba(0, 242, 254, 0.35); border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,0.8), 0 0 20px rgba(0, 242, 254, 0.2); z-index: 100; overflow: hidden;">
+          <div id="slashCommandPalette" class="slash-command-palette nex-slash-palette-glow" style="display: none; position: absolute; bottom: 65px; left: 16px; right: 16px; max-width: 460px; background: rgba(11, 17, 24, 0.95); backdrop-filter: blur(20px); border: 1px solid rgba(0, 242, 254, 0.35); border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,0.8); z-index: 100; overflow: hidden;">
             <div style="padding: 8px 12px; background: rgba(0, 242, 254, 0.08); border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 11px; font-weight: 700; color: #00f2fe; letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px;">
                 <i class="fa-solid fa-terminal"></i> SLASH COMMANDS // POWER TOOLS
@@ -2660,7 +2625,7 @@
               <button type="button" id="btnToggleAttachmentHub" class="input-inline-btn" title="Attach file" aria-label="Attach file" onclick="if(typeof window.toggleAttachmentHub==='function'){window.toggleAttachmentHub(event);}else{const h=document.getElementById('attachmentPopupHub');if(h){const isO=h.style.display==='grid'||h.classList.contains('active');h.style.display=isO?'none':'grid';h.classList.toggle('active',!isO);}}"><i class="fa-solid fa-paperclip"></i></button>
               <button type="button" id="camera-btn" class="input-inline-btn chat-camera-inline-btn" title="Take photo or video" aria-label="Camera"><i class="fa-solid fa-camera"></i></button>
               <button type="button" id="aiPolishInputBtn" class="input-inline-btn ai-polish-inline-btn" title="AI Polish: Elevate rough draft with ChronEX AI" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
-              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers &amp; GIFs" aria-label="Stickers and GIFs" onclick="if(typeof window.openStickerPicker==='function'){window.openStickerPicker(event);}else if(window.nexStickerStore&&typeof window.nexStickerStore.openStoreModal==='function'){window.nexStickerStore.openStoreModal();}"><i class="fa-solid fa-note-sticky"></i></button>
+              <button type="button" id="sticker-btn" class="input-inline-btn sticker-toggle-btn" title="Stickers, GIFs &amp; Emojis" aria-label="Stickers, GIFs and Emojis" onclick="if(typeof window.openStickerPicker==='function'){window.openStickerPicker(event);}else if(typeof window.toggleStickerHubDrawer==='function'){window.toggleStickerHubDrawer({mode:'sticker',targetInput:document.getElementById('message-input')});}"><i class="fa-solid fa-note-sticky"></i></button>
             </div>
             <!-- Non-intrusive Hidden Hooks for Existing JS / Hotkeys -->
             <button type="button" id="btnAirDropBeam" style="display: none !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; position: absolute !important; opacity: 0 !important; pointer-events: none !important;" aria-hidden="true" onclick="if(window.NexAirDropMesh) window.NexAirDropMesh.openRadar();"></button>
@@ -3197,7 +3162,8 @@
             <button type="button" id="closeProfileModal" class="close-modal" title="Close"><i class="fa-solid fa-xmark"></i></button>
           </div>
           <img id="profileModalImg" src=""
-            style="max-width: 100%; max-height: 65vh; border: 2px solid var(--accent-primary); box-shadow: 0 0 35px var(--accent-primary-dim); border-radius: var(--radius-lg); object-fit: contain; margin-top: 8px;"
+            class="nex-profile-img-glow"
+            style="max-width: 100%; max-height: 65vh; border: 2px solid var(--accent-primary); border-radius: var(--radius-lg); object-fit: contain; margin-top: 8px;"
             onerror="if(window.getNeutralInitialsAvatar){this.src=window.getNeutralInitialsAvatar(document.getElementById('profileModalName')?.textContent||'Contact');}">
           <h3 id="profileModalName"
             style="color: var(--accent-primary); text-align: center; margin-top: 15px; font-family: 'Orbitron', monospace; letter-spacing: 1.5px; text-transform: uppercase;">
@@ -3225,7 +3191,7 @@
       <!-- PEER-TO-PEER OFFLINE LOCAL MESH BANNER -->
       <div id="nexOffGridMeshBanner" style="display: none; background: linear-gradient(135deg, rgba(0, 242, 255, 0.12), rgba(0, 255, 136, 0.12)); border: 1px solid #00f2ff; border-radius: 8px; margin: 8px 16px; padding: 10px 14px; align-items: center; justify-content: space-between; z-index: 100;">
         <div style="display: flex; align-items: center; gap: 10px;">
-          <div style="width: 10px; height: 10px; border-radius: 50%; background: #00e575; box-shadow: 0 0 4px rgba(0, 229, 117, 0.3);"></div>
+          <div class="nex-mesh-dot-glow" style="width: 10px; height: 10px; border-radius: 50%; background: #00e575;"></div>
           <div>
             <strong style="font-size: 11.5px; color: #fff; display: block;">OFF-GRID LOCAL P2P MESH ACTIVE</strong>
             <span style="font-size: 10px; color: #94a3b8;">Local BroadcastChannel sync with <span id="nexMeshPeerCount">1</span> nearby peer node(s). Messages sync to cloud upon reconnect.</span>
@@ -4235,7 +4201,7 @@
                   <!-- Visual Theme Selector Cards -->
                   <div class="theme-selector-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px;">
                     <!-- Dark Mode Card -->
-                    <div id="themeCardDark" class="theme-mode-card active" data-theme-target="dark" style="background: rgba(15, 10, 30, 0.95); border: 2px solid #00ff66; border-radius: 12px; padding: 12px; cursor: pointer; text-align: center; transition: all 0.2s; box-shadow: 0 0 15px rgba(0, 255, 102, 0.15);">
+                    <div id="themeCardDark" class="theme-mode-card active nex-theme-card-glow" data-theme-target="dark" style="background: rgba(15, 10, 30, 0.95); border: 2px solid #00ff66; border-radius: 12px; padding: 12px; cursor: pointer; text-align: center; transition: all 0.2s;">
                       <div style="width: 36px; height: 36px; border-radius: 50%; background: rgba(0, 255, 102, 0.15); color: #00ff66; display: flex; align-items: center; justify-content: center; margin: 0 auto 8px; font-size: 16px;">
                         <i class="fa-solid fa-moon"></i>
                       </div>
@@ -4408,6 +4374,20 @@
                       <span style="font-size: 11px; color: #8b949e;">Header &amp; Nav</span>
                     </div>
                     <input type="range" id="glassOpacitySlider" min="40" max="100" value="85" step="5" class="cyber-range-slider" style="width: 100%; margin-top: 8px;">
+                  </div>
+                </div>
+
+                <!-- AMBIENT UI GLOWS TOGGLE (OFF BY DEFAULT) -->
+                <div class="settings-card">
+                  <div class="luxury-toggle-row">
+                    <div>
+                      <strong>Enable Ambient UI Glows</strong>
+                      <p>Restore decorative neon halos on navigation icons, bubbles, and header badges. Stored locally on this device (off by default).</p>
+                    </div>
+                    <label class="luxury-switch" for="setting-ui-glow">
+                      <input type="checkbox" id="setting-ui-glow">
+                      <span class="slider"></span>
+                    </label>
                   </div>
                 </div>
 
@@ -5254,6 +5234,19 @@
                       <option value="2">Accept +1 More IP / Account (Max 2 per IP)</option>
                       <option value="3" selected>Accept +2 More IPs / Accounts (Max 3 per IP)</option>
                     </select>
+                  </div>
+
+                  <div class="luxury-toggle-row" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08);">
+                    <div style="padding-right: 12px;">
+                      <strong style="font-size: 13px;">Offline Gmail Message Alerts</strong>
+                      <p style="font-size: 11px; margin-top: 2px; color: #94a3b8;">
+                        Send a privacy-safe encrypted alert to a contact's Gmail (throttled max 1/15m) when they are offline.
+                      </p>
+                    </div>
+                    <label class="luxury-switch">
+                      <input type="checkbox" id="toggleOfflineEmailAlerts" checked>
+                      <span class="slider"></span>
+                    </label>
                   </div>
                 </div>
 
@@ -7013,7 +7006,6 @@
             </div>
           </div>
         </div>
-      </div>
 
       <!-- LINK DEVICE MODAL -->
       <div id="linkDeviceModal" class="modal" style="display: none;">
@@ -7478,7 +7470,7 @@
       <button type="button" class="mobile-menu-item" id="mobileThemeToggleBtn">
         <i class="fa-solid fa-circle-half-stroke"></i> <span>Toggle Dark / Light</span>
       </button>
-      <button type="button" class="mobile-menu-item" onclick="window.location.href='reels.html'">
+      <button type="button" class="mobile-menu-item" onclick="window.handleNavigation && window.handleNavigation('reels')">
         <i class="fa-solid fa-clapperboard"></i> <span>CamShot</span>
       </button>
       <button type="button" class="mobile-menu-item" onclick="window.location.href='cart.html'">
@@ -7572,14 +7564,14 @@
         </div>
         <div class="more-sheet-grid">
           <button type="button" class="sheet-grid-item" onclick="window.openAppInstallModal(); document.getElementById('mobileMoreSheet')?.classList.remove('open');">
-            <div class="sheet-icon-box" style="background: linear-gradient(135deg, #00ff66, #00bb44); color: #000; box-shadow: 0 0 15px rgba(0, 255, 102, 0.4);"><i class="fa-solid fa-download"></i></div>
+            <div class="sheet-icon-box nex-sheet-glow-green" style="background: linear-gradient(135deg, #00ff66, #00bb44); color: #000;"><i class="fa-solid fa-download"></i></div>
             <span>Install App</span>
           </button>
           <button type="button" class="sheet-grid-item" onclick="window.openCreateGroupModal(); document.getElementById('mobileMoreSheet')?.classList.remove('open');">
-            <div class="sheet-icon-box" style="background: linear-gradient(135deg, #00f2fe, #4facfe); color: #000; box-shadow: 0 0 15px rgba(0, 242, 254, 0.4);"><i class="fa-solid fa-user-group"></i></div>
+            <div class="sheet-icon-box nex-sheet-glow-cyan" style="background: linear-gradient(135deg, #00f2fe, #4facfe); color: #000;"><i class="fa-solid fa-user-group"></i></div>
             <span>New Group</span>
           </button>
-          <button type="button" class="sheet-grid-item" onclick="window.location.href='reels.html'">
+          <button type="button" class="sheet-grid-item" onclick="window.handleNavigation && window.handleNavigation('reels'); document.getElementById('mobileMoreSheet')?.classList.remove('open');">
             <div class="sheet-icon-box reels-gradient"><i class="fa-solid fa-clapperboard"></i></div>
             <span>CamShot</span>
           </button>
@@ -7599,7 +7591,7 @@
             <div class="sheet-icon-box terminal-gradient"><i class="fa-solid fa-terminal"></i></div>
             <span>Terminal</span>
           </button>
-          <button type="button" class="sheet-grid-item" onclick="window.location.href='advertisement.html'">
+          <button type="button" class="sheet-grid-item" onclick="window.handleNavigation && window.handleNavigation('marketplace'); document.getElementById('mobileMoreSheet')?.classList.remove('open');">
             <div class="sheet-icon-box market-gradient"><i class="fa-solid fa-shop"></i></div>
             <span>Marketplace</span>
           </button>
@@ -7650,6 +7642,87 @@
           <button type="button" class="sheet-grid-item" onclick="document.getElementById('settings-btn-header')?.click()">
             <div class="sheet-icon-box settings-gradient"><i class="fa-solid fa-gear"></i></div>
             <span>Settings</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FAB Bottom Action Sheet Modal (direct child of .app to avoid #chatListView transform/overflow clipping) -->
+    <div id="fabActionSheet" class="fab-action-sheet-overlay" style="display: none;" hidden inert aria-hidden="true">
+      <div class="fab-action-sheet-backdrop" id="fabActionSheetBackdrop"></div>
+      <div class="fab-action-sheet-panel" id="fabActionSheetPanel">
+        <div class="fab-action-sheet-handle" id="fabActionSheetHandle"></div>
+        <div class="fab-action-sheet-header">
+          <h3 class="fab-action-sheet-title">Quick Create &amp; AI</h3>
+          <button type="button" class="fab-action-sheet-close" id="closeFabActionSheetBtn" aria-label="Close">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="fab-action-sheet-list">
+          <button type="button" class="fab-action-sheet-item" id="fabSheetAskAi">
+            <div class="fab-sheet-item-icon ai-icon" style="background: linear-gradient(135deg, #00f2fe, #00ff88); color: #041019;">
+              <i class="fa-solid fa-circle-nodes" style="font-size: 20px;"></i>
+            </div>
+            <div class="fab-sheet-item-meta">
+              <span class="fab-sheet-item-title">Ask ChronEX AI</span>
+              <span class="fab-sheet-item-sub">Neural assistant &amp; instant answers</span>
+            </div>
+          </button>
+
+          <button type="button" class="fab-action-sheet-item" id="fabSheetNewChat">
+            <div class="fab-sheet-item-icon chat-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"></path>
+              </svg>
+            </div>
+            <div class="fab-sheet-item-meta">
+              <span class="fab-sheet-item-title">Start New Chat</span>
+              <span class="fab-sheet-item-sub">Search contacts and friends</span>
+            </div>
+          </button>
+
+          <button type="button" class="fab-action-sheet-item" id="fabSheetNewGroup">
+            <div class="fab-sheet-item-icon group-icon" style="background: linear-gradient(135deg, #00c6ff, #0072ff);">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+            </div>
+            <div class="fab-sheet-item-meta">
+              <span class="fab-sheet-item-title">New Group</span>
+              <span class="fab-sheet-item-sub">Create a group &amp; share invite URL</span>
+            </div>
+          </button>
+
+          <button type="button" class="fab-action-sheet-item" id="fabSheetNewChannel">
+            <div class="fab-sheet-item-icon channel-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m3 11 18-5v12L3 14v-3z"></path>
+                <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>
+              </svg>
+            </div>
+            <div class="fab-sheet-item-meta">
+              <span class="fab-sheet-item-title">New Channel</span>
+              <span class="fab-sheet-item-sub">Broadcast updates to followers</span>
+            </div>
+          </button>
+
+          <button type="button" class="fab-action-sheet-item" id="fabSheetNewReel">
+            <div class="fab-sheet-item-icon reel-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m22 8-6 4 6 4V8Z"></path>
+                <rect width="14" height="12" x="2" y="6" rx="2" ry="2"></rect>
+              </svg>
+            </div>
+            <div class="fab-sheet-item-meta">
+              <span class="fab-sheet-item-title">Post Reel / CamShot</span>
+              <span class="fab-sheet-item-sub">Share immersive short videos</span>
+            </div>
           </button>
         </div>
       </div>
@@ -7816,7 +7889,7 @@
 
         <!-- Top Right Action Controls: Countdown, Volume, Stealth, Pause/Play, Close -->
         <div class="status-viewer-top-actions">
-          <div id="statusViewerCountdownBadge" class="status-viewer-countdown-badge" title="Status countdown" style="display: inline-flex; align-items: center; gap: 5px; background: rgba(0, 255, 136, 0.12); border: 1.5px solid rgba(0, 255, 136, 0.4); color: #00ff88; font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 9999px; backdrop-filter: blur(8px); margin-right: 4px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; box-shadow: 0 0 12px rgba(0, 255, 136, 0.2);">
+          <div id="statusViewerCountdownBadge" class="status-viewer-countdown-badge nex-countdown-glow" title="Status countdown" style="display: inline-flex; align-items: center; gap: 5px; background: rgba(0, 255, 136, 0.12); border: 1.5px solid rgba(0, 255, 136, 0.4); color: #00ff88; font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 9999px; backdrop-filter: blur(8px); margin-right: 4px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;">
             <i class="fa-solid fa-stopwatch" style="font-size: 11px;"></i>
             <span id="statusViewerCountdownText">7s</span>
           </div>
@@ -9234,7 +9307,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 
   <!-- E2EE ENVELOPE INSPECTOR MODAL -->
   <div id="e2eeInspectorModal" style="display: none; position: fixed; inset: 0; background: rgba(5, 8, 16, 0.92); backdrop-filter: blur(20px); z-index: 100000; align-items: center; justify-content: center; padding: 20px;">
-    <div style="background: rgba(12, 18, 30, 0.96); border: 1px solid rgba(0, 255, 102, 0.3); border-radius: 18px; width: 100%; max-width: 520px; padding: 26px; box-shadow: 0 20px 60px rgba(0,0,0,0.8), 0 0 40px rgba(0, 255, 102, 0.15);">
+    <div class="nex-e2ee-card-glow" style="background: rgba(12, 18, 30, 0.96); border: 1px solid rgba(0, 255, 102, 0.3); border-radius: 18px; width: 100%; max-width: 520px; padding: 26px; box-shadow: 0 20px 60px rgba(0,0,0,0.8);">
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px;">
         <div style="display: flex; align-items: center; gap: 10px;">
           <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(0, 255, 102, 0.15); border: 1px solid #00ff66; display: flex; align-items: center; justify-content: center; color: #00ff66;">
@@ -9479,7 +9552,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <!-- CHRONEX BABEL Neural Translation Hub Modal -->
   <div id="translationHubModal" class="stegano-modal" style="display: none;" aria-hidden="true">
     <div class="more-sheet-backdrop" id="closeTranslationHubBackdrop"></div>
-    <div class="stegano-container" style="border-color: rgba(6, 182, 212, 0.4); box-shadow: 0 20px 60px rgba(0,0,0,0.95), 0 0 35px rgba(6, 182, 212, 0.25);">
+    <div class="stegano-container nex-translate-card-glow" style="border-color: rgba(6, 182, 212, 0.4); box-shadow: 0 20px 60px rgba(0,0,0,0.95);">
       <div class="stegano-header" style="border-color: rgba(6, 182, 212, 0.2);">
         <button type="button" class="tg-modal-back-btn" onclick="document.getElementById('translationHubModal').style.display='none'" title="Back"><i class="fa-solid fa-arrow-left"></i></button>
         <div class="stegano-title" style="color: #67e8f9;"><i class="fa-solid fa-language"></i> Neural Translator</div>
@@ -9536,7 +9609,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           </div>
           <textarea id="translateOutputText" class="stegano-textarea" readonly style="background: rgba(6, 182, 212, 0.08); border-color: rgba(6, 182, 212, 0.3); color: #67e8f9;"></textarea>
         </div>
-        <button type="button" id="translateActionBtn" class="stegano-btn-primary" style="background: linear-gradient(135deg, #06b6d4, #3b82f6); box-shadow: 0 4px 18px rgba(6, 182, 212, 0.4);"><i class="fa-solid fa-bolt"></i> Translate with ChronEX AI</button>
+        <button type="button" id="translateActionBtn" class="stegano-btn-primary nex-translate-btn-glow" style="background: linear-gradient(135deg, #06b6d4, #3b82f6);"><i class="fa-solid fa-bolt"></i> Translate with ChronEX AI</button>
       </div>
     </div>
   </div>
@@ -9544,7 +9617,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <!-- QUANTUM TIME CAPSULE Modal -->
   <div id="timeCapsuleModal" class="stegano-modal" style="display: none;" aria-hidden="true">
     <div class="more-sheet-backdrop" id="closeTimeCapsuleBackdrop"></div>
-    <div class="stegano-container" style="border-color: rgba(255, 215, 0, 0.4); box-shadow: 0 20px 60px rgba(0,0,0,0.95), 0 0 35px rgba(255, 215, 0, 0.2);">
+    <div class="stegano-container nex-capsule-card-glow" style="border-color: rgba(255, 215, 0, 0.4); box-shadow: 0 20px 60px rgba(0,0,0,0.95);">
       <div class="stegano-header" style="border-color: rgba(255, 215, 0, 0.2);">
         <div class="stegano-title" style="color: #ffd700;"><i class="fa-solid fa-hourglass-start"></i> QUANTUM TIME CAPSULE</div>
         <button type="button" class="close-sheet-btn" id="closeTimeCapsuleBtn"><i class="fa-solid fa-xmark"></i></button>
@@ -9566,7 +9639,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           <label style="font-size: 12px; font-weight: 700; color: #fef08a; display: block; margin-bottom: 6px;">Confidential Note to Seal:</label>
           <textarea id="capsuleSecretInput" class="stegano-textarea" style="border-color: rgba(255, 215, 0, 0.25);" placeholder="Type secret coordinates, prediction, or surprise message..."></textarea>
         </div>
-        <button type="button" id="capsuleSealBtn" class="stegano-btn-primary" style="background: linear-gradient(135deg, #ffd700, #f59e0b); color: #000; box-shadow: 0 4px 18px rgba(255, 215, 0, 0.4);"><i class="fa-solid fa-lock"></i> Seal &amp; Dispatch Time Capsule</button>
+        <button type="button" id="capsuleSealBtn" class="stegano-btn-primary nex-capsule-btn-glow" style="background: linear-gradient(135deg, #ffd700, #f59e0b); color: #000;"><i class="fa-solid fa-lock"></i> Seal &amp; Dispatch Time Capsule</button>
       </div>
     </div>
   </div>
@@ -9582,7 +9655,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
       <div style="padding: 24px;">
         <!-- Auth section -->
         <div id="ghostVaultAuthSection" style="text-align: center;">
-          <div style="font-size: 38px; color: #c084fc; margin-bottom: 12px; filter: drop-shadow(0 0 14px rgba(192, 132, 252, 0.6));"><i class="fa-solid fa-fingerprint"></i></div>
+          <div class="nex-ghost-fingerprint-glow" style="font-size: 38px; color: #c084fc; margin-bottom: 12px;"><i class="fa-solid fa-fingerprint"></i></div>
           <div style="font-family: 'Orbitron', monospace; font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 6px;">BIOMETRIC GHOST AUTHENTICATOR</div>
           <div style="font-size: 12px; color: #94a3b8; margin-bottom: 18px;">Cloaked conversations are hidden from the public chat feed.<br>Enter Master PIN to authenticate enclave.</div>
           <input type="password" id="ghostVaultPinInput" class="panic-pin-input" style="border-color: rgba(192, 132, 252, 0.4); color: #c084fc; max-width: 280px; margin: 0 auto 16px auto;" placeholder="••••" maxlength="8">
@@ -9688,7 +9761,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
     <div class="cyber-hub-card location-discovery-card">
       <div class="cyber-hub-header">
         <div class="cyber-hub-title-group">
-          <div class="cyber-beacon" style="background: #00f3ff; box-shadow: 0 0 10px #00f3ff;"></div>
+          <div class="cyber-beacon nex-beacon-glow" style="background: #00f3ff;"></div>
           <h3 style="margin: 0; font-size: 16px; color: #fff; letter-spacing: 0.5px; font-weight: 800;">
             <i class="fa-solid fa-satellite-dish" style="color: #00f3ff; margin-right: 8px;"></i>
             NEX-RADAR // People Nearby &amp; Local Operatives
@@ -9948,8 +10021,8 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           globals: ['broadcastChannelsEngine']
         },
         nexStickerStore: {
-          scripts: ['./src/js/sticker-store.js', './src/js/external-sticker-importer.js'],
-          globals: ['nexStickerStore', 'nexExternalStickerImporter']
+          scripts: ['./src/js/sticker-store.js', './src/js/sticker-hub-drawer.js', './src/js/external-sticker-importer.js'],
+          globals: ['nexStickerStore', 'openStickerHubDrawer', 'toggleStickerHubDrawer', 'openStickerInspectModal', 'nexExternalStickerImporter']
         },
         voiceRecorderController: {
           scripts: ['./src/js/voice-recorder.js', './src/js/voice-waveform-engine.js', './src/js/voice-transcriber.js', './src/js/quantum-stegano-voice.js', './src/js/quantum-stegano-voice-ui.js'],
@@ -10092,7 +10165,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           globals: ['audioSpectrumVisualizerEngine', 'NextGenSuite']
         },
         groupSuite: {
-          scripts: ['./src/js/group-chat-addictive-suite.js', './src/js/group-audio-stage.js', './src/js/scheduled-messages.js', './src/js/elite-slash-commands.js'],
+          scripts: ['./src/js/group-chat-addictive-suite.js', './src/js/group-audio-stage.js', './src/js/scheduled-messages.js'],
           globals: ['NexGroupChatSuite', 'NexGroupAudioStage']
         },
         fileTransfer: {
@@ -10738,7 +10811,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
     <div id="nexAppInstallModal" class="modal" style="display: none; z-index: 10010;">
       <div class="modal-content" style="text-align: center;">
         <span class="close-modal" id="closeAppInstallModalBtn"><i class="fa-solid fa-xmark"></i></span>
-        <div style="width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 16px; overflow: hidden; border: 2px solid #00ff66; box-shadow: 0 0 20px rgba(0, 255, 102, 0.4);">
+        <div class="nex-install-icon-glow" style="width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 16px; overflow: hidden; border: 2px solid #00ff66;">
           <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b141a'/%3E%3Cpath d='M18 20h28c2.2 0 4 1.8 4 4v16c0 2.2-1.8 4-4 4h-8l-8 6v-6h-12c-2.2 0-4-1.8-4-4V24c0-2.2 1.8-4 4-4z' fill='%2300ff66'/%3E%3C/svg%3E" alt="NEXCHAT" style="width: 100%; height: 100%; object-fit: cover;">
         </div>
         <h2 style="font-family: 'Orbitron', monospace; font-size: 20px; color: #00ff66; margin-bottom: 8px;">INSTALL NEXCHAT APP</h2>
@@ -12463,7 +12536,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 <!-- TIER-9 MASTER ENCRYPTION VAULT & CIPHER HUD MODAL                         -->
 <!-- ========================================================================= -->
 <div id="encryptionVaultModal" class="cipher-vault-modal-backdrop" style="display: none; position: fixed; inset: 0; z-index: 999999; background: rgba(5, 8, 15, 0.88); backdrop-filter: blur(16px); align-items: center; justify-content: center; padding: 16px;" role="dialog" aria-modal="true">
-  <div class="cipher-vault-card" style="position: relative; background: #0b1118; border: 1px solid rgba(0, 255, 102, 0.35); border-radius: 16px; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; color: #e9edef; box-shadow: 0 0 50px rgba(0, 255, 102, 0.15); display: flex; flex-direction: column;">
+  <div class="cipher-vault-card nex-cipher-card-glow" style="position: relative; background: #0b1118; border: 1px solid rgba(0, 255, 102, 0.35); border-radius: 16px; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; color: #e9edef; display: flex; flex-direction: column;">
     <!-- Header -->
     <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); min-width: 0;">
       <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto;">
@@ -12959,6 +13032,9 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 <script src="src/js/nex-group-achievements.js"></script>
 <script src="src/js/my-status-details.js"></script>
 <script src="src/js/nex-group-history-onboarding.js"></script>
+<script src="src/js/nex-group-prank-fx.js"></script>
+<script src="src/js/elite-slash-commands.js"></script>
+<script type="module" src="src/js/nex-group-farming.js"></script>
 <script type="module" src="chat.js"></script>
 <script type="module" src="chat2.js"></script>
 <script type="module" src="src/js/nex-mobile-audit-runtime.js?v=1.0"></script>

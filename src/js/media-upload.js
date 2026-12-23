@@ -39,6 +39,137 @@ export { uploadToImageKit, storageApiClient };
  * @param {function(number, string):void} [options.onProgress] - Progress callback (percentage 0-100, formatted size)
  * @returns {Promise<{url: string, downloadUrl?: string, pathname: string, fileName: string, fileSize: number, fileType: string}>}
  */
+const _failedMediaProviders = new Map();
+const MEDIA_PROVIDER_COOLDOWN_MS = 2 * 60 * 1000;
+
+function isMediaProviderCoolingDown(label) {
+  const until = _failedMediaProviders.get(label);
+  if (!until) return false;
+  if (Date.now() > until) {
+    _failedMediaProviders.delete(label);
+    return false;
+  }
+  return true;
+}
+
+function canvasToBlobAsync(canvas, mimeType, quality) {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob || null), mimeType, quality);
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Pre-compresses raster images via canvas resize + WebP/JPEG tuning BEFORE hitting cloud providers.
+ * Skips non-images, animated GIFs, SVGs, and already-small files.
+ *
+ * @param {File|Blob} file
+ * @param {object} [options]
+ * @returns {Promise<File|Blob>}
+ */
+export async function precompressImageForUpload(file, options = {}) {
+  if (!file || options.skipCompression === true || typeof document === 'undefined') return file;
+  const mime = (file.type || '').toLowerCase();
+  if (!mime.startsWith('image/') || mime === 'image/gif' || mime === 'image/svg+xml') {
+    return file;
+  }
+  const minBytes = Number(options.minPrecompressBytes ?? 160 * 1024);
+  if (Number.isFinite(file.size) && file.size > 0 && file.size <= minBytes) {
+    return file;
+  }
+
+  const maxDimension = Math.max(320, Number(options.maxDimension) || 1600);
+  const initialQuality = Math.min(0.95, Math.max(0.4, Number(options.quality) || 0.82));
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result || file);
+    };
+
+    const objUrl = URL.createObjectURL(file);
+    const safetyTimer = setTimeout(() => {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      finish(file);
+    }, 4000);
+
+    const img = new Image();
+    img.onload = async () => {
+      clearTimeout(safetyTimer);
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      try {
+        let width = img.naturalWidth || img.width || 0;
+        let height = img.naturalHeight || img.height || 0;
+        if (!width || !height) {
+          finish(file);
+          return;
+        }
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.max(1, Math.round((height * maxDimension) / width));
+            width = maxDimension;
+          } else {
+            width = Math.max(1, Math.round((width * maxDimension) / height));
+            height = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          canvas.width = 0;
+          canvas.height = 0;
+          finish(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        let blob = await canvasToBlobAsync(canvas, 'image/webp', initialQuality);
+        let outMime = 'image/webp';
+        let outExt = '.webp';
+        if (!blob || blob.type !== 'image/webp') {
+          blob = await canvasToBlobAsync(canvas, 'image/jpeg', initialQuality);
+          outMime = 'image/jpeg';
+          outExt = '.jpg';
+        }
+        if (blob && blob.size > 1200 * 1024) {
+          const tighter = await canvasToBlobAsync(canvas, outMime, Math.max(0.55, initialQuality - 0.14));
+          if (tighter && tighter.size > 0 && tighter.size < blob.size) {
+            blob = tighter;
+          }
+        }
+
+        canvas.width = 0;
+        canvas.height = 0;
+
+        if (blob && blob.size > 0 && blob.size < file.size) {
+          const baseName = (file.name || 'image').replace(/\.[^/.]+$/, '');
+          const compressedFile = new File([blob], `${baseName}${outExt}`, {
+            type: outMime,
+            lastModified: Date.now(),
+          });
+          finish(compressedFile);
+          return;
+        }
+      } catch (_) {}
+      finish(file);
+    };
+    img.onerror = () => {
+      clearTimeout(safetyTimer);
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      finish(file);
+    };
+    img.src = objUrl;
+  });
+}
+
 export async function uploadMediaBlob(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
 
@@ -57,11 +188,32 @@ export async function uploadMediaBlob(file, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => {
+      try { xhr.abort(); } catch (_) {}
+    };
+    const cleanupSignal = () => {
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        reject(new DOMException('Upload aborted', 'AbortError'));
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
     const relUrl = `/api/upload?type=media&access=${encodeURIComponent(access)}&filename=${encodeURIComponent(filename)}`;
     const portNum = typeof window !== 'undefined' ? Number(window.location?.port || 0) : 0;
     const isDesktopLocalHost = typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
     const isNativeCap = isDesktopLocalHost || (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:'));
     const url = isNativeCap ? `https://nexchat-drab.vercel.app${relUrl}` : relUrl;
+
+    if (typeof options.onXHRCreated === 'function') {
+      try { options.onXHRCreated(xhr); } catch (_) {}
+    }
 
     xhr.open('POST', url, true);
     xhr.setRequestHeader('x-filename', filename);
@@ -84,7 +236,13 @@ export async function uploadMediaBlob(file, options = {}) {
       };
     }
 
+    xhr.onabort = () => {
+      cleanupSignal();
+      reject(new DOMException('Upload aborted by user', 'AbortError'));
+    };
+
     xhr.onload = () => {
+      cleanupSignal();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const res = JSON.parse(xhr.responseText);
@@ -106,11 +264,13 @@ export async function uploadMediaBlob(file, options = {}) {
       }
     };
 
-    xhr.timeout = 60000;
+    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
     xhr.ontimeout = () => {
-      reject(new Error("File upload timed out after 60 seconds"));
+      cleanupSignal();
+      reject(new Error(`File upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
     };
     xhr.onerror = () => {
+      cleanupSignal();
       reject(new Error("Network error occurred during file upload"));
     };
 
@@ -173,6 +333,8 @@ async function tryGatewayProvider(file, options) {
     fileType,
     category: options.folder || 'chat_media',
     userId: options.uid || 'anon',
+    timeoutMs: Math.min(15000, Math.max(4000, Number(options.timeoutMs) || 12000)),
+    signal: options.signal || null,
   });
   if (!gwRes || !gwRes.url) {
     throw new Error('Storage Gateway returned empty URL');
@@ -191,6 +353,9 @@ async function tryGatewayProvider(file, options) {
 export async function uploadAnyMedia(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
 
+  // Pre-compress raster images BEFORE hitting cloud upload providers
+  const uploadFile = await precompressImageForUpload(file, options);
+
   let maxReportedPct = 0;
   const monotonicOpts = typeof options.onProgress === 'function'
     ? {
@@ -203,41 +368,51 @@ export async function uploadAnyMedia(file, options = {}) {
       }
     : options;
 
-  const providers = options.preferImageKit
+  const baseProviders = options.preferImageKit
     ? [
-        ['ImageKit', () => tryImageKitProvider(file, monotonicOpts)],
-        ['Cloudinary', () => tryCloudinaryProvider(file, monotonicOpts)],
-        ['NEX-STORAGE-API', () => tryGatewayProvider(file, monotonicOpts)],
-        ['Vercel Blob', () => uploadMediaBlob(file, monotonicOpts)],
+        ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
+        ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
+        ['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)],
+        ['Vercel Blob', () => uploadMediaBlob(uploadFile, monotonicOpts)],
       ]
     : [
-        ['Cloudinary', () => tryCloudinaryProvider(file, monotonicOpts)],
-        ['ImageKit', () => tryImageKitProvider(file, monotonicOpts)],
-        ['NEX-STORAGE-API', () => tryGatewayProvider(file, monotonicOpts)],
-        ['Vercel Blob', () => uploadMediaBlob(file, monotonicOpts)],
+        ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
+        ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
+        ['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)],
+        ['Vercel Blob', () => uploadMediaBlob(uploadFile, monotonicOpts)],
       ];
 
+  const providers = [
+    ...baseProviders.filter(([label]) => !isMediaProviderCoolingDown(label)),
+    ...baseProviders.filter(([label]) => isMediaProviderCoolingDown(label)),
+  ];
+
   for (const [label, fn] of providers) {
+    if (options.signal?.aborted) {
+      throw new DOMException('Upload aborted', 'AbortError');
+    }
     try {
       const res = await fn();
+      _failedMediaProviders.delete(label);
       if (typeof options.onProgress === 'function') {
         options.onProgress(98, 'Finalizing...', res?.vault || label);
       }
       return res;
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
+      _failedMediaProviders.set(label, Date.now() + MEDIA_PROVIDER_COOLDOWN_MS);
       if (__isNexDebug()) console.warn(`[STORAGE] ${label} upload failed, trying next storage provider:`, err?.message || err);
     }
   }
 
   // 3. Last Resort Fallback: Compressed Base64 (images) or small non-image (<700KB); never inline huge video/audio
-  if (!file?.type?.startsWith('image/') && file?.size > 700000) {
+  if (!uploadFile?.type?.startsWith('image/') && uploadFile?.size > 700000) {
     throw new Error('Cloud media vaults are unavailable and this file exceeds the 700KB inline fallback limit.');
   }
   return new Promise((resolve, reject) => {
-    if (file && file.type && file.type.startsWith('image/')) {
+    if (uploadFile && uploadFile.type && uploadFile.type.startsWith('image/')) {
       const img = new Image();
-      const objUrl = URL.createObjectURL(file);
+      const objUrl = URL.createObjectURL(uploadFile);
       img.onload = () => {
         try { URL.revokeObjectURL(objUrl); } catch (_) {}
         let width = img.width;

@@ -371,6 +371,88 @@
     // 3. USER-TO-USER MESSAGE DELETION SYSTEM
     // ===================================================================
 
+    _resolveActiveGroupContext(msg, currentUid) {
+      const store = window.groupStore || (typeof window.GroupChat?.getStore === 'function' ? window.GroupChat.getStore() : null);
+      const groupState = store && typeof store.getState === 'function'
+        ? store.getState()
+        : (typeof window.GroupChat?.getState === 'function' ? window.GroupChat.getState() : null);
+      const activeGroup = groupState?.currentGroup || window.currentGroupData || null;
+      const isGroupEngineOpen = typeof window.GroupChat?.isOpen === 'function'
+        ? Boolean(window.GroupChat.isOpen())
+        : Boolean(window.GroupChat?.isOpen);
+      const docId = (msg && (msg.docId || msg.id || msg.clientMsgId)) || (typeof msg === 'string' ? msg : '');
+      const hasGroupDom = Boolean(
+        document.getElementById('chatDetailView')?.classList.contains('group-chat') ||
+        document.querySelector('.group-chat') ||
+        (docId && (document.getElementById(`msg-${docId}`) || document.querySelector(`[data-message-id="${docId}"]`)))
+      );
+      const isGroupChat = Boolean(
+        msg?.isGroup ||
+        msg?.groupId ||
+        (groupState && groupState.currentGroupId) ||
+        isGroupEngineOpen ||
+        window.currentChatType === 'group' ||
+        hasGroupDom
+      );
+      const isGroupStaff = Boolean(
+        isGroupChat && currentUid && (
+          (activeGroup && (
+            activeGroup.creatorId === currentUid ||
+            activeGroup.createdBy === currentUid ||
+            activeGroup.creator === currentUid ||
+            activeGroup.ownerId === currentUid ||
+            (Array.isArray(activeGroup.admins) && activeGroup.admins.includes(currentUid)) ||
+            (Array.isArray(activeGroup.moderators) && activeGroup.moderators.includes(currentUid))
+          )) ||
+          window.isCurrentGroupAdmin === true
+        )
+      );
+      return { store, groupState, activeGroup, isGroupChat, isGroupStaff };
+    }
+
+    _collectMessageWrappers(docId) {
+      if (!docId || typeof document === 'undefined') return [];
+      const nodes = [
+        document.getElementById(`msg-${docId}`),
+        document.getElementById(`msg-wrapper-${docId}`),
+        document.getElementById(`wrapper-${docId}`)
+      ];
+      document.querySelectorAll(`[data-doc-id="${docId}"], [data-message-id="${docId}"]`).forEach((el) => {
+        nodes.push(el.closest?.('.message-wrapper, .nex-msg-wrapper') || el);
+      });
+      return Array.from(new Set(nodes.filter(Boolean)));
+    }
+
+    _syncGroupStoreDeletion(docId) {
+      const store = window.groupStore || (typeof window.GroupChat?.getStore === 'function' ? window.GroupChat.getStore() : null);
+      if (!store || typeof store.getState !== 'function' || typeof store.setState !== 'function') return;
+      const st = store.getState();
+      if (!Array.isArray(st?.messages)) return;
+      const nextMessages = st.messages.filter((m) => m && m.id !== docId && m.docId !== docId && m.clientMsgId !== docId);
+      if (nextMessages.length !== st.messages.length) {
+        store.setState({ messages: nextMessages });
+      }
+    }
+
+    syncGroupReactionToStore(docId, reactions) {
+      if (!docId) return;
+      const store = window.groupStore || (typeof window.GroupChat?.getStore === 'function' ? window.GroupChat.getStore() : null);
+      if (!store || typeof store.getState !== 'function' || typeof store.setState !== 'function') return;
+      const st = store.getState();
+      if (!Array.isArray(st?.messages)) return;
+      let updated = false;
+      const nextMessages = st.messages.map((m) => {
+        if (m && (m.id === docId || m.docId === docId || m.clientMsgId === docId)) {
+          updated = true;
+          return { ...m, reactions };
+        }
+        return m;
+      });
+      if (updated) {
+        store.setState({ messages: nextMessages });
+      }
+    }
+
     /**
      * Opens the confirmation dialog for deleting a message.
      */
@@ -388,31 +470,20 @@
         document.body.appendChild(modal);
       }
 
-      const snippet = msg.text
-        ? (msg.text.length > 90 ? msg.text.substring(0, 90) + '...' : msg.text)
-        : (msg.attachment ? (msg.attachment.fileName || 'Attachment file') : 'Selected Message');
-
-      const isGroupChat = window.currentChatType === 'group' || !!document.querySelector('.group-chat') || (typeof GroupChat !== 'undefined' && GroupChat.isOpen);
-      const recipientName = isGroupChat ? 'everyone in group' : (window.currentChatName || 'Whyte');
-      const isGroupStaff = isGroupChat && Boolean(
-        (window.currentGroupData && (
-          window.currentGroupData.creatorId === currentUid ||
-          window.currentGroupData.createdBy === currentUid ||
-          (Array.isArray(window.currentGroupData.admins) && window.currentGroupData.admins.includes(currentUid)) ||
-          (Array.isArray(window.currentGroupData.moderators) && window.currentGroupData.moderators.includes(currentUid))
-        )) ||
-        window.isCurrentGroupAdmin === true
-      );
+      const { isGroupChat, isGroupStaff } = this._resolveActiveGroupContext(msg, currentUid);
+      const canDeleteForEveryone = Boolean(effectiveIsOwn || isGroupStaff);
+      const recipientName = isGroupChat ? 'everyone in group' : (window.currentChatName || 'Partner');
 
       modal.innerHTML = `
         <div class="nex-delete-modal-card" style="background: #1e293b; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 22px 24px; max-width: 330px; width: 90%; box-shadow: 0 12px 36px rgba(0,0,0,0.75); color: #e2e8f0; font-family: inherit; box-sizing: border-box;">
-          <h3 style="margin: 0 0 10px 0; font-size: 17px; font-weight: 700; color: #f8fafc; letter-spacing: -0.2px;">Delete message</h3>
-          <p style="margin: 0 0 16px 0; font-size: 13.5px; color: #94a3b8; line-height: 1.45;">Are you sure you want to delete this message?</p>
+          <h3 style="margin: 0 0 10px 0; font-size: 17px; font-weight: 700; color: #f8fafc; letter-spacing: -0.2px;">${canDeleteForEveryone ? 'Delete message' : 'Delete message for me'}</h3>
+          <p style="margin: 0 0 16px 0; font-size: 13.5px; color: #94a3b8; line-height: 1.45;">${canDeleteForEveryone ? 'Are you sure you want to delete this message?' : 'This message will be removed from your view only.'}</p>
           
+          ${canDeleteForEveryone ? `
           <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 22px; cursor: pointer;" onclick="const cb=document.getElementById('chkAlsoDeleteForPartner'); if(cb) cb.checked = !cb.checked;">
-            <input type="checkbox" id="chkAlsoDeleteForPartner" ${(effectiveIsOwn || isGroupStaff) ? 'checked' : ''} style="width: 17px; height: 17px; accent-color: #00e575; cursor: pointer;" onclick="event.stopPropagation();">
+            <input type="checkbox" id="chkAlsoDeleteForPartner" checked style="width: 17px; height: 17px; accent-color: #00e575; cursor: pointer;" onclick="event.stopPropagation();">
             <label for="chkAlsoDeleteForPartner" style="font-size: 13px; color: #e2e8f0; cursor: pointer; user-select: none;">Also delete for ${this.escapeHtml(recipientName)}</label>
-          </div>
+          </div>` : ''}
 
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <button type="button" id="btnSelectMultiMessages" style="padding: 7px 11px; border-radius: 8px; border: 1px solid rgba(0,229,117,0.38); background: rgba(0,229,117,0.1); color: #34d399; font-size: 12px; font-weight: 700; cursor: pointer;">
@@ -423,7 +494,7 @@
                 Cancel
               </button>
               <button type="button" id="btnConfirmDeleteSubmit" style="padding: 7px 16px; border-radius: 8px; border: none; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(239,68,68,0.4); transition: opacity 0.15s;">
-                Delete
+                ${canDeleteForEveryone ? 'Delete' : 'Delete for Me'}
               </button>
             </div>
           </div>
@@ -480,10 +551,11 @@
           e.stopPropagation();
           closeModal();
           const alsoDelete = modal.querySelector('#chkAlsoDeleteForPartner')?.checked;
-          if (alsoDelete && (effectiveIsOwn || isGroupStaff)) {
-            await this.executeDeleteForEveryone(msg);
+          const targetMsg = isGroupChat ? { ...msg, isGroup: true } : msg;
+          if (alsoDelete && canDeleteForEveryone) {
+            await this.executeDeleteForEveryone(targetMsg);
           } else {
-            await this.executeDeleteForMe(msg);
+            await this.executeDeleteForMe(targetMsg);
           }
           if (typeof onComplete === 'function') onComplete();
         };
@@ -498,15 +570,8 @@
       if (!items.length) return;
 
       const currentUid = (window.currentUser && window.currentUser.uid) || window.myUID || (typeof myUID !== 'undefined' ? myUID : null);
-      const isGroupChat = window.currentChatType === 'group' || !!document.querySelector('.group-chat') || (typeof GroupChat !== 'undefined' && GroupChat.isOpen);
-      const isGroupStaff = isGroupChat && Boolean(
-        (window.currentGroupData && (
-          window.currentGroupData.creatorId === currentUid ||
-          window.currentGroupData.createdBy === currentUid ||
-          (Array.isArray(window.currentGroupData.admins) && window.currentGroupData.admins.includes(currentUid))
-        )) || window.isCurrentGroupAdmin === true
-      );
-      const allCanDeleteEveryone = isGroupStaff || items.every((m) => m.isOwn || (currentUid && m.senderUid === currentUid));
+      const { isGroupChat, isGroupStaff } = this._resolveActiveGroupContext(items[0], currentUid);
+      const allCanDeleteEveryone = isGroupStaff || items.every((m) => m.isOwn || (currentUid && (m.senderUid === currentUid || m.senderId === currentUid || m.from === currentUid)));
 
       let modal = document.getElementById('nexDeleteMessageModal');
       if (!modal) {
@@ -573,20 +638,17 @@
         if (typeof window.showNotif === 'function') window.showNotif('Unable to resolve message ID', 'error');
         return;
       }
-      const isGroup = Boolean(msg?.isGroup) || window.currentChatType === 'group';
-      const collectionName = isGroup ? 'groupMessages' : 'messages';
+      const currentUid = (window.currentUser && window.currentUser.uid) || window.myUID || null;
+      const { isGroupChat } = this._resolveActiveGroupContext(msg, currentUid);
+      const collectionName = isGroupChat ? 'groupMessages' : 'messages';
 
       try {
         if (typeof window.hideMessageLocally === 'function') {
           window.hideMessageLocally(docId);
         }
 
-        // 1. Optimistic DOM removal immediately with Ash-Fade Pro (guarded against double trigger)
-        const targets = Array.from(new Set([
-          document.getElementById(`msg-wrapper-${docId}`),
-          document.getElementById(`wrapper-${docId}`),
-          document.querySelector(`[data-doc-id="${docId}"]`)?.closest?.('.message-wrapper, .nex-msg-wrapper')
-        ].filter(Boolean)));
+        // 1. Optimistic DOM removal immediately + groupStore sync
+        const targets = this._collectMessageWrappers(docId);
 
         targets.forEach(wrapper => {
           if (wrapper.dataset.nexDeleting === '1') return;
@@ -599,6 +661,10 @@
             wrapper.remove();
           }
         });
+
+        if (isGroupChat) {
+          this._syncGroupStoreDeletion(docId);
+        }
 
         // 2. Cache locally in hidden list so it remains erased immediately
         try {
@@ -614,7 +680,9 @@
         }
 
         // 3. Purge from Firestore
-        if (typeof window.deleteMessageFromFirestore === 'function') {
+        if (isGroupChat && typeof window.GroupChat?.deleteMessage === 'function') {
+          await window.GroupChat.deleteMessage(docId, { forEveryone: true });
+        } else if (typeof window.deleteMessageFromFirestore === 'function') {
           await window.deleteMessageFromFirestore(collectionName, docId, true);
         } else {
           document.dispatchEvent(new CustomEvent('nexDeleteMessageRequest', {
@@ -633,20 +701,17 @@
     async executeDeleteForMe(msg) {
       const docId = (msg && (msg.docId || msg.id || msg.clientMsgId)) || (typeof msg === 'string' ? msg : null);
       if (!docId) return;
-      const isGroup = Boolean(msg?.isGroup) || window.currentChatType === 'group';
-      const collectionName = isGroup ? 'groupMessages' : 'messages';
+      const currentUid = (window.currentUser && window.currentUser.uid) || window.myUID || null;
+      const { isGroupChat } = this._resolveActiveGroupContext(msg, currentUid);
+      const collectionName = isGroupChat ? 'groupMessages' : 'messages';
 
       try {
         if (typeof window.hideMessageLocally === 'function') {
           window.hideMessageLocally(docId);
         }
 
-        // 1. Optimistic DOM removal immediately (deduped wrapper list)
-        const targets = Array.from(new Set([
-          document.getElementById(`msg-wrapper-${docId}`),
-          document.getElementById(`wrapper-${docId}`),
-          document.querySelector(`[data-doc-id="${docId}"]`)?.closest?.('.message-wrapper, .nex-msg-wrapper')
-        ].filter(Boolean)));
+        // 1. Optimistic DOM removal immediately (deduped wrapper list) + groupStore sync
+        const targets = this._collectMessageWrappers(docId);
 
         targets.forEach(wrapper => {
           if (wrapper.dataset.nexDeleting === '1') return;
@@ -661,6 +726,10 @@
           }
         });
 
+        if (isGroupChat) {
+          this._syncGroupStoreDeletion(docId);
+        }
+
         // Cache locally in localStorage so it stays hidden even offline
         try {
           const localHidden = JSON.parse(localStorage.getItem('nex_hidden_msg_ids') || '[]');
@@ -674,7 +743,9 @@
           window.evictMessageFromCache(docId);
         }
 
-        if (typeof window.deleteMessageFromFirestore === 'function') {
+        if (isGroupChat && typeof window.GroupChat?.deleteMessage === 'function') {
+          await window.GroupChat.deleteMessage(docId, { forEveryone: false });
+        } else if (typeof window.deleteMessageFromFirestore === 'function') {
           await window.deleteMessageFromFirestore(collectionName, docId, false);
         } else {
           document.dispatchEvent(new CustomEvent('nexDeleteMessageRequest', {

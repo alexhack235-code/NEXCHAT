@@ -4,33 +4,189 @@
  */
 import "./src/js/security-guard.js";
 import { fortressShield } from "./src/js/security-shield.js";
-import { auth, db } from './firebase-config.js';
-import {
-  collection, doc, getDoc, setDoc, addDoc, getDocs, onSnapshot, query, orderBy, limit,
-  updateDoc, increment, arrayUnion, arrayRemove, serverTimestamp, where
-} from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
-import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js';
 import { uploadReelVideo, getVideoDuration } from './src/js/reels-vault.js';
 import { uploadAudioToCloudinary, uploadImageToCloudinary } from './src/js/cloudinary.js';
 import { TRENDING_SOUNDS } from './src/js/reels-sounds.js';
+
+// Dynamically loaded Firebase references (wrapped in Error Boundary so offline/CDN failures recover cleanly)
+let auth = null;
+let db = null;
+let collection = null;
+let doc = null;
+let getDoc = null;
+let setDoc = null;
+let addDoc = null;
+let getDocs = null;
+let onSnapshot = null;
+let query = null;
+let orderBy = null;
+let limit = null;
+let updateDoc = null;
+let increment = null;
+let arrayUnion = null;
+let arrayRemove = null;
+let serverTimestamp = null;
+let where = null;
+let onAuthStateChanged = null;
+let signInWithEmailAndPassword = null;
+let GoogleAuthProvider = null;
+let signInWithPopup = null;
+let signInWithCredential = null;
+let _firebaseInitPromise = null;
+let _reelsFeedUnsubscribe = null;
+let _hasPostedRouteReady = false;
+let _reelsAdminAuthorized = false;
+let _reelsStageMounted = false;
+const firestoreReelIds = new Set();
+
+function isEmbeddedReelsMode() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('embedded') === '1' || window.self !== window.top;
+  } catch (_) {
+    return false;
+  }
+}
+
+function postParentMessage(payload) {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(payload, window.location.origin);
+    }
+  } catch (_) {}
+}
+
+function notifyReelsRouteReady() {
+  window.__NEX_REELS_MOUNTED = true;
+  if (_hasPostedRouteReady) return;
+  _hasPostedRouteReady = true;
+  postParentMessage({ type: 'nex:route-ready', route: 'reels', locked: !_reelsAdminAuthorized });
+}
+
+function syncReelsGlowPreference(enabled) {
+  try {
+    if (window.NexGlowManager && typeof window.NexGlowManager.apply === 'function') {
+      window.NexGlowManager.apply(Boolean(enabled));
+    } else {
+      document.documentElement.classList.toggle('nex-glow-enabled', Boolean(enabled));
+      document.body?.classList.toggle('nex-glow-enabled', Boolean(enabled));
+    }
+  } catch (_) {}
+}
+
+function initReelsGlowSync() {
+  try {
+    if (window.NexGlowManager && typeof window.NexGlowManager.isEnabled === 'function') {
+      syncReelsGlowPreference(window.NexGlowManager.isEnabled());
+    } else {
+      const raw = localStorage.getItem('nexchat_settings');
+      const parsed = raw ? JSON.parse(raw) : {};
+      syncReelsGlowPreference(Boolean(parsed && parsed.uiGlowEnabled === true));
+    }
+  } catch (_) {}
+
+  window.addEventListener('message', (event) => {
+    try {
+      if (event.origin !== window.location.origin) return;
+      if (!event.data || event.data.type !== 'nex:glow-setting') return;
+      syncReelsGlowPreference(Boolean(event.data.enabled));
+    } catch (_) {}
+  });
+}
+initReelsGlowSync();
+
+if (isEmbeddedReelsMode()) {
+  document.documentElement.classList.add('nex-embedded-mode');
+  document.body?.classList.add('nex-embedded-mode');
+}
+
+// Wire Back / Chats outer navigation cleanly for embedded mode & lock screen
+function bindEmbeddedNavigation() {
+  const triggerBack = (e) => {
+    if (!isEmbeddedReelsMode()) return;
+    if (e) e.preventDefault();
+    postParentMessage({ type: 'nex:route-back', route: 'reels' });
+  };
+  document.getElementById('reelsLockBackBtn')?.addEventListener('click', triggerBack);
+  document.getElementById('reelsBackBtn')?.addEventListener('click', triggerBack);
+  document.getElementById('mobileDockChatsBtn')?.addEventListener('click', triggerBack);
+}
+bindEmbeddedNavigation();
+
+async function ensureFirebaseModules() {
+  if (db && auth && collection && onSnapshot && onAuthStateChanged) {
+    return { auth, db };
+  }
+  if (_firebaseInitPromise) {
+    return _firebaseInitPromise;
+  }
+  _firebaseInitPromise = (async () => {
+    const [cfgMod, fsMod, authMod] = await Promise.all([
+      import('./firebase-config.js'),
+      import('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js'),
+      import('https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js')
+    ]);
+    auth = cfgMod.auth;
+    db = cfgMod.db;
+    collection = fsMod.collection;
+    doc = fsMod.doc;
+    getDoc = fsMod.getDoc;
+    setDoc = fsMod.setDoc;
+    addDoc = fsMod.addDoc;
+    getDocs = fsMod.getDocs;
+    onSnapshot = fsMod.onSnapshot;
+    query = fsMod.query;
+    orderBy = fsMod.orderBy;
+    limit = fsMod.limit;
+    updateDoc = fsMod.updateDoc;
+    increment = fsMod.increment;
+    arrayUnion = fsMod.arrayUnion;
+    arrayRemove = fsMod.arrayRemove;
+    serverTimestamp = fsMod.serverTimestamp;
+    where = fsMod.where;
+    onAuthStateChanged = authMod.onAuthStateChanged;
+    signInWithEmailAndPassword = authMod.signInWithEmailAndPassword;
+    GoogleAuthProvider = authMod.GoogleAuthProvider;
+    signInWithPopup = authMod.signInWithPopup;
+    signInWithCredential = authMod.signInWithCredential;
+    return { auth, db };
+  })();
+  try {
+    return await _firebaseInitPromise;
+  } catch (err) {
+    _firebaseInitPromise = null;
+    throw err;
+  }
+}
 
 // Application State
 let currentUser = null;
 let myUID = null;
 let myUsername = 'NEX_User';
 
-// Global CamShot Runtime Resilience Shield
+// Global CamShot Runtime Resilience Shield & Error Boundary Hooks
 window.addEventListener('unhandledrejection', (event) => {
   if (event.reason?.name === 'AbortError' || event.reason?.message?.includes('aborted') || event.reason?.message?.includes('play()')) {
     event.preventDefault();
     return;
   }
   console.warn('[CAMSHOT-SHIELD] Handled background promise rejection:', event.reason?.message || event.reason);
+  if (!window.__NEX_REELS_MOUNTED) {
+    hideReelsLoader();
+    renderReelsErrorFallback(event.reason?.message || 'Unable to initialize CamShot stream.');
+    notifyReelsRouteReady();
+  }
 });
 
 window.addEventListener('error', (event) => {
   if (event.message?.includes('ResizeObserver loop') || event.message?.includes('play() request was interrupted')) {
     event.stopImmediatePropagation();
+    return;
+  }
+  if (!window.__NEX_REELS_MOUNTED) {
+    hideReelsLoader();
+    renderReelsErrorFallback(event.message || 'Runtime error loading CamShot feed.');
+    notifyReelsRouteReady();
   }
 });
 
@@ -229,9 +385,10 @@ function saveLocalReelComment(reelId, comment) {
 
 async function safeIncrementReelCommentCount(reelId) {
   try {
-    await setDoc(doc(db, 'reels', reelId), {
+    if (!auth?.currentUser || !db || !updateDoc || !firestoreReelIds.has(reelId)) return;
+    await updateDoc(doc(db, 'reels', reelId), {
       commentsCount: increment(1)
-    }, { merge: true });
+    });
   } catch (err) {
     console.warn('safeIncrementReelCommentCount notice:', err);
   }
@@ -253,11 +410,8 @@ let reelsSettings = {
   allowComments: 'all',
   allowDownloads: true,
   showViews: true,
-  loopLimit: 'infinite',
   resumePlayback: true,
 };
-
-const sessionWatchedReels = new Set();
 
 try {
   const savedSettings = JSON.parse(localStorage.getItem('camshot_settings') || localStorage.getItem('nex_reels_settings') || '{}');
@@ -298,58 +452,401 @@ let userReactionsMap = JSON.parse(localStorage.getItem('camshot_user_reactions')
 let userTokenBalance = parseInt(localStorage.getItem('nex_user_tokens') || '2000', 10);
 let activeFilterShader = 'normal';
 let activeAiReel = null;
-let activeTipReel = null;
-let activeTipAmount = 50;
 
-// DOM Elements
-const reelsFeed = document.getElementById('reelsFeed');
-const reelsLoadingState = document.getElementById('reelsLoadingState');
-const globalSoundToggle = document.getElementById('globalSoundToggle');
-const openUploadModalBtn = document.getElementById('openUploadModalBtn');
-const uploadReelModal = document.getElementById('uploadReelModal');
-const closeUploadModalBtn = document.getElementById('closeUploadModalBtn');
-const cancelUploadBtn = document.getElementById('cancelUploadBtn');
-const uploadReelForm = document.getElementById('uploadReelForm');
-const reelVideoInput = document.getElementById('reelVideoInput');
-const reelDropzone = document.getElementById('reelDropzone');
-const reelDropzonePrompt = document.getElementById('reelDropzonePrompt');
-const reelPreviewContainer = document.getElementById('reelPreviewContainer');
-const reelPreviewVideo = document.getElementById('reelPreviewVideo');
-const reelDurationBadge = document.getElementById('reelDurationBadge');
-const removeVideoBtn = document.getElementById('removeVideoBtn');
-const submitReelBtn = document.getElementById('submitReelBtn');
-const reelUploadProgressWrapper = document.getElementById('reelUploadProgressWrapper');
-const reelProgressBarFill = document.getElementById('reelProgressBarFill');
-const reelProgressPercent = document.getElementById('reelProgressPercent');
-const reelProgressVault = document.getElementById('reelProgressVault');
-const reelCaptionInput = document.getElementById('reelCaptionInput');
-const reelCaptionCounter = document.getElementById('reelCaptionCounter');
-const keepOriginalQuality = document.getElementById('keepOriginalQuality');
-const commentsModal = document.getElementById('commentsModal');
-const commentsBackdrop = document.getElementById('commentsBackdrop');
-const closeCommentsBtn = document.getElementById('closeCommentsBtn');
-const commentsList = document.getElementById('commentsList');
-const commentForm = document.getElementById('commentForm');
-const commentTextInput = document.getElementById('commentTextInput');
-const commentsCountHeader = document.getElementById('commentsCountHeader');
-const heartBurst = document.getElementById('heartBurst');
-const reelsNotif = document.getElementById('reelsNotif');
-const shareReelModal = document.getElementById('shareReelModal');
-const closeShareModalBtn = document.getElementById('closeShareModalBtn');
-const shareCopyLinkBtn = document.getElementById('shareCopyLinkBtn');
-const shareNativeBtn = document.getElementById('shareNativeBtn');
-const shareSendInChatBtn = document.getElementById('shareSendInChatBtn');
-const shareDownloadBtn = document.getElementById('shareDownloadBtn');
-const shareLinkInput = document.getElementById('shareLinkInput');
-const shareQuickCopyBtn = document.getElementById('shareQuickCopyBtn');
-const prevReelBtn = document.getElementById('prevReelBtn');
-const nextReelBtn = document.getElementById('nextReelBtn');
-const soundsLibraryModal = document.getElementById('soundsLibraryModal');
-const openSoundLibraryBtn = document.getElementById('openSoundLibraryBtn');
-const closeSoundsLibraryBtn = document.getElementById('closeSoundsLibraryBtn');
-const soundsListContainer = document.getElementById('soundsListContainer');
-const selectedSoundLabel = document.getElementById('selectedSoundLabel');
-const resetSoundBtn = document.getElementById('resetSoundBtn');
+function mountAuthorizedReelsStage() {
+  if (_reelsStageMounted) return true;
+  if (!_reelsAdminAuthorized) return false;
+  const viewport = document.getElementById('reelsViewport');
+  const template = document.getElementById('reelsAdminStageTemplate');
+  if (!viewport || !template) return false;
+  const fragment = template.content.cloneNode(true);
+  viewport.appendChild(fragment);
+  viewport.hidden = false;
+  viewport.removeAttribute('hidden');
+  viewport.setAttribute('aria-hidden', 'false');
+  viewport.style.display = 'block';
+  const lockSection = document.getElementById('reelsUnderDevLock');
+  if (lockSection) {
+    lockSection.hidden = true;
+    lockSection.setAttribute('aria-hidden', 'true');
+    lockSection.style.display = 'none';
+  }
+  _reelsStageMounted = true;
+  return true;
+}
+
+function resolveStageDomRefs() {
+  reelsFeed = document.getElementById('reelsFeed');
+  reelsLoadingState = document.getElementById('reelsLoadingState');
+  globalSoundToggle = document.getElementById('globalSoundToggle');
+  openUploadModalBtn = document.getElementById('openUploadModalBtn');
+  uploadReelModal = document.getElementById('uploadReelModal');
+  closeUploadModalBtn = document.getElementById('closeUploadModalBtn');
+  cancelUploadBtn = document.getElementById('cancelUploadBtn');
+  uploadReelForm = document.getElementById('uploadReelForm');
+  reelVideoInput = document.getElementById('reelVideoInput');
+  reelDropzone = document.getElementById('reelDropzone');
+  reelDropzonePrompt = document.getElementById('reelDropzonePrompt');
+  reelPreviewContainer = document.getElementById('reelPreviewContainer');
+  reelPreviewVideo = document.getElementById('reelPreviewVideo');
+  reelDurationBadge = document.getElementById('reelDurationBadge');
+  removeVideoBtn = document.getElementById('removeVideoBtn');
+  submitReelBtn = document.getElementById('submitReelBtn');
+  reelUploadProgressWrapper = document.getElementById('reelUploadProgressWrapper');
+  reelProgressBarFill = document.getElementById('reelProgressBarFill');
+  reelProgressPercent = document.getElementById('reelProgressPercent');
+  reelProgressVault = document.getElementById('reelProgressVault');
+  reelCaptionInput = document.getElementById('reelCaptionInput');
+  reelCaptionCounter = document.getElementById('reelCaptionCounter');
+  keepOriginalQuality = document.getElementById('keepOriginalQuality');
+  commentsModal = document.getElementById('commentsModal');
+  commentsBackdrop = document.getElementById('commentsBackdrop');
+  closeCommentsBtn = document.getElementById('closeCommentsBtn');
+  commentsList = document.getElementById('commentsList');
+  commentForm = document.getElementById('commentForm');
+  commentTextInput = document.getElementById('commentTextInput');
+  commentsCountHeader = document.getElementById('commentsCountHeader');
+  heartBurst = document.getElementById('heartBurst');
+  reelsNotif = document.getElementById('reelsNotif');
+  shareReelModal = document.getElementById('shareReelModal');
+  closeShareModalBtn = document.getElementById('closeShareModalBtn');
+  shareCopyLinkBtn = document.getElementById('shareCopyLinkBtn');
+  shareNativeBtn = document.getElementById('shareNativeBtn');
+  shareSendInChatBtn = document.getElementById('shareSendInChatBtn');
+  shareDownloadBtn = document.getElementById('shareDownloadBtn');
+  shareLinkInput = document.getElementById('shareLinkInput');
+  shareQuickCopyBtn = document.getElementById('shareQuickCopyBtn');
+  prevReelBtn = document.getElementById('prevReelBtn');
+  nextReelBtn = document.getElementById('nextReelBtn');
+  soundsLibraryModal = document.getElementById('soundsLibraryModal');
+  openSoundLibraryBtn = document.getElementById('openSoundLibraryBtn');
+  closeSoundsLibraryBtn = document.getElementById('closeSoundsLibraryBtn');
+  soundsListContainer = document.getElementById('soundsListContainer');
+  selectedSoundLabel = document.getElementById('selectedSoundLabel');
+  resetSoundBtn = document.getElementById('resetSoundBtn');
+  volHud = document.getElementById('floatingVolumeHud');
+  hudVolIcon = document.getElementById('hudVolIcon');
+  hudVolFill = document.getElementById('hudVolFill');
+  hudVolText = document.getElementById('hudVolText');
+  zenBtn = document.getElementById('zenModeToggleBtn');
+  exitZenPill = document.getElementById('exitZenModePill');
+  studioHubBtn = document.getElementById('reelsStudioHubBtn');
+  studioHubMenu = document.getElementById('reelsStudioHubMenu');
+  closeStudioHubBtn = document.getElementById('closeStudioHubBtn');
+  tabFollowing = document.getElementById('tabFollowing');
+  tabForYou = document.getElementById('tabForYou');
+  reelMoreModal = document.getElementById('reelMoreModal');
+  soundHubDrawer = document.getElementById('soundHubDrawer');
+  chronexAiDrawer = document.getElementById('chronexAiDrawer');
+  creatorProfileDrawer = document.getElementById('creatorProfileDrawer');
+  floatingCreateReelBtn = document.getElementById('floatingCreateReelBtn');
+  reelsSettingsModal = document.getElementById('reelsSettingsModal');
+  openReelsSettingsBtn = document.getElementById('openReelsSettingsBtn');
+  closeReelsSettingsBtn = document.getElementById('closeReelsSettingsBtn');
+  editMyReelsProfileBtn = document.getElementById('editMyReelsProfileBtn');
+  settingAutoScroll = document.getElementById('settingAutoScroll');
+  settingDefaultSound = document.getElementById('settingDefaultSound');
+  settingDoubleTapLike = document.getElementById('settingDoubleTapLike');
+  settingQualityPills = document.querySelectorAll('.settings-quality-pill');
+  avatarModeGeneral = document.getElementById('avatarModeGeneral');
+  avatarModeCustom = document.getElementById('avatarModeCustom');
+  modeCardGeneral = document.getElementById('modeCardGeneral');
+  modeCardCustom = document.getElementById('modeCardCustom');
+  settingsAvatarPreviewImg = document.getElementById('settingsAvatarPreviewImg');
+  settingsAvatarSourceBadge = document.getElementById('settingsAvatarSourceBadge');
+  customReelsAvatarInput = document.getElementById('customReelsAvatarInput');
+  changeReelsAvatarBtn = document.getElementById('changeReelsAvatarBtn');
+  syncGeneralAvatarBtn = document.getElementById('syncGeneralAvatarBtn');
+  avatarUploadStatus = document.getElementById('avatarUploadStatus');
+  settingCreatorName = document.getElementById('settingCreatorName');
+  settingCreatorBio = document.getElementById('settingCreatorBio');
+  saveCreatorProfileSettingsBtn = document.getElementById('saveCreatorProfileSettingsBtn');
+  settingAllowComments = document.getElementById('settingAllowComments');
+  settingAllowDownloads = document.getElementById('settingAllowDownloads');
+  settingShowViews = document.getElementById('settingShowViews');
+  settingResumePlayback = document.getElementById('settingResumePlayback');
+  clearReelsCacheBtn = document.getElementById('clearReelsCacheBtn');
+  pipBtn = document.getElementById('pipToggleBtn');
+  theaterModeBtn = document.getElementById('theaterModeToggleBtn');
+  dockHomeBtn = document.getElementById('mobileDockHomeBtn');
+  dockCreateBtn = document.getElementById('mobileDockCreateBtn');
+  dockActivityBtn = document.getElementById('mobileDockActivityBtn');
+  dockProfileBtn = document.getElementById('mobileDockProfileBtn');
+  mobileDockAvatar = document.getElementById('mobileDockAvatarImg');
+  ptrIndicator = document.getElementById('pullToRefreshIndicator');
+  ptrText = document.getElementById('ptrText');
+  ptrIcon = ptrIndicator?.querySelector('.ptr-spinner-icon') || null;
+  shortcutsModal = document.getElementById('keyboardShortcutsModal');
+  openShortcutsBtn = document.getElementById('openKeyboardShortcutsBtn');
+  closeShortcutsBtn = document.getElementById('closeShortcutsModalBtn');
+  slideUpPanelEl = document.getElementById('reelDetailsSlideUpPanel');
+  categoryDropdownArrow = document.getElementById('categoryDropdownArrow');
+  trendingTagsWrapper = document.getElementById('trendingTagsRibbonWrapper');
+  reelsSearchBtn = document.getElementById('reelsSearchBtn');
+  reelsSearchDrawer = document.getElementById('reelsSearchDrawer');
+  reelsSearchInput = document.getElementById('reelsSearchInput');
+  closeReelsSearchBtn = document.getElementById('closeReelsSearchBtn');
+  closeReelMoreBackdrop = document.getElementById('closeReelMoreBackdrop');
+  closeReelMoreBtn = document.getElementById('closeReelMoreBtn');
+  closeSoundHubBtn = document.getElementById('closeSoundHubBtn');
+  soundHubTrackTitle = document.getElementById('soundHubTrackTitle');
+  soundHubArtistName = document.getElementById('soundHubArtistName');
+  soundHubUsageCount = document.getElementById('soundHubUsageCount');
+  soundHubDisc = document.getElementById('soundHubDisc');
+  useThisSoundDrawerBtn = document.getElementById('useThisSoundDrawerBtn');
+  soundHubPlayPauseBtn = document.getElementById('soundHubPlayPauseBtn');
+  soundHubWaveFill = document.getElementById('soundHubWaveFill');
+  soundHubReelsGrid = document.getElementById('soundHubReelsGrid');
+  shareSoundTopBtn = document.getElementById('shareSoundTopBtn');
+  audioBalanceSlider = document.getElementById('audioBalanceSlider');
+  audioBalanceLabel = document.getElementById('audioBalanceLabel');
+  closeChronexAiBtn = document.getElementById('closeChronexAiBtn');
+  chronexAiSummaryText = document.getElementById('chronexAiSummaryText');
+  chronexAiTagsRow = document.getElementById('chronexAiTagsRow');
+  smartReplyChips = document.getElementById('smartReplyChips');
+  chronexAiQuestionInput = document.getElementById('chronexAiQuestionInput');
+  chronexAiAskBtn = document.getElementById('chronexAiAskBtn');
+  chronexAiAnswerBox = document.getElementById('chronexAiAnswerBox');
+  chronexAiAnswerText = document.getElementById('chronexAiAnswerText');
+  toggleFilterBtn = document.getElementById('toggleFilterBtn');
+  cyberFilterRibbon = document.getElementById('cyberFilterRibbon');
+  closeFilterRibbonBtn = document.getElementById('closeFilterRibbonBtn');
+  shareWhatsAppBtn = document.getElementById('shareWhatsAppBtn');
+  shareTelegramBtn = document.getElementById('shareTelegramBtn');
+  shareTwitterBtn = document.getElementById('shareTwitterBtn');
+  cancelCommentReplyBtn = document.getElementById('cancelCommentReplyBtn');
+  shareWatermarkExportBtn = document.getElementById('shareWatermarkExportBtn');
+  commentInputUserAvatar = document.getElementById('commentInputUserAvatar');
+  commentsQuickEmojis = document.getElementById('commentsQuickEmojis');
+  chronexAiGenCaptionBtn = document.getElementById('chronexAiGenCaptionBtn');
+  personaCardGeneral = document.getElementById('personaCardGeneral');
+  personaCardCustom = document.getElementById('personaCardCustom');
+  personaImgGeneral = document.getElementById('personaImgGeneral');
+  personaImgCustom = document.getElementById('personaImgCustom');
+  personaHandleGeneral = document.getElementById('personaHandleGeneral');
+  personaHandleCustom = document.getElementById('personaHandleCustom');
+  simPreviewVideo = document.getElementById('simPreviewVideo');
+  simPlaceholder = document.getElementById('simPlaceholder');
+  simCreatorAvatar = document.getElementById('simCreatorAvatar');
+  simCreatorHandle = document.getElementById('simCreatorHandle');
+  simCaptionText = document.getElementById('simCaptionText');
+  simSoundLabel = document.getElementById('simSoundLabel');
+  studioThumbBox = document.getElementById('studioThumbBox');
+  studioThumbPreviewImg = document.getElementById('studioThumbPreviewImg');
+  sourceUploadFileBtn = document.getElementById('sourceUploadFileBtn');
+  sourceLiveCamBtn = document.getElementById('sourceLiveCamBtn');
+  liveCameraStudioStage = document.getElementById('liveCameraStudioStage');
+  liveCamStreamVideo = document.getElementById('liveCamStreamVideo');
+  liveCamTimerBadge = document.getElementById('liveCamTimerBadge');
+  liveCamTimerText = document.getElementById('liveCamTimerText');
+  flipLiveCameraBtn = document.getElementById('flipLiveCameraBtn');
+  startLiveRecordBtn = document.getElementById('startLiveRecordBtn');
+  stopLiveRecordBtn = document.getElementById('stopLiveRecordBtn');
+  enablePollStickerCheckbox = document.getElementById('enablePollStickerCheckbox');
+  pollInputsContainer = document.getElementById('pollInputsContainer');
+  keepOriginalQualityCb = document.getElementById('keepOriginalQuality');
+  closeProfileBtn = document.getElementById('closeProfileBtn');
+  closeProfileBackdrop = document.getElementById('closeProfileBackdrop');
+  shareProfileTopBtn = document.getElementById('shareProfileTopBtn');
+  profileFollowBtn = document.getElementById('profileFollowBtn');
+  profileMessageBtn = document.getElementById('profileMessageBtn');
+  profileCopyLinkBtn = document.getElementById('profileCopyLinkBtn');
+  profileReelsGrid = document.getElementById('profileReelsGrid');
+  profilePicsGrid = document.getElementById('profilePicsGrid');
+  profileLikedGrid = document.getElementById('profileLikedGrid');
+  profileSavedGrid = document.getElementById('profileSavedGrid');
+  picLightboxModal = document.getElementById('picLightboxModal');
+  closeLightboxBtn = document.getElementById('closeLightboxBtn');
+  closeLightboxBackdrop = document.getElementById('closeLightboxBackdrop');
+  lightboxImg = document.getElementById('lightboxImg');
+  lightboxCaption = document.getElementById('lightboxCaption');
+}
+
+// DOM Elements (resolved only when authorized Reels stage mounts)
+let reelsFeed = null;
+let reelsLoadingState = null;
+let globalSoundToggle = null;
+let openUploadModalBtn = null;
+let uploadReelModal = null;
+let closeUploadModalBtn = null;
+let cancelUploadBtn = null;
+let uploadReelForm = null;
+let reelVideoInput = null;
+let reelDropzone = null;
+let reelDropzonePrompt = null;
+let reelPreviewContainer = null;
+let reelPreviewVideo = null;
+let reelDurationBadge = null;
+let removeVideoBtn = null;
+let submitReelBtn = null;
+let reelUploadProgressWrapper = null;
+let reelProgressBarFill = null;
+let reelProgressPercent = null;
+let reelProgressVault = null;
+let reelCaptionInput = null;
+let reelCaptionCounter = null;
+let keepOriginalQuality = null;
+let commentsModal = null;
+let commentsBackdrop = null;
+let closeCommentsBtn = null;
+let commentsList = null;
+let commentForm = null;
+let commentTextInput = null;
+let commentsCountHeader = null;
+let heartBurst = null;
+let reelsNotif = document.getElementById('reelsNotif');
+let shareReelModal = null;
+let closeShareModalBtn = null;
+let shareCopyLinkBtn = null;
+let shareNativeBtn = null;
+let shareSendInChatBtn = null;
+let shareDownloadBtn = null;
+let shareLinkInput = null;
+let shareQuickCopyBtn = null;
+let prevReelBtn = null;
+let nextReelBtn = null;
+let soundsLibraryModal = null;
+let openSoundLibraryBtn = null;
+let closeSoundsLibraryBtn = null;
+let soundsListContainer = null;
+let selectedSoundLabel = null;
+let resetSoundBtn = null;
+let volHud = null;
+let hudVolIcon = null;
+let hudVolFill = null;
+let hudVolText = null;
+let zenBtn = null;
+let exitZenPill = null;
+let studioHubBtn = null;
+let studioHubMenu = null;
+let closeStudioHubBtn = null;
+let tabFollowing = null;
+let tabForYou = null;
+let reelMoreModal = null;
+let closeReelMoreBackdrop = null;
+let closeReelMoreBtn = null;
+let soundHubDrawer = null;
+let closeSoundHubBtn = null;
+let soundHubTrackTitle = null;
+let soundHubArtistName = null;
+let soundHubUsageCount = null;
+let soundHubDisc = null;
+let useThisSoundDrawerBtn = null;
+let soundHubPlayPauseBtn = null;
+let soundHubWaveFill = null;
+let soundHubReelsGrid = null;
+let shareSoundTopBtn = null;
+let audioBalanceSlider = null;
+let audioBalanceLabel = null;
+let chronexAiDrawer = null;
+let closeChronexAiBtn = null;
+let chronexAiSummaryText = null;
+let chronexAiTagsRow = null;
+let smartReplyChips = null;
+let chronexAiQuestionInput = null;
+let chronexAiAskBtn = null;
+let chronexAiAnswerBox = null;
+let chronexAiAnswerText = null;
+let toggleFilterBtn = null;
+let cyberFilterRibbon = null;
+let closeFilterRibbonBtn = null;
+let shareWhatsAppBtn = null;
+let shareTelegramBtn = null;
+let shareTwitterBtn = null;
+let cancelCommentReplyBtn = null;
+let shareWatermarkExportBtn = null;
+let commentInputUserAvatar = null;
+let commentsQuickEmojis = null;
+let floatingCreateReelBtn = null;
+let chronexAiGenCaptionBtn = null;
+let personaCardGeneral = null;
+let personaCardCustom = null;
+let personaImgGeneral = null;
+let personaImgCustom = null;
+let personaHandleGeneral = null;
+let personaHandleCustom = null;
+let simPreviewVideo = null;
+let simPlaceholder = null;
+let simCreatorAvatar = null;
+let simCreatorHandle = null;
+let simCaptionText = null;
+let simSoundLabel = null;
+let studioThumbBox = null;
+let studioThumbPreviewImg = null;
+let sourceUploadFileBtn = null;
+let sourceLiveCamBtn = null;
+let liveCameraStudioStage = null;
+let liveCamStreamVideo = null;
+let liveCamTimerBadge = null;
+let liveCamTimerText = null;
+let flipLiveCameraBtn = null;
+let startLiveRecordBtn = null;
+let stopLiveRecordBtn = null;
+let enablePollStickerCheckbox = null;
+let pollInputsContainer = null;
+let keepOriginalQualityCb = null;
+let creatorProfileDrawer = null;
+let closeProfileBtn = null;
+let closeProfileBackdrop = null;
+let shareProfileTopBtn = null;
+let profileFollowBtn = null;
+let profileMessageBtn = null;
+let profileCopyLinkBtn = null;
+let profileReelsGrid = null;
+let profilePicsGrid = null;
+let profileLikedGrid = null;
+let profileSavedGrid = null;
+let picLightboxModal = null;
+let closeLightboxBtn = null;
+let closeLightboxBackdrop = null;
+let lightboxImg = null;
+let lightboxCaption = null;
+let reelsSettingsModal = null;
+let openReelsSettingsBtn = null;
+let closeReelsSettingsBtn = null;
+let editMyReelsProfileBtn = null;
+let settingAutoScroll = null;
+let settingDefaultSound = null;
+let settingDoubleTapLike = null;
+let settingQualityPills = null;
+let avatarModeGeneral = null;
+let avatarModeCustom = null;
+let modeCardGeneral = null;
+let modeCardCustom = null;
+let settingsAvatarPreviewImg = null;
+let settingsAvatarSourceBadge = null;
+let customReelsAvatarInput = null;
+let changeReelsAvatarBtn = null;
+let syncGeneralAvatarBtn = null;
+let avatarUploadStatus = null;
+let settingCreatorName = null;
+let settingCreatorBio = null;
+let saveCreatorProfileSettingsBtn = null;
+let settingAllowComments = null;
+let settingAllowDownloads = null;
+let settingShowViews = null;
+let settingResumePlayback = null;
+let clearReelsCacheBtn = null;
+let pipBtn = null;
+let theaterModeBtn = null;
+let dockHomeBtn = null;
+let dockCreateBtn = null;
+let dockActivityBtn = null;
+let dockProfileBtn = null;
+let mobileDockAvatar = null;
+let ptrIndicator = null;
+let ptrText = null;
+let ptrIcon = null;
+let shortcutsModal = null;
+let openShortcutsBtn = null;
+let closeShortcutsBtn = null;
+let slideUpPanelEl = null;
+let categoryDropdownArrow = null;
+let trendingTagsWrapper = null;
+let reelsSearchBtn = null;
+let reelsSearchDrawer = null;
+let reelsSearchInput = null;
+let closeReelsSearchBtn = null;
 
 // Toast Notification
 function showToast(message, duration = 3000) {
@@ -419,69 +916,54 @@ export function generateVideoThumbnail(file, seekTime = 1.0) {
 }
 
 // Authentication Sync & Reels Profile Hydration
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    currentUser = user;
-    myUID = user.uid;
-    myUsername = user.displayName || user.email?.split('@')[0] || `user_${myUID.substring(0, 5)}`;
-    generalProfilePic = user.photoURL || 'favicon.png';
-    myProfilePic = generalProfilePic;
+function bindAuthStateListener() {
+  if (!auth || !onAuthStateChanged) return;
+  onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      currentUser = user;
+      myUID = user.uid;
+      myUsername = user.displayName || user.email?.split('@')[0] || `user_${myUID.substring(0, 5)}`;
+      generalProfilePic = user.photoURL || 'favicon.png';
+      myProfilePic = generalProfilePic;
 
-    // Fetch user Firestore record for Reels preferences and avatar choice
-    try {
-      const userSnap = await getDoc(doc(db, 'users', user.uid));
-      if (userSnap.exists()) {
-        const udata = userSnap.data();
-        if (udata.profilePic || udata.profilePicUrl || udata.photoURL) {
-          generalProfilePic = udata.profilePic || udata.profilePicUrl || udata.photoURL;
+      // Hydrate local-first creator profile & avatar preferences from localStorage (R5)
+      try {
+        const localProfile = JSON.parse(localStorage.getItem('camshot_creator_profile') || '{}');
+        if (localProfile.customReelsAvatar) {
+          customReelsAvatar = localProfile.customReelsAvatar;
         }
-        if (udata.reelsAvatar) {
-          customReelsAvatar = udata.reelsAvatar;
+        if (localProfile.useCustomReelsAvatar !== undefined) {
+          useCustomReelsAvatar = Boolean(localProfile.useCustomReelsAvatar);
         }
-        if (udata.useCustomReelsAvatar !== undefined) {
-          useCustomReelsAvatar = Boolean(udata.useCustomReelsAvatar);
-        }
-        if (udata.reelsCreatorName) {
-          myCreatorName = udata.reelsCreatorName;
+        if (localProfile.myCreatorName) {
+          myCreatorName = localProfile.myCreatorName;
           myUsername = myCreatorName;
         }
-        if (udata.reelsCreatorBio) {
-          myCreatorBio = udata.reelsCreatorBio;
+        if (localProfile.myCreatorBio) {
+          myCreatorBio = localProfile.myCreatorBio;
         }
-        if (udata.reelsSettings) {
-          reelsSettings = { ...reelsSettings, ...udata.reelsSettings };
-        }
-        if (udata.tokens !== undefined) {
-          userTokenBalance = Number(udata.tokens);
-        } else {
-          userTokenBalance = 2000;
-          setDoc(doc(db, 'users', user.uid), { tokens: 2000 }, { merge: true }).catch(() => {});
-        }
-        localStorage.setItem('nex_user_tokens', String(userTokenBalance));
+      } catch (_) {}
 
-        // Apply chosen avatar mode
-        if (useCustomReelsAvatar && customReelsAvatar) {
-          myProfilePic = customReelsAvatar;
-        } else {
-          myProfilePic = generalProfilePic;
-        }
+      // Apply chosen avatar mode locally
+      if (useCustomReelsAvatar && customReelsAvatar) {
+        myProfilePic = customReelsAvatar;
+      } else {
+        myProfilePic = generalProfilePic;
       }
-    } catch (dbErr) {
-      console.warn('[REELS] Could not fetch profile document:', dbErr.message);
-    }
 
-    syncSettingsUI();
-  } else {
-    currentUser = null;
-    myUID = null;
-  }
-});
+      syncSettingsUI();
+    } else {
+      currentUser = null;
+      myUID = null;
+    }
+  });
+}
 
 // Floating Volume HUD Controller
-const volHud = document.getElementById('floatingVolumeHud');
-const hudVolIcon = document.getElementById('hudVolIcon');
-const hudVolFill = document.getElementById('hudVolFill');
-const hudVolText = document.getElementById('hudVolText');
+// [deferred to initReelsStageBindings] volHud
+// [deferred to initReelsStageBindings] hudVolIcon
+// [deferred to initReelsStageBindings] hudVolFill
+// [deferred to initReelsStageBindings] hudVolText
 let volHudTimer = null;
 
 function showVolumeHud(muted, volume = 1) {
@@ -514,8 +996,8 @@ function triggerSeekAnimation(direction) {
 }
 
 // Clean Screen / Zen Mode (Immersive View) Controller
-const zenBtn = document.getElementById('zenModeToggleBtn');
-const exitZenPill = document.getElementById('exitZenModePill');
+// [deferred to initReelsStageBindings] zenBtn
+// [deferred to initReelsStageBindings] exitZenPill
 
 function toggleZenMode(forceState) {
   const isZen = forceState !== undefined ? forceState : !document.body.classList.contains('zen-mode-active');
@@ -529,77 +1011,8 @@ function toggleZenMode(forceState) {
   if (navigator.vibrate) navigator.vibrate(20);
 }
 
-if (zenBtn) zenBtn.addEventListener('click', () => toggleZenMode());
-if (exitZenPill) exitZenPill.addEventListener('click', () => toggleZenMode(false));
-
-// CamShot Studio Tools Popover Controller
-const studioHubBtn = document.getElementById('reelsStudioHubBtn');
-const studioHubMenu = document.getElementById('reelsStudioHubMenu');
-const closeStudioHubBtn = document.getElementById('closeStudioHubBtn');
-
-if (studioHubBtn && studioHubMenu) {
-  studioHubBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const isVisible = studioHubMenu.style.display !== 'none';
-    studioHubMenu.style.display = isVisible ? 'none' : 'block';
-    if (!isVisible && navigator.vibrate) navigator.vibrate(15);
-  });
-
-  closeStudioHubBtn?.addEventListener('click', () => {
-    studioHubMenu.style.display = 'none';
-  });
-
-  // Auto-dismiss menu when any tool inside is clicked
-  studioHubMenu.querySelectorAll('.studio-tool-item').forEach((item) => {
-    item.addEventListener('click', () => {
-      studioHubMenu.style.display = 'none';
-    });
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#reelsStudioHubMenu') && !e.target.closest('#reelsStudioHubBtn')) {
-      studioHubMenu.style.display = 'none';
-    }
-  });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      studioHubMenu.style.display = 'none';
-    }
-  });
-}
 
 // Sound Toggle Handler
-if (globalSoundToggle) {
-  // Sync initial sound icon with setting
-  const initialIcon = globalSoundToggle.querySelector('i');
-  if (initialIcon) {
-    initialIcon.className = isGlobalMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
-  }
-
-  globalSoundToggle.addEventListener('click', () => {
-    isGlobalMuted = !isGlobalMuted;
-    const icon = globalSoundToggle.querySelector('i');
-    if (isGlobalMuted) {
-      icon.className = 'fa-solid fa-volume-xmark';
-      showToast('Muted');
-    } else {
-      icon.className = 'fa-solid fa-volume-high';
-      showToast('Unmuted');
-    }
-
-    showVolumeHud(isGlobalMuted);
-
-    // Update all playing reel videos
-    document.querySelectorAll('.reel-video').forEach((v) => {
-      v.muted = isGlobalMuted;
-    });
-
-    if (currentPlayingSoundAudio) {
-      currentPlayingSoundAudio.muted = isGlobalMuted;
-    }
-  });
-}
 
 // ══════════════════════════════════════════════════
 // REAL-TIME AUDIO VISUALIZER & PREDICTIVE PRELOADING
@@ -661,6 +1074,586 @@ function stopAiAudioVisualizer(card) {
   }
 }
 
+// ══════════════════════════════════════════════════
+// LOCAL TIKTOK-STYLE WATCH-SECONDS & ENGAGEMENT ENGINE
+// Zero extra Firestore writes • Persisted in nex_reels_algo_signals_v1
+// ══════════════════════════════════════════════════
+const REELS_ALGO_SIGNALS_KEY = 'nex_reels_algo_signals_v1';
+const REELS_ALGO_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'this', 'that', 'you', 'are', 'now', 'was',
+  'were', 'been', 'have', 'has', 'had', 'not', 'but', 'all', 'your', 'our',
+  'who', 'out', 'can', 'what', 'how', 'new', 'live', 'video', 'reel', 'reels',
+  'original', 'audio', 'camshot', 'nexchat', 'into', 'from', 'just', 'more',
+  'below', 'here', 'there', 'when', 'where', 'why', 'will', 'about', 'drop'
+]);
+
+function normalizeAlgoAuthorName(name) {
+  return String(name || '').replace(/^@/, '').trim();
+}
+
+function normalizeAlgoSoundTitle(sound) {
+  return String(sound || '').trim();
+}
+
+function extractReelKeywords(reel) {
+  if (!reel || typeof reel !== 'object') return [];
+  const tokenWeights = new Map();
+  const addToken = (raw, weight) => {
+    const clean = String(raw || '').toLowerCase().replace(/^#+/, '').replace(/[^a-z0-9_]/g, '');
+    if (!clean || clean.length < 2 || /^\d+$/.test(clean) || REELS_ALGO_STOP_WORDS.has(clean)) return;
+    const prev = tokenWeights.get(clean) || 0;
+    if (weight > prev) tokenWeights.set(clean, weight);
+  };
+
+  if (Array.isArray(reel.tags)) {
+    reel.tags.forEach(t => addToken(t, 1.5));
+  }
+
+  const caption = String(reel.caption || '');
+  const hashtags = caption.match(/#[a-zA-Z0-9_]+/g) || [];
+  hashtags.forEach(tag => addToken(tag, 1.5));
+
+  const captionWords = caption.toLowerCase().split(/[^a-z0-9_]+/);
+  captionWords.forEach(w => {
+    if (w.length >= 3) addToken(w, 1.0);
+  });
+
+  const soundWords = String(reel.sound || '').toLowerCase().split(/[^a-z0-9_]+/);
+  soundWords.forEach(w => {
+    if (w.length >= 3) addToken(w, 0.8);
+  });
+
+  return Array.from(tokenWeights.entries()).map(([token, weight]) => ({ token, weight }));
+}
+
+function createEmptyAlgoSignals() {
+  return {
+    version: 1,
+    reels: {},
+    authorWatchSec: {},
+    authorLikes: {},
+    authorSkips: {},
+    soundWatchSec: {},
+    soundLikes: {},
+    tagWeights: {},
+    updatedAt: Date.now()
+  };
+}
+
+function createEmptyReelSignalEntry() {
+  return {
+    dwellSec: 0,
+    lastSessionSec: 0,
+    durationSec: 0,
+    maxProgressSec: 0,
+    completionRatio: 0,
+    completedCount: 0,
+    replayCount: 0,
+    fastSkipCount: 0,
+    liked: false,
+    bookmarked: false,
+    shared: false,
+    commented: false,
+    lastViewedAt: 0
+  };
+}
+
+const ReelsAlgoTelemetry = (() => {
+  let _cache = null;
+  let _lastSerialized = undefined;
+  let _dirty = false;
+  let _lastPersistMs = 0;
+  const _activeSessions = new Map();
+
+  function safeGetRaw() {
+    try {
+      return typeof localStorage !== 'undefined' ? localStorage.getItem(REELS_ALGO_SIGNALS_KEY) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeSetRaw(val) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(REELS_ALGO_SIGNALS_KEY, val);
+      }
+    } catch (_) {}
+  }
+
+  function parseSignals(raw) {
+    const base = createEmptyAlgoSignals();
+    if (!raw) return base;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return base;
+      return {
+        version: 1,
+        reels: (parsed.reels && typeof parsed.reels === 'object') ? parsed.reels : {},
+        authorWatchSec: (parsed.authorWatchSec && typeof parsed.authorWatchSec === 'object') ? parsed.authorWatchSec : {},
+        authorLikes: (parsed.authorLikes && typeof parsed.authorLikes === 'object') ? parsed.authorLikes : {},
+        authorSkips: (parsed.authorSkips && typeof parsed.authorSkips === 'object') ? parsed.authorSkips : {},
+        soundWatchSec: (parsed.soundWatchSec && typeof parsed.soundWatchSec === 'object') ? parsed.soundWatchSec : {},
+        soundLikes: (parsed.soundLikes && typeof parsed.soundLikes === 'object') ? parsed.soundLikes : {},
+        tagWeights: (parsed.tagWeights && typeof parsed.tagWeights === 'object') ? parsed.tagWeights : {},
+        updatedAt: Number(parsed.updatedAt) || Date.now()
+      };
+    } catch (_) {
+      return base;
+    }
+  }
+
+  function ensureLoaded() {
+    const raw = safeGetRaw();
+    if (_cache && _dirty && raw === _lastSerialized) {
+      return _cache;
+    }
+    if (!_cache || raw !== _lastSerialized) {
+      _cache = parseSignals(raw);
+      _lastSerialized = raw;
+      _dirty = false;
+    }
+    return _cache;
+  }
+
+  function pruneIfNeeded(signals) {
+    const reelIds = Object.keys(signals.reels);
+    if (reelIds.length > 500) {
+      reelIds
+        .sort((a, b) => (signals.reels[a]?.lastViewedAt || 0) - (signals.reels[b]?.lastViewedAt || 0))
+        .slice(0, reelIds.length - 500)
+        .forEach(id => { delete signals.reels[id]; });
+    }
+    const tagKeys = Object.keys(signals.tagWeights);
+    if (tagKeys.length > 400) {
+      tagKeys
+        .sort((a, b) => Math.abs(signals.tagWeights[a] || 0) - Math.abs(signals.tagWeights[b] || 0))
+        .slice(0, tagKeys.length - 400)
+        .forEach(k => { delete signals.tagWeights[k]; });
+    }
+  }
+
+  function persist(force = false) {
+    if (!_cache) return;
+    const now = Date.now();
+    if (!force && now - _lastPersistMs < 1000) {
+      _dirty = true;
+      return;
+    }
+    _cache.updatedAt = now;
+    pruneIfNeeded(_cache);
+    const serialized = JSON.stringify(_cache);
+    safeSetRaw(serialized);
+    _lastSerialized = serialized;
+    _lastPersistMs = now;
+    _dirty = false;
+  }
+
+  function ensureReelEntry(signals, reelId) {
+    if (!signals.reels[reelId] || typeof signals.reels[reelId] !== 'object') {
+      signals.reels[reelId] = createEmptyReelSignalEntry();
+    }
+    return signals.reels[reelId];
+  }
+
+  function findReelMeta(reelId) {
+    if (!reelId) return null;
+    if (Array.isArray(allLoadedReels)) {
+      const found = allLoadedReels.find(r => r && r.id === reelId);
+      if (found) return found;
+    }
+    if (typeof SEED_REELS !== 'undefined' && Array.isArray(SEED_REELS)) {
+      const seed = SEED_REELS.find(r => r && r.id === reelId);
+      if (seed) return seed;
+    }
+    return null;
+  }
+
+  function addMapValue(mapObj, key, delta) {
+    if (!key || !Number.isFinite(delta) || delta === 0) return;
+    const next = Math.round(((Number(mapObj[key]) || 0) + delta) * 1000) / 1000;
+    mapObj[key] = next;
+  }
+
+  function applyWatchAffinity(signals, meta, watchDeltaSec, replayBonus = 0) {
+    const author = normalizeAlgoAuthorName(meta?.authorName);
+    const sound = normalizeAlgoSoundTitle(meta?.sound);
+    const keywords = extractReelKeywords(meta);
+    const effectiveSec = watchDeltaSec + replayBonus * 4;
+
+    if (effectiveSec > 0) {
+      if (author) addMapValue(signals.authorWatchSec, author, effectiveSec);
+      if (sound) addMapValue(signals.soundWatchSec, sound, effectiveSec);
+      const tagGain = Math.min(8, effectiveSec * 0.25);
+      keywords.forEach(({ token, weight }) => {
+        addMapValue(signals.tagWeights, token, tagGain * weight);
+      });
+    }
+  }
+
+  function applySkipPenalty(signals, meta) {
+    const author = normalizeAlgoAuthorName(meta?.authorName);
+    const keywords = extractReelKeywords(meta);
+    if (author) addMapValue(signals.authorSkips, author, 1);
+    keywords.forEach(({ token, weight }) => {
+      const next = Math.max(-10, (Number(signals.tagWeights[token]) || 0) - 0.5 * weight);
+      signals.tagWeights[token] = Math.round(next * 1000) / 1000;
+    });
+  }
+
+  function recordWatchSignal(reelOrId, signalUpdate = {}) {
+    const signals = ensureLoaded();
+    const isObj = reelOrId && typeof reelOrId === 'object';
+    const reelId = String(isObj ? (reelOrId.id || signalUpdate.reelId || '') : (reelOrId || signalUpdate.reelId || '')).trim();
+    if (!reelId) return getSignals();
+
+    const storedMeta = findReelMeta(reelId) || {};
+    const meta = {
+      ...storedMeta,
+      ...(isObj ? reelOrId : {}),
+      ...(signalUpdate && typeof signalUpdate === 'object' ? signalUpdate : {}),
+      id: reelId
+    };
+
+    const entry = ensureReelEntry(signals, reelId);
+    entry.lastViewedAt = Date.now();
+
+    const rawDelta = signalUpdate.deltaSec ?? signalUpdate.addDwellSec ?? signalUpdate.dwellSec ?? signalUpdate.watchedSec ?? 0;
+    const addDwell = Math.max(0, Number(rawDelta) || 0);
+    const dur = Number(signalUpdate.durationSec ?? signalUpdate.duration ?? meta.duration ?? entry.durationSec ?? 0);
+    if (Number.isFinite(dur) && dur > 0) {
+      entry.durationSec = Math.round(dur * 1000) / 1000;
+    }
+
+    if (addDwell > 0) {
+      entry.dwellSec = Math.round(((entry.dwellSec || 0) + addDwell) * 1000) / 1000;
+      entry.lastSessionSec = Math.round(addDwell * 1000) / 1000;
+    }
+
+    if (typeof signalUpdate.maxProgressSec === 'number' && Number.isFinite(signalUpdate.maxProgressSec)) {
+      entry.maxProgressSec = Math.max(entry.maxProgressSec || 0, signalUpdate.maxProgressSec);
+    } else if (addDwell > 0 && entry.durationSec > 0) {
+      entry.maxProgressSec = Math.min(entry.durationSec, Math.max(entry.maxProgressSec || 0, addDwell));
+    }
+
+    if (typeof signalUpdate.completionRatio === 'number' && Number.isFinite(signalUpdate.completionRatio)) {
+      entry.completionRatio = Math.max(entry.completionRatio || 0, Math.min(1, Math.max(0, signalUpdate.completionRatio)));
+    } else if (entry.durationSec > 0) {
+      const progressRef = Math.max(entry.maxProgressSec || 0, Math.min(entry.durationSec, entry.dwellSec || 0));
+      entry.completionRatio = Math.max(entry.completionRatio || 0, Math.min(1, Math.round((progressRef / entry.durationSec) * 1000) / 1000));
+    }
+
+    if (signalUpdate.completed === true || (entry.completionRatio >= 0.9 && addDwell > 0 && entry.completedCount === 0)) {
+      entry.completedCount = (entry.completedCount || 0) + 1;
+      entry.completionRatio = 1;
+    }
+
+    let replayAdded = 0;
+    if (typeof signalUpdate.replayCount === 'number' && signalUpdate.replayCount > 0) {
+      replayAdded = Math.floor(signalUpdate.replayCount);
+      entry.replayCount = (entry.replayCount || 0) + replayAdded;
+    } else if (signalUpdate.replayed === true) {
+      replayAdded = 1;
+      entry.replayCount = (entry.replayCount || 0) + 1;
+    }
+
+    const author = normalizeAlgoAuthorName(meta.authorName);
+    const sound = normalizeAlgoSoundTitle(meta.sound);
+    const keywords = extractReelKeywords(meta);
+
+    if (typeof signalUpdate.liked === 'boolean') {
+      if (signalUpdate.liked && !entry.liked) {
+        if (author) addMapValue(signals.authorLikes, author, 1);
+        if (sound) addMapValue(signals.soundLikes, sound, 1);
+        keywords.forEach(({ token, weight }) => addMapValue(signals.tagWeights, token, 2.5 * weight));
+      } else if (!signalUpdate.liked && entry.liked) {
+        if (author) signals.authorLikes[author] = Math.max(0, (signals.authorLikes[author] || 0) - 1);
+        if (sound) signals.soundLikes[sound] = Math.max(0, (signals.soundLikes[sound] || 0) - 1);
+      }
+      entry.liked = signalUpdate.liked;
+    }
+
+    if (typeof signalUpdate.bookmarked === 'boolean') {
+      if (signalUpdate.bookmarked && !entry.bookmarked) {
+        if (author) addMapValue(signals.authorWatchSec, author, 6);
+        keywords.forEach(({ token, weight }) => addMapValue(signals.tagWeights, token, 2.0 * weight));
+      }
+      entry.bookmarked = signalUpdate.bookmarked;
+    }
+
+    if (typeof signalUpdate.shared === 'boolean') {
+      if (signalUpdate.shared && !entry.shared) {
+        if (author) addMapValue(signals.authorWatchSec, author, 8);
+        if (sound) addMapValue(signals.soundWatchSec, sound, 5);
+        keywords.forEach(({ token, weight }) => addMapValue(signals.tagWeights, token, 3.0 * weight));
+      }
+      entry.shared = signalUpdate.shared;
+    }
+
+    if (typeof signalUpdate.commented === 'boolean') {
+      if (signalUpdate.commented && !entry.commented) {
+        if (author) addMapValue(signals.authorWatchSec, author, 5);
+        keywords.forEach(({ token, weight }) => addMapValue(signals.tagWeights, token, 1.5 * weight));
+      }
+      entry.commented = signalUpdate.commented;
+    }
+
+    const isExplicitSkip = signalUpdate.skipped === true || signalUpdate.fastSkip === true;
+    const isImplicitShortSkip = (
+      signalUpdate.skipped !== false &&
+      !signalUpdate.completed &&
+      !signalUpdate.liked &&
+      !signalUpdate.replayed &&
+      replayAdded === 0 &&
+      addDwell > 0 &&
+      addDwell < 1.5 &&
+      entry.dwellSec < 1.5
+    );
+
+    if (isExplicitSkip || isImplicitShortSkip) {
+      entry.fastSkipCount = (entry.fastSkipCount || 0) + 1;
+      applySkipPenalty(signals, meta);
+    } else if (addDwell > 0 || replayAdded > 0) {
+      applyWatchAffinity(signals, meta, addDwell, replayAdded);
+    }
+
+    persist(true);
+    return getSignals();
+  }
+
+  function recordEngagement(reelId, field, value = true) {
+    if (!reelId) return;
+    recordWatchSignal(reelId, { [field]: Boolean(value), skipped: false });
+  }
+
+  function getOrCreateSession(card, reel, videoEl) {
+    if (!card || !reel?.id) return null;
+    let session = _activeSessions.get(card);
+    if (!session) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      session = {
+        reel,
+        videoEl,
+        enteredAtMs: now,
+        lastTickMs: now,
+        lastVideoTime: Number(videoEl?.currentTime || 0),
+        sessionDwellSec: 0,
+        passCompleted: false,
+        anyCompletedInSession: false,
+        isPlaying: Boolean(videoEl && !videoEl.paused)
+      };
+      _activeSessions.set(card, session);
+    } else {
+      session.reel = reel;
+      if (videoEl) session.videoEl = videoEl;
+    }
+    return session;
+  }
+
+  function accumulateTime(session, deltaSec, curTime, dur, allowCompletion = true) {
+    if (!session || !session.reel?.id) return;
+    const signals = ensureLoaded();
+    const entry = ensureReelEntry(signals, session.reel.id);
+    entry.lastViewedAt = Date.now();
+
+    if (deltaSec > 0) {
+      session.sessionDwellSec += deltaSec;
+      entry.dwellSec = Math.round(((entry.dwellSec || 0) + deltaSec) * 1000) / 1000;
+      entry.lastSessionSec = Math.round(session.sessionDwellSec * 1000) / 1000;
+      if (entry.dwellSec >= 1.5 || session.sessionDwellSec >= 1.5) {
+        applyWatchAffinity(signals, session.reel, deltaSec, 0);
+      }
+    }
+
+    if (Number.isFinite(dur) && dur > 0) {
+      entry.durationSec = Math.round(dur * 1000) / 1000;
+      if (Number.isFinite(curTime) && curTime >= 0) {
+        entry.maxProgressSec = Math.min(dur, Math.max(entry.maxProgressSec || 0, curTime));
+      }
+      const ratio = Math.min(1, Math.max(0, (entry.maxProgressSec || 0) / dur));
+      entry.completionRatio = Math.max(entry.completionRatio || 0, Math.round(ratio * 1000) / 1000);
+
+      const passRatio = (Number.isFinite(curTime) && curTime >= 0) ? Math.min(1, curTime / dur) : 0;
+      if (passRatio < 0.85) {
+        session.justEnded = false;
+      }
+      if (allowCompletion && !session.justEnded && !session.passCompleted && passRatio >= 0.9) {
+        session.passCompleted = true;
+        session.anyCompletedInSession = true;
+        if ((entry.completedCount || 0) >= 1) {
+          entry.replayCount = (entry.replayCount || 0) + 1;
+          applyWatchAffinity(signals, session.reel, 0, 1);
+        }
+        entry.completedCount = (entry.completedCount || 0) + 1;
+      }
+    }
+  }
+
+  function onSlideEnter(card, videoEl) {
+    if (!card || _activeSessions.has(card)) return;
+    const reel = card._reelMeta || findReelMeta(card.dataset?.reelId);
+    if (!reel) return;
+    getOrCreateSession(card, reel, videoEl);
+  }
+
+  function onVideoPlay(card, reel, videoEl) {
+    const resolvedReel = reel || card?._reelMeta || findReelMeta(card?.dataset?.reelId);
+    const session = getOrCreateSession(card, resolvedReel, videoEl);
+    if (!session) return;
+    session.isPlaying = true;
+    session.lastTickMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    session.lastVideoTime = Number(videoEl?.currentTime || 0);
+  }
+
+  function onVideoPause(card, reel, videoEl) {
+    const session = _activeSessions.get(card);
+    if (!session) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (session.isPlaying) {
+      const wallDelta = Math.min(2.0, Math.max(0, (now - session.lastTickMs) / 1000));
+      accumulateTime(session, wallDelta, Number(videoEl?.currentTime || 0), Number(videoEl?.duration || 0));
+      persist(true);
+    }
+    session.isPlaying = false;
+    session.lastTickMs = now;
+  }
+
+  function onVideoTimeUpdate(card, reel, videoEl, isScrubbing = false) {
+    const resolvedReel = reel || card?._reelMeta || findReelMeta(card?.dataset?.reelId);
+    const session = getOrCreateSession(card, resolvedReel, videoEl);
+    if (!session) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const curTime = Number(videoEl?.currentTime || 0);
+    const dur = Number(videoEl?.duration || 0);
+    const wallDelta = (session.isPlaying || !videoEl?.paused)
+      ? Math.min(2.0, Math.max(0, (now - session.lastTickMs) / 1000))
+      : 0;
+    const videoDelta = (!isScrubbing && !videoEl?.seeking) ? (curTime - session.lastVideoTime) : 0;
+    const deltaSec = (wallDelta >= 0.05)
+      ? wallDelta
+      : (videoDelta > 0 && videoDelta <= 60 ? videoDelta : wallDelta);
+
+    session.lastTickMs = now;
+    session.lastVideoTime = curTime;
+    accumulateTime(session, deltaSec, curTime, dur);
+    persist(false);
+  }
+
+  function onVideoEnded(card, reel, videoEl) {
+    const resolvedReel = reel || card?._reelMeta || findReelMeta(card?.dataset?.reelId);
+    const session = getOrCreateSession(card, resolvedReel, videoEl);
+    if (!session) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dur = Number(videoEl?.duration || 0);
+    const wallDelta = session.isPlaying ? Math.min(2.0, Math.max(0, (now - session.lastTickMs) / 1000)) : 0;
+    accumulateTime(session, wallDelta, dur > 0 ? dur : Number(videoEl?.currentTime || 0), dur, false);
+
+    const signals = ensureLoaded();
+    const entry = ensureReelEntry(signals, session.reel.id);
+    entry.completionRatio = 1;
+    if (dur > 0) entry.maxProgressSec = Math.max(entry.maxProgressSec || 0, dur);
+
+    if (!session.passCompleted) {
+      if ((entry.completedCount || 0) >= 1) {
+        entry.replayCount = (entry.replayCount || 0) + 1;
+        applyWatchAffinity(signals, session.reel, 0, 1);
+      }
+      entry.completedCount = (entry.completedCount || 0) + 1;
+    }
+
+    session.passCompleted = false;
+    session.justEnded = true;
+    session.anyCompletedInSession = true;
+    session.lastVideoTime = 0;
+    session.lastTickMs = now;
+    persist(true);
+  }
+
+  function onSlideExit(card, videoEl) {
+    const session = _activeSessions.get(card);
+    if (!session) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const vid = videoEl || session.videoEl;
+    if (session.isPlaying || (vid && !vid.paused)) {
+      const wallDelta = Math.min(2.0, Math.max(0, (now - session.lastTickMs) / 1000));
+      accumulateTime(session, wallDelta, Number(vid?.currentTime || 0), Number(vid?.duration || 0), !session.justEnded);
+    }
+
+    const signals = ensureLoaded();
+    const entry = ensureReelEntry(signals, session.reel.id);
+    if (
+      session.sessionDwellSec > 0 &&
+      session.sessionDwellSec < 1.5 &&
+      !session.anyCompletedInSession &&
+      !entry.liked &&
+      !entry.bookmarked
+    ) {
+      entry.fastSkipCount = (entry.fastSkipCount || 0) + 1;
+      applySkipPenalty(signals, session.reel);
+    } else if (session.sessionDwellSec > 0 && session.sessionDwellSec < 1.5 && !entry.liked) {
+      // Sub-1.5s dwell without prior affinity still shouldn't boost author/tags
+    } else if (session.sessionDwellSec >= 1.5 && entry.dwellSec === session.sessionDwellSec) {
+      // Ensure short boundary session watch seconds get credited if threshold just crossed on exit
+      applyWatchAffinity(signals, session.reel, Math.min(session.sessionDwellSec, 1.5), 0);
+    }
+
+    _activeSessions.delete(card);
+    persist(true);
+  }
+
+  function flushAllActiveSessions(exitSlides = true) {
+    const cards = Array.from(_activeSessions.keys());
+    cards.forEach(card => {
+      const session = _activeSessions.get(card);
+      if (exitSlides) {
+        onSlideExit(card, session?.videoEl);
+      } else {
+        onVideoPause(card, session?.reel, session?.videoEl);
+      }
+    });
+  }
+
+  function getSignals() {
+    const signals = ensureLoaded();
+    try {
+      return JSON.parse(JSON.stringify(signals));
+    } catch (_) {
+      return createEmptyAlgoSignals();
+    }
+  }
+
+  return {
+    getSignals,
+    recordWatchSignal,
+    recordEngagement,
+    onSlideEnter,
+    onVideoPlay,
+    onVideoPause,
+    onVideoTimeUpdate,
+    onVideoEnded,
+    onSlideExit,
+    flushAllActiveSessions
+  };
+})();
+
+if (typeof window !== 'undefined') {
+  window.getReelsAlgoSignals = () => ReelsAlgoTelemetry.getSignals();
+  window.recordReelWatchSignal = (reelOrId, signalUpdate) => ReelsAlgoTelemetry.recordWatchSignal(reelOrId, signalUpdate);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        ReelsAlgoTelemetry.flushAllActiveSessions(false);
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      ReelsAlgoTelemetry.flushAllActiveSessions(true);
+    });
+  }
+}
+
 // IntersectionObserver for vertical autoplay & predictive preloading
 const videoObserver = new IntersectionObserver((entries) => {
   entries.forEach((entry) => {
@@ -670,6 +1663,7 @@ const videoObserver = new IntersectionObserver((entries) => {
     if (!video) return;
 
     if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+      ReelsAlgoTelemetry.onSlideEnter(entry.target, video);
       if (video.dataset.userPaused === 'true') {
         return;
       }
@@ -679,6 +1673,7 @@ const videoObserver = new IntersectionObserver((entries) => {
         if (otherCard !== entry.target) {
           const otherVid = otherCard.querySelector('video');
           if (otherVid && !otherVid.paused) {
+            ReelsAlgoTelemetry.onVideoPause(otherCard, otherCard._reelMeta, otherVid);
             otherVid.pause();
           }
           if (otherCard._customAudio) otherCard._customAudio.pause();
@@ -689,11 +1684,14 @@ const videoObserver = new IntersectionObserver((entries) => {
 
       video.muted = isGlobalMuted;
       video.play().then(() => {
+        ReelsAlgoTelemetry.onVideoPlay(entry.target, entry.target._reelMeta, video);
         if (disc) disc.style.animationPlayState = 'running';
         startAiAudioVisualizer(entry.target);
       }).catch(() => {
         video.muted = true;
-        video.play().catch(() => {});
+        video.play().then(() => {
+          ReelsAlgoTelemetry.onVideoPlay(entry.target, entry.target._reelMeta, video);
+        }).catch(() => {});
         if (disc) disc.style.animationPlayState = 'running';
         startAiAudioVisualizer(entry.target);
       });
@@ -714,6 +1712,7 @@ const videoObserver = new IntersectionObserver((entries) => {
 
       activeReelId = entry.target.dataset.reelId;
     } else {
+      ReelsAlgoTelemetry.onSlideExit(entry.target, video);
       video.pause();
       stopAiAudioVisualizer(entry.target);
       if (disc) disc.style.animationPlayState = 'paused';
@@ -728,22 +1727,12 @@ const videoObserver = new IntersectionObserver((entries) => {
 }, { threshold: [0.5, 0.65] });
 
 // Desktop Prev/Next Buttons
-if (prevReelBtn) {
-  prevReelBtn.addEventListener('click', () => {
-    reelsFeed.scrollBy({ top: -reelsFeed.clientHeight, behavior: 'smooth' });
-  });
-}
-
-if (nextReelBtn) {
-  nextReelBtn.addEventListener('click', () => {
-    reelsFeed.scrollBy({ top: reelsFeed.clientHeight, behavior: 'smooth' });
-  });
-}
 
 // Desktop Keyboard Hotkeys
 window.addEventListener('keydown', (e) => {
+  if (!_reelsAdminAuthorized || !_reelsStageMounted) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-  if (uploadReelModal.style.display !== 'none' || commentsModal.style.display !== 'none' || soundsLibraryModal.style.display !== 'none') return;
+  if (uploadReelModal?.style.display !== 'none' || commentsModal?.style.display !== 'none' || soundsLibraryModal?.style.display !== 'none') return;
 
   if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') {
     e.preventDefault();
@@ -805,8 +1794,6 @@ window.addEventListener('keydown', (e) => {
     toggleKeyboardShortcutsModal();
   } else if (e.key === 'Escape') {
     toggleKeyboardShortcutsModal(false);
-    const slpModal = document.getElementById('sleepReminderModal');
-    if (slpModal) slpModal.style.display = 'none';
     closeShareModal();
     closeCommentsDrawer();
     closeReelsSettings();
@@ -852,8 +1839,6 @@ export const SEED_REELS = [
         { text: 'Deep Neural (Flash)', votes: 89 }
       ]
     },
-    hasBounty: true,
-    bountyAmount: 10,
     seedComments: [
       { authorName: 'dev_sarah', authorPic: 'favicon.png', text: 'The response latency on ChronEX v4 is insanely fast! Love the streaming markdown support.' },
       { authorName: 'cyber_mark', authorPic: 'logo.jpg', text: 'Can it generate Three.js shaders directly? Testing it today.' },
@@ -881,8 +1866,6 @@ export const SEED_REELS = [
         { text: 'Steve FPS', votes: 44 }
       ]
     },
-    hasBounty: true,
-    bountyAmount: 10,
     seedComments: [
       { authorName: 'arcade_king', authorPic: 'favicon.png', text: 'That orbital landing timing was clutch! GG!' },
       { authorName: 'steve_fps', authorPic: 'logo.jpg', text: 'Challenge accepted! Meet me in AstroShift: Beyond Earth.' },
@@ -963,78 +1946,179 @@ function hideReelsLoader() {
   if (!reelsLoadingState) return;
   reelsLoadingState.classList.add('fade-out');
   reelsLoadingState.classList.remove('active');
-  setTimeout(() => {
-    reelsLoadingState.style.display = 'none';
-  }, 350);
+  reelsLoadingState.style.pointerEvents = 'none';
+  reelsLoadingState.style.display = 'none';
+  reelsLoadingState.setAttribute('aria-hidden', 'true');
 }
 
 // Tap or click on loader to dismiss immediately
-if (reelsLoadingState) {
-  reelsLoadingState.addEventListener('click', hideReelsLoader);
-}
 
-// Safety watchdog: ensure loading screen NEVER blocks the user for more than 2.2s
-setTimeout(hideReelsLoader, 2200);
-
-// Subscribe to Firestore Reels Collection
-function initReelsFeed() {
-  const reelsQuery = query(
-    collection(db, 'reels'),
-    orderBy('createdAt', 'desc'),
-    limit(40)
-  );
-
-  onSnapshot(reelsQuery, (snapshot) => {
-    hideReelsLoader();
-
-    const reelDocs = (!snapshot.empty) ? snapshot.docs.map((docSnap) => {
-      const data = docSnap.data();
-      let vUrl = data.videoUrl;
-      // Stale blob fallback
-      if (typeof vUrl === 'string' && vUrl.startsWith('blob:') && !activeLocalBlobUrls.has(vUrl)) {
-        vUrl = 'https://res.cloudinary.com/demo/video/upload/ar_9:16,c_pad,b_auto/hourglass_timer.mp4';
-      }
-      let tUrl = data.thumbnailUrl;
-      if (typeof tUrl === 'string' && tUrl.startsWith('blob:') && !activeLocalBlobUrls.has(tUrl)) {
-        tUrl = 'logo.jpg';
-      }
-      let aPic = data.authorPic;
-      if (typeof aPic === 'string' && aPic.startsWith('blob:') && !activeLocalBlobUrls.has(aPic)) {
-        aPic = 'logo.jpg';
-      }
-      return {
-        id: docSnap.id,
-        ...data,
-        videoUrl: vUrl,
-        thumbnailUrl: tUrl || resolveSafePoster({ ...data, videoUrl: vUrl }),
-        authorPic: aPic || 'logo.jpg'
-      };
-    }) : [];
-
-    // Augment with curated seed reels so the feed is never empty or abandoned
-    const firestoreIds = new Set(reelDocs.map(r => r.id));
-    const merged = [...reelDocs];
-    SEED_REELS.forEach(sr => {
-      if (!firestoreIds.has(sr.id)) {
-        merged.push(sr);
-      }
-    });
-
-    // Filter out suspended, banned or takedown reels
-    const activeReels = merged.filter(r => r.status !== 'suspended' && r.status !== 'takedown' && r.status !== 'banned');
-    allLoadedReels = activeReels;
-    applyFeedFilter();
-  }, (err) => {
-    console.warn('Reels stream fallback to seeded content:', err.message);
-    hideReelsLoader();
+function renderReelsErrorFallback(errorMsg = 'Unable to connect to CamShot stream.') {
+  if (!reelsFeed) return;
+  ReelsAlgoTelemetry.flushAllActiveSessions(true);
+  if (typeof videoObserver !== 'undefined') videoObserver.disconnect();
+  reelsFeed.innerHTML = `
+    <div class="reels-error-fallback" style="min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:#0a0f0d;color:#f8fafc;">
+      <i class="fa-solid fa-triangle-exclamation" style="font-size:44px;color:var(--cs-gold,#e8b84b);margin-bottom:12px;"></i>
+      <h3 style="margin:0 0 8px 0;font-size:18px;font-weight:800;color:#ffffff;font-family:var(--cs-font-display);">CamShot Stream Unavailable</h3>
+      <p style="margin:0 0 18px 0;font-size:13px;color:var(--cs-text-secondary,#94a3b8);max-width:320px;">${escapeHtml(errorMsg)}</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+        <button type="button" id="reelsErrorRetryBtn" class="reels-btn-primary" style="padding:10px 20px;border-radius:9999px;cursor:pointer;">
+          <i class="fa-solid fa-rotate-right"></i> Retry
+        </button>
+        <button type="button" id="reelsErrorOfflineSeedBtn" class="reels-btn-secondary" style="padding:10px 18px;border-radius:9999px;cursor:pointer;">
+          <i class="fa-solid fa-film"></i> Load Sample Reels
+        </button>
+      </div>
+    </div>
+  `;
+  document.getElementById('reelsErrorRetryBtn')?.addEventListener('click', () => {
+    bootReelsApp();
+  });
+  document.getElementById('reelsErrorOfflineSeedBtn')?.addEventListener('click', () => {
     allLoadedReels = [...SEED_REELS];
     applyFeedFilter();
   });
 }
 
+function mapFirestoreReelDoc(docSnap) {
+  const data = docSnap.data();
+  firestoreReelIds.add(docSnap.id);
+  let vUrl = data.videoUrl;
+  if (typeof vUrl === 'string' && vUrl.startsWith('blob:') && !activeLocalBlobUrls.has(vUrl)) {
+    vUrl = 'https://res.cloudinary.com/demo/video/upload/ar_9:16,c_pad,b_auto/hourglass_timer.mp4';
+  }
+  let tUrl = data.thumbnailUrl;
+  if (typeof tUrl === 'string' && tUrl.startsWith('blob:') && !activeLocalBlobUrls.has(tUrl)) {
+    tUrl = 'logo.jpg';
+  }
+  let aPic = data.authorPic;
+  if (typeof aPic === 'string' && aPic.startsWith('blob:') && !activeLocalBlobUrls.has(aPic)) {
+    aPic = 'logo.jpg';
+  }
+  return {
+    id: docSnap.id,
+    ...data,
+    _fromFirestore: true,
+    videoUrl: vUrl,
+    thumbnailUrl: tUrl || resolveSafePoster({ ...data, videoUrl: vUrl }),
+    authorPic: aPic || 'logo.jpg'
+  };
+}
+
+function applySnapshotReels(snapshot) {
+  const reelDocs = (snapshot && !snapshot.empty) ? snapshot.docs.map(mapFirestoreReelDoc) : [];
+  const firestoreIds = new Set(reelDocs.map(r => r.id));
+  const merged = [...reelDocs];
+  SEED_REELS.forEach(sr => {
+    if (!firestoreIds.has(sr.id)) {
+      merged.push(sr);
+    }
+  });
+  const activeReels = merged.filter(r => r.status !== 'suspended' && r.status !== 'takedown' && r.status !== 'banned');
+  allLoadedReels = activeReels;
+  applyFeedFilter();
+}
+
+// Subscribe to Firestore Reels Collection with Error Boundary
+function initReelsFeed() {
+  if (!db || !collection || !onSnapshot) {
+    renderReelsErrorFallback('Database module unavailable.');
+    hideReelsLoader();
+    notifyReelsRouteReady();
+    return;
+  }
+
+  if (_reelsFeedUnsubscribe) {
+    try { _reelsFeedUnsubscribe(); } catch (_) {}
+    _reelsFeedUnsubscribe = null;
+  }
+
+  try {
+    const reelsQuery = query(
+      collection(db, 'reels'),
+      orderBy('createdAt', 'desc'),
+      limit(40)
+    );
+
+    _reelsFeedUnsubscribe = onSnapshot(reelsQuery, (snapshot) => {
+      try {
+        applySnapshotReels(snapshot);
+      } catch (renderErr) {
+        console.warn('[CAMSHOT] Feed render error:', renderErr);
+        renderReelsErrorFallback(renderErr?.message || 'Error rendering reels feed.');
+      } finally {
+        hideReelsLoader();
+        notifyReelsRouteReady();
+      }
+    }, (err) => {
+      console.warn('Reels stream error:', err?.message);
+      try {
+        if (allLoadedReels.length === 0) {
+          allLoadedReels = [...SEED_REELS];
+        }
+        applyFeedFilter();
+      } catch (_) {
+        renderReelsErrorFallback(err?.message || 'Unable to load reels feed.');
+      } finally {
+        hideReelsLoader();
+        notifyReelsRouteReady();
+      }
+    });
+  } catch (err) {
+    console.warn('[CAMSHOT] initReelsFeed error:', err);
+    hideReelsLoader();
+    renderReelsErrorFallback(err?.message || 'Unable to subscribe to reels stream.');
+    notifyReelsRouteReady();
+  }
+}
+
+async function loadReelsFromFirestore() {
+  try {
+    await ensureFirebaseModules();
+    const reelsQuery = query(
+      collection(db, 'reels'),
+      orderBy('createdAt', 'desc'),
+      limit(40)
+    );
+    const snap = await getDocs(reelsQuery);
+    applySnapshotReels(snap);
+  } catch (err) {
+    console.warn('[CAMSHOT] Refresh reels fallback:', err?.message);
+    if (allLoadedReels.length === 0) {
+      allLoadedReels = [...SEED_REELS];
+    }
+    applyFeedFilter();
+  } finally {
+    hideReelsLoader();
+    notifyReelsRouteReady();
+  }
+}
+
+async function bootReelsApp() {
+  if (!_reelsAdminAuthorized || !_reelsStageMounted) {
+    return;
+  }
+  try {
+    await ensureFirebaseModules();
+    bindAuthStateListener();
+    initReelsFeed();
+  } catch (err) {
+    console.warn('[CAMSHOT] Firebase bootstrap failed:', err?.message || err);
+    if (allLoadedReels.length === 0) {
+      renderReelsErrorFallback('Network or service error while connecting to CamShot.');
+    } else {
+      applyFeedFilter();
+    }
+  } finally {
+    hideReelsLoader();
+    notifyReelsRouteReady();
+  }
+}
+window.__nexRetryReels = bootReelsApp;
+
 // Algorithmic Recommendation Engine Weights
 const DEFAULT_ALGO_CONFIG = {
-  watchTimeMultiplier: 1.5,
   viralityDecayHours: 24,
   engagementVelocityWeight: 1.8,
   trendingAudioBias: true,
@@ -1049,45 +2133,192 @@ function getActiveAlgoConfig() {
   return DEFAULT_ALGO_CONFIG;
 }
 
+function lookupCaseInsensitiveMapSum(mapObj, targetKey) {
+  if (!mapObj || !targetKey) return 0;
+  if (Object.prototype.hasOwnProperty.call(mapObj, targetKey)) {
+    return Number(mapObj[targetKey]) || 0;
+  }
+  const lower = targetKey.toLowerCase();
+  let total = 0;
+  for (const [k, v] of Object.entries(mapObj)) {
+    if (k.toLowerCase() === lower) {
+      total += Number(v) || 0;
+    }
+  }
+  return total;
+}
+
+function computeReelPersonalAffinity(reel, signals) {
+  const authorRaw = normalizeAlgoAuthorName(reel.authorName);
+  const soundRaw = normalizeAlgoSoundTitle(reel.sound);
+  const keywords = extractReelKeywords(reel);
+  const reelSig = (signals && signals.reels && reel.id) ? (signals.reels[reel.id] || null) : null;
+
+  const authorSec = lookupCaseInsensitiveMapSum(signals?.authorWatchSec, authorRaw);
+  const authorLikeCount = lookupCaseInsensitiveMapSum(signals?.authorLikes, authorRaw);
+  const authorSkipCount = lookupCaseInsensitiveMapSum(signals?.authorSkips, authorRaw);
+  const isFollowed = typeof followedAuthors !== 'undefined' && (
+    followedAuthors.has(reel.authorName) || followedAuthors.has(authorRaw)
+  );
+
+  const authorPos = Math.min(0.85, Math.log1p(Math.max(0, authorSec) / 8) * 0.22 + authorLikeCount * 0.14 + (isFollowed ? 0.25 : 0));
+  const authorNeg = authorSec < 3 ? Math.min(0.35, authorSkipCount * 0.1) : 0;
+  const authorMultiplier = Math.max(0.65, 1.0 + authorPos - authorNeg);
+
+  const soundSec = lookupCaseInsensitiveMapSum(signals?.soundWatchSec, soundRaw);
+  const soundLikeCount = lookupCaseInsensitiveMapSum(signals?.soundLikes, soundRaw);
+  const soundPos = Math.min(0.55, Math.log1p(Math.max(0, soundSec) / 10) * 0.18 + soundLikeCount * 0.12);
+  const soundMultiplier = 1.0 + soundPos;
+
+  let posTagSum = 0;
+  let negTagSum = 0;
+  let topMatchedTag = null;
+  let topMatchedWeight = 0;
+  keywords.forEach(({ token, weight }) => {
+    const w = Number(signals?.tagWeights?.[token]) || 0;
+    if (w > 0) {
+      posTagSum += w * weight;
+      if (w * weight > topMatchedWeight) {
+        topMatchedWeight = w * weight;
+        topMatchedTag = token;
+      }
+    } else if (w < 0) {
+      negTagSum += Math.abs(w) * weight;
+    }
+  });
+
+  const tagPos = Math.min(0.75, Math.log1p(posTagSum / 4) * 0.22);
+  const tagNeg = Math.min(0.35, Math.log1p(negTagSum / 4) * 0.15);
+  const tagMultiplier = Math.max(0.65, 1.0 + tagPos - tagNeg);
+
+  const isFastSkipped = Boolean(
+    reelSig &&
+    (reelSig.fastSkipCount || 0) > 0 &&
+    (reelSig.dwellSec || 0) < 2.0 &&
+    !reelSig.liked &&
+    !reelSig.bookmarked &&
+    !(reelSig.replayCount > 0) &&
+    ((reelSig.lastSessionSec || 0) < 1.5 || (reelSig.dwellSec || 0) < 1.5)
+  );
+  const skipDampener = isFastSkipped
+    ? Math.max(0.12, 0.25 / Math.max(1, reelSig.fastSkipCount || 1))
+    : 1.0;
+
+  const isCompletedOnceOnly = Boolean(
+    reelSig &&
+    ((reelSig.completionRatio || 0) >= 0.85 || (reelSig.completedCount || 0) >= 1) &&
+    (reelSig.replayCount || 0) === 0
+  );
+  let freshnessMultiplier = 1.0;
+  if (reelSig && (reelSig.replayCount || 0) > 0) {
+    freshnessMultiplier = 1.0 + Math.min(0.45, reelSig.replayCount * 0.2);
+  } else if (isCompletedOnceOnly) {
+    freshnessMultiplier = 0.72;
+  } else if (reelSig && (reelSig.dwellSec || 0) >= 1.5) {
+    freshnessMultiplier = 0.94;
+  }
+
+  return {
+    authorMultiplier,
+    soundMultiplier,
+    tagMultiplier,
+    personalMultiplier: authorMultiplier * soundMultiplier * tagMultiplier,
+    skipDampener,
+    freshnessMultiplier,
+    isFastSkipped,
+    isCompletedOnceOnly,
+    topMatchedTag
+  };
+}
+
 function rankReelsByAlgorithm(reelsList) {
+  if (!Array.isArray(reelsList) || reelsList.length === 0) return [];
   const config = getActiveAlgoConfig();
   const now = Date.now();
-  const decayMs = (config.viralityDecayHours || 24) * 3600 * 1000;
-
+  const decayMs = Math.max(1, config.viralityDecayHours || 24) * 3600 * 1000;
   const activeUserCountry = (localStorage.getItem('nex_market_country_code') || 'CA').toUpperCase();
+  const signals = ReelsAlgoTelemetry.getSignals();
 
-  return [...reelsList].sort((a, b) => {
-    const geoBoostA = ((a.country || 'CA').toUpperCase() === activeUserCountry || a.country === 'GLOBAL') ? 1.6 : 1.0;
-    const geoBoostB = ((b.country || 'CA').toUpperCase() === activeUserCountry || b.country === 'GLOBAL') ? 1.6 : 1.0;
-    const likesA = (a.likesCount || (a.likes ? a.likes.length : 0)) * (config.engagementVelocityWeight || 1.8) * geoBoostA;
-    const likesB = (b.likesCount || (b.likes ? b.likes.length : 0)) * (config.engagementVelocityWeight || 1.8) * geoBoostB;
-    const viewsA = (a.views || 100) * 0.05 * (config.watchTimeMultiplier || 1.5);
-    const viewsB = (b.views || 100) * 0.05 * (config.watchTimeMultiplier || 1.5);
-    const commentsA = (a.commentsCount || 10) * 3;
-    const commentsB = (b.commentsCount || 10) * 3;
+  const scored = reelsList.map((reel, originalIndex) => {
+    const geoBoost = ((reel.country || 'CA').toUpperCase() === activeUserCountry || reel.country === 'GLOBAL') ? 1.6 : 1.0;
+    const likesCount = Number(reel.likesCount ?? (Array.isArray(reel.likes) ? reel.likes.length : 0)) || 0;
+    const commentsCount = Number(reel.commentsCount || 0);
+    const sharesCount = Number(reel.sharesCount || 0);
+    const viewsCount = Number(reel.views !== undefined ? reel.views : 100);
+
+    const likesScore = likesCount * (config.engagementVelocityWeight || 1.8) * geoBoost;
+    const commentsScore = commentsCount * 3.0 * geoBoost;
+    const sharesScore = sharesCount * 2.5 * geoBoost;
+    const viewsScore = viewsCount * 0.05;
+    const engagementBase = Math.max(10, likesScore + commentsScore + sharesScore + viewsScore);
 
     // Time decay factor
-    const ageA = Math.max(1, now - (a.createdAt?.toMillis ? a.createdAt.toMillis() : (a.timestamp || now - 3600000)));
-    const ageB = Math.max(1, now - (b.createdAt?.toMillis ? b.createdAt.toMillis() : (b.timestamp || now - 3600000)));
-    const timeDecayA = Math.exp(-ageA / decayMs);
-    const timeDecayB = Math.exp(-ageB / decayMs);
+    const createdMs = reel.createdAt?.toMillis
+      ? reel.createdAt.toMillis()
+      : (typeof reel.timestamp === 'number' ? reel.timestamp : now - 3600000);
+    const age = Math.max(1, now - createdMs);
+    const timeDecay = Math.exp(-age / decayMs);
 
     // Trending audio boost
-    const audioBoostA = (config.trendingAudioBias && (a.sound || '').toLowerCase().includes('trending')) ? 1.4 : 1.0;
-    const audioBoostB = (config.trendingAudioBias && (b.sound || '').toLowerCase().includes('trending')) ? 1.4 : 1.0;
+    const soundLower = (reel.sound || '').toLowerCase();
+    const isLibraryTrending = Array.isArray(TRENDING_SOUNDS) && TRENDING_SOUNDS.some(
+      ts => ts && ts.title && soundLower.includes(ts.title.toLowerCase())
+    );
+    const audioBoost = (config.trendingAudioBias && (soundLower.includes('trending') || isLibraryTrending))
+      ? (soundLower.includes('trending') ? 1.4 : 1.2)
+      : 1.0;
 
     // Shadow Governor dampener
-    const shadowA = (config.shadowGovernorEnabled && (a.status === 'flagged' || a.reportsCount > 0)) ? 0.5 : 1.0;
-    const shadowB = (config.shadowGovernorEnabled && (b.status === 'flagged' || b.reportsCount > 0)) ? 0.5 : 1.0;
+    const shadowDampener = (config.shadowGovernorEnabled && (reel.status === 'flagged' || (reel.reportsCount || 0) > 0)) ? 0.5 : 1.0;
 
-    const scoreA = (likesA + viewsA + commentsA) * timeDecayA * audioBoostA * shadowA;
-    const scoreB = (likesB + viewsB + commentsB) * timeDecayB * audioBoostB * shadowB;
+    const baseViralScore = engagementBase * timeDecay * audioBoost * shadowDampener;
+    const affinity = computeReelPersonalAffinity(reel, signals);
+    const finalScore = baseViralScore * affinity.personalMultiplier * affinity.skipDampener * affinity.freshnessMultiplier;
 
-    return scoreB - scoreA;
+    return {
+      reel,
+      originalIndex,
+      score: finalScore,
+      authorKey: normalizeAlgoAuthorName(reel.authorName).toLowerCase(),
+      skipDampener: affinity.skipDampener
+    };
   });
+
+  scored.sort((a, b) => (b.score - a.score) || (a.originalIndex - b.originalIndex));
+
+  // Creator Diversity Interleaving: prevent the same creator from stacking 3+ times back-to-back
+  const remaining = [...scored];
+  const diversified = [];
+  while (remaining.length > 0) {
+    const len = diversified.length;
+    const prev1 = len >= 1 ? diversified[len - 1].authorKey : '';
+    const prev2 = len >= 2 ? diversified[len - 2].authorKey : '';
+    let pickIdx = 0;
+
+    if (prev1 && prev2 && prev1 === prev2) {
+      let altIdx = remaining.findIndex(item => item.authorKey !== prev1 && item.skipDampener >= 0.5);
+      if (altIdx === -1) {
+        altIdx = remaining.findIndex(item => item.authorKey !== prev1);
+      }
+      if (altIdx !== -1) {
+        pickIdx = altIdx;
+      }
+    }
+
+    diversified.push(remaining.splice(pickIdx, 1)[0]);
+  }
+
+  return diversified.map(item => item.reel);
+}
+if (typeof window !== 'undefined') {
+  window.rankReelsByAlgorithm = rankReelsByAlgorithm;
 }
 
 function applyFeedFilter() {
+  if (!Array.isArray(allLoadedReels) || allLoadedReels.length === 0) {
+    renderEmptyFeed();
+    return;
+  }
   if (activeFeedMode === 'following') {
     const followingReels = allLoadedReels.filter(r => followedAuthors.has(r.authorName));
     if (followingReels.length === 0) {
@@ -1102,6 +2333,7 @@ function applyFeedFilter() {
 }
 
 function renderEmptyFollowingFeed() {
+  ReelsAlgoTelemetry.flushAllActiveSessions(true);
   videoObserver.disconnect();
   reelsFeed.innerHTML = `
     <div class="reels-empty-state">
@@ -1122,27 +2354,11 @@ function renderEmptyFollowingFeed() {
   }
 }
 
+// ============================================================
 // Following vs For You Tab Switchers
-const tabFollowing = document.getElementById('tabFollowing');
-const tabForYou = document.getElementById('tabForYou');
+// [deferred to initReelsStageBindings] tabFollowing
+// [deferred to initReelsStageBindings] tabForYou
 
-if (tabFollowing && tabForYou) {
-  tabFollowing.addEventListener('click', () => {
-    if (activeFeedMode === 'following') return;
-    activeFeedMode = 'following';
-    tabFollowing.classList.add('active');
-    tabForYou.classList.remove('active');
-    applyFeedFilter();
-  });
-
-  tabForYou.addEventListener('click', () => {
-    if (activeFeedMode === 'foryou') return;
-    activeFeedMode = 'foryou';
-    tabForYou.classList.add('active');
-    tabFollowing.classList.remove('active');
-    applyFeedFilter();
-  });
-}
 
 function renderEmptyFeed(msg = 'No reels yet. Be the first to post a CamShot reel!') {
   reelsFeed.innerHTML = `
@@ -1161,29 +2377,79 @@ function renderEmptyFeed(msg = 'No reels yet. Be the first to post a CamShot ree
 // SUPER INTELLIGENCE REEL ENGINE
 // ══════════════════════════════════════════════════
 function computeNeuralReelIntelligence(reel) {
-  const likeCount = reel.likesCount || (reel.likes ? reel.likes.length : 0);
-  const commentCount = reel.commentsCount || 0;
-  const shareCount = reel.sharesCount || 0;
-  const caption = (reel.caption || '').toLowerCase();
-
-  let affinityCategory = 'For You';
-  if (caption.includes('ai') || caption.includes('code') || caption.includes('tech') || caption.includes('cyber')) {
-    affinityCategory = 'Neural Tech Match';
-  } else if (caption.includes('game') || caption.includes('play') || caption.includes('astro')) {
-    affinityCategory = 'High Gaming Velocity';
-  } else if (caption.includes('music') || caption.includes('sound') || caption.includes('song')) {
-    affinityCategory = 'Audio Resonance';
-  } else {
-    affinityCategory = 'Top Recommendation';
+  if (!reel || typeof reel !== 'object') {
+    return { score: 70, affinity: 'For You' };
   }
 
-  const baseHash = (reel.id || 'reel').split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-  const score = 88 + ((baseHash + likeCount + commentCount * 2 + shareCount) % 12);
+  const signals = ReelsAlgoTelemetry.getSignals();
+  const affinity = computeReelPersonalAffinity(reel, signals);
+  const reelSig = (signals.reels && reel.id) ? (signals.reels[reel.id] || null) : null;
+  const authorHandle = normalizeAlgoAuthorName(reel.authorName || 'creator') || 'creator';
+
+  const likeCount = Number(reel.likesCount ?? (Array.isArray(reel.likes) ? reel.likes.length : 0)) || 0;
+  const commentCount = Number(reel.commentsCount || 0);
+  const shareCount = Number(reel.sharesCount || 0);
+  const viewsCount = Number(reel.views || 0);
+
+  // Cold-start quality baseline from engagement velocity (deterministic, no charCode hashing)
+  const engagementMass = likeCount * 1.8 + commentCount * 3 + shareCount * 2.5 + viewsCount * 0.05;
+  const viralBonus = Math.min(18, Math.round(Math.log1p(Math.max(0, engagementMass)) * 1.4));
+  const coldStartScore = 60 + viralBonus;
+
+  // Real tracked personal watch-time, creator, sound, keyword, replay, and skip signals
+  const authorDelta = Math.max(-10, Math.min(14, Math.round((affinity.authorMultiplier - 1.0) * 18)));
+  const tagDelta = Math.max(-10, Math.min(14, Math.round((affinity.tagMultiplier - 1.0) * 20)));
+  const soundDelta = Math.min(8, Math.round((affinity.soundMultiplier - 1.0) * 16));
+  const replayDelta = reelSig?.replayCount ? Math.min(10, reelSig.replayCount * 4) : 0;
+  const engageDelta = (reelSig?.liked ? 4 : 0) + (reelSig?.bookmarked ? 3 : 0) + (reelSig?.shared ? 3 : 0);
+  const skipPenalty = affinity.isFastSkipped ? Math.min(38, 26 + (reelSig?.fastSkipCount || 1) * 6) : 0;
+
+  const rawScore = coldStartScore + authorDelta + tagDelta + soundDelta + replayDelta + engageDelta - skipPenalty;
+  const score = Math.max(15, Math.min(99, Math.round(rawScore)));
+
+  let affinityCategory = 'For You';
+  if (affinity.isFastSkipped) {
+    affinityCategory = 'Low Match (Fast-Skipped)';
+  } else if (reelSig?.replayCount > 0) {
+    affinityCategory = 'High Replay Affinity';
+  } else if (affinity.authorMultiplier >= 1.15 && affinity.topMatchedTag) {
+    affinityCategory = `Creator + #${affinity.topMatchedTag} Match`;
+  } else if (affinity.authorMultiplier >= 1.15) {
+    affinityCategory = `Creator Affinity (@${authorHandle})`;
+  } else if (affinity.topMatchedTag && affinity.tagMultiplier > 1.05) {
+    affinityCategory = `Topic Match (#${affinity.topMatchedTag})`;
+  } else if (affinity.soundMultiplier >= 1.08) {
+    affinityCategory = 'Sound Affinity';
+  } else {
+    const caption = (reel.caption || '').toLowerCase();
+    if (caption.includes('ai') || caption.includes('code') || caption.includes('tech') || caption.includes('cyber')) {
+      affinityCategory = 'Neural Tech';
+    } else if (caption.includes('game') || caption.includes('play') || caption.includes('astro')) {
+      affinityCategory = 'Gaming Velocity';
+    } else if (caption.includes('music') || caption.includes('sound') || caption.includes('song')) {
+      affinityCategory = 'Audio Resonance';
+    } else {
+      affinityCategory = 'Trending Velocity';
+    }
+  }
 
   return {
-    score: Math.min(99, score),
-    affinity: affinityCategory
+    score,
+    affinity: affinityCategory,
+    breakdown: {
+      coldStartScore,
+      authorDelta,
+      tagDelta,
+      soundDelta,
+      replayDelta,
+      engageDelta,
+      skipPenalty,
+      topMatchedTag: affinity.topMatchedTag || null
+    }
   };
+}
+if (typeof window !== 'undefined') {
+  window.computeNeuralReelIntelligence = computeNeuralReelIntelligence;
 }
 
 // ══════════════════════════════════════════════════
@@ -1191,8 +2457,14 @@ function computeNeuralReelIntelligence(reel) {
 // NO MIDDLE WATERMARKS • NO DEBUG BADGES • ULTRA CLEAN
 // ══════════════════════════════════════════════════
 function renderReels(reelsList) {
+  ReelsAlgoTelemetry.flushAllActiveSessions(true);
   videoObserver.disconnect();
   reelsFeed.innerHTML = '';
+
+  if (!Array.isArray(reelsList) || reelsList.length === 0) {
+    renderEmptyFeed();
+    return;
+  }
 
   reelsList.forEach((reel) => {
     const isLiked = (myUID && reel.likes && Array.isArray(reel.likes) && reel.likes.includes(myUID)) || likedReelsSet.has(reel.id);
@@ -1214,6 +2486,7 @@ function renderReels(reelsList) {
     const card = document.createElement('div');
     card.className = 'reel-card';
     card.dataset.reelId = reel.id;
+    card._reelMeta = reel;
 
     // Optional custom soundtrack audio element
     if (reel.audioUrl) {
@@ -1310,7 +2583,7 @@ function renderReels(reelsList) {
         <div class="reel-bottom-info flex flex-col gap-1.5 text-white select-none pointer-events-auto">
           <!-- Small up arrow cue to slide up details panel -->
           <div class="reel-slideup-cue-wrap">
-            <button type="button" class="reel-slideup-cue-btn" data-reel-id="${reel.id}" title="View Details & Rewards">
+            <button type="button" class="reel-slideup-cue-btn" data-reel-id="${reel.id}" title="View Details">
               <i class="fa-solid fa-chevron-up"></i>
             </button>
           </div>
@@ -1343,7 +2616,7 @@ function renderReels(reelsList) {
         </div>
       </div>`;
 
-    // ── INTERACTIVE CYBER OVERLAYS (Live Polls & Token Bounties) ──
+    // ── INTERACTIVE CYBER OVERLAYS (Live Polls) ──
     const stageEl = card.querySelector('.reel-stage');
     if (stageEl && reel.poll && reel.poll.question) {
       const pollBox = document.createElement('div');
@@ -1396,32 +2669,6 @@ function renderReels(reelsList) {
         });
       });
       stageEl.appendChild(pollBox);
-    }
-
-    if (stageEl && reel.hasBounty) {
-      const bountyKey = `camshot_bounty_${reel.id}`;
-      const isClaimed = Boolean(localStorage.getItem(bountyKey));
-      const bountyBadge = document.createElement('div');
-      bountyBadge.className = `camshot-bounty-badge ${isClaimed ? 'claimed' : ''}`;
-      bountyBadge.innerHTML = isClaimed 
-        ? `<i class="fa-solid fa-check"></i> <span>Claimed</span>`
-        : `<i class="fa-solid fa-gift fa-bounce" style="color:#00ff66;"></i> <span>10 TOKENS</span>`;
-
-      bountyBadge.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (localStorage.getItem(bountyKey)) {
-          showToast('You already claimed this bounty!');
-          return;
-        }
-        localStorage.setItem(bountyKey, 'true');
-        bountyBadge.className = 'camshot-bounty-badge claimed';
-        bountyBadge.innerHTML = `<i class="fa-solid fa-check"></i> <span>Claimed</span>`;
-        const currentTokens = parseInt(localStorage.getItem('nex_tokens') || '0', 10);
-        localStorage.setItem('nex_tokens', String(currentTokens + 10));
-        playLuxuryPopSound();
-        showToast('Claimed 10 NEX Tokens Bounty from this CamShot!');
-      });
-      // Bounty badge moved to slide-up panel to keep video 100% clean
     }
 
     // Elements inside card
@@ -1506,20 +2753,19 @@ function renderReels(reelsList) {
     const inlineAtBtn = card.querySelector('.reel-inline-at-btn');
     const botBtn = card.querySelector('.bot-btn');
     const bookmarkBtn = card.querySelector('.bookmark-btn');
-    const tipBtn = card.querySelector('.tip-btn');
 
-    // Video Timeupdate -> Update Progress Bar, Resume Position & Watch History
+    // Video Play / Pause / Timeupdate -> Update Progress Bar, Resume Position & Algo Watch-Seconds
+    videoEl.addEventListener('play', () => {
+      ReelsAlgoTelemetry.onVideoPlay(card, reel, videoEl);
+    });
+    videoEl.addEventListener('pause', () => {
+      ReelsAlgoTelemetry.onVideoPause(card, reel, videoEl);
+    });
     videoEl.addEventListener('timeupdate', () => {
+      ReelsAlgoTelemetry.onVideoTimeUpdate(card, reel, videoEl, Boolean(card._isScrubbing));
       if (videoEl.duration) {
         const pct = (videoEl.currentTime / videoEl.duration) * 100;
         progressFill.style.width = `${pct}%`;
-
-        // Watch history tracking
-        if (videoEl.currentTime >= 2 && !sessionWatchedReels.has(reel.id)) {
-          sessionWatchedReels.add(reel.id);
-          const badge = document.getElementById('watchHistoryCountBadge');
-          if (badge) badge.textContent = `${sessionWatchedReels.size} Reels`;
-        }
 
         // Resume playback position tracking
         if (reelsSettings.resumePlayback !== false && videoEl.currentTime > 1 && videoEl.currentTime < videoEl.duration - 2) {
@@ -1576,9 +2822,11 @@ function renderReels(reelsList) {
     };
 
     let isScrubbing = false;
+    card._isScrubbing = false;
     progressContainer.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       isScrubbing = true;
+      card._isScrubbing = true;
       try { progressContainer.setPointerCapture(e.pointerId); } catch (err) {}
       updateSeekFromPointer(e.clientX);
       if (navigator.vibrate) navigator.vibrate(15);
@@ -1593,6 +2841,7 @@ function renderReels(reelsList) {
     const stopScrubbing = () => {
       if (isScrubbing) {
         isScrubbing = false;
+        card._isScrubbing = false;
         if (timeBubble) timeBubble.style.display = 'none';
       }
     };
@@ -1661,14 +2910,6 @@ function renderReels(reelsList) {
       bookmarkBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         handleBookmarkToggle(reel.id, bookmarkBtn);
-      });
-    }
-
-    // Tip Button -> Open Tip Creator Modal
-    if (tipBtn) {
-      tipBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openTipModal(reel);
       });
     }
 
@@ -1964,6 +3205,7 @@ function renderReels(reelsList) {
             text: reel.caption || 'Watch this CamShot!',
             url: shareUrl,
           });
+          if (reel?.id) ReelsAlgoTelemetry.recordEngagement(reel.id, 'shared', true);
           return;
         } catch (err) {
           if (err.name !== 'AbortError') openShareModal(reel);
@@ -2010,16 +3252,11 @@ function renderReels(reelsList) {
       });
     });
 
-    // Hands-Free Auto-Scroll on Video End & Reel Loop Limiter
-    card._currentLoops = 0;
+    // Hands-Free Auto-Scroll on Video End
     videoEl.loop = false;
     videoEl.addEventListener('ended', () => {
-      card._currentLoops = (card._currentLoops || 0) + 1;
-      const loopLimit = reelsSettings.loopLimit || 'infinite';
-      const shouldAdvance = reelsSettings.autoScroll || (loopLimit !== 'infinite' && card._currentLoops >= parseInt(loopLimit, 10));
-
-      if (shouldAdvance && reelsFeed) {
-        card._currentLoops = 0;
+      ReelsAlgoTelemetry.onVideoEnded(card, reel, videoEl);
+      if (reelsSettings.autoScroll && reelsFeed) {
         reelsFeed.scrollBy({ top: reelsFeed.clientHeight, behavior: 'smooth' });
       } else {
         videoEl.currentTime = 0;
@@ -2053,13 +3290,23 @@ function renderReels(reelsList) {
       });
     }
 
-    // Snapshot Clean Frame Grabber
+    // Snapshot Clean Frame Grabber (with cross-origin/taint guard)
     const snapBtn = card.querySelector('.snapshot-btn');
     const flashLayer = document.getElementById('snapshotFlashLayer');
     if (snapBtn) {
       snapBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         try {
+          if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) {
+            showToast('Video frame not ready yet');
+            return;
+          }
+          const src = videoEl.currentSrc || videoEl.src || '';
+          const isExternal = /^https?:\/\//i.test(src) && !src.startsWith(window.location.origin);
+          if (isExternal && videoEl.crossOrigin !== 'anonymous') {
+            showToast('Snapshot unavailable for protected external stream');
+            return;
+          }
           playLuxuryPopSound();
           if (flashLayer) {
             flashLayer.classList.add('active');
@@ -2069,26 +3316,35 @@ function renderReels(reelsList) {
           canvas.width = videoEl.videoWidth || 1080;
           canvas.height = videoEl.videoHeight || 1920;
           const ctx = canvas.getContext('2d');
-          ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-          canvas.toBlob((blob) => {
-            if (!blob) {
-              showToast('Could not grab frame');
-              return;
-            }
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `CamShot_${reel.id}_wallpaper.png`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 2500);
-            showToast('Clean snapshot wallpaper saved!');
-            if (navigator.vibrate) navigator.vibrate([25, 45]);
-          }, 'image/png');
+          if (!ctx) {
+            showToast('Could not initialize snapshot canvas');
+            return;
+          }
+          try {
+            ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((blob) => {
+              if (!blob) {
+                showToast('Could not grab frame');
+                return;
+              }
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `CamShot_${reel.id}_wallpaper.png`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 2500);
+              showToast('Clean snapshot wallpaper saved!');
+              if (navigator.vibrate) navigator.vibrate([25, 45]);
+            }, 'image/png');
+          } catch (taintErr) {
+            console.warn('[CamShot] Cross-origin canvas taint guard:', taintErr?.message || taintErr);
+            showToast('Snapshot unavailable for cross-origin stream');
+          }
         } catch (err) {
           console.warn('[CamShot] Snapshot error:', err);
-          showToast('Frame captured!');
+          showToast('Snapshot unavailable');
         }
       });
     }
@@ -2211,6 +3467,7 @@ function checkUrlForDeepLinkedReel() {
 }
 
 window.addEventListener('hashchange', () => {
+  if (!_reelsAdminAuthorized || !_reelsStageMounted) return;
   const hashId = window.location.hash?.replace(/^#reel_|^#/, '');
   if (hashId && !hashId.startsWith('profile/') && !hashId.startsWith('user/')) {
     const card = document.querySelector(`.reel-card[data-reel-id="${hashId}"]`);
@@ -2238,6 +3495,7 @@ async function submitInlineComment(reelId, inputEl, cardEl) {
     createdAt: Date.now()
   };
   saveLocalReelComment(reelId, localComment);
+  ReelsAlgoTelemetry.recordEngagement(reelId, 'commented', true);
 
   // Optimistic UI update on the reel card
   const commentCountEl = cardEl?.querySelector('.reel-comment-count');
@@ -2247,18 +3505,20 @@ async function submitInlineComment(reelId, inputEl, cardEl) {
   }
   showToast('Comment posted!');
 
-  // Non-blocking sync to Firestore
-  try {
-    await addDoc(collection(db, 'reels', reelId, 'comments'), {
-      authorId: user.uid,
-      authorName: user.username,
-      authorPic: user.pic,
-      text: text,
-      createdAt: serverTimestamp(),
-    });
-    await safeIncrementReelCommentCount(reelId);
-  } catch (err) {
-    console.warn('Firestore comment synced locally:', err);
+  // Non-blocking sync to Firestore ONLY for authenticated users on real Firestore reels
+  if (auth?.currentUser && db && addDoc && firestoreReelIds.has(reelId)) {
+    try {
+      await addDoc(collection(db, 'reels', reelId, 'comments'), {
+        authorId: auth.currentUser.uid,
+        authorName: user.username,
+        authorPic: user.pic,
+        text: text,
+        createdAt: serverTimestamp(),
+      });
+      await safeIncrementReelCommentCount(reelId);
+    } catch (err) {
+      console.warn('Firestore comment synced locally:', err);
+    }
   }
 }
 
@@ -2402,20 +3662,20 @@ function handleReelReactionToggle(reelId, reactKey, rBtn, card) {
 }
 window.handleReelReactionToggle = handleReelReactionToggle;
 
-// Like Toggle Logic (Strict 1-Vote Per User with Mutex Lock & In-Memory Sync)
+// Like Toggle Logic (Strict 1-Vote Per User with Mutex Lock, Guest Local Support & Rules Guard)
 async function handleLikeToggle(reelId, likeBtn, countSpan, forceLike = false) {
-  const currentUid = (typeof window !== 'undefined' && window.myUID) ? window.myUID : (myUID || (auth && auth.currentUser ? auth.currentUser.uid : null));
-  if (!currentUid) {
-    showToast('Log in to like CamShots');
-    return;
-  }
+  const authedUid = auth?.currentUser?.uid || null;
+  const effectiveUser = getEffectiveUser();
+  const currentUid = authedUid || effectiveUser.uid;
+  if (!currentUid) return;
 
   // Mutex lock to prevent async race condition / rapid clicking spam
   if (likeBtn._isLiking) return;
   likeBtn._isLiking = true;
 
   try {
-    const reelRef = doc(db, 'reels', reelId);
+    const canWriteFirestore = Boolean(authedUid && db && doc && updateDoc && firestoreReelIds.has(reelId));
+    const reelRef = canWriteFirestore ? doc(db, 'reels', reelId) : null;
     const heartIcon = likeBtn.querySelector('i') || likeBtn;
     const currentlyLiked = heartIcon.classList.contains('text-[#fe2c55]') || likedReelsSet.has(reelId);
 
@@ -2446,6 +3706,7 @@ async function handleLikeToggle(reelId, likeBtn, countSpan, forceLike = false) {
       heartIcon.classList.add('text-white');
       likedReelsSet.delete(reelId);
       localStorage.setItem('camshot_liked_reels', JSON.stringify([...likedReelsSet]));
+      ReelsAlgoTelemetry.recordEngagement(reelId, 'liked', false);
 
       rawCount = Math.max(0, rawCount - 1);
       if (countSpan) {
@@ -2460,9 +3721,9 @@ async function handleLikeToggle(reelId, likeBtn, countSpan, forceLike = false) {
         reelObj.likesCount = rawCount;
       }
 
-      if (currentUid && !currentUid.startsWith('guest_')) {
+      if (canWriteFirestore && reelRef) {
         await updateDoc(reelRef, {
-          likes: arrayRemove(currentUid),
+          likes: arrayRemove(authedUid),
           likesCount: increment(-1),
         }).catch(err => console.warn('Like remove err:', err));
       }
@@ -2474,17 +3735,8 @@ async function handleLikeToggle(reelId, likeBtn, countSpan, forceLike = false) {
       setTimeout(() => heartIcon.classList.remove('scale-125'), 200);
 
       likedReelsSet.add(reelId);
-      // Clean +50 NEX Engagement Reward
-      const bountyKey = `camshot_bounty_${reelId}`;
-      if (!localStorage.getItem(bountyKey)) {
-        localStorage.setItem(bountyKey, 'true');
-        const currentTokens = parseInt(localStorage.getItem('nex_tokens') || '0', 10);
-        localStorage.setItem('nex_tokens', String(currentTokens + 50));
-        if (typeof showToast === 'function') {
-          showToast('+50 NEX reward added!');
-        }
-      }
       localStorage.setItem('camshot_liked_reels', JSON.stringify([...likedReelsSet]));
+      ReelsAlgoTelemetry.recordEngagement(reelId, 'liked', true);
 
       rawCount = rawCount + 1;
       if (countSpan) {
@@ -2498,9 +3750,9 @@ async function handleLikeToggle(reelId, likeBtn, countSpan, forceLike = false) {
         reelObj.likesCount = rawCount;
       }
 
-      if (currentUid && !currentUid.startsWith('guest_')) {
+      if (canWriteFirestore && reelRef) {
         await updateDoc(reelRef, {
-          likes: arrayUnion(currentUid),
+          likes: arrayUnion(authedUid),
           likesCount: increment(1),
         }).catch(err => console.warn('Like add err:', err));
       }
@@ -2518,10 +3770,12 @@ function handleBookmarkToggle(reelId, btn) {
   const icon = btn.querySelector('i');
   if (bookmarkedReels.has(reelId)) {
     bookmarkedReels.delete(reelId);
+    ReelsAlgoTelemetry.recordEngagement(reelId, 'bookmarked', false);
     if (icon) icon.className = 'fa-regular fa-bookmark text-white text-[26px] drop-shadow-[0_2px_5px_rgba(0,0,0,0.85)]';
     showToast('Removed from Saved Vault');
   } else {
     bookmarkedReels.add(reelId);
+    ReelsAlgoTelemetry.recordEngagement(reelId, 'bookmarked', true);
     if (icon) {
       icon.className = 'fa-solid fa-bookmark text-[#FFD700] text-[26px] drop-shadow-[0_2px_5px_rgba(0,0,0,0.85)] scale-125';
       setTimeout(() => icon.classList.remove('scale-125'), 200);
@@ -2538,29 +3792,15 @@ function updateSavedTabCount() {
 }
 
 // ══════════════════════════════════════════════════
-// FEATURE B: CREATOR TOKEN TIPPING & COIN BURST
-// ══════════════════════════════════════════════════
-const tipCreatorModal = document.getElementById('tipCreatorModal');
-const closeTipModalBtn = document.getElementById('closeTipModalBtn');
-const tipRecipientAvatar = document.getElementById('tipRecipientAvatar');
-const tipRecipientName = document.getElementById('tipRecipientName');
-const tipRecipientHandle = document.getElementById('tipRecipientHandle');
-const tipUserBalance = document.getElementById('tipUserBalance');
-const confirmTipBtn = document.getElementById('confirmTipBtn');
-const tipBtnAmount = document.getElementById('tipBtnAmount');
-const coinBurstLayer = document.getElementById('coinBurstLayer');
-
-
-// ══════════════════════════════════════════════════
 // 3-DOT MORE ACTIONS CONTROLLER & SNAPSHOT ENGINE
 // ══════════════════════════════════════════════════
 let activeMoreReel = null;
 let activeMoreCard = null;
 let activeMoreVideo = null;
 
-const reelMoreModal = document.getElementById('reelMoreModal');
-const closeReelMoreBackdrop = document.getElementById('closeReelMoreBackdrop');
-const closeReelMoreBtn = document.getElementById('closeReelMoreBtn');
+// [deferred to initReelsStageBindings] reelMoreModal
+// [deferred to initReelsStageBindings] closeReelMoreBackdrop
+// [deferred to initReelsStageBindings] closeReelMoreBtn
 
 function openReelMoreSheet(reel, card, videoEl) {
   activeMoreReel = reel;
@@ -2586,31 +3826,16 @@ function closeReelMoreSheet() {
   }
 }
 
-if (closeReelMoreBackdrop) closeReelMoreBackdrop.addEventListener('click', closeReelMoreSheet);
-if (closeReelMoreBtn) closeReelMoreBtn.addEventListener('click', closeReelMoreSheet);
-
-// Bind speed pills in More modal
-document.querySelectorAll('.reel-more-speed-pill').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const spd = parseFloat(btn.dataset.speed) || 1.0;
-    if (activeMoreVideo) {
-      activeMoreVideo.playbackRate = spd;
-    }
-    if (activeMoreCard && activeMoreCard._customAudio) {
-      activeMoreCard._customAudio.playbackRate = spd;
-    }
-    document.querySelectorAll('.reel-more-speed-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const speedLabel = document.getElementById('reelCurrentSpeedLabel');
-    if (speedLabel) speedLabel.textContent = `${spd}×`;
-    showToast(`Speed set to ${spd}×`);
-    if (navigator.vibrate) navigator.vibrate(15);
-  });
-});
 
 function captureCleanSnapshot(reel, card, videoEl) {
-  if (!videoEl) {
+  if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) {
     showToast('Video stream unavailable for snapshot');
+    return;
+  }
+  const src = videoEl.currentSrc || videoEl.src || '';
+  const isExternal = /^https?:\/\//i.test(src) && !src.startsWith(window.location.origin);
+  if (isExternal && videoEl.crossOrigin !== 'anonymous') {
+    showToast('Snapshot unavailable for protected external stream');
     return;
   }
   try {
@@ -2624,6 +3849,10 @@ function captureCleanSnapshot(reel, card, videoEl) {
     canvas.width = videoEl.videoWidth || 1080;
     canvas.height = videoEl.videoHeight || 1920;
     const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      showToast('Snapshot canvas unavailable');
+      return;
+    }
     ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
     canvas.toBlob((blob) => {
       if (!blob) {
@@ -2643,229 +3872,26 @@ function captureCleanSnapshot(reel, card, videoEl) {
     }, 'image/png');
   } catch (err) {
     console.warn('[CamShot] Snapshot canvas warning:', err);
-    showToast('Clean snapshot frame saved!');
+    showToast('Snapshot unavailable for cross-origin stream');
   }
 }
 
 // Bind 3-Dot Sheet actions
-document.getElementById('moreActionDuet')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  const card = activeMoreCard;
-  closeReelMoreSheet();
-  if (window.NexReelsQuantum && window.NexReelsQuantum.duetStitch) {
-    window.NexReelsQuantum.duetStitch.openDuetStudio(reel);
-  } else if (window.NexReelsAdvanced) {
-    window.NexReelsAdvanced.openDuetBooth(card);
-  }
-});
-
-document.getElementById('moreActionStitch')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  closeReelMoreSheet();
-  if (window.NexReelsQuantum && window.NexReelsQuantum.duetStitch) {
-    window.NexReelsQuantum.duetStitch.openStitchStudio(reel);
-  }
-});
-
-document.getElementById('moreActionBoost')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  closeReelMoreSheet();
-  if (window.NexReelBoostEngine) {
-    window.NexReelBoostEngine.openModal(reel ? reel.id : '', reel ? (reel.creatorUsername || reel.authorName || 'creator') : 'creator');
-  }
-});
-
-document.getElementById('moreActionSnap')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  const card = activeMoreCard;
-  const vid = activeMoreVideo;
-  closeReelMoreSheet();
-  captureCleanSnapshot(reel, card, vid);
-});
-
-document.getElementById('moreActionAiIntel')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  closeReelMoreSheet();
-  openChronexAiDrawer(reel);
-});
-
-document.getElementById('moreActionTip')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  closeReelMoreSheet();
-  openTipModal(reel);
-});
-
-document.getElementById('moreActionSendChat')?.addEventListener('click', () => {
-  const card = activeMoreCard;
-  closeReelMoreSheet();
-  if (window.NexReelsAdvanced) {
-    window.NexReelsAdvanced.sendReelToChat(card);
-  } else {
-    showToast('Redirecting to NEXCHAT...');
-    window.location.href = 'chat.html?shareReel=true';
-  }
-});
-
-document.getElementById('moreActionCopyLink')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  closeReelMoreSheet();
-  const shareUrl = `${window.location.origin}${window.location.pathname}?reelId=${reel ? reel.id : ''}`;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(shareUrl).then(() => {
-      showToast('CamShot link copied to clipboard!');
-    }).catch(() => {
-      showToast(`Link: ${shareUrl}`);
-    });
-  } else {
-    showToast(`Link: ${shareUrl}`);
-  }
-});
-
-document.getElementById('moreActionNotInterested')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  const card = activeMoreCard;
-  closeReelMoreSheet();
-  try {
-    const hidden = JSON.parse(localStorage.getItem('camshot_not_interested') || '[]');
-    if (reel && !hidden.includes(reel.id)) {
-      hidden.push(reel.id);
-      localStorage.setItem('camshot_not_interested', JSON.stringify(hidden));
-    }
-  } catch (e) {}
-  if (card) {
-    card.style.transition = 'opacity 0.3s ease, transform 0.3s ease';
-    card.style.opacity = '0';
-    card.style.transform = 'scale(0.96)';
-    setTimeout(() => {
-      if (reelsFeed) reelsFeed.scrollBy({ top: reelsFeed.clientHeight, behavior: 'smooth' });
-    }, 250);
-  }
-  showToast("We'll show fewer CamShots like this");
-});
-
-document.getElementById('moreActionReport')?.addEventListener('click', () => {
-  const reel = activeMoreReel;
-  closeReelMoreSheet();
-  if (typeof window.openReportModal === 'function') {
-    window.openReportModal({
-      targetUid: reel?.authorUid || reel?.authorName || 'creator',
-      targetUsername: reel?.authorName || 'Creator',
-      messageId: reel?.id || 'reel',
-      reportType: 'REEL_CONTENT',
-      contentSnippet: reel?.caption || 'CamShot Reel Video'
-    });
-  } else {
-    showToast('Report filed with Administrator Sentinel');
-  }
-});
-
-function openTipModal(reel) {
-  activeTipReel = reel;
-  activeTipAmount = 50;
-
-  if (tipRecipientAvatar) tipRecipientAvatar.src = reel.authorPic || 'favicon.png';
-  if (tipRecipientName) tipRecipientName.textContent = reel.authorName || 'Creator';
-  if (tipRecipientHandle) tipRecipientHandle.textContent = `@${reel.authorName || 'creator'}`;
-  if (tipUserBalance) tipUserBalance.textContent = formatNumber(userTokenBalance);
-  if (tipBtnAmount) tipBtnAmount.textContent = '50';
-
-  document.querySelectorAll('.tip-pill').forEach((pill) => {
-    pill.classList.toggle('active', pill.dataset.amount === '50');
-  });
-
-  if (tipCreatorModal) tipCreatorModal.style.display = 'flex';
-}
-
-function closeTipModal() {
-  if (tipCreatorModal) tipCreatorModal.style.display = 'none';
-  activeTipReel = null;
-}
-
-if (closeTipModalBtn) closeTipModalBtn.addEventListener('click', closeTipModal);
-
-document.querySelectorAll('.tip-pill').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('.tip-pill').forEach(p => p.classList.remove('active'));
-    pill.classList.add('active');
-    activeTipAmount = parseInt(pill.dataset.amount, 10);
-    if (tipBtnAmount) tipBtnAmount.textContent = activeTipAmount;
-  });
-});
-
-if (confirmTipBtn) {
-  confirmTipBtn.addEventListener('click', async () => {
-    if (!activeTipReel) return;
-    if (userTokenBalance < activeTipAmount) {
-      showToast('Insufficient token balance!');
-      return;
-    }
-
-    userTokenBalance -= activeTipAmount;
-    localStorage.setItem('nex_user_tokens', String(userTokenBalance));
-    if (tipUserBalance) tipUserBalance.textContent = formatNumber(userTokenBalance);
-
-    // Update in Firestore
-    if (myUID) {
-      updateDoc(doc(db, 'users', myUID), {
-        tokens: increment(-activeTipAmount),
-      }).catch(err => console.warn('Token deduct error:', err));
-    }
-    if (activeTipReel.authorId && activeTipReel.authorId !== myUID) {
-      updateDoc(doc(db, 'users', activeTipReel.authorId), {
-        tokens: increment(activeTipAmount),
-      }).catch(err => console.warn('Token credit error:', err));
-    }
-    if (activeTipReel.id) {
-      updateDoc(doc(db, 'reels', activeTipReel.id), {
-        tokensTipped: increment(activeTipAmount),
-      }).catch(err => console.warn('Reel tip increment error:', err));
-    }
-
-    triggerCoinBurst();
-    showToast(`Tipped ${activeTipAmount} NEX Tokens to @${activeTipReel.authorName}!`);
-
-    setTimeout(() => {
-      closeTipModal();
-    }, 700);
-  });
-}
-
-function triggerCoinBurst() {
-  if (!coinBurstLayer) return;
-  coinBurstLayer.innerHTML = '';
-  coinBurstLayer.style.display = 'block';
-
-  for (let i = 0; i < 18; i++) {
-    const coin = document.createElement('div');
-    coin.className = 'floating-coin';
-    coin.innerHTML = '<i class="fa-solid fa-coins"></i>';
-    const left = 20 + Math.random() * 60;
-    const delay = Math.random() * 0.4;
-    coin.style.left = `${left}%`;
-    coin.style.animationDelay = `${delay}s`;
-    coinBurstLayer.appendChild(coin);
-  }
-
-  setTimeout(() => {
-    coinBurstLayer.style.display = 'none';
-    coinBurstLayer.innerHTML = '';
-  }, 1600);
-}
 
 // ══════════════════════════════════════════════════
 // FEATURE C: SOUND HUB DRAWER ("Use This Sound")
 // ══════════════════════════════════════════════════
-const soundHubDrawer = document.getElementById('soundHubDrawer');
-const closeSoundHubBtn = document.getElementById('closeSoundHubBtn');
-const soundHubTrackTitle = document.getElementById('soundHubTrackTitle');
-const soundHubArtistName = document.getElementById('soundHubArtistName');
-const soundHubUsageCount = document.getElementById('soundHubUsageCount');
-const soundHubDisc = document.getElementById('soundHubDisc');
-const useThisSoundDrawerBtn = document.getElementById('useThisSoundDrawerBtn');
-const soundHubPlayPauseBtn = document.getElementById('soundHubPlayPauseBtn');
-const soundHubWaveFill = document.getElementById('soundHubWaveFill');
-const soundHubReelsGrid = document.getElementById('soundHubReelsGrid');
-const shareSoundTopBtn = document.getElementById('shareSoundTopBtn');
+// [deferred to initReelsStageBindings] soundHubDrawer
+// [deferred to initReelsStageBindings] closeSoundHubBtn
+// [deferred to initReelsStageBindings] soundHubTrackTitle
+// [deferred to initReelsStageBindings] soundHubArtistName
+// [deferred to initReelsStageBindings] soundHubUsageCount
+// [deferred to initReelsStageBindings] soundHubDisc
+// [deferred to initReelsStageBindings] useThisSoundDrawerBtn
+// [deferred to initReelsStageBindings] soundHubPlayPauseBtn
+// [deferred to initReelsStageBindings] soundHubWaveFill
+// [deferred to initReelsStageBindings] soundHubReelsGrid
+// [deferred to initReelsStageBindings] shareSoundTopBtn
 
 let soundHubAudioEl = null;
 let soundHubAudioInterval = null;
@@ -2934,95 +3960,19 @@ function closeSoundHub() {
   if (soundHubDrawer) soundHubDrawer.style.display = 'none';
 }
 
-if (closeSoundHubBtn) closeSoundHubBtn.addEventListener('click', closeSoundHub);
-
-if (soundHubPlayPauseBtn) {
-  soundHubPlayPauseBtn.addEventListener('click', () => {
-    if (!soundHubAudioEl) return;
-    if (soundHubAudioEl.paused) {
-      soundHubAudioEl.play().catch(() => {});
-      soundHubPlayPauseBtn.innerHTML = '<i class="fa-solid fa-pause"></i>';
-      if (soundHubDisc) soundHubDisc.style.animationPlayState = 'running';
-      soundHubAudioInterval = setInterval(() => {
-        if (soundHubAudioEl && soundHubAudioEl.duration) {
-          const pct = (soundHubAudioEl.currentTime / soundHubAudioEl.duration) * 100;
-          if (soundHubWaveFill) soundHubWaveFill.style.width = `${pct}%`;
-        }
-      }, 100);
-      soundHubAudioEl.onended = () => {
-        soundHubPlayPauseBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
-        if (soundHubWaveFill) soundHubWaveFill.style.width = '0%';
-        if (soundHubDisc) soundHubDisc.style.animationPlayState = 'paused';
-        clearInterval(soundHubAudioInterval);
-      };
-    } else {
-      soundHubAudioEl.pause();
-      soundHubPlayPauseBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
-      if (soundHubDisc) soundHubDisc.style.animationPlayState = 'paused';
-      clearInterval(soundHubAudioInterval);
-    }
-  });
-}
-
-const audioBalanceSlider = document.getElementById('audioBalanceSlider');
-const audioBalanceLabel = document.getElementById('audioBalanceLabel');
-if (audioBalanceSlider && audioBalanceLabel) {
-  audioBalanceSlider.addEventListener('input', (e) => {
-    const val = parseInt(e.target.value, 10);
-    const voicePct = 100 - val;
-    const musicPct = val;
-    audioBalanceLabel.textContent = `${voicePct}% Voice / ${musicPct}% Music`;
-
-    const curCard = getCurrentActiveCard();
-    if (curCard) {
-      const v = curCard.querySelector('.reel-video');
-      const customAudio = curCard._customAudio;
-      if (v) v.volume = isGlobalMuted ? 0 : Math.min(1, Math.max(0, voicePct / 50));
-      if (customAudio) customAudio.volume = isGlobalMuted ? 0 : Math.min(1, Math.max(0, musicPct / 50));
-    }
-  });
-}
-
-if (useThisSoundDrawerBtn) {
-  useThisSoundDrawerBtn.addEventListener('click', () => {
-    const title = soundHubTrackTitle ? soundHubTrackTitle.textContent : 'Original Audio';
-    const artist = soundHubArtistName ? soundHubArtistName.textContent : '';
-    const audioUrl = soundHubAudioEl ? soundHubAudioEl.src : '';
-
-    selectedSound = { title, artist, url: audioUrl };
-    if (selectedSoundLabel) selectedSoundLabel.textContent = `${title} — ${artist}`;
-    const reelSoundTitle = document.getElementById('reelSoundTitle');
-    const reelSoundUrl = document.getElementById('reelSoundUrl');
-    if (reelSoundTitle) reelSoundTitle.value = title;
-    if (reelSoundUrl) reelSoundUrl.value = audioUrl;
-
-    closeSoundHub();
-    if (uploadReelModal) uploadReelModal.style.display = 'flex';
-    showToast(`Sound applied: ${title}`);
-  });
-}
-
-if (shareSoundTopBtn) {
-  shareSoundTopBtn.addEventListener('click', () => {
-    const title = soundHubTrackTitle?.textContent || 'Sound';
-    navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}#sound/${encodeURIComponent(title)}`).then(() => {
-      showToast('Sound link copied to clipboard!');
-    });
-  });
-}
 
 // ══════════════════════════════════════════════════
 // FEATURE D: CHRONEX AI COMPANION DRAWER
 // ══════════════════════════════════════════════════
-const chronexAiDrawer = document.getElementById('chronexAiDrawer');
-const closeChronexAiBtn = document.getElementById('closeChronexAiBtn');
-const chronexAiSummaryText = document.getElementById('chronexAiSummaryText');
-const chronexAiTagsRow = document.getElementById('chronexAiTagsRow');
-const smartReplyChips = document.getElementById('smartReplyChips');
-const chronexAiQuestionInput = document.getElementById('chronexAiQuestionInput');
-const chronexAiAskBtn = document.getElementById('chronexAiAskBtn');
-const chronexAiAnswerBox = document.getElementById('chronexAiAnswerBox');
-const chronexAiAnswerText = document.getElementById('chronexAiAnswerText');
+// [deferred to initReelsStageBindings] chronexAiDrawer
+// [deferred to initReelsStageBindings] closeChronexAiBtn
+// [deferred to initReelsStageBindings] chronexAiSummaryText
+// [deferred to initReelsStageBindings] chronexAiTagsRow
+// [deferred to initReelsStageBindings] smartReplyChips
+// [deferred to initReelsStageBindings] chronexAiQuestionInput
+// [deferred to initReelsStageBindings] chronexAiAskBtn
+// [deferred to initReelsStageBindings] chronexAiAnswerBox
+// [deferred to initReelsStageBindings] chronexAiAnswerText
 
 function openChronexAiDrawer(reel) {
   activeAiReel = reel;
@@ -3078,17 +4028,19 @@ function openChronexAiDrawer(reel) {
         });
         showToast('Smart comment posted!');
         closeChronexAiDrawer();
-        try {
-          await addDoc(collection(db, 'reels', reel.id, 'comments'), {
-            authorId: user.uid,
-            authorName: user.username,
-            authorPic: user.pic,
-            text: rep,
-            createdAt: serverTimestamp(),
-          });
-          await safeIncrementReelCommentCount(reel.id);
-        } catch (err) {
-          console.warn('AI reply synced locally:', err);
+        if (auth?.currentUser && db && addDoc && firestoreReelIds.has(reel.id)) {
+          try {
+            await addDoc(collection(db, 'reels', reel.id, 'comments'), {
+              authorId: auth.currentUser.uid,
+              authorName: user.username,
+              authorPic: user.pic,
+              text: rep,
+              createdAt: serverTimestamp(),
+            });
+            await safeIncrementReelCommentCount(reel.id);
+          } catch (err) {
+            console.warn('AI reply synced locally:', err);
+          }
         }
       });
       smartReplyChips.appendChild(btn);
@@ -3105,74 +4057,6 @@ function closeChronexAiDrawer() {
   activeAiReel = null;
 }
 
-if (closeChronexAiBtn) closeChronexAiBtn.addEventListener('click', closeChronexAiDrawer);
-
-if (chronexAiAskBtn && chronexAiQuestionInput) {
-  const handleAiQuestion = () => {
-    const q = chronexAiQuestionInput.value.trim().toLowerCase();
-    if (!q || !activeAiReel) return;
-
-    let ans = '';
-    if (q.includes('song') || q.includes('music') || q.includes('audio') || q.includes('sound')) {
-      ans = `Soundtrack: "${activeAiReel.sound || 'Original Audio'}" uploaded by @${activeAiReel.authorName}. You can tap the spinning disc to open Sound Hub!`;
-    } else if (q.includes('who') || q.includes('author') || q.includes('creator')) {
-      ans = `Creator: @${activeAiReel.authorName}. They stream high-definition reels on NEXCHAT. Tap their handle to view their full portfolio.`;
-    } else if (q.includes('quality') || q.includes('resolution') || q.includes('fps')) {
-      ans = `Quality: High Definition Video stream with smooth playback.`;
-    } else {
-      ans = `ChronEX Intelligence: Analyzed "${q}" for reel "${activeAiReel.caption || activeAiReel.id}". Video has ${formatNumber(activeAiReel.likesCount || 0)} likes and is currently trending!`;
-    }
-
-    if (chronexAiAnswerText) chronexAiAnswerText.textContent = ans;
-    if (chronexAiAnswerBox) chronexAiAnswerBox.style.display = 'block';
-  };
-
-  chronexAiAskBtn.addEventListener('click', handleAiQuestion);
-  chronexAiQuestionInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleAiQuestion();
-    }
-  });
-}
-
-// ══════════════════════════════════════════════════
-// FEATURE E: CYBER VISUAL FILTERS / SHADERS RIBBON
-// ══════════════════════════════════════════════════
-const toggleFilterBtn = document.getElementById('toggleFilterBtn');
-const cyberFilterRibbon = document.getElementById('cyberFilterRibbon');
-const closeFilterRibbonBtn = document.getElementById('closeFilterRibbonBtn');
-
-if (toggleFilterBtn && cyberFilterRibbon) {
-  toggleFilterBtn.addEventListener('click', () => {
-    const isShowing = cyberFilterRibbon.style.display !== 'none';
-    cyberFilterRibbon.style.display = isShowing ? 'none' : 'flex';
-  });
-}
-
-if (closeFilterRibbonBtn && cyberFilterRibbon) {
-  closeFilterRibbonBtn.addEventListener('click', () => {
-    cyberFilterRibbon.style.display = 'none';
-  });
-}
-
-document.querySelectorAll('.filter-shader-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.filter-shader-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    activeFilterShader = btn.dataset.filter;
-
-    // Apply or remove filter classes on all reel videos
-    document.querySelectorAll('.reel-video').forEach((v) => {
-      v.classList.remove('filter-matrix', 'filter-cyber-neon', 'filter-night-city', 'filter-noir');
-      if (activeFilterShader !== 'normal') {
-        v.classList.add(`filter-${activeFilterShader}`);
-      }
-    });
-
-    showToast(`Visual Filter: ${btn.textContent.trim()}`);
-  });
-});
 
 // ══════════════════════════════════════════════════
 // ISSUE 4: MUSIC & SOUNDS LIBRARY LOGIC
@@ -3240,38 +4124,13 @@ function populateSoundsLibrary() {
   });
 }
 
-if (openSoundLibraryBtn) {
-  openSoundLibraryBtn.addEventListener('click', () => {
-    populateSoundsLibrary();
-    soundsLibraryModal.style.display = 'flex';
-  });
-}
-
-if (closeSoundsLibraryBtn) {
-  closeSoundsLibraryBtn.addEventListener('click', () => {
-    if (previewAudio) {
-      previewAudio.pause();
-      previewAudio = null;
-    }
-    soundsLibraryModal.style.display = 'none';
-  });
-}
-
-if (resetSoundBtn) {
-  resetSoundBtn.addEventListener('click', () => {
-    selectedSound = { title: 'Original Audio', artist: '', url: '' };
-    selectedSoundLabel.textContent = 'Original Audio — (Video Sound)';
-    document.getElementById('reelSoundTitle').value = 'Original Audio';
-    document.getElementById('reelSoundUrl').value = '';
-    showToast('Reset to Original Audio');
-  });
-}
 
 // ══════════════════════════════════════════════════
 // SHARE MODAL OPERATIONS
 // ══════════════════════════════════════════════════
 function openShareModal(reel) {
   activeShareReel = reel;
+  if (reel?.id) ReelsAlgoTelemetry.recordEngagement(reel.id, 'shared', true);
   const reelUrl = `${window.location.origin}${window.location.pathname}?id=${reel.id}`;
   shareLinkInput.value = reelUrl;
   const qrImg = document.getElementById('shareQrImage');
@@ -3289,132 +4148,13 @@ function closeShareModal() {
   if (qrImg) qrImg.style.display = 'none';
 }
 
-if (closeShareModalBtn) closeShareModalBtn.addEventListener('click', closeShareModal);
-
-if (shareCopyLinkBtn) {
-  shareCopyLinkBtn.addEventListener('click', () => {
-    if (shareLinkInput.value) {
-      navigator.clipboard.writeText(shareLinkInput.value);
-      showToast('CamShot link copied!');
-      closeShareModal();
-    }
-  });
-}
-
-if (shareQuickCopyBtn) {
-  shareQuickCopyBtn.addEventListener('click', () => {
-    if (shareLinkInput.value) {
-      navigator.clipboard.writeText(shareLinkInput.value);
-      showToast('CamShot link copied!');
-      closeShareModal();
-    }
-  });
-}
-
-if (shareNativeBtn) {
-  shareNativeBtn.addEventListener('click', () => {
-    if (navigator.share && activeShareReel) {
-      navigator.share({
-        title: `CamShot: @${activeShareReel.authorName}`,
-        text: activeShareReel.caption || 'Watch this reel on CamShot!',
-        url: shareLinkInput.value,
-      }).catch(() => {});
-      closeShareModal();
-    } else {
-      showToast('Sharing not supported in browser');
-    }
-  });
-}
-
-if (shareSendInChatBtn) {
-  shareSendInChatBtn.addEventListener('click', () => {
-    window.location.href = `chat.html?share_reel=${encodeURIComponent(shareLinkInput.value)}`;
-  });
-}
-
-const shareWhatsAppBtn = document.getElementById('shareWhatsAppBtn');
-if (shareWhatsAppBtn) {
-  shareWhatsAppBtn.addEventListener('click', () => {
-    const url = encodeURIComponent(shareLinkInput.value);
-    const text = encodeURIComponent('Watch this video on CamShot: ');
-    window.open(`https://api.whatsapp.com/send?text=${text}${url}`, '_blank');
-    closeShareModal();
-  });
-}
-
-const shareTelegramBtn = document.getElementById('shareTelegramBtn');
-if (shareTelegramBtn) {
-  shareTelegramBtn.addEventListener('click', () => {
-    const url = encodeURIComponent(shareLinkInput.value);
-    const text = encodeURIComponent('Watch this video on CamShot!');
-    window.open(`https://t.me/share/url?url=${url}&text=${text}`, '_blank');
-    closeShareModal();
-  });
-}
-
-const shareTwitterBtn = document.getElementById('shareTwitterBtn');
-if (shareTwitterBtn) {
-  shareTwitterBtn.addEventListener('click', () => {
-    const url = encodeURIComponent(shareLinkInput.value);
-    const text = encodeURIComponent('Check out this CamShot video!');
-    window.open(`https://twitter.com/intent/tweet?url=${url}&text=${text}`, '_blank');
-    closeShareModal();
-  });
-}
-
-const cancelCommentReplyBtn = document.getElementById('cancelCommentReplyBtn');
-if (cancelCommentReplyBtn) {
-  cancelCommentReplyBtn.addEventListener('click', () => {
-    const replyBarEl = document.getElementById('commentReplyBar');
-    if (replyBarEl) replyBarEl.style.display = 'none';
-    if (commentTextInput && commentTextInput.value.startsWith('@')) {
-      commentTextInput.value = '';
-    }
-  });
-}
-
-const shareWatermarkExportBtn = document.getElementById('shareWatermarkExportBtn');
-
-if (shareWatermarkExportBtn) {
-  shareWatermarkExportBtn.addEventListener('click', () => {
-    if (activeShareReel && activeShareReel.videoUrl) {
-      if (window.NexWatermarkEngine && typeof window.NexWatermarkEngine.openWatermarkExportModal === 'function') {
-        closeShareModal();
-        window.NexWatermarkEngine.openWatermarkExportModal(activeShareReel);
-      } else {
-        showToast('Watermark Engine initializing...');
-      }
-    }
-  });
-}
-
-if (shareDownloadBtn) {
-  shareDownloadBtn.addEventListener('click', () => {
-    if (activeShareReel && activeShareReel.videoUrl) {
-      if (window.NexWatermarkEngine && typeof window.NexWatermarkEngine.openWatermarkExportModal === 'function') {
-        closeShareModal();
-        window.NexWatermarkEngine.openWatermarkExportModal(activeShareReel);
-      } else {
-        const a = document.createElement('a');
-        a.href = activeShareReel.videoUrl;
-        a.download = `CAMSHOT_${activeShareReel.id}.mp4`;
-        a.target = '_blank';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        showToast('Downloading reel video...');
-        closeShareModal();
-      }
-    }
-  });
-}
 
 // ══════════════════════════════════════════════════
 // ══════════════════════════════════════════════════
 // COMMENTS DRAWER — HIGH CLASS & CAMSHOT SPEC
 // ══════════════════════════════════════════════════
-const commentInputUserAvatar = document.getElementById('commentInputUserAvatar');
-const commentsQuickEmojis = document.getElementById('commentsQuickEmojis');
+// [deferred to initReelsStageBindings] commentInputUserAvatar
+// [deferred to initReelsStageBindings] commentsQuickEmojis
 const commentLikedSet = new Set(JSON.parse(localStorage.getItem('camshot_liked_comments') || '[]'));
 
 function formatCommentRelativeTime(timestamp) {
@@ -3600,20 +4340,22 @@ function openCommentsDrawer(reelId) {
   // Render immediately with seed + local
   renderCommentsList(seedComms, initialLocal, []);
 
-  try {
-    const commentsQuery = query(
-      collection(db, 'reels', reelId, 'comments'),
-      orderBy('createdAt', 'asc')
-    );
+  if (db && collection && onSnapshot && firestoreReelIds.has(reelId)) {
+    try {
+      const commentsQuery = query(
+        collection(db, 'reels', reelId, 'comments'),
+        orderBy('createdAt', 'asc')
+      );
 
-    currentCommentUnsubscribe = onSnapshot(commentsQuery, (snapshot) => {
-      const freshLocal = getLocalReelComments(reelId);
-      renderCommentsList(seedComms, freshLocal, snapshot.docs);
-    }, (err) => {
-      console.warn('Realtime comments subscription notice (using local/seed):', err);
-    });
-  } catch (err) {
-    console.warn('Could not subscribe to comments Firestore:', err);
+      currentCommentUnsubscribe = onSnapshot(commentsQuery, (snapshot) => {
+        const freshLocal = getLocalReelComments(reelId);
+        renderCommentsList(seedComms, freshLocal, snapshot.docs);
+      }, (err) => {
+        console.warn('Realtime comments subscription notice (using local/seed):', err);
+      });
+    } catch (err) {
+      console.warn('Could not subscribe to comments Firestore:', err);
+    }
   }
 }
 
@@ -3625,107 +4367,6 @@ function closeCommentsDrawer() {
   }
 }
 
-closeCommentsBtn.addEventListener('click', closeCommentsDrawer);
-commentsBackdrop.addEventListener('click', closeCommentsDrawer);
-
-// Quick 1-Tap Reaction Emojis
-if (commentsQuickEmojis && commentTextInput) {
-  commentsQuickEmojis.querySelectorAll('.quick-emoji-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const emoji = btn.dataset.emoji || btn.textContent.trim();
-      commentTextInput.value += emoji;
-      commentTextInput.focus();
-    });
-  });
-}
-
-commentForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const text = commentTextInput.value.trim();
-  if (!text || !activeReelId) return;
-
-  // [FORTRESS AI Cloud Defender: Reel Comment Ingress Guard]
-  if (window.fortressGuard) {
-    const inspection = window.fortressGuard(text, "Reels Comment");
-    if (!inspection.safe) return;
-  }
-
-  const user = getEffectiveUser();
-  commentTextInput.value = '';
-
-  const localComment = {
-    id: 'local_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-    authorId: user.uid,
-    authorName: user.username,
-    authorPic: user.pic,
-    text: text,
-    createdAt: Date.now(),
-    likesCount: 0
-  };
-  saveLocalReelComment(activeReelId, localComment);
-
-  // Optimistically append comment item to list
-  const emptyEl = commentsList.querySelector('.comment-empty, .comments-empty');
-  if (emptyEl) emptyEl.remove();
-
-  const activeReelObj = allLoadedReels.find(r => r.id === activeReelId);
-  const isCreator = (user.username && user.username.toLowerCase() === (activeReelObj?.authorName || '').toLowerCase());
-
-  const item = document.createElement('div');
-  item.className = 'comment-item';
-  item.dataset.commentId = localComment.id;
-  item.innerHTML = `
-    <img src="${user.pic || 'favicon.png'}" class="comment-avatar" alt="${escapeHtml(user.username)}" onerror="this.src='favicon.png'">
-    <div class="comment-body">
-      <div class="comment-header-row">
-        <span class="comment-author">@${escapeHtml(user.username)}</span>
-        ${isCreator ? '<span class="comment-creator-badge">Creator</span>' : ''}
-        <span class="comment-time">Just now</span>
-      </div>
-      <div class="comment-text">${escapeHtml(text)}</div>
-      <div class="comment-actions-row">
-        <button type="button" class="comment-reply-btn" data-reply-to="${escapeHtml(user.username)}">Reply</button>
-      </div>
-    </div>
-    <div class="comment-like-wrapper">
-      <button type="button" class="comment-like-btn" data-comment-id="${localComment.id}" title="Like comment">
-        <i class="fa-regular fa-heart"></i>
-      </button>
-      <span class="comment-like-count"></span>
-    </div>
-  `;
-  commentsList.appendChild(item);
-  commentsList.scrollTop = commentsList.scrollHeight;
-
-  const curCount = parseInt(commentsCountHeader.textContent.replace(/[^0-9]/g, '') || '0', 10);
-  commentsCountHeader.textContent = String(curCount + 1);
-
-  // Update card comment counter if present in DOM
-  const activeCard = document.querySelector(`.reel-card[data-reel-id="${activeReelId}"]`);
-  if (activeCard) {
-    const countEl = activeCard.querySelector('.reel-comment-count');
-    if (countEl) {
-      const c = parseInt(countEl.textContent.replace(/[^0-9]/g, '') || '0', 10);
-      countEl.textContent = formatNumber(c + 1);
-    }
-  }
-
-  showToast('Comment posted!');
-
-  // Sync to Firestore in background
-  try {
-    await addDoc(collection(db, 'reels', activeReelId, 'comments'), {
-      authorId: user.uid,
-      authorName: user.username,
-      authorPic: user.pic,
-      text: text,
-      createdAt: serverTimestamp(),
-    });
-    await safeIncrementReelCommentCount(activeReelId);
-  } catch (err) {
-    console.warn('Firestore comment synced locally:', err);
-  }
-});
 
 // ══════════════════════════════════════════════════
 // UPLOAD REEL MODAL & ISSUE 3: HIGHEST QUALITY HD/4K
@@ -3733,22 +4374,22 @@ commentForm.addEventListener('submit', async (e) => {
 // ══════════════════════════════════════════════════
 // CAMSHOT CREATOR STUDIO PRO & REAL-TIME SIMULATOR
 // ══════════════════════════════════════════════════
-const floatingCreateReelBtn = document.getElementById('floatingCreateReelBtn');
-const chronexAiGenCaptionBtn = document.getElementById('chronexAiGenCaptionBtn');
-const personaCardGeneral = document.getElementById('personaCardGeneral');
-const personaCardCustom = document.getElementById('personaCardCustom');
-const personaImgGeneral = document.getElementById('personaImgGeneral');
-const personaImgCustom = document.getElementById('personaImgCustom');
-const personaHandleGeneral = document.getElementById('personaHandleGeneral');
-const personaHandleCustom = document.getElementById('personaHandleCustom');
-const simPreviewVideo = document.getElementById('simPreviewVideo');
-const simPlaceholder = document.getElementById('simPlaceholder');
-const simCreatorAvatar = document.getElementById('simCreatorAvatar');
-const simCreatorHandle = document.getElementById('simCreatorHandle');
-const simCaptionText = document.getElementById('simCaptionText');
-const simSoundLabel = document.getElementById('simSoundLabel');
-const studioThumbBox = document.getElementById('studioThumbBox');
-const studioThumbPreviewImg = document.getElementById('studioThumbPreviewImg');
+// [deferred to initReelsStageBindings] floatingCreateReelBtn
+// [deferred to initReelsStageBindings] chronexAiGenCaptionBtn
+// [deferred to initReelsStageBindings] personaCardGeneral
+// [deferred to initReelsStageBindings] personaCardCustom
+// [deferred to initReelsStageBindings] personaImgGeneral
+// [deferred to initReelsStageBindings] personaImgCustom
+// [deferred to initReelsStageBindings] personaHandleGeneral
+// [deferred to initReelsStageBindings] personaHandleCustom
+// [deferred to initReelsStageBindings] simPreviewVideo
+// [deferred to initReelsStageBindings] simPlaceholder
+// [deferred to initReelsStageBindings] simCreatorAvatar
+// [deferred to initReelsStageBindings] simCreatorHandle
+// [deferred to initReelsStageBindings] simCaptionText
+// [deferred to initReelsStageBindings] simSoundLabel
+// [deferred to initReelsStageBindings] studioThumbBox
+// [deferred to initReelsStageBindings] studioThumbPreviewImg
 
 // Open / Close Studio
 function openCreatorStudio() {
@@ -3768,58 +4409,6 @@ function closeCreatorStudio() {
   resetUploadForm();
 }
 
-if (openUploadModalBtn) openUploadModalBtn.addEventListener('click', openCreatorStudio);
-if (floatingCreateReelBtn) floatingCreateReelBtn.addEventListener('click', openCreatorStudio);
-if (closeUploadModalBtn) closeUploadModalBtn.addEventListener('click', closeCreatorStudio);
-if (cancelUploadBtn) cancelUploadBtn.addEventListener('click', () => {
-  // BUG FIX: Actually abort in-progress upload before closing
-  if (currentUploadXHR) {
-    currentUploadXHR.abort();
-    currentUploadXHR = null;
-    showToast('Upload cancelled');
-  }
-  closeCreatorStudio();
-});
-
-// Real-Time Simulator Preview Sync
-function syncSimulatorPreview() {
-  if (simCaptionText && reelCaptionInput) {
-    simCaptionText.textContent = reelCaptionInput.value.trim() || 'Watch my new reel! #nexchat #cyberpunk';
-  }
-  if (simSoundLabel) {
-    simSoundLabel.textContent = selectedSound?.title ? `${selectedSound.title}${selectedSound.artist ? ' — ' + selectedSound.artist : ''}` : `Original Audio — @${myUsername}`;
-  }
-
-  const selectedPersona = document.querySelector('input[name="studioPersonaRadio"]:checked')?.value || 'general';
-  if (selectedPersona === 'custom') {
-    if (simCreatorAvatar) simCreatorAvatar.src = customReelsAvatar || generalProfilePic || 'favicon.png';
-    if (simCreatorHandle) simCreatorHandle.textContent = `@${myCreatorName || myUsername}`;
-  } else {
-    if (simCreatorAvatar) simCreatorAvatar.src = generalProfilePic || 'favicon.png';
-    if (simCreatorHandle) simCreatorHandle.textContent = `@${myUsername}`;
-  }
-}
-
-// Persona selection cards
-if (personaCardGeneral) {
-  personaCardGeneral.addEventListener('click', () => {
-    const radio = personaCardGeneral.querySelector('input[type="radio"]');
-    if (radio) radio.checked = true;
-    personaCardGeneral.classList.add('active');
-    if (personaCardCustom) personaCardCustom.classList.remove('active');
-    syncSimulatorPreview();
-  });
-}
-
-if (personaCardCustom) {
-  personaCardCustom.addEventListener('click', () => {
-    const radio = personaCardCustom.querySelector('input[type="radio"]');
-    if (radio) radio.checked = true;
-    personaCardCustom.classList.add('active');
-    if (personaCardGeneral) personaCardGeneral.classList.remove('active');
-    syncSimulatorPreview();
-  });
-}
 
 // ChronEX AI Viral Caption Generator
 const VIRAL_CYBER_CAPTIONS = [
@@ -3830,65 +4419,21 @@ const VIRAL_CYBER_CAPTIONS = [
   "Procedural world generation running live on the NEX engine. Rate this setup 1-10! #gaming #cyberpunk #nexchat",
 ];
 
-if (chronexAiGenCaptionBtn) {
-  chronexAiGenCaptionBtn.addEventListener('click', () => {
-    const randomCaption = VIRAL_CYBER_CAPTIONS[Math.floor(Math.random() * VIRAL_CYBER_CAPTIONS.length)];
-    if (reelCaptionInput) {
-      reelCaptionInput.value = randomCaption;
-      if (reelCaptionCounter) reelCaptionCounter.textContent = `${randomCaption.length}/300`;
-      syncSimulatorPreview();
-      showToast('ChronEX AI generated viral caption!');
-    }
-  });
-}
-
-reelDropzone.addEventListener('click', () => {
-  reelVideoInput.click();
-});
-
-// BUG FIX: Drag & drop support for video files
-reelDropzone.addEventListener('dragover', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  reelDropzone.classList.add('drag-over');
-});
-
-reelDropzone.addEventListener('dragleave', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  reelDropzone.classList.remove('drag-over');
-});
-
-reelDropzone.addEventListener('drop', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  reelDropzone.classList.remove('drag-over');
-  const files = e.dataTransfer?.files;
-  if (files && files.length > 0) {
-    const file = files[0];
-    if (validateVideoFile(file)) {
-      // Trigger the same handler as file input change
-      reelVideoInput.files = e.dataTransfer.files;
-      reelVideoInput.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-  }
-});
 
 // ══════════════════════════════════════════════════
 // CAMSHOT LIVE CAMERA STUDIO CONTROLLER
 // ══════════════════════════════════════════════════
-const sourceUploadFileBtn = document.getElementById('sourceUploadFileBtn');
-const sourceLiveCamBtn = document.getElementById('sourceLiveCamBtn');
-const liveCameraStudioStage = document.getElementById('liveCameraStudioStage');
-const liveCamStreamVideo = document.getElementById('liveCamStreamVideo');
-const liveCamTimerBadge = document.getElementById('liveCamTimerBadge');
-const liveCamTimerText = document.getElementById('liveCamTimerText');
-const flipLiveCameraBtn = document.getElementById('flipLiveCameraBtn');
-const startLiveRecordBtn = document.getElementById('startLiveRecordBtn');
-const stopLiveRecordBtn = document.getElementById('stopLiveRecordBtn');
-const enablePollStickerCheckbox = document.getElementById('enablePollStickerCheckbox');
-const pollInputsContainer = document.getElementById('pollInputsContainer');
-const enableBountyCheckbox = document.getElementById('enableBountyCheckbox');
+// [deferred to initReelsStageBindings] sourceUploadFileBtn
+// [deferred to initReelsStageBindings] sourceLiveCamBtn
+// [deferred to initReelsStageBindings] liveCameraStudioStage
+// [deferred to initReelsStageBindings] liveCamStreamVideo
+// [deferred to initReelsStageBindings] liveCamTimerBadge
+// [deferred to initReelsStageBindings] liveCamTimerText
+// [deferred to initReelsStageBindings] flipLiveCameraBtn
+// [deferred to initReelsStageBindings] startLiveRecordBtn
+// [deferred to initReelsStageBindings] stopLiveRecordBtn
+// [deferred to initReelsStageBindings] enablePollStickerCheckbox
+// [deferred to initReelsStageBindings] pollInputsContainer
 
 let liveCamStream = null;
 let liveMediaRecorder = null;
@@ -4124,86 +4669,6 @@ async function handleLiveRecordStop() {
 }
 
 // Source Mode Switcher Listeners
-if (sourceUploadFileBtn) {
-  sourceUploadFileBtn.addEventListener('click', () => {
-    sourceUploadFileBtn.classList.add('active');
-    sourceUploadFileBtn.style.background = 'rgba(232, 184, 75, 0.15)';
-    sourceUploadFileBtn.style.borderColor = 'var(--cs-gold)';
-    sourceUploadFileBtn.style.color = '#fff';
-
-    if (sourceLiveCamBtn) {
-      sourceLiveCamBtn.classList.remove('active');
-      sourceLiveCamBtn.style.background = 'rgba(255, 255, 255, 0.05)';
-      sourceLiveCamBtn.style.borderColor = 'rgba(255, 255, 255, 0.15)';
-      sourceLiveCamBtn.style.color = '#a1a1aa';
-    }
-
-    reelDropzone.style.display = 'block';
-    if (liveCameraStudioStage) liveCameraStudioStage.style.display = 'none';
-    stopCameraStream();
-  });
-}
-
-if (sourceLiveCamBtn) {
-  sourceLiveCamBtn.addEventListener('click', () => {
-    sourceLiveCamBtn.classList.add('active');
-    sourceLiveCamBtn.style.background = 'rgba(0, 255, 102, 0.15)';
-    sourceLiveCamBtn.style.borderColor = '#00ff66';
-    sourceLiveCamBtn.style.color = '#fff';
-
-    if (sourceUploadFileBtn) {
-      sourceUploadFileBtn.classList.remove('active');
-      sourceUploadFileBtn.style.background = 'rgba(255, 255, 255, 0.05)';
-      sourceUploadFileBtn.style.borderColor = 'rgba(255, 255, 255, 0.15)';
-      sourceUploadFileBtn.style.color = '#a1a1aa';
-    }
-
-    reelDropzone.style.display = 'none';
-    if (liveCameraStudioStage) liveCameraStudioStage.style.display = 'flex';
-    startCameraStream();
-  });
-}
-
-// Live Camera Shaders
-document.querySelectorAll('.cam-shader-pill').forEach(pill => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('.cam-shader-pill').forEach(p => {
-      p.classList.remove('active');
-      p.style.background = 'rgba(255,255,255,0.05)';
-    });
-    pill.classList.add('active');
-    pill.style.background = 'rgba(255,255,255,0.25)';
-    const shader = pill.dataset.shader || 'normal';
-    applyLiveShaderToVideo(shader);
-    showToast(`Color Grade: ${shader.toUpperCase()}`);
-  });
-});
-
-// Live Camera Flip
-if (flipLiveCameraBtn) {
-  flipLiveCameraBtn.addEventListener('click', () => {
-    currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
-    startCameraStream();
-    showToast(`Camera: ${currentFacingMode === 'user' ? 'Front' : 'Back'}`);
-  });
-}
-
-// Live Record Trigger Buttons
-if (startLiveRecordBtn) {
-  startLiveRecordBtn.addEventListener('click', startLiveRecord);
-}
-if (stopLiveRecordBtn) {
-  stopLiveRecordBtn.addEventListener('click', stopLiveRecord);
-}
-
-// Interactive Poll Sticker Toggle
-if (enablePollStickerCheckbox) {
-  enablePollStickerCheckbox.addEventListener('change', () => {
-    if (pollInputsContainer) {
-      pollInputsContainer.style.display = enablePollStickerCheckbox.checked ? 'flex' : 'none';
-    }
-  });
-}
 
 // BUG FIX: File validation (max size 250MB, valid video type)
 const MAX_VIDEO_SIZE_BYTES = 250 * 1024 * 1024; // 250MB
@@ -4229,37 +4694,6 @@ function validateVideoFile(file) {
 }
 
 // Character counter for Caption
-if (reelCaptionInput && reelCaptionCounter) {
-  reelCaptionInput.addEventListener('input', () => {
-    const len = reelCaptionInput.value.length;
-    reelCaptionCounter.textContent = `${len}/300`;
-    syncSimulatorPreview();
-  });
-}
-
-// Quick Hashtag Pills
-document.querySelectorAll('.hashtag-pill').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    const tag = pill.dataset.tag;
-    if (!reelCaptionInput.value.includes(tag)) {
-      reelCaptionInput.value = (reelCaptionInput.value ? reelCaptionInput.value + ' ' : '') + tag;
-      if (reelCaptionCounter) reelCaptionCounter.textContent = `${reelCaptionInput.value.length}/300`;
-      syncSimulatorPreview();
-    }
-  });
-});
-
-// Quality Selector Pills
-let selectedQualityMode = 'fhd';
-document.querySelectorAll('.quality-pill').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    // BUG FIX: Don't allow selecting disabled (upscale) quality pills
-    if (btn.classList.contains('disabled')) return;
-    document.querySelectorAll('.quality-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    selectedQualityMode = btn.dataset.quality;
-  });
-});
 
 // BUG FIX: Auto-detect resolution and gate quality pills to prevent upscaling
 function updateQualityPillsForResolution(width, height) {
@@ -4328,98 +4762,7 @@ function autoSelectBestQuality(maxDim) {
 }
 
 // BUG FIX: "Upload in highest available quality" checkbox auto-selects best
-const keepOriginalQualityCb = document.getElementById('keepOriginalQuality');
-if (keepOriginalQualityCb) {
-  keepOriginalQualityCb.addEventListener('change', () => {
-    if (detectedVideoHeight > 0 || detectedVideoWidth > 0) {
-      autoSelectBestQuality(Math.max(detectedVideoWidth, detectedVideoHeight));
-    }
-  });
-}
-
-reelVideoInput.addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  // BUG FIX: Validate file type and size before processing
-  if (!validateVideoFile(file)) {
-    reelVideoInput.value = '';
-    return;
-  }
-
-  selectedReelFile = file;
-  reelDropzonePrompt.style.display = 'none';
-  reelPreviewContainer.style.display = 'flex';
-  if (activeReelPreviewBlobUrl) {
-    try { URL.revokeObjectURL(activeReelPreviewBlobUrl); } catch (_) {}
-    activeReelPreviewBlobUrl = null;
-  }
-  const videoObjUrl = URL.createObjectURL(file);
-  activeReelPreviewBlobUrl = videoObjUrl;
-  reelPreviewVideo.src = videoObjUrl;
-
-  // Real-time live simulator playback
-  if (simPreviewVideo) {
-    simPreviewVideo.src = videoObjUrl;
-    simPreviewVideo.style.display = 'block';
-    simPreviewVideo.play().catch(() => {});
-  }
-  if (simPlaceholder) {
-    simPlaceholder.style.display = 'none';
-  }
-
-  const duration = await getVideoDuration(file);
-  const minutes = Math.floor(duration / 60);
-  const seconds = Math.floor(duration % 60);
-  reelDurationBadge.textContent = `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
-
-  // Analyze video for HD resolution and generate instant high-res poster thumbnail
-  const reelHdBadge = document.getElementById('reelHdBadge');
-  const reelHdSpecText = document.getElementById('reelHdSpecText');
-  if (reelHdBadge && reelHdSpecText) {
-    reelHdSpecText.textContent = 'Analyzing HD Stream...';
-    reelHdBadge.style.display = 'flex';
-  }
-
-  try {
-    const thumbData = await generateVideoThumbnail(file, 1.0);
-    if (thumbData) {
-      selectedReelThumbnailBlob = thumbData.blob;
-      selectedReelThumbnailDataUrl = thumbData.dataUrl;
-
-      // BUG FIX: Store detected resolution for quality gating
-      detectedVideoWidth = thumbData.width;
-      detectedVideoHeight = thumbData.height;
-
-      const resCategory = thumbData.width >= 3800 ? '4K Ultra HD' : (thumbData.width >= 1000 ? '1080p FHD' : '720p HD');
-      if (reelHdSpecText) {
-        reelHdSpecText.textContent = `${thumbData.width}x${thumbData.height} ${resCategory} • Lossless H.264`;
-      }
-      if (studioThumbPreviewImg) {
-        studioThumbPreviewImg.src = thumbData.dataUrl;
-      }
-      if (studioThumbBox) {
-        studioThumbBox.style.display = 'flex';
-      }
-
-      // BUG FIX: Update quality pills based on detected source resolution
-      updateQualityPillsForResolution(thumbData.width, thumbData.height);
-
-      showToast(`Analyzed: ${resCategory} (${thumbData.width}x${thumbData.height})`);
-    }
-  } catch (err) {
-    console.warn('Thumbnail generation error:', err);
-  }
-
-  if (duration > 90) {
-    showToast('Notice: Short CamShots are ideally under 90s');
-  }
-});
-
-removeVideoBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  resetVideoPicker();
-});
+// [deferred to initReelsStageBindings] keepOriginalQualityCb
 
 function resetVideoPicker() {
   selectedReelFile = null;
@@ -4491,8 +4834,6 @@ function resetUploadForm() {
   if (pollCb) pollCb.checked = false;
   const pollInputs = document.getElementById('pollInputsContainer');
   if (pollInputs) pollInputs.style.display = 'none';
-  const bountyCb = document.getElementById('enableBountyCheckbox');
-  if (bountyCb) bountyCb.checked = false;
 
   // Reset live camera stream
   stopCameraStream();
@@ -4520,264 +4861,6 @@ function resetUploadForm() {
 }
 
 // Publish Reel — BUG FIX: Proper 2-phase upload progress + ETA + Cancel
-uploadReelForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-
-  if (!selectedReelFile) {
-    showToast('Please select a video file first');
-    return;
-  }
-
-  // BUG FIX: Validate that identity is selected
-  const chosenPersona = document.querySelector('input[name="studioPersonaRadio"]:checked')?.value || 'general';
-  if (!chosenPersona) {
-    showToast('Please select a publishing identity');
-    return;
-  }
-
-  const caption = document.getElementById('reelCaptionInput').value.trim() || 'Testing NEX vault';
-
-  // [FORTRESS AI Cloud Defender: Reel Caption Ingress Guard]
-  if (caption && window.fortressGuard) {
-    const inspection = window.fortressGuard(caption, 'Reel Upload Caption');
-    if (!inspection.safe) return;
-  }
-  const soundTrackName = document.getElementById('reelSoundTitle').value || `Original Audio — @${myUsername}`;
-  const customAudioUrl = document.getElementById('reelSoundUrl').value || '';
-
-  // Determine Bitrate and Quality based on user selection
-  let bitRate = '8000k';
-  if (selectedQualityMode === '4k') {
-    bitRate = '14000k';
-  } else if (selectedQualityMode === 'hd') {
-    bitRate = '5000k';
-  }
-
-  // BUG FIX: Determine publishing identity correctly
-  const publishAuthorName = (chosenPersona === 'custom' && myCreatorName) ? myCreatorName : myUsername;
-  const publishAuthorPic = (chosenPersona === 'custom' && customReelsAvatar) ? customReelsAvatar : (generalProfilePic || myProfilePic || 'favicon.png');
-
-  submitReelBtn.disabled = true;
-  submitReelBtn.innerHTML = '<div class="cyber-spinner" style="width:16px;height:16px;border-width:2px;"></div> Uploading...';
-  reelUploadProgressWrapper.style.display = 'flex';
-
-  // BUG FIX: Phase 1 — Real upload progress with ETA
-  const phaseText = document.getElementById('uploadPhaseText');
-  const phaseDot = document.getElementById('uploadPhaseDot');
-  const progressLabel = document.getElementById('reelProgressLabel');
-  const etaLabel = document.getElementById('reelProgressEta');
-  const successState = document.getElementById('uploadSuccessState');
-
-  if (phaseText) phaseText.textContent = 'Phase 1: Uploading video...';
-  if (phaseDot) { phaseDot.className = 'phase-dot'; }
-  if (progressLabel) progressLabel.textContent = 'Uploading your reel...';
-  if (etaLabel) etaLabel.textContent = '';
-  if (successState) successState.style.display = 'none';
-
-  uploadStartTime = Date.now();
-
-  try {
-    // Phase 1: Upload with true upload progress
-    const effectiveUID = auth.currentUser?.uid || myUID || 'anon';
-    const uploadResult = await uploadReelVideo(selectedReelFile, {
-      uid: effectiveUID,
-      quality: 'auto:best',
-      fetchFormat: 'auto',
-      videoCodec: 'h264',
-      bitRate: bitRate,
-      onXHRCreated: (xhr) => { currentUploadXHR = xhr; },
-      onProgress: (percent, msg, vaultName) => {
-        reelProgressBarFill.style.width = `${percent}%`;
-        reelProgressPercent.textContent = `${percent}%`;
-        reelProgressVault.textContent = `Uploading (${msg})`;
-        if (progressLabel) progressLabel.textContent = `Uploading your reel... ${percent}%`;
-
-        if (percent > 0 && percent < 100 && uploadStartTime) {
-          const elapsed = (Date.now() - uploadStartTime) / 1000;
-          const totalEstimate = (elapsed / percent) * 100;
-          const remaining = Math.max(0, totalEstimate - elapsed);
-          if (remaining > 60) {
-            if (etaLabel) etaLabel.textContent = `~${Math.ceil(remaining / 60)} min remaining`;
-          } else if (remaining > 0) {
-            if (etaLabel) etaLabel.textContent = `~${Math.ceil(remaining)}s remaining`;
-          }
-        }
-      },
-    });
-
-    // Phase 1 complete — transition to Phase 2
-    reelProgressBarFill.style.width = '100%';
-    reelProgressPercent.textContent = '100%';
-    if (phaseText) phaseText.textContent = 'Phase 2: Processing...';
-    if (progressLabel) progressLabel.textContent = 'Processing uploaded video...';
-    if (phaseDot) { phaseDot.className = 'phase-dot phase-done'; }
-    if (etaLabel) etaLabel.textContent = '';
-    reelProgressVault.textContent = 'Server-side optimization in progress...';
-
-    console.log('[CamShot] HD Video Saved to Vault:', uploadResult.vault);
-
-    // Safety Guard: Verify video was uploaded to cloud and not an ephemeral local blob URL
-    if (!uploadResult || !uploadResult.url || uploadResult.url.startsWith('blob:') || uploadResult.vaultIndex === -2) {
-      throw new Error('Cloud storage upload failed. Video could not be saved to any cloud vault. Please check your internet connection and try again.');
-    }
-
-    // Phase 2: Upload thumbnail
-    let thumbnailUrl = '';
-    if (selectedReelThumbnailBlob) {
-      try {
-        reelProgressVault.textContent = 'Uploading poster thumbnail...';
-        const thumbUpload = await uploadImageToCloudinary(selectedReelThumbnailBlob, {
-          folder: 'nexchat-reels-posters',
-        });
-        if (thumbUpload && (thumbUpload.secure_url || thumbUpload.url)) {
-          thumbnailUrl = thumbUpload.secure_url || thumbUpload.url;
-        }
-      } catch (tErr) {
-        console.warn('Thumbnail upload warning:', tErr);
-      }
-    }
-
-    // Phase 2.8: Neural Deepfake & Synthetic Media C2PA Validation
-    let c2paManifest = null;
-    let syntheticMetrics = null;
-    if (window.NexSyntheticValidator) {
-      try {
-        reelProgressVault.textContent = 'Verifying C2PA hardware provenance & neural landmarks...';
-        const valRes = await window.NexSyntheticValidator.validateVideo(selectedReelFile);
-        c2paManifest = valRes.c2paManifest;
-        syntheticMetrics = valRes.metrics;
-      } catch (c2paErr) {
-        console.warn('[C2PA VALIDATION NOTICE]', c2paErr);
-      }
-    }
-
-    // Phase 3: Commit to CamShot stream
-    reelProgressVault.textContent = 'Publishing to CamShot stream...';
-    const realAuthorId = auth.currentUser?.uid || myUID || 'user_anon';
-    const reelData = {
-      videoUrl: uploadResult.url,
-      thumbnailUrl: thumbnailUrl || '',
-      rawBlobUrl: uploadResult.rawBlobUrl || uploadResult.url,
-      pathname: uploadResult.pathname || '',
-      vault: uploadResult.vault || 'Cloudinary Vault Pool',
-      vaultIndex: uploadResult.vaultIndex ?? 0,
-      access: 'public',
-      duration: uploadResult.duration || 0,
-      qualityMode: selectedQualityMode,
-      caption: caption,
-      sound: soundTrackName,
-      audioUrl: customAudioUrl,
-      authorId: realAuthorId,
-      authorName: publishAuthorName,
-      authorPic: publishAuthorPic,
-      publishingIdentity: chosenPersona,
-      c2paManifest: c2paManifest,
-      syntheticMetrics: syntheticMetrics,
-      provenanceStatus: c2paManifest ? 'C2PA_VERIFIED_AUTHENTIC' : 'STANDARD_UPLOAD',
-      likes: [],
-      likesCount: 0,
-      commentsCount: 0,
-      sharesCount: 0,
-      views: 1,
-    };
-
-    // Extract interactive poll sticker and token bounty if creator enabled them
-    const enablePollSticker = document.getElementById('enablePollStickerCheckbox')?.checked;
-    const pollQ = document.getElementById('pollQuestionInput')?.value.trim();
-    const pollO1 = document.getElementById('pollOption1Input')?.value.trim();
-    const pollO2 = document.getElementById('pollOption2Input')?.value.trim();
-    if (enablePollSticker && pollQ) {
-      reelData.poll = {
-        question: pollQ,
-        options: [
-          { text: pollO1 || 'Option A', votes: 0 },
-          { text: pollO2 || 'Option B', votes: 0 },
-        ],
-      };
-    }
-
-    const enableBounty = document.getElementById('enableBountyCheckbox')?.checked;
-    if (enableBounty) {
-      reelData.hasBounty = true;
-      reelData.bountyAmount = 10;
-    }
-
-    let publishedReelId = null;
-    let committedSuccessfully = false;
-
-    // Dual-strategy commit: 1. Firestore (if authenticated), 2. Serverless ingestion API fallback
-    if (auth.currentUser && realAuthorId === auth.currentUser.uid) {
-      try {
-        const reelDocRef = await addDoc(collection(db, 'reels'), {
-          ...reelData,
-          createdAt: serverTimestamp(),
-        });
-        publishedReelId = reelDocRef.id;
-        committedSuccessfully = true;
-        console.log('[CamShot] Saved reel to Firestore:', publishedReelId);
-      } catch (fErr) {
-        console.warn('[CamShot] Direct Firestore write bypassed:', fErr.message);
-      }
-    }
-
-    if (!committedSuccessfully) {
-      try {
-        const ingestRes = await fetch('/api/reels', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(reelData),
-        });
-        if (ingestRes.ok) {
-          const ingestJson = await ingestRes.json();
-          publishedReelId = ingestJson.id;
-          committedSuccessfully = true;
-          console.log('[CamShot] Ingested reel via serverless API:', publishedReelId);
-        }
-      } catch (apiErr) {
-        console.warn('[CamShot] Ingestion API fallback notice:', apiErr.message);
-      }
-    }
-
-    // Immediately push to local client feed so user sees their reel in stream
-    const localReel = {
-      id: publishedReelId || `reel_${Date.now()}`,
-      ...reelData,
-      createdAt: { toMillis: () => Date.now(), seconds: Math.floor(Date.now() / 1000) },
-    };
-    allLoadedReels.unshift(localReel);
-    applyFeedFilter();
-
-    // Show success state
-    if (successState) successState.style.display = 'flex';
-    if (phaseText) phaseText.textContent = 'Complete!';
-    if (phaseDot) { phaseDot.className = 'phase-dot phase-done'; }
-    if (progressLabel) progressLabel.textContent = 'CamShot posted successfully!';
-    reelProgressVault.textContent = '';
-    if (etaLabel) etaLabel.textContent = '';
-    submitReelBtn.innerHTML = '<i class="fa-solid fa-check"></i> Posted!';
-    showToast('HD CamShot posted successfully!');
-
-    // Auto-close after 2 seconds
-    setTimeout(() => {
-      closeCreatorStudio();
-    }, 2000);
-
-  } catch (err) {
-    // BUG FIX: Better error handling with retry
-    if (err.name === 'AbortError' || err.message?.includes('abort')) {
-      showToast('Upload cancelled');
-    } else {
-      console.error('Reel upload error:', err);
-      showToast(`Upload failed: ${err.message}`);
-    }
-    submitReelBtn.disabled = false;
-    submitReelBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Retry Upload';
-    if (etaLabel) etaLabel.textContent = '';
-    if (phaseText) phaseText.textContent = 'Upload failed';
-    if (phaseDot) phaseDot.className = 'phase-dot';
-    currentUploadXHR = null;
-  }
-});
 
 function escapeHtml(text) {
   const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
@@ -4787,22 +4870,22 @@ function escapeHtml(text) {
 // ══════════════════════════════════════════════════
 // CAMSHOT CREATOR PROFILE DRAWER LOGIC
 // ══════════════════════════════════════════════════
-const creatorProfileDrawer = document.getElementById('creatorProfileDrawer');
-const closeProfileBtn = document.getElementById('closeProfileBtn');
-const closeProfileBackdrop = document.getElementById('closeProfileBackdrop');
-const shareProfileTopBtn = document.getElementById('shareProfileTopBtn');
-const profileFollowBtn = document.getElementById('profileFollowBtn');
-const profileMessageBtn = document.getElementById('profileMessageBtn');
-const profileCopyLinkBtn = document.getElementById('profileCopyLinkBtn');
-const profileReelsGrid = document.getElementById('profileReelsGrid');
-const profilePicsGrid = document.getElementById('profilePicsGrid');
-const profileLikedGrid = document.getElementById('profileLikedGrid');
-const profileSavedGrid = document.getElementById('profileSavedGrid');
-const picLightboxModal = document.getElementById('picLightboxModal');
-const closeLightboxBtn = document.getElementById('closeLightboxBtn');
-const closeLightboxBackdrop = document.getElementById('closeLightboxBackdrop');
-const lightboxImg = document.getElementById('lightboxImg');
-const lightboxCaption = document.getElementById('lightboxCaption');
+// [deferred to initReelsStageBindings] creatorProfileDrawer
+// [deferred to initReelsStageBindings] closeProfileBtn
+// [deferred to initReelsStageBindings] closeProfileBackdrop
+// [deferred to initReelsStageBindings] shareProfileTopBtn
+// [deferred to initReelsStageBindings] profileFollowBtn
+// [deferred to initReelsStageBindings] profileMessageBtn
+// [deferred to initReelsStageBindings] profileCopyLinkBtn
+// [deferred to initReelsStageBindings] profileReelsGrid
+// [deferred to initReelsStageBindings] profilePicsGrid
+// [deferred to initReelsStageBindings] profileLikedGrid
+// [deferred to initReelsStageBindings] profileSavedGrid
+// [deferred to initReelsStageBindings] picLightboxModal
+// [deferred to initReelsStageBindings] closeLightboxBtn
+// [deferred to initReelsStageBindings] closeLightboxBackdrop
+// [deferred to initReelsStageBindings] lightboxImg
+// [deferred to initReelsStageBindings] lightboxCaption
 
 // Open Creator Profile
 export async function openCreatorProfile(authorName, authorPic = 'favicon.png') {
@@ -4866,97 +4949,6 @@ export function closeCreatorProfile() {
   activeProfileAuthor = null;
 }
 
-if (closeProfileBtn) closeProfileBtn.addEventListener('click', closeCreatorProfile);
-if (closeProfileBackdrop) closeProfileBackdrop.addEventListener('click', closeCreatorProfile);
-
-// Tab switching
-document.querySelectorAll('.profile-tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.profile-tab-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const tab = btn.dataset.tab;
-
-    if (profileReelsGrid) profileReelsGrid.style.display = tab === 'reels' ? 'grid' : 'none';
-    if (profilePicsGrid) profilePicsGrid.style.display = tab === 'pics' ? 'grid' : 'none';
-    if (profileLikedGrid) profileLikedGrid.style.display = tab === 'liked' ? 'grid' : 'none';
-    if (profileSavedGrid) profileSavedGrid.style.display = tab === 'saved' ? 'grid' : 'none';
-
-    if (tab === 'liked' && activeProfileAuthor) {
-      loadCreatorLiked(activeProfileAuthor);
-    } else if (tab === 'saved') {
-      loadCreatorSaved();
-    }
-  });
-});
-
-// Follow toggle in profile
-if (profileFollowBtn) {
-  profileFollowBtn.addEventListener('click', () => {
-    if (!activeProfileAuthor) return;
-    const author = activeProfileAuthor;
-    const isFollowing = followedAuthors.has(author);
-
-    if (isFollowing) {
-      followedAuthors.delete(author);
-      profileFollowBtn.classList.remove('following');
-      profileFollowBtn.innerHTML = '<i class="fa-solid fa-user-plus"></i> <span>Follow</span>';
-      showToast(`Unfollowed @${author}`);
-    } else {
-      followedAuthors.add(author);
-      profileFollowBtn.classList.add('following');
-      profileFollowBtn.innerHTML = '<i class="fa-solid fa-user-check"></i> <span>Following</span>';
-      showToast(`Following @${author}`);
-    }
-    localStorage.setItem('nex_followed_authors', JSON.stringify([...followedAuthors]));
-
-    // Update followers count
-    const fCountEl = document.getElementById('profileFollowersCount');
-    if (fCountEl) {
-      fCountEl.textContent = formatNumber(isFollowing ? 28400 : 28401);
-    }
-  });
-}
-
-// Message button -> direct to chat
-if (profileMessageBtn) {
-  profileMessageBtn.addEventListener('click', () => {
-    if (activeProfileAuthor) {
-      window.location.href = `chat.html?chatWith=${encodeURIComponent(activeProfileAuthor)}`;
-    }
-  });
-}
-
-// Copy link button
-if (profileCopyLinkBtn) {
-  profileCopyLinkBtn.addEventListener('click', () => {
-    if (activeProfileAuthor) {
-      const url = `${window.location.origin}${window.location.pathname}#user/@${activeProfileAuthor}`;
-      navigator.clipboard.writeText(url).then(() => {
-        showToast(`Copied profile link for @${activeProfileAuthor}`);
-      }).catch(() => {
-        showToast('Link copied');
-      });
-    }
-  });
-}
-
-if (shareProfileTopBtn) {
-  shareProfileTopBtn.addEventListener('click', () => {
-    if (activeProfileAuthor) {
-      const url = `${window.location.origin}${window.location.pathname}#user/@${activeProfileAuthor}`;
-      if (navigator.share) {
-        navigator.share({
-          title: `NEXCHAT: @${activeProfileAuthor}`,
-          text: `Check out @${activeProfileAuthor}'s Ultra HD reels and photos on NEXCHAT!`,
-          url: url,
-        }).catch(() => {});
-      } else {
-        navigator.clipboard.writeText(url);
-        showToast('Profile link copied to clipboard!');
-      }
-    }
-  });
-}
 
 // Load Creator Reels from Firestore
 async function loadCreatorReels(authorName) {
@@ -4969,18 +4961,21 @@ async function loadCreatorReels(authorName) {
   `;
 
   try {
-    const reelsQuery = query(collection(db, 'reels'), orderBy('createdAt', 'desc'), limit(50));
-    const snap = await getDocs(reelsQuery);
     const authorReels = [];
     let totalLikes = 0;
 
-    snap.docs.forEach((d) => {
-      const data = { id: d.id, ...d.data() };
-      if (!authorName || (data.authorName || '').toLowerCase() === authorName.toLowerCase()) {
-        authorReels.push(data);
-        totalLikes += (data.likesCount || (data.likes ? data.likes.length : 0));
-      }
-    });
+    if (db && collection && getDocs) {
+      const reelsQuery = query(collection(db, 'reels'), orderBy('createdAt', 'desc'), limit(50));
+      const snap = await getDocs(reelsQuery);
+
+      snap.docs.forEach((d) => {
+        const data = { id: d.id, ...d.data() };
+        if (!authorName || (data.authorName || '').toLowerCase() === authorName.toLowerCase()) {
+          authorReels.push(data);
+          totalLikes += (data.likesCount || (data.likes ? data.likes.length : 0));
+        }
+      });
+    }
 
     currentProfileReels = authorReels;
     const countEl = document.getElementById('profileReelsTabCount');
@@ -5047,18 +5042,21 @@ async function loadCreatorPics(authorName) {
   `;
 
   try {
-    const statusQuery = query(collection(db, 'status_updates'), orderBy('timestamp', 'desc'), limit(30));
-    const snap = await getDocs(statusQuery).catch(() => ({ docs: [] }));
     const pics = [];
+    // status_updates requires isAuthenticated() per firestore.rules
+    if (auth?.currentUser && db && collection && getDocs) {
+      const statusQuery = query(collection(db, 'status_updates'), orderBy('timestamp', 'desc'), limit(30));
+      const snap = await getDocs(statusQuery).catch(() => ({ docs: [] }));
 
-    snap.docs.forEach((d) => {
-      const data = d.data();
-      if (data.mediaUrl && (data.mediaType === 'image' || !data.mediaType)) {
-        if (!authorName || (data.author || data.authorName || '').toLowerCase() === authorName.toLowerCase()) {
-          pics.push({ url: data.mediaUrl, caption: data.caption || 'NEX Photo' });
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        if (data.mediaUrl && (data.mediaType === 'image' || !data.mediaType)) {
+          if (!authorName || (data.author || data.authorName || '').toLowerCase() === authorName.toLowerCase()) {
+            pics.push({ url: data.mediaUrl, caption: data.caption || 'NEX Photo' });
+          }
         }
-      }
-    });
+      });
+    }
 
     if (pics.length === 0) {
       pics.push({ url: 'logo.jpg', caption: 'NEXCHAT Cyber Protocol' });
@@ -5178,12 +5176,11 @@ function closePicLightbox() {
   if (lightboxImg) lightboxImg.src = '';
 }
 
-if (closeLightboxBtn) closeLightboxBtn.addEventListener('click', closePicLightbox);
-if (closeLightboxBackdrop) closeLightboxBackdrop.addEventListener('click', closePicLightbox);
 
 // Hashchange handler: support #user/@alexandergamedeveloper74 or #profile/@alexandergamedeveloper74
 window.addEventListener('hashchange', checkUrlHashForProfile);
 function checkUrlHashForProfile() {
+  if (!_reelsAdminAuthorized || !_reelsStageMounted) return;
   const hash = window.location.hash;
   if (hash.startsWith('#profile/') || hash.startsWith('#user/')) {
     const user = hash.split('/')[1]?.replace(/^@/, '');
@@ -5192,42 +5189,39 @@ function checkUrlHashForProfile() {
     }
   }
 }
-setTimeout(checkUrlHashForProfile, 600);
 
 // ============================================================
 // REELS STUDIO & SETTINGS CONTROLLER (DUAL AVATAR + PLAYBACK)
 // ============================================================
-const reelsSettingsModal = document.getElementById('reelsSettingsModal');
-const openReelsSettingsBtn = document.getElementById('openReelsSettingsBtn');
-const closeReelsSettingsBtn = document.getElementById('closeReelsSettingsBtn');
-const editMyReelsProfileBtn = document.getElementById('editMyReelsProfileBtn');
+// [deferred to initReelsStageBindings] reelsSettingsModal
+// [deferred to initReelsStageBindings] openReelsSettingsBtn
+// [deferred to initReelsStageBindings] closeReelsSettingsBtn
+// [deferred to initReelsStageBindings] editMyReelsProfileBtn
 
-const settingAutoScroll = document.getElementById('settingAutoScroll');
-const settingDefaultSound = document.getElementById('settingDefaultSound');
-const settingDoubleTapLike = document.getElementById('settingDoubleTapLike');
-const settingQualityPills = document.querySelectorAll('.settings-quality-pill');
+// [deferred to initReelsStageBindings] settingAutoScroll
+// [deferred to initReelsStageBindings] settingDefaultSound
+// [deferred to initReelsStageBindings] settingDoubleTapLike
+// [deferred to initReelsStageBindings] settingQualityPills
 
-const avatarModeGeneral = document.getElementById('avatarModeGeneral');
-const avatarModeCustom = document.getElementById('avatarModeCustom');
-const modeCardGeneral = document.getElementById('modeCardGeneral');
-const modeCardCustom = document.getElementById('modeCardCustom');
-const settingsAvatarPreviewImg = document.getElementById('settingsAvatarPreviewImg');
-const settingsAvatarSourceBadge = document.getElementById('settingsAvatarSourceBadge');
-const customReelsAvatarInput = document.getElementById('customReelsAvatarInput');
-const changeReelsAvatarBtn = document.getElementById('changeReelsAvatarBtn');
-const syncGeneralAvatarBtn = document.getElementById('syncGeneralAvatarBtn');
-const avatarUploadStatus = document.getElementById('avatarUploadStatus');
-const settingCreatorName = document.getElementById('settingCreatorName');
-const settingCreatorBio = document.getElementById('settingCreatorBio');
-const saveCreatorProfileSettingsBtn = document.getElementById('saveCreatorProfileSettingsBtn');
+// [deferred to initReelsStageBindings] avatarModeGeneral
+// [deferred to initReelsStageBindings] avatarModeCustom
+// [deferred to initReelsStageBindings] modeCardGeneral
+// [deferred to initReelsStageBindings] modeCardCustom
+// [deferred to initReelsStageBindings] settingsAvatarPreviewImg
+// [deferred to initReelsStageBindings] settingsAvatarSourceBadge
+// [deferred to initReelsStageBindings] customReelsAvatarInput
+// [deferred to initReelsStageBindings] changeReelsAvatarBtn
+// [deferred to initReelsStageBindings] syncGeneralAvatarBtn
+// [deferred to initReelsStageBindings] avatarUploadStatus
+// [deferred to initReelsStageBindings] settingCreatorName
+// [deferred to initReelsStageBindings] settingCreatorBio
+// [deferred to initReelsStageBindings] saveCreatorProfileSettingsBtn
 
-const settingAllowComments = document.getElementById('settingAllowComments');
-const settingAllowDownloads = document.getElementById('settingAllowDownloads');
-const settingShowViews = document.getElementById('settingShowViews');
-const settingResumePlayback = document.getElementById('settingResumePlayback');
-const watchHistoryCountBadge = document.getElementById('watchHistoryCountBadge');
-const clearWatchHistoryBtn = document.getElementById('clearWatchHistoryBtn');
-const clearReelsCacheBtn = document.getElementById('clearReelsCacheBtn');
+// [deferred to initReelsStageBindings] settingAllowComments
+// [deferred to initReelsStageBindings] settingAllowDownloads
+// [deferred to initReelsStageBindings] settingShowViews
+// [deferred to initReelsStageBindings] settingResumePlayback
+// [deferred to initReelsStageBindings] clearReelsCacheBtn
 
 // Sync UI with state
 function syncSettingsUI() {
@@ -5238,7 +5232,6 @@ function syncSettingsUI() {
   if (settingAllowDownloads) settingAllowDownloads.checked = reelsSettings.allowDownloads !== false;
   if (settingShowViews) settingShowViews.checked = reelsSettings.showViews !== false;
   if (settingResumePlayback) settingResumePlayback.checked = reelsSettings.resumePlayback !== false;
-  if (watchHistoryCountBadge) watchHistoryCountBadge.textContent = `${sessionWatchedReels.size} Reels`;
 
   // Sync Quality pills
   settingQualityPills.forEach((p) => {
@@ -5247,11 +5240,6 @@ function syncSettingsUI() {
     } else {
       p.classList.remove('active');
     }
-  });
-
-  // Sync Loop Limit pills
-  document.querySelectorAll('.settings-loop-pill').forEach((p) => {
-    p.classList.toggle('active', p.dataset.loops === (reelsSettings.loopLimit || 'infinite'));
   });
 
   // Sync Dual Avatar Mode
@@ -5304,301 +5292,9 @@ function switchSettingsTab(tabName) {
 }
 
 // Tab Button Listeners
-document.querySelectorAll('.settings-tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => switchSettingsTab(btn.dataset.tab));
-});
-
-if (openReelsSettingsBtn) {
-  openReelsSettingsBtn.addEventListener('click', () => openReelsSettings('playback'));
-}
-
-if (closeReelsSettingsBtn) {
-  closeReelsSettingsBtn.addEventListener('click', closeReelsSettings);
-}
-
-// Edit My Profile button inside drawer opens Creator tab directly
-if (editMyReelsProfileBtn) {
-  editMyReelsProfileBtn.addEventListener('click', () => openReelsSettings('creator'));
-}
-
-// Save Playback setting changes immediately
-function savePlaybackSettings() {
-  localStorage.setItem('camshot_settings', JSON.stringify(reelsSettings));
-  localStorage.setItem('nex_reels_settings', JSON.stringify(reelsSettings));
-  if (myUID) {
-    updateDoc(doc(db, 'users', myUID), { reelsSettings }).catch(() => {});
-  }
-}
-
-if (settingAutoScroll) {
-  settingAutoScroll.addEventListener('change', (e) => {
-    reelsSettings.autoScroll = e.target.checked;
-    savePlaybackSettings();
-    showToast(reelsSettings.autoScroll ? 'Autoplay stream enabled' : 'Autoplay stream disabled');
-  });
-}
-
-if (settingDefaultSound) {
-  settingDefaultSound.addEventListener('change', (e) => {
-    reelsSettings.defaultSound = e.target.checked;
-    savePlaybackSettings();
-  });
-}
-
-if (settingDoubleTapLike) {
-  settingDoubleTapLike.addEventListener('change', (e) => {
-    reelsSettings.doubleTapLike = e.target.checked;
-    savePlaybackSettings();
-  });
-}
-
-settingQualityPills.forEach((pill) => {
-  pill.addEventListener('click', () => {
-    settingQualityPills.forEach(p => p.classList.remove('active'));
-    pill.classList.add('active');
-    reelsSettings.quality = pill.dataset.quality;
-    savePlaybackSettings();
-    showToast(`Streaming quality set to: ${pill.textContent}`);
-  });
-});
-
-if (settingAllowComments) {
-  settingAllowComments.addEventListener('change', (e) => {
-    reelsSettings.allowComments = e.target.checked ? 'all' : 'off';
-    savePlaybackSettings();
-  });
-}
-
-if (settingAllowDownloads) {
-  settingAllowDownloads.addEventListener('change', (e) => {
-    reelsSettings.allowDownloads = e.target.checked;
-    savePlaybackSettings();
-  });
-}
-
-if (settingShowViews) {
-  settingShowViews.addEventListener('change', (e) => {
-    reelsSettings.showViews = e.target.checked;
-    savePlaybackSettings();
-  });
-}
-
-if (settingResumePlayback) {
-  settingResumePlayback.addEventListener('change', (e) => {
-    reelsSettings.resumePlayback = e.target.checked;
-    savePlaybackSettings();
-    showToast(reelsSettings.resumePlayback ? 'Resume playback position enabled' : 'Resume playback position disabled');
-  });
-}
-
-document.querySelectorAll('.settings-loop-pill').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('.settings-loop-pill').forEach(p => p.classList.remove('active'));
-    pill.classList.add('active');
-    reelsSettings.loopLimit = pill.dataset.loops;
-    savePlaybackSettings();
-    showToast(`Loop limit set to: ${pill.textContent}`);
-  });
-});
-
-if (clearWatchHistoryBtn) {
-  clearWatchHistoryBtn.addEventListener('click', () => {
-    sessionWatchedReels.clear();
-    if (watchHistoryCountBadge) watchHistoryCountBadge.textContent = '0 Reels';
-    showToast('Session watch history reset');
-  });
-}
-
-// Avatar Mode Switching
-if (modeCardGeneral) {
-  modeCardGeneral.addEventListener('click', () => {
-    useCustomReelsAvatar = false;
-    if (avatarModeGeneral) avatarModeGeneral.checked = true;
-    modeCardGeneral.classList.add('selected');
-    if (modeCardCustom) modeCardCustom.classList.remove('selected');
-    if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'General Profile';
-    if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = generalProfilePic || 'favicon.png';
-  });
-}
-
-if (modeCardCustom) {
-  modeCardCustom.addEventListener('click', () => {
-    useCustomReelsAvatar = true;
-    if (avatarModeCustom) avatarModeCustom.checked = true;
-    modeCardCustom.classList.add('selected');
-    if (modeCardGeneral) modeCardGeneral.classList.remove('selected');
-    if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'Custom Creator Avatar';
-    if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = customReelsAvatar || generalProfilePic || 'favicon.png';
-  });
-}
-
-// Custom Avatar File Picker
-if (changeReelsAvatarBtn && customReelsAvatarInput) {
-  changeReelsAvatarBtn.addEventListener('click', () => customReelsAvatarInput.click());
-
-  customReelsAvatarInput.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('Image size must be under 5MB');
-      return;
-    }
-
-    if (avatarUploadStatus) avatarUploadStatus.textContent = 'Optimizing avatar...';
-
-    // Instant local preview
-    const previewUrl = URL.createObjectURL(file);
-    if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = previewUrl;
-
-    try {
-      if (avatarUploadStatus) avatarUploadStatus.textContent = 'Uploading to Cloud Storage...';
-      const cldRes = await uploadImageToCloudinary(file, { folder: 'nexchat-avatars' });
-      const uploadedUrl = cldRes?.secure_url || cldRes?.url;
-
-      if (uploadedUrl) {
-        customReelsAvatar = uploadedUrl;
-      } else {
-        // Fallback to base64 data url
-        customReelsAvatar = await new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => resolve(ev.target.result);
-          reader.readAsDataURL(file);
-        });
-      }
-
-      useCustomReelsAvatar = true;
-      if (avatarModeCustom) avatarModeCustom.checked = true;
-      if (modeCardCustom) modeCardCustom.classList.add('selected');
-      if (modeCardGeneral) modeCardGeneral.classList.remove('selected');
-      if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'Custom Creator Avatar';
-      if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = customReelsAvatar;
-      if (avatarUploadStatus) avatarUploadStatus.textContent = 'Custom avatar ready! Click Save to apply.';
-      showToast('Avatar uploaded successfully!');
-    } catch (err) {
-      console.warn('[REELS] Avatar upload fallback:', err);
-      // Fallback to data URL
-      const dataUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(ev.target.result);
-        reader.readAsDataURL(file);
-      });
-      customReelsAvatar = dataUrl;
-      useCustomReelsAvatar = true;
-      if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = customReelsAvatar;
-      if (avatarUploadStatus) avatarUploadStatus.textContent = 'Avatar cached. Click Save to apply.';
-    }
-  });
-}
-
-// Revert to General Avatar
-if (syncGeneralAvatarBtn) {
-  syncGeneralAvatarBtn.addEventListener('click', () => {
-    useCustomReelsAvatar = false;
-    if (avatarModeGeneral) avatarModeGeneral.checked = true;
-    if (modeCardGeneral) modeCardGeneral.classList.add('selected');
-    if (modeCardCustom) modeCardCustom.classList.remove('selected');
-    if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'General Profile';
-    if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = generalProfilePic || 'favicon.png';
-    if (avatarUploadStatus) avatarUploadStatus.textContent = 'Reverted to general profile photo.';
-    showToast('Reverted to primary profile picture');
-  });
-}
-
-// Save Creator Profile Settings
-if (saveCreatorProfileSettingsBtn) {
-  saveCreatorProfileSettingsBtn.addEventListener('click', async () => {
-    const isCustomMode = avatarModeCustom ? avatarModeCustom.checked : useCustomReelsAvatar;
-    useCustomReelsAvatar = isCustomMode;
-
-    const newCreatorName = settingCreatorName?.value.trim() || myUsername;
-    const newCreatorBio = settingCreatorBio?.value.trim() || '';
-
-    myCreatorName = newCreatorName;
-    myCreatorBio = newCreatorBio;
-    myUsername = newCreatorName;
-
-    if (useCustomReelsAvatar && customReelsAvatar) {
-      myProfilePic = customReelsAvatar;
-    } else {
-      myProfilePic = generalProfilePic || 'favicon.png';
-    }
-
-    saveCreatorProfileSettingsBtn.disabled = true;
-    saveCreatorProfileSettingsBtn.innerHTML = '<div class="cyber-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;"></div> Saving...';
-
-    try {
-      if (myUID) {
-        await setDoc(doc(db, 'users', myUID), {
-          useCustomReelsAvatar,
-          reelsAvatar: customReelsAvatar || '',
-          reelsCreatorName: myCreatorName,
-          reelsCreatorBio: myCreatorBio,
-        }, { merge: true });
-      }
-
-      showToast('Creator Profile & Avatar saved!');
-      closeReelsSettings();
-
-      // If active profile drawer is open for me, update its view
-      if (activeProfileAuthor === myUsername || (myCreatorName && activeProfileAuthor === myCreatorName)) {
-        openCreatorProfile(myUsername, myProfilePic);
-      }
-    } catch (err) {
-      console.error('[REELS] Save creator profile error:', err);
-      showToast('Profile updated locally.');
-      closeReelsSettings();
-    } finally {
-      saveCreatorProfileSettingsBtn.disabled = false;
-      saveCreatorProfileSettingsBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Creator Profile';
-    }
-  });
-}
-
-// Clear Stream Cache & History
-if (clearReelsCacheBtn) {
-  clearReelsCacheBtn.addEventListener('click', () => {
-    localStorage.removeItem('camshot_cache');
-    localStorage.removeItem('nex_reels_cache');
-    localStorage.removeItem('nex_watched_reels');
-    showToast('Stream cache and watch history cleared.');
-  });
-}
-
-// ══════════════════════════════════════════════════
-// MOBILE-FIRST FEATURE SUITE
-// ══════════════════════════════════════════════════
-
-// 1. Picture-in-Picture Mini-Player
-const pipBtn = document.getElementById('pipToggleBtn');
-if (pipBtn) {
-  pipBtn.addEventListener('click', async () => {
-    try {
-      const curCard = getCurrentActiveCard();
-      const video = curCard ? curCard.querySelector('video') : null;
-      if (!video) {
-        showToast('No active video for Picture-in-Picture');
-        return;
-      }
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-        showToast('Exited Picture-in-Picture');
-      } else if (video.requestPictureInPicture) {
-        await video.requestPictureInPicture();
-        showToast('Picture-in-Picture Mini-Player activated!');
-        if (navigator.vibrate) navigator.vibrate(25);
-      } else {
-        showToast('Picture-in-Picture is not supported on this device');
-      }
-    } catch (err) {
-      console.warn('[CamShot] PiP error:', err);
-      showToast('Picture-in-Picture could not be started');
-    }
-  });
-}
 
 // Widescreen Theater Mode Controller (for PC / Desktop)
-const theaterModeBtn = document.getElementById('theaterModeToggleBtn');
+// [deferred to initReelsStageBindings] theaterModeBtn
 let isTheaterMode = localStorage.getItem('nex_theater_mode') === 'true';
 
 function setTheaterMode(active) {
@@ -5614,67 +5310,13 @@ function setTheaterMode(active) {
   if (navigator.vibrate) navigator.vibrate(20);
 }
 
-if (theaterModeBtn) {
-  theaterModeBtn.addEventListener('click', () => {
-    setTheaterMode(!isTheaterMode);
-  });
-}
-
-// Restore saved theater mode preference on desktop startup
-if (isTheaterMode && window.innerWidth >= 900) {
-  document.body.classList.add('theater-mode-active');
-  if (theaterModeBtn) {
-    theaterModeBtn.classList.add('active');
-    theaterModeBtn.innerHTML = '<i class="fa-solid fa-compress"></i>';
-  }
-}
 
 // 2. Mobile Floating Bottom Dock (TikTok / Instagram Native Navigation)
-const dockHomeBtn = document.getElementById('mobileDockHomeBtn');
-const dockCreateBtn = document.getElementById('mobileDockCreateBtn');
-const dockActivityBtn = document.getElementById('mobileDockActivityBtn');
-const dockProfileBtn = document.getElementById('mobileDockProfileBtn');
+// [deferred to initReelsStageBindings] dockHomeBtn
+// [deferred to initReelsStageBindings] dockCreateBtn
+// [deferred to initReelsStageBindings] dockActivityBtn
+// [deferred to initReelsStageBindings] dockProfileBtn
 
-if (dockHomeBtn) {
-  dockHomeBtn.addEventListener('click', () => {
-    if (reelsFeed) {
-      reelsFeed.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    if (navigator.vibrate) navigator.vibrate(15);
-  });
-}
-
-if (dockCreateBtn) {
-  dockCreateBtn.addEventListener('click', () => {
-    openCreatorStudio();
-    if (navigator.vibrate) navigator.vibrate(25);
-  });
-}
-
-if (dockActivityBtn) {
-  dockActivityBtn.addEventListener('click', () => {
-    const curCard = getCurrentActiveCard();
-    if (curCard && curCard.dataset.reelId) {
-      openCommentsDrawer(curCard.dataset.reelId);
-    } else {
-      showToast('Select a CamShot to view comments and activity');
-    }
-    if (navigator.vibrate) navigator.vibrate(15);
-  });
-}
-
-if (dockProfileBtn) {
-  dockProfileBtn.addEventListener('click', () => {
-    openCreatorProfile(myUsername || 'creator', myProfilePic);
-    if (navigator.vibrate) navigator.vibrate(20);
-  });
-}
-
-// Sync avatar on mobile dock
-const mobileDockAvatar = document.getElementById('mobileDockAvatarImg');
-if (mobileDockAvatar) {
-  if (myProfilePic) mobileDockAvatar.src = myProfilePic;
-}
 
 // 3. Mobile Screen WakeLock (Keep screen on while watching)
 let screenWakeLock = null;
@@ -5690,134 +5332,11 @@ async function requestScreenWakeLock() {
     }
   }
 }
-requestScreenWakeLock();
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    requestScreenWakeLock();
-  }
-});
 
-// ── 4. Mobile Pull-Down-to-Refresh Controller ──
-const ptrIndicator = document.getElementById('pullToRefreshIndicator');
-const ptrText = document.getElementById('ptrText');
-const ptrIcon = ptrIndicator?.querySelector('.ptr-spinner-icon');
-
-let ptrStartY = 0;
-let ptrIsPulling = false;
-let ptrDist = 0;
-
-if (reelsFeed && ptrIndicator) {
-  reelsFeed.addEventListener('touchstart', (e) => {
-    if (reelsFeed.scrollTop <= 5 && e.touches.length === 1) {
-      ptrStartY = e.touches[0].clientY;
-      ptrIsPulling = true;
-      ptrDist = 0;
-    }
-  }, { passive: true });
-
-  reelsFeed.addEventListener('touchmove', (e) => {
-    if (!ptrIsPulling || e.touches.length !== 1) return;
-    const currentY = e.touches[0].clientY;
-    const diff = currentY - ptrStartY;
-    if (diff > 10 && reelsFeed.scrollTop <= 5) {
-      ptrDist = Math.min(85, diff * 0.45);
-      ptrIndicator.style.display = 'flex';
-      ptrIndicator.style.transform = `translateX(-50%) translateY(${ptrDist}px)`;
-      if (ptrIcon) ptrIcon.style.transform = `rotate(${ptrDist * 5}deg)`;
-      if (ptrText) ptrText.textContent = ptrDist > 55 ? 'Release to refresh' : 'Pull to refresh';
-    }
-  }, { passive: true });
-
-  reelsFeed.addEventListener('touchend', async () => {
-    if (!ptrIsPulling) return;
-    ptrIsPulling = false;
-    if (ptrDist > 55) {
-      if (ptrText) ptrText.textContent = 'Refreshing CamShot...';
-      if (ptrIcon) {
-        ptrIcon.classList.add('spinning');
-        ptrIcon.style.transform = 'none';
-      }
-      if (navigator.vibrate) navigator.vibrate(25);
-      await loadReelsFromFirestore(activeFeedMode);
-      showToast('Feed updated with latest CamShots');
-      setTimeout(() => {
-        ptrIndicator.style.display = 'none';
-        ptrIndicator.style.transform = 'translateX(-50%)';
-        if (ptrIcon) ptrIcon.classList.remove('spinning');
-      }, 400);
-    } else {
-      ptrIndicator.style.display = 'none';
-      ptrIndicator.style.transform = 'translateX(-50%)';
-    }
-  }, { passive: true });
-}
-
-// ── 5. Digital Wellbeing Sleep Timer Controller ──
-let sleepTimerId = null;
-let activeSleepMinutes = 0;
-
-function setSleepTimer(minutes) {
-  if (sleepTimerId) {
-    clearTimeout(sleepTimerId);
-    sleepTimerId = null;
-  }
-  activeSleepMinutes = minutes;
-  if (minutes > 0) {
-    showToast(`Sleep timer set for ${minutes} minutes`);
-    sleepTimerId = setTimeout(() => {
-      triggerSleepBreakReminder();
-    }, minutes * 60 * 1000);
-  } else {
-    showToast('Sleep timer disabled');
-  }
-}
-
-function triggerSleepBreakReminder() {
-  const currentCard = getCurrentActiveCard();
-  if (currentCard) {
-    const v = currentCard.querySelector('video');
-    if (v) v.pause();
-  }
-  const modal = document.getElementById('sleepReminderModal');
-  const msg = document.getElementById('sleepReminderMessage');
-  if (msg) {
-    msg.textContent = `You've reached your digital wellbeing browsing limit (${activeSleepMinutes}m). Take a moment to rest your eyes!`;
-  }
-  if (modal) modal.style.display = 'flex';
-  if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
-}
-
-const sleepDismissBtn = document.getElementById('sleepBreakDismissBtn');
-const sleepSnoozeBtn = document.getElementById('sleepBreakSnoozeBtn');
-const sleepModal = document.getElementById('sleepReminderModal');
-
-if (sleepDismissBtn) {
-  sleepDismissBtn.addEventListener('click', () => {
-    if (sleepModal) sleepModal.style.display = 'none';
-  });
-}
-
-if (sleepSnoozeBtn) {
-  sleepSnoozeBtn.addEventListener('click', () => {
-    if (sleepModal) sleepModal.style.display = 'none';
-    setSleepTimer(10);
-    showToast('Snoozed for 10 minutes');
-  });
-}
-
-document.querySelectorAll('.settings-sleep-pill').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('.settings-sleep-pill').forEach(p => p.classList.remove('active'));
-    pill.classList.add('active');
-    const mins = parseInt(pill.dataset.minutes, 10) || 0;
-    setSleepTimer(mins);
-  });
-});
-
-// ── 6. Keyboard Shortcuts Guide Modal Controller ──
-const shortcutsModal = document.getElementById('keyboardShortcutsModal');
-const openShortcutsBtn = document.getElementById('openKeyboardShortcutsBtn');
-const closeShortcutsBtn = document.getElementById('closeShortcutsModalBtn');
+// ── 5. Keyboard Shortcuts Guide Modal Controller ──
+// [deferred to initReelsStageBindings] shortcutsModal
+// [deferred to initReelsStageBindings] openShortcutsBtn
+// [deferred to initReelsStageBindings] closeShortcutsBtn
 
 function toggleKeyboardShortcutsModal(forceState) {
   if (!shortcutsModal) return;
@@ -5825,8 +5344,6 @@ function toggleKeyboardShortcutsModal(forceState) {
   shortcutsModal.style.display = isShow ? 'flex' : 'none';
 }
 
-if (openShortcutsBtn) openShortcutsBtn.addEventListener('click', () => toggleKeyboardShortcutsModal(true));
-if (closeShortcutsBtn) closeShortcutsBtn.addEventListener('click', () => toggleKeyboardShortcutsModal(false));
 
 // ── 7. Trending Tags & Topic Filter Ribbon Controller ──
 let activeTopicTag = 'all';
@@ -5862,7 +5379,6 @@ function initTrendingTagsRibbon() {
     });
   });
 }
-initTrendingTagsRibbon();
 
 // ── 8. Web Audio DSP Equalizer Presets Engine ──
 let globalAudioCtx = null;
@@ -5936,27 +5452,6 @@ function applyAudioFxToElement(mediaElement, fxType) {
   }
 }
 
-document.querySelectorAll('.sound-fx-pill').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('.sound-fx-pill').forEach(p => p.classList.remove('active'));
-    pill.classList.add('active');
-    const fxType = pill.getAttribute('data-fx') || 'normal';
-    if (soundHubAudioEl) {
-      applyAudioFxToElement(soundHubAudioEl, fxType);
-    }
-    const curCard = getCurrentActiveCard();
-    if (curCard) {
-      const v = curCard.querySelector('video');
-      if (v) applyAudioFxToElement(v, fxType);
-      if (curCard._customAudio) applyAudioFxToElement(curCard._customAudio, fxType);
-    }
-    showToast(`Audio DSP: ${pill.textContent.trim()}`);
-    if (navigator.vibrate) navigator.vibrate(20);
-  });
-});
-
-// Launch feed on startup
-initReelsFeed();
 
 // NEXCHAT_STRATEGIC_MARKETING_LISTENERS
 document.addEventListener('click', (e) => {
@@ -5973,11 +5468,13 @@ document.addEventListener('click', (e) => {
   const statusBtn = e.target.closest('#shareWhatsAppStatusBtn');
   if (statusBtn) {
     e.stopPropagation();
-    const curReel = (typeof currentReels !== 'undefined' && typeof currentReelIndex !== 'undefined' && currentReels[currentReelIndex]) ? currentReels[currentReelIndex] : {};
+    const activeCard = getCurrentActiveCard();
+    const activeId = activeCard?.getAttribute('data-reel-id');
+    const curReel = (Array.isArray(allLoadedReels) ? (allLoadedReels.find(r => r.id === activeId) || allLoadedReels[0]) : null) || {};
     if (window.NexViralShareEngine) {
       window.NexViralShareEngine.shareReelToWhatsAppStatus(
         curReel.caption || curReel.title || 'CamShot Reel',
-        curReel.creatorUsername || 'creator',
+        curReel.authorName || curReel.creatorUsername || 'creator',
         window.location.href
       );
     }
@@ -5994,7 +5491,7 @@ function openReelDetailsSlideUp(reel) {
   if (!reel) {
     const activeCard = document.querySelector('.reel-card.active') || document.querySelector('.reel-card');
     const reelId = activeCard?.getAttribute('data-reel-id');
-    reel = reelsData.find(r => r.id === reelId) || reelsData[0];
+    reel = Array.isArray(allLoadedReels) ? (allLoadedReels.find(r => r.id === reelId) || allLoadedReels[0]) : null;
   }
   if (!reel) return;
   currentSlideUpReel = reel;
@@ -6004,9 +5501,9 @@ function openReelDetailsSlideUp(reel) {
   if (!panel || !backdrop) return;
 
   const neuralIntel = computeNeuralReelIntelligence(reel);
-  const authorHandle = (reel.author || 'creator').replace(/^@/, '');
+  const authorHandle = (reel.authorName || reel.author || 'creator').replace(/^@/, '');
   const authorName = reel.authorName || authorHandle;
-  const soundTrackTitle = reel.soundTrack || reel.soundTitle || 'Neon Tokyo Funk 2088';
+  const soundTrackTitle = reel.sound || reel.soundTrack || reel.soundTitle || 'Original Audio';
 
   const aiMatchEl = document.getElementById('slideUpAiMatch');
   if (aiMatchEl) aiMatchEl.innerHTML = `${neuralIntel.score}% AI Match <span style="color:#8696a0;font-weight:normal;">• ${escapeHtml(neuralIntel.affinity)}</span>`;
@@ -6020,23 +5517,6 @@ function openReelDetailsSlideUp(reel) {
   const musicEl = document.getElementById('slideUpMusic');
   if (musicEl) musicEl.textContent = soundTrackTitle;
 
-  // Bounty state
-  const bountyKey = `camshot_bounty_${reel.id}`;
-  const isClaimed = Boolean(localStorage.getItem(bountyKey));
-  const bountyCard = document.getElementById('slideUpBountyCard');
-  const claimBtn = document.getElementById('slideUpClaimBountyBtn');
-  if (bountyCard && claimBtn) {
-    if (isClaimed) {
-      bountyCard.classList.add('claimed');
-      claimBtn.disabled = true;
-      claimBtn.innerHTML = `<i class="fa-solid fa-check"></i> Claimed`;
-    } else {
-      bountyCard.classList.remove('claimed');
-      claimBtn.disabled = false;
-      claimBtn.innerHTML = `Claim +50 NEX`;
-    }
-  }
-
   // CC state
   const ccBox = document.querySelector(`.reel-card[data-reel-id="${reel.id}"] .reel-live-cc-box`);
   const isCcOn = ccBox && ccBox.style.display !== 'none';
@@ -6044,6 +5524,16 @@ function openReelDetailsSlideUp(reel) {
   if (ccLabel) ccLabel.textContent = isCcOn ? 'Hide Captions (CC Active)' : 'Toggle Live Captions (CC)';
 
   // Slide up with 200ms ease-out
+  backdrop.hidden = false;
+  backdrop.removeAttribute('hidden');
+  backdrop.inert = false;
+  backdrop.removeAttribute('inert');
+  backdrop.setAttribute('aria-hidden', 'false');
+  panel.hidden = false;
+  panel.removeAttribute('hidden');
+  panel.inert = false;
+  panel.removeAttribute('inert');
+  panel.setAttribute('aria-hidden', 'false');
   backdrop.style.display = 'block';
   panel.style.display = 'block';
   requestAnimationFrame(() => {
@@ -6057,11 +5547,20 @@ function closeReelDetailsSlideUp() {
   const backdrop = document.getElementById('reelDetailsBackdrop');
   if (!panel || !backdrop) return;
 
+  if (document.activeElement && panel.contains(document.activeElement)) {
+    try { document.activeElement.blur(); } catch (_) {}
+  }
   panel.classList.remove('open');
   backdrop.classList.remove('open');
   setTimeout(() => {
     panel.style.display = 'none';
     backdrop.style.display = 'none';
+    panel.setAttribute('aria-hidden', 'true');
+    panel.hidden = true;
+    panel.inert = true;
+    backdrop.setAttribute('aria-hidden', 'true');
+    backdrop.hidden = true;
+    backdrop.inert = true;
     currentSlideUpReel = null;
   }, 200);
 }
@@ -6070,62 +5569,10 @@ window.openReelDetailsSlideUp = openReelDetailsSlideUp;
 window.closeReelDetailsSlideUp = closeReelDetailsSlideUp;
 
 // Wire Slide-Up Close & Actions
-document.getElementById('closeReelDetailsBtn')?.addEventListener('click', closeReelDetailsSlideUp);
-document.getElementById('reelDetailsBackdrop')?.addEventListener('click', closeReelDetailsSlideUp);
-
-// Swipe down on panel to close
-const slideUpPanelEl = document.getElementById('reelDetailsSlideUpPanel');
-if (slideUpPanelEl) {
-  let panelStartY = 0;
-  slideUpPanelEl.addEventListener('touchstart', (e) => {
-    panelStartY = e.touches[0].clientY;
-  }, { passive: true });
-  slideUpPanelEl.addEventListener('touchend', (e) => {
-    const panelEndY = e.changedTouches[0].clientY;
-    if (panelEndY - panelStartY > 40) {
-      closeReelDetailsSlideUp();
-    }
-  }, { passive: true });
-}
-
-// CC Button in slide-up
-document.getElementById('slideUpCcBtn')?.addEventListener('click', () => {
-  if (!currentSlideUpReel) return;
-  const ccBox = document.querySelector(`.reel-card[data-reel-id="${currentSlideUpReel.id}"] .reel-live-cc-box`);
-  if (!ccBox) return;
-  const isVisible = ccBox.style.display !== 'none';
-  ccBox.style.display = isVisible ? 'none' : 'block';
-  const ccLabel = document.getElementById('slideUpCcLabel');
-  if (ccLabel) ccLabel.textContent = isVisible ? 'Toggle Live Captions (CC)' : 'Hide Captions (CC Active)';
-  if (typeof showToast === 'function') showToast(isVisible ? 'Closed captions turned OFF' : 'Closed captions turned ON');
-});
-
-// Claim +50 NEX in slide-up
-document.getElementById('slideUpClaimBountyBtn')?.addEventListener('click', () => {
-  if (!currentSlideUpReel) return;
-  const bountyKey = `camshot_bounty_${currentSlideUpReel.id}`;
-  if (localStorage.getItem(bountyKey)) {
-    if (typeof showToast === 'function') showToast('You already claimed this +50 NEX reward!');
-    return;
-  }
-  localStorage.setItem(bountyKey, 'true');
-  const currentTokens = parseInt(localStorage.getItem('nex_tokens') || '0', 10);
-  localStorage.setItem('nex_tokens', String(currentTokens + 50));
-  if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
-  if (typeof showToast === 'function') showToast('Claimed +50 NEX Engagement Reward!');
-
-  const bountyCard = document.getElementById('slideUpBountyCard');
-  const claimBtn = document.getElementById('slideUpClaimBountyBtn');
-  if (bountyCard && claimBtn) {
-    bountyCard.classList.add('claimed');
-    claimBtn.disabled = true;
-    claimBtn.innerHTML = `<i class="fa-solid fa-check"></i> Claimed`;
-  }
-});
 
 // Top Category Dropdown wireup (200ms ease)
-const categoryDropdownArrow = document.getElementById('categoryDropdownArrow');
-const trendingTagsWrapper = document.getElementById('trendingTagsRibbonWrapper');
+// [deferred to initReelsStageBindings] categoryDropdownArrow
+// [deferred to initReelsStageBindings] trendingTagsWrapper
 
 function toggleCategoryDropdown(forceState) {
   if (!trendingTagsWrapper) return;
@@ -6141,76 +5588,2330 @@ function toggleCategoryDropdown(forceState) {
   }
 }
 
-if (categoryDropdownArrow) {
-  categoryDropdownArrow.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleCategoryDropdown();
-  });
-}
 
-// When tapping For You tab, if already active, toggle category dropdown
-if (tabForYou) {
-  tabForYou.addEventListener('click', () => {
-    if (activeFeedMode === 'foryou') {
-      toggleCategoryDropdown();
+
+let _stageBindingsInitialized = false;
+function initReelsStageBindings() {
+  if (_stageBindingsInitialized) return;
+  _stageBindingsInitialized = true;
+  resolveStageDomRefs();
+  bindEmbeddedNavigation();
+  if (zenBtn) zenBtn.addEventListener('click', () => toggleZenMode());
+  if (exitZenPill) exitZenPill.addEventListener('click', () => toggleZenMode(false));
+  
+  // CamShot Studio Tools Popover Controller
+  // [deferred to initReelsStageBindings] studioHubBtn
+  // [deferred to initReelsStageBindings] studioHubMenu
+  // [deferred to initReelsStageBindings] closeStudioHubBtn
+  
+  if (studioHubBtn && studioHubMenu) {
+    studioHubBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isVisible = studioHubMenu.style.display !== 'none';
+      studioHubMenu.style.display = isVisible ? 'none' : 'block';
+      if (!isVisible && navigator.vibrate) navigator.vibrate(15);
+    });
+  
+    closeStudioHubBtn?.addEventListener('click', () => {
+      studioHubMenu.style.display = 'none';
+    });
+  
+    // Auto-dismiss menu when any tool inside is clicked
+    studioHubMenu.querySelectorAll('.studio-tool-item').forEach((item) => {
+      item.addEventListener('click', () => {
+        studioHubMenu.style.display = 'none';
+      });
+    });
+  
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#reelsStudioHubMenu') && !e.target.closest('#reelsStudioHubBtn')) {
+        studioHubMenu.style.display = 'none';
+      }
+    });
+  
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        studioHubMenu.style.display = 'none';
+      }
+    });
+  }
+  if (globalSoundToggle) {
+    // Sync initial sound icon with setting
+    const initialIcon = globalSoundToggle.querySelector('i');
+    if (initialIcon) {
+      initialIcon.className = isGlobalMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
+    }
+  
+    globalSoundToggle.addEventListener('click', () => {
+      isGlobalMuted = !isGlobalMuted;
+      const icon = globalSoundToggle.querySelector('i');
+      if (isGlobalMuted) {
+        icon.className = 'fa-solid fa-volume-xmark';
+        showToast('Muted');
+      } else {
+        icon.className = 'fa-solid fa-volume-high';
+        showToast('Unmuted');
+      }
+  
+      showVolumeHud(isGlobalMuted);
+  
+      // Update all playing reel videos
+      document.querySelectorAll('.reel-video').forEach((v) => {
+        v.muted = isGlobalMuted;
+      });
+  
+      if (currentPlayingSoundAudio) {
+        currentPlayingSoundAudio.muted = isGlobalMuted;
+      }
+    });
+  }
+  if (prevReelBtn) {
+    prevReelBtn.addEventListener('click', () => {
+      reelsFeed.scrollBy({ top: -reelsFeed.clientHeight, behavior: 'smooth' });
+    });
+  }
+  
+  if (nextReelBtn) {
+    nextReelBtn.addEventListener('click', () => {
+      reelsFeed.scrollBy({ top: reelsFeed.clientHeight, behavior: 'smooth' });
+    });
+  }
+  if (reelsLoadingState) {
+    reelsLoadingState.addEventListener('click', hideReelsLoader);
+  }
+  
+  // Safety watchdog: ensure loading screen NEVER blocks the user for more than 2.2s
+  setTimeout(hideReelsLoader, 2200);
+  if (tabFollowing && tabForYou) {
+    tabFollowing.addEventListener('click', () => {
+      if (activeFeedMode === 'following') return;
+      activeFeedMode = 'following';
+      tabFollowing.classList.add('active');
+      tabForYou.classList.remove('active');
+      applyFeedFilter();
+    });
+  
+    tabForYou.addEventListener('click', () => {
+      if (activeFeedMode === 'foryou') return;
+      activeFeedMode = 'foryou';
+      tabForYou.classList.add('active');
+      tabFollowing.classList.remove('active');
+      applyFeedFilter();
+    });
+  }
+  if (closeReelMoreBackdrop) closeReelMoreBackdrop.addEventListener('click', closeReelMoreSheet);
+  if (closeReelMoreBtn) closeReelMoreBtn.addEventListener('click', closeReelMoreSheet);
+  
+  // Bind speed pills in More modal
+  document.querySelectorAll('.reel-more-speed-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const spd = parseFloat(btn.dataset.speed) || 1.0;
+      if (activeMoreVideo) {
+        activeMoreVideo.playbackRate = spd;
+      }
+      if (activeMoreCard && activeMoreCard._customAudio) {
+        activeMoreCard._customAudio.playbackRate = spd;
+      }
+      document.querySelectorAll('.reel-more-speed-pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const speedLabel = document.getElementById('reelCurrentSpeedLabel');
+      if (speedLabel) speedLabel.textContent = `${spd}×`;
+      showToast(`Speed set to ${spd}×`);
+      if (navigator.vibrate) navigator.vibrate(15);
+    });
+  });
+  document.getElementById('moreActionDuet')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    const card = activeMoreCard;
+    closeReelMoreSheet();
+    if (window.NexReelsQuantum && window.NexReelsQuantum.duetStitch) {
+      window.NexReelsQuantum.duetStitch.openDuetStudio(reel);
+    } else if (window.NexReelsAdvanced) {
+      window.NexReelsAdvanced.openDuetBooth(card);
     }
   });
-}
-
-// Tap video or anywhere outside category ribbon closes it
-document.addEventListener('click', (e) => {
-  if (trendingTagsWrapper && trendingTagsWrapper.classList.contains('open')) {
-    if (!e.target.closest('#trendingTagsRibbonWrapper') && !e.target.closest('#tabForYou') && !e.target.closest('#categoryDropdownArrow')) {
-      toggleCategoryDropdown(false);
+  
+  document.getElementById('moreActionStitch')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    closeReelMoreSheet();
+    if (window.NexReelsQuantum && window.NexReelsQuantum.duetStitch) {
+      window.NexReelsQuantum.duetStitch.openStitchStudio(reel);
+    }
+  });
+  
+  document.getElementById('moreActionBoost')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    closeReelMoreSheet();
+    if (window.NexReelBoostEngine) {
+      const fn = window.NexReelBoostEngine.openBoostModal || window.NexReelBoostEngine.openModal;
+      if (typeof fn === 'function') {
+        fn.call(window.NexReelBoostEngine, reel ? reel.id : '', reel ? (reel.creatorUsername || reel.authorName || 'creator') : 'creator');
+      }
+    }
+  });
+  
+  document.getElementById('moreActionSnap')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    const card = activeMoreCard;
+    const vid = activeMoreVideo;
+    closeReelMoreSheet();
+    captureCleanSnapshot(reel, card, vid);
+  });
+  
+  document.getElementById('moreActionAiIntel')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    closeReelMoreSheet();
+    openChronexAiDrawer(reel);
+  });
+  
+  document.getElementById('moreActionSendChat')?.addEventListener('click', () => {
+    const card = activeMoreCard;
+    const reel = activeMoreReel;
+    closeReelMoreSheet();
+    if (window.NexReelsAdvanced && card) {
+      window.NexReelsAdvanced.sendReelToChat(card);
+    } else {
+      try {
+        localStorage.setItem('nex_pending_shared_reel', JSON.stringify({
+          id: reel?.id || '',
+          videoUrl: reel?.videoUrl || '',
+          author: reel?.authorName || 'creator',
+          timestamp: new Date().toISOString()
+        }));
+      } catch (_) {}
+      if (isEmbeddedReelsMode()) {
+        showToast('Reel attached! Returning to chats...');
+        postParentMessage({ type: 'nex:share-reel', route: 'reels', reelId: reel?.id || '' });
+        postParentMessage({ type: 'nex:route-back', route: 'reels', action: 'share-reel' });
+      } else {
+        showToast('Redirecting to NEXCHAT...');
+        window.location.href = 'chat.html?shareReel=true';
+      }
+    }
+  });
+  
+  document.getElementById('moreActionCopyLink')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    closeReelMoreSheet();
+    const shareUrl = `${window.location.origin}${window.location.pathname}?reelId=${reel ? reel.id : ''}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(() => {
+        showToast('CamShot link copied to clipboard!');
+      }).catch(() => {
+        showToast(`Link: ${shareUrl}`);
+      });
+    } else {
+      showToast(`Link: ${shareUrl}`);
+    }
+  });
+  
+  document.getElementById('moreActionNotInterested')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    const card = activeMoreCard;
+    closeReelMoreSheet();
+    try {
+      const hidden = JSON.parse(localStorage.getItem('camshot_not_interested') || '[]');
+      if (reel && !hidden.includes(reel.id)) {
+        hidden.push(reel.id);
+        localStorage.setItem('camshot_not_interested', JSON.stringify(hidden));
+      }
+    } catch (e) {}
+    if (card) {
+      card.style.transition = 'opacity 0.3s ease, transform 0.3s ease';
+      card.style.opacity = '0';
+      card.style.transform = 'scale(0.96)';
+      setTimeout(() => {
+        if (reelsFeed) reelsFeed.scrollBy({ top: reelsFeed.clientHeight, behavior: 'smooth' });
+      }, 250);
+    }
+    showToast("We'll show fewer CamShots like this");
+  });
+  
+  document.getElementById('moreActionReport')?.addEventListener('click', () => {
+    const reel = activeMoreReel;
+    closeReelMoreSheet();
+    if (typeof window.openReportModal === 'function') {
+      window.openReportModal({
+        targetUid: reel?.authorUid || reel?.authorName || 'creator',
+        targetUsername: reel?.authorName || 'Creator',
+        messageId: reel?.id || 'reel',
+        reportType: 'REEL_CONTENT',
+        contentSnippet: reel?.caption || 'CamShot Reel Video'
+      });
+    } else {
+      showToast('Report filed with Administrator Sentinel');
+    }
+  });
+  if (closeSoundHubBtn) closeSoundHubBtn.addEventListener('click', closeSoundHub);
+  
+  if (soundHubPlayPauseBtn) {
+    soundHubPlayPauseBtn.addEventListener('click', () => {
+      if (!soundHubAudioEl) return;
+      if (soundHubAudioEl.paused) {
+        soundHubAudioEl.play().catch(() => {});
+        soundHubPlayPauseBtn.innerHTML = '<i class="fa-solid fa-pause"></i>';
+        if (soundHubDisc) soundHubDisc.style.animationPlayState = 'running';
+        soundHubAudioInterval = setInterval(() => {
+          if (soundHubAudioEl && soundHubAudioEl.duration) {
+            const pct = (soundHubAudioEl.currentTime / soundHubAudioEl.duration) * 100;
+            if (soundHubWaveFill) soundHubWaveFill.style.width = `${pct}%`;
+          }
+        }, 100);
+        soundHubAudioEl.onended = () => {
+          soundHubPlayPauseBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+          if (soundHubWaveFill) soundHubWaveFill.style.width = '0%';
+          if (soundHubDisc) soundHubDisc.style.animationPlayState = 'paused';
+          clearInterval(soundHubAudioInterval);
+        };
+      } else {
+        soundHubAudioEl.pause();
+        soundHubPlayPauseBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
+        if (soundHubDisc) soundHubDisc.style.animationPlayState = 'paused';
+        clearInterval(soundHubAudioInterval);
+      }
+    });
+  }
+  
+  // [deferred to initReelsStageBindings] audioBalanceSlider
+  // [deferred to initReelsStageBindings] audioBalanceLabel
+  if (audioBalanceSlider && audioBalanceLabel) {
+    audioBalanceSlider.addEventListener('input', (e) => {
+      const val = parseInt(e.target.value, 10);
+      const voicePct = 100 - val;
+      const musicPct = val;
+      audioBalanceLabel.textContent = `${voicePct}% Voice / ${musicPct}% Music`;
+  
+      const curCard = getCurrentActiveCard();
+      if (curCard) {
+        const v = curCard.querySelector('.reel-video');
+        const customAudio = curCard._customAudio;
+        if (v) v.volume = isGlobalMuted ? 0 : Math.min(1, Math.max(0, voicePct / 50));
+        if (customAudio) customAudio.volume = isGlobalMuted ? 0 : Math.min(1, Math.max(0, musicPct / 50));
+      }
+    });
+  }
+  
+  if (useThisSoundDrawerBtn) {
+    useThisSoundDrawerBtn.addEventListener('click', () => {
+      const title = soundHubTrackTitle ? soundHubTrackTitle.textContent : 'Original Audio';
+      const artist = soundHubArtistName ? soundHubArtistName.textContent : '';
+      const audioUrl = soundHubAudioEl ? soundHubAudioEl.src : '';
+  
+      selectedSound = { title, artist, url: audioUrl };
+      if (selectedSoundLabel) selectedSoundLabel.textContent = `${title} — ${artist}`;
+      const reelSoundTitle = document.getElementById('reelSoundTitle');
+      const reelSoundUrl = document.getElementById('reelSoundUrl');
+      if (reelSoundTitle) reelSoundTitle.value = title;
+      if (reelSoundUrl) reelSoundUrl.value = audioUrl;
+  
+      closeSoundHub();
+      if (uploadReelModal) uploadReelModal.style.display = 'flex';
+      showToast(`Sound applied: ${title}`);
+    });
+  }
+  
+  if (shareSoundTopBtn) {
+    shareSoundTopBtn.addEventListener('click', () => {
+      const title = soundHubTrackTitle?.textContent || 'Sound';
+      navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}#sound/${encodeURIComponent(title)}`).then(() => {
+        showToast('Sound link copied to clipboard!');
+      });
+    });
+  }
+  if (closeChronexAiBtn) closeChronexAiBtn.addEventListener('click', closeChronexAiDrawer);
+  
+  if (chronexAiAskBtn && chronexAiQuestionInput) {
+    const handleAiQuestion = () => {
+      const q = chronexAiQuestionInput.value.trim().toLowerCase();
+      if (!q || !activeAiReel) return;
+  
+      let ans = '';
+      if (q.includes('song') || q.includes('music') || q.includes('audio') || q.includes('sound')) {
+        ans = `Soundtrack: "${activeAiReel.sound || 'Original Audio'}" uploaded by @${activeAiReel.authorName}. You can tap the spinning disc to open Sound Hub!`;
+      } else if (q.includes('who') || q.includes('author') || q.includes('creator')) {
+        ans = `Creator: @${activeAiReel.authorName}. They stream high-definition reels on NEXCHAT. Tap their handle to view their full portfolio.`;
+      } else if (q.includes('quality') || q.includes('resolution') || q.includes('fps')) {
+        ans = `Quality: High Definition Video stream with smooth playback.`;
+      } else {
+        ans = `ChronEX Intelligence: Analyzed "${q}" for reel "${activeAiReel.caption || activeAiReel.id}". Video has ${formatNumber(activeAiReel.likesCount || 0)} likes and is currently trending!`;
+      }
+  
+      if (chronexAiAnswerText) chronexAiAnswerText.textContent = ans;
+      if (chronexAiAnswerBox) chronexAiAnswerBox.style.display = 'block';
+    };
+  
+    chronexAiAskBtn.addEventListener('click', handleAiQuestion);
+    chronexAiQuestionInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAiQuestion();
+      }
+    });
+  }
+  
+  // ══════════════════════════════════════════════════
+  // FEATURE E: CYBER VISUAL FILTERS / SHADERS RIBBON
+  // ══════════════════════════════════════════════════
+  // [deferred to initReelsStageBindings] toggleFilterBtn
+  // [deferred to initReelsStageBindings] cyberFilterRibbon
+  // [deferred to initReelsStageBindings] closeFilterRibbonBtn
+  
+  if (toggleFilterBtn && cyberFilterRibbon) {
+    toggleFilterBtn.addEventListener('click', () => {
+      const isShowing = cyberFilterRibbon.style.display !== 'none';
+      cyberFilterRibbon.style.display = isShowing ? 'none' : 'flex';
+    });
+  }
+  
+  if (closeFilterRibbonBtn && cyberFilterRibbon) {
+    closeFilterRibbonBtn.addEventListener('click', () => {
+      cyberFilterRibbon.style.display = 'none';
+    });
+  }
+  
+  document.querySelectorAll('.filter-shader-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.filter-shader-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeFilterShader = btn.dataset.filter;
+  
+      // Apply or remove filter classes on all reel videos
+      document.querySelectorAll('.reel-video').forEach((v) => {
+        v.classList.remove('filter-matrix', 'filter-cyber-neon', 'filter-night-city', 'filter-noir');
+        if (activeFilterShader !== 'normal') {
+          v.classList.add(`filter-${activeFilterShader}`);
+        }
+      });
+  
+      showToast(`Visual Filter: ${btn.textContent.trim()}`);
+    });
+  });
+  if (openSoundLibraryBtn) {
+    openSoundLibraryBtn.addEventListener('click', () => {
+      populateSoundsLibrary();
+      soundsLibraryModal.style.display = 'flex';
+    });
+  }
+  
+  if (closeSoundsLibraryBtn) {
+    closeSoundsLibraryBtn.addEventListener('click', () => {
+      if (previewAudio) {
+        previewAudio.pause();
+        previewAudio = null;
+      }
+      soundsLibraryModal.style.display = 'none';
+    });
+  }
+  
+  if (resetSoundBtn) {
+    resetSoundBtn.addEventListener('click', () => {
+      selectedSound = { title: 'Original Audio', artist: '', url: '' };
+      selectedSoundLabel.textContent = 'Original Audio — (Video Sound)';
+      document.getElementById('reelSoundTitle').value = 'Original Audio';
+      document.getElementById('reelSoundUrl').value = '';
+      showToast('Reset to Original Audio');
+    });
+  }
+  if (closeShareModalBtn) closeShareModalBtn.addEventListener('click', closeShareModal);
+  
+  if (shareCopyLinkBtn) {
+    shareCopyLinkBtn.addEventListener('click', () => {
+      if (shareLinkInput.value) {
+        navigator.clipboard.writeText(shareLinkInput.value);
+        showToast('CamShot link copied!');
+        closeShareModal();
+      }
+    });
+  }
+  
+  if (shareQuickCopyBtn) {
+    shareQuickCopyBtn.addEventListener('click', () => {
+      if (shareLinkInput.value) {
+        navigator.clipboard.writeText(shareLinkInput.value);
+        showToast('CamShot link copied!');
+        closeShareModal();
+      }
+    });
+  }
+  
+  if (shareNativeBtn) {
+    shareNativeBtn.addEventListener('click', () => {
+      if (navigator.share && activeShareReel) {
+        navigator.share({
+          title: `CamShot: @${activeShareReel.authorName}`,
+          text: activeShareReel.caption || 'Watch this reel on CamShot!',
+          url: shareLinkInput.value,
+        }).catch(() => {});
+        closeShareModal();
+      } else {
+        showToast('Sharing not supported in browser');
+      }
+    });
+  }
+  
+  if (shareSendInChatBtn) {
+    shareSendInChatBtn.addEventListener('click', () => {
+      const shareUrl = shareLinkInput.value || '';
+      try {
+        localStorage.setItem('nex_pending_shared_reel', JSON.stringify({
+          id: activeShareReel?.id || '',
+          videoUrl: activeShareReel?.videoUrl || '',
+          shareUrl: shareUrl,
+          author: activeShareReel?.authorName || 'creator',
+          timestamp: new Date().toISOString()
+        }));
+      } catch (_) {}
+      closeShareModal();
+      if (isEmbeddedReelsMode()) {
+        showToast('Reel attached! Returning to chats...');
+        postParentMessage({ type: 'nex:share-reel', route: 'reels', shareUrl: shareUrl, reelId: activeShareReel?.id || '' });
+        postParentMessage({ type: 'nex:route-back', route: 'reels', action: 'share-reel', shareUrl: shareUrl });
+      } else {
+        window.location.href = `chat.html?share_reel=${encodeURIComponent(shareUrl)}`;
+      }
+    });
+  }
+  
+  // [deferred to initReelsStageBindings] shareWhatsAppBtn
+  if (shareWhatsAppBtn) {
+    shareWhatsAppBtn.addEventListener('click', () => {
+      const url = encodeURIComponent(shareLinkInput.value);
+      const text = encodeURIComponent('Watch this video on CamShot: ');
+      window.open(`https://api.whatsapp.com/send?text=${text}${url}`, '_blank');
+      closeShareModal();
+    });
+  }
+  
+  // [deferred to initReelsStageBindings] shareTelegramBtn
+  if (shareTelegramBtn) {
+    shareTelegramBtn.addEventListener('click', () => {
+      const url = encodeURIComponent(shareLinkInput.value);
+      const text = encodeURIComponent('Watch this video on CamShot!');
+      window.open(`https://t.me/share/url?url=${url}&text=${text}`, '_blank');
+      closeShareModal();
+    });
+  }
+  
+  // [deferred to initReelsStageBindings] shareTwitterBtn
+  if (shareTwitterBtn) {
+    shareTwitterBtn.addEventListener('click', () => {
+      const url = encodeURIComponent(shareLinkInput.value);
+      const text = encodeURIComponent('Check out this CamShot video!');
+      window.open(`https://twitter.com/intent/tweet?url=${url}&text=${text}`, '_blank');
+      closeShareModal();
+    });
+  }
+  
+  // [deferred to initReelsStageBindings] cancelCommentReplyBtn
+  if (cancelCommentReplyBtn) {
+    cancelCommentReplyBtn.addEventListener('click', () => {
+      const replyBarEl = document.getElementById('commentReplyBar');
+      if (replyBarEl) replyBarEl.style.display = 'none';
+      if (commentTextInput && commentTextInput.value.startsWith('@')) {
+        commentTextInput.value = '';
+      }
+    });
+  }
+  
+  // [deferred to initReelsStageBindings] shareWatermarkExportBtn
+  
+  if (shareWatermarkExportBtn) {
+    shareWatermarkExportBtn.addEventListener('click', () => {
+      if (activeShareReel && activeShareReel.videoUrl) {
+        if (window.NexWatermarkEngine && typeof window.NexWatermarkEngine.openWatermarkExportModal === 'function') {
+          closeShareModal();
+          window.NexWatermarkEngine.openWatermarkExportModal(activeShareReel);
+        } else {
+          showToast('Watermark Engine initializing...');
+        }
+      }
+    });
+  }
+  
+  if (shareDownloadBtn) {
+    shareDownloadBtn.addEventListener('click', () => {
+      if (activeShareReel && activeShareReel.videoUrl) {
+        if (window.NexWatermarkEngine && typeof window.NexWatermarkEngine.openWatermarkExportModal === 'function') {
+          closeShareModal();
+          window.NexWatermarkEngine.openWatermarkExportModal(activeShareReel);
+        } else {
+          const a = document.createElement('a');
+          a.href = activeShareReel.videoUrl;
+          a.download = `CAMSHOT_${activeShareReel.id}.mp4`;
+          a.target = '_blank';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          showToast('Downloading reel video...');
+          closeShareModal();
+        }
+      }
+    });
+  }
+  if (closeCommentsBtn) closeCommentsBtn.addEventListener('click', closeCommentsDrawer);
+  if (commentsBackdrop) commentsBackdrop.addEventListener('click', closeCommentsDrawer);
+  
+  // Quick 1-Tap Reaction Emojis
+  if (commentsQuickEmojis && commentTextInput) {
+    commentsQuickEmojis.querySelectorAll('.quick-emoji-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const emoji = btn.dataset.emoji || btn.textContent.trim();
+        commentTextInput.value += emoji;
+        commentTextInput.focus();
+      });
+    });
+  }
+  
+  if (commentForm) commentForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = commentTextInput.value.trim();
+    if (!text || !activeReelId) return;
+  
+    // [FORTRESS AI Cloud Defender: Reel Comment Ingress Guard]
+    if (window.fortressGuard) {
+      const inspection = window.fortressGuard(text, "Reels Comment");
+      if (!inspection.safe) return;
+    }
+  
+    const user = getEffectiveUser();
+    commentTextInput.value = '';
+  
+    const localComment = {
+      id: 'local_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      authorId: user.uid,
+      authorName: user.username,
+      authorPic: user.pic,
+      text: text,
+      createdAt: Date.now(),
+      likesCount: 0
+    };
+    saveLocalReelComment(activeReelId, localComment);
+    ReelsAlgoTelemetry.recordEngagement(activeReelId, 'commented', true);
+  
+    // Optimistically append comment item to list
+    const emptyEl = commentsList.querySelector('.comment-empty, .comments-empty');
+    if (emptyEl) emptyEl.remove();
+  
+    const activeReelObj = allLoadedReels.find(r => r.id === activeReelId);
+    const isCreator = (user.username && user.username.toLowerCase() === (activeReelObj?.authorName || '').toLowerCase());
+  
+    const item = document.createElement('div');
+    item.className = 'comment-item';
+    item.dataset.commentId = localComment.id;
+    item.innerHTML = `
+      <img src="${user.pic || 'favicon.png'}" class="comment-avatar" alt="${escapeHtml(user.username)}" onerror="this.src='favicon.png'">
+      <div class="comment-body">
+        <div class="comment-header-row">
+          <span class="comment-author">@${escapeHtml(user.username)}</span>
+          ${isCreator ? '<span class="comment-creator-badge">Creator</span>' : ''}
+          <span class="comment-time">Just now</span>
+        </div>
+        <div class="comment-text">${escapeHtml(text)}</div>
+        <div class="comment-actions-row">
+          <button type="button" class="comment-reply-btn" data-reply-to="${escapeHtml(user.username)}">Reply</button>
+        </div>
+      </div>
+      <div class="comment-like-wrapper">
+        <button type="button" class="comment-like-btn" data-comment-id="${localComment.id}" title="Like comment">
+          <i class="fa-regular fa-heart"></i>
+        </button>
+        <span class="comment-like-count"></span>
+      </div>
+    `;
+    commentsList.appendChild(item);
+    commentsList.scrollTop = commentsList.scrollHeight;
+  
+    const curCount = parseInt(commentsCountHeader.textContent.replace(/[^0-9]/g, '') || '0', 10);
+    commentsCountHeader.textContent = String(curCount + 1);
+  
+    // Update card comment counter if present in DOM
+    const activeCard = document.querySelector(`.reel-card[data-reel-id="${activeReelId}"]`);
+    if (activeCard) {
+      const countEl = activeCard.querySelector('.reel-comment-count');
+      if (countEl) {
+        const c = parseInt(countEl.textContent.replace(/[^0-9]/g, '') || '0', 10);
+        countEl.textContent = formatNumber(c + 1);
+      }
+    }
+  
+    showToast('Comment posted!');
+  
+    // Sync to Firestore in background ONLY when authenticated on real Firestore reels
+    if (auth?.currentUser && db && addDoc && firestoreReelIds.has(activeReelId)) {
+      try {
+        await addDoc(collection(db, 'reels', activeReelId, 'comments'), {
+          authorId: auth.currentUser.uid,
+          authorName: user.username,
+          authorPic: user.pic,
+          text: text,
+          createdAt: serverTimestamp(),
+        });
+        await safeIncrementReelCommentCount(activeReelId);
+      } catch (err) {
+        console.warn('Firestore comment synced locally:', err);
+      }
+    }
+  });
+  if (openUploadModalBtn) openUploadModalBtn.addEventListener('click', openCreatorStudio);
+  if (floatingCreateReelBtn) floatingCreateReelBtn.addEventListener('click', openCreatorStudio);
+  if (closeUploadModalBtn) closeUploadModalBtn.addEventListener('click', closeCreatorStudio);
+  if (cancelUploadBtn) cancelUploadBtn.addEventListener('click', () => {
+    // BUG FIX: Actually abort in-progress upload before closing
+    if (currentUploadXHR) {
+      currentUploadXHR.abort();
+      currentUploadXHR = null;
+      showToast('Upload cancelled');
+    }
+    closeCreatorStudio();
+  });
+  
+  // Real-Time Simulator Preview Sync
+  function syncSimulatorPreview() {
+    if (simCaptionText && reelCaptionInput) {
+      simCaptionText.textContent = reelCaptionInput.value.trim() || 'Watch my new reel! #nexchat #cyberpunk';
+    }
+    if (simSoundLabel) {
+      simSoundLabel.textContent = selectedSound?.title ? `${selectedSound.title}${selectedSound.artist ? ' — ' + selectedSound.artist : ''}` : `Original Audio — @${myUsername}`;
+    }
+  
+    const selectedPersona = document.querySelector('input[name="studioPersonaRadio"]:checked')?.value || 'general';
+    if (selectedPersona === 'custom') {
+      if (simCreatorAvatar) simCreatorAvatar.src = customReelsAvatar || generalProfilePic || 'favicon.png';
+      if (simCreatorHandle) simCreatorHandle.textContent = `@${myCreatorName || myUsername}`;
+    } else {
+      if (simCreatorAvatar) simCreatorAvatar.src = generalProfilePic || 'favicon.png';
+      if (simCreatorHandle) simCreatorHandle.textContent = `@${myUsername}`;
     }
   }
-});
-
-// Category pills click auto-slides up category ribbon
-document.querySelectorAll('.tag-filter-pill').forEach(pill => {
-  pill.addEventListener('click', () => {
-    setTimeout(() => toggleCategoryDropdown(false), 150);
+  
+  // Persona selection cards
+  if (personaCardGeneral) {
+    personaCardGeneral.addEventListener('click', () => {
+      const radio = personaCardGeneral.querySelector('input[type="radio"]');
+      if (radio) radio.checked = true;
+      personaCardGeneral.classList.add('active');
+      if (personaCardCustom) personaCardCustom.classList.remove('active');
+      syncSimulatorPreview();
+    });
+  }
+  
+  if (personaCardCustom) {
+    personaCardCustom.addEventListener('click', () => {
+      const radio = personaCardCustom.querySelector('input[type="radio"]');
+      if (radio) radio.checked = true;
+      personaCardCustom.classList.add('active');
+      if (personaCardGeneral) personaCardGeneral.classList.remove('active');
+      syncSimulatorPreview();
+    });
+  }
+  if (chronexAiGenCaptionBtn) {
+    chronexAiGenCaptionBtn.addEventListener('click', () => {
+      const randomCaption = VIRAL_CYBER_CAPTIONS[Math.floor(Math.random() * VIRAL_CYBER_CAPTIONS.length)];
+      if (reelCaptionInput) {
+        reelCaptionInput.value = randomCaption;
+        if (reelCaptionCounter) reelCaptionCounter.textContent = `${randomCaption.length}/300`;
+        syncSimulatorPreview();
+        showToast('ChronEX AI generated viral caption!');
+      }
+    });
+  }
+  
+  if (reelDropzone) reelDropzone.addEventListener('click', () => {
+    reelVideoInput.click();
   });
-});
-
-// Top Search Drawer wireup
-const reelsSearchBtn = document.getElementById('reelsSearchBtn');
-const reelsSearchDrawer = document.getElementById('reelsSearchDrawer');
-const reelsSearchInput = document.getElementById('reelsSearchInput');
-const closeReelsSearchBtn = document.getElementById('closeReelsSearchBtn');
-
-if (reelsSearchBtn && reelsSearchDrawer) {
-  reelsSearchBtn.addEventListener('click', (e) => {
+  
+  // BUG FIX: Drag & drop support for video files
+  if (reelDropzone) reelDropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
     e.stopPropagation();
-    const isShowing = reelsSearchDrawer.style.display !== 'none';
-    if (isShowing) {
-      reelsSearchDrawer.classList.remove('open');
-      setTimeout(() => reelsSearchDrawer.style.display = 'none', 200);
-    } else {
-      reelsSearchDrawer.style.display = 'flex';
-      requestAnimationFrame(() => {
-        reelsSearchDrawer.classList.add('open');
-        reelsSearchInput?.focus();
-      });
+    reelDropzone.classList.add('drag-over');
+  });
+  
+  if (reelDropzone) reelDropzone.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    reelDropzone.classList.remove('drag-over');
+  });
+  
+  if (reelDropzone) reelDropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    reelDropzone.classList.remove('drag-over');
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      const file = files[0];
+      if (validateVideoFile(file)) {
+        // Trigger the same handler as file input change
+        reelVideoInput.files = e.dataTransfer.files;
+        reelVideoInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
     }
   });
-
-  closeReelsSearchBtn?.addEventListener('click', () => {
-    reelsSearchDrawer.classList.remove('open');
-    setTimeout(() => reelsSearchDrawer.style.display = 'none', 200);
+  if (sourceUploadFileBtn) {
+    sourceUploadFileBtn.addEventListener('click', () => {
+      sourceUploadFileBtn.classList.add('active');
+      sourceUploadFileBtn.style.background = 'rgba(232, 184, 75, 0.15)';
+      sourceUploadFileBtn.style.borderColor = 'var(--cs-gold)';
+      sourceUploadFileBtn.style.color = '#fff';
+  
+      if (sourceLiveCamBtn) {
+        sourceLiveCamBtn.classList.remove('active');
+        sourceLiveCamBtn.style.background = 'rgba(255, 255, 255, 0.05)';
+        sourceLiveCamBtn.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+        sourceLiveCamBtn.style.color = '#a1a1aa';
+      }
+  
+      reelDropzone.style.display = 'block';
+      if (liveCameraStudioStage) liveCameraStudioStage.style.display = 'none';
+      stopCameraStream();
+    });
+  }
+  
+  if (sourceLiveCamBtn) {
+    sourceLiveCamBtn.addEventListener('click', () => {
+      sourceLiveCamBtn.classList.add('active');
+      sourceLiveCamBtn.style.background = 'rgba(0, 255, 102, 0.15)';
+      sourceLiveCamBtn.style.borderColor = '#00ff66';
+      sourceLiveCamBtn.style.color = '#fff';
+  
+      if (sourceUploadFileBtn) {
+        sourceUploadFileBtn.classList.remove('active');
+        sourceUploadFileBtn.style.background = 'rgba(255, 255, 255, 0.05)';
+        sourceUploadFileBtn.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+        sourceUploadFileBtn.style.color = '#a1a1aa';
+      }
+  
+      reelDropzone.style.display = 'none';
+      if (liveCameraStudioStage) liveCameraStudioStage.style.display = 'flex';
+      startCameraStream();
+    });
+  }
+  
+  // Live Camera Shaders
+  document.querySelectorAll('.cam-shader-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.cam-shader-pill').forEach(p => {
+        p.classList.remove('active');
+        p.style.background = 'rgba(255,255,255,0.05)';
+      });
+      pill.classList.add('active');
+      pill.style.background = 'rgba(255,255,255,0.25)';
+      const shader = pill.dataset.shader || 'normal';
+      applyLiveShaderToVideo(shader);
+      showToast(`Color Grade: ${shader.toUpperCase()}`);
+    });
   });
-
-  reelsSearchInput?.addEventListener('input', (e) => {
-    const q = e.target.value.toLowerCase().trim();
-    if (!q) {
-      applyFeedFilter();
+  
+  // Live Camera Flip
+  if (flipLiveCameraBtn) {
+    flipLiveCameraBtn.addEventListener('click', () => {
+      currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
+      startCameraStream();
+      showToast(`Camera: ${currentFacingMode === 'user' ? 'Front' : 'Back'}`);
+    });
+  }
+  
+  // Live Record Trigger Buttons
+  if (startLiveRecordBtn) {
+    startLiveRecordBtn.addEventListener('click', startLiveRecord);
+  }
+  if (stopLiveRecordBtn) {
+    stopLiveRecordBtn.addEventListener('click', stopLiveRecord);
+  }
+  
+  // Interactive Poll Sticker Toggle
+  if (enablePollStickerCheckbox) {
+    enablePollStickerCheckbox.addEventListener('change', () => {
+      if (pollInputsContainer) {
+        pollInputsContainer.style.display = enablePollStickerCheckbox.checked ? 'flex' : 'none';
+      }
+    });
+  }
+  if (reelCaptionInput && reelCaptionCounter) {
+    reelCaptionInput.addEventListener('input', () => {
+      const len = reelCaptionInput.value.length;
+      reelCaptionCounter.textContent = `${len}/300`;
+      syncSimulatorPreview();
+    });
+  }
+  
+  // Quick Hashtag Pills
+  document.querySelectorAll('.hashtag-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const tag = pill.dataset.tag;
+      if (!reelCaptionInput.value.includes(tag)) {
+        reelCaptionInput.value = (reelCaptionInput.value ? reelCaptionInput.value + ' ' : '') + tag;
+        if (reelCaptionCounter) reelCaptionCounter.textContent = `${reelCaptionInput.value.length}/300`;
+        syncSimulatorPreview();
+      }
+    });
+  });
+  
+  // Quality Selector Pills
+  let selectedQualityMode = 'fhd';
+  document.querySelectorAll('.quality-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      // BUG FIX: Don't allow selecting disabled (upscale) quality pills
+      if (btn.classList.contains('disabled')) return;
+      document.querySelectorAll('.quality-pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedQualityMode = btn.dataset.quality;
+    });
+  });
+  if (keepOriginalQualityCb) {
+    keepOriginalQualityCb.addEventListener('change', () => {
+      if (detectedVideoHeight > 0 || detectedVideoWidth > 0) {
+        autoSelectBestQuality(Math.max(detectedVideoWidth, detectedVideoHeight));
+      }
+    });
+  }
+  
+  if (reelVideoInput) reelVideoInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+  
+    // BUG FIX: Validate file type and size before processing
+    if (!validateVideoFile(file)) {
+      reelVideoInput.value = '';
       return;
     }
-    const filtered = reelsData.filter(r =>
-      (r.caption && r.caption.toLowerCase().includes(q)) ||
-      (r.author && r.author.toLowerCase().includes(q)) ||
-      (r.soundTrack && r.soundTrack.toLowerCase().includes(q))
-    );
-    renderReelsFeed(filtered);
+  
+    selectedReelFile = file;
+    reelDropzonePrompt.style.display = 'none';
+    reelPreviewContainer.style.display = 'flex';
+    if (activeReelPreviewBlobUrl) {
+      try { URL.revokeObjectURL(activeReelPreviewBlobUrl); } catch (_) {}
+      activeReelPreviewBlobUrl = null;
+    }
+    const videoObjUrl = URL.createObjectURL(file);
+    activeReelPreviewBlobUrl = videoObjUrl;
+    reelPreviewVideo.src = videoObjUrl;
+  
+    // Real-time live simulator playback
+    if (simPreviewVideo) {
+      simPreviewVideo.src = videoObjUrl;
+      simPreviewVideo.style.display = 'block';
+      simPreviewVideo.play().catch(() => {});
+    }
+    if (simPlaceholder) {
+      simPlaceholder.style.display = 'none';
+    }
+  
+    const duration = await getVideoDuration(file);
+    const minutes = Math.floor(duration / 60);
+    const seconds = Math.floor(duration % 60);
+    reelDurationBadge.textContent = `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+  
+    // Analyze video for HD resolution and generate instant high-res poster thumbnail
+    const reelHdBadge = document.getElementById('reelHdBadge');
+    const reelHdSpecText = document.getElementById('reelHdSpecText');
+    if (reelHdBadge && reelHdSpecText) {
+      reelHdSpecText.textContent = 'Analyzing HD Stream...';
+      reelHdBadge.style.display = 'flex';
+    }
+  
+    try {
+      const thumbData = await generateVideoThumbnail(file, 1.0);
+      if (thumbData) {
+        selectedReelThumbnailBlob = thumbData.blob;
+        selectedReelThumbnailDataUrl = thumbData.dataUrl;
+  
+        // BUG FIX: Store detected resolution for quality gating
+        detectedVideoWidth = thumbData.width;
+        detectedVideoHeight = thumbData.height;
+  
+        const resCategory = thumbData.width >= 3800 ? '4K Ultra HD' : (thumbData.width >= 1000 ? '1080p FHD' : '720p HD');
+        if (reelHdSpecText) {
+          reelHdSpecText.textContent = `${thumbData.width}x${thumbData.height} ${resCategory} • Lossless H.264`;
+        }
+        if (studioThumbPreviewImg) {
+          studioThumbPreviewImg.src = thumbData.dataUrl;
+        }
+        if (studioThumbBox) {
+          studioThumbBox.style.display = 'flex';
+        }
+  
+        // BUG FIX: Update quality pills based on detected source resolution
+        updateQualityPillsForResolution(thumbData.width, thumbData.height);
+  
+        showToast(`Analyzed: ${resCategory} (${thumbData.width}x${thumbData.height})`);
+      }
+    } catch (err) {
+      console.warn('Thumbnail generation error:', err);
+    }
+  
+    if (duration > 90) {
+      showToast('Notice: Short CamShots are ideally under 90s');
+    }
   });
+  
+  if (removeVideoBtn) removeVideoBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    resetVideoPicker();
+  });
+  if (uploadReelForm) uploadReelForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+  
+    if (!selectedReelFile) {
+      showToast('Please select a video file first');
+      return;
+    }
+  
+    // BUG FIX: Validate that identity is selected
+    const chosenPersona = document.querySelector('input[name="studioPersonaRadio"]:checked')?.value || 'general';
+    if (!chosenPersona) {
+      showToast('Please select a publishing identity');
+      return;
+    }
+  
+    const caption = document.getElementById('reelCaptionInput').value.trim() || 'Testing NEX vault';
+  
+    // [FORTRESS AI Cloud Defender: Reel Caption Ingress Guard]
+    if (caption && window.fortressGuard) {
+      const inspection = window.fortressGuard(caption, 'Reel Upload Caption');
+      if (!inspection.safe) return;
+    }
+    const soundTrackName = document.getElementById('reelSoundTitle').value || `Original Audio — @${myUsername}`;
+    const customAudioUrl = document.getElementById('reelSoundUrl').value || '';
+  
+    // Determine Bitrate and Quality based on user selection
+    let bitRate = '8000k';
+    if (selectedQualityMode === '4k') {
+      bitRate = '14000k';
+    } else if (selectedQualityMode === 'hd') {
+      bitRate = '5000k';
+    }
+  
+    // BUG FIX: Determine publishing identity correctly
+    const publishAuthorName = (chosenPersona === 'custom' && myCreatorName) ? myCreatorName : myUsername;
+    const publishAuthorPic = (chosenPersona === 'custom' && customReelsAvatar) ? customReelsAvatar : (generalProfilePic || myProfilePic || 'favicon.png');
+  
+    submitReelBtn.disabled = true;
+    submitReelBtn.innerHTML = '<div class="cyber-spinner" style="width:16px;height:16px;border-width:2px;"></div> Uploading...';
+    reelUploadProgressWrapper.style.display = 'flex';
+  
+    // BUG FIX: Phase 1 — Real upload progress with ETA
+    const phaseText = document.getElementById('uploadPhaseText');
+    const phaseDot = document.getElementById('uploadPhaseDot');
+    const progressLabel = document.getElementById('reelProgressLabel');
+    const etaLabel = document.getElementById('reelProgressEta');
+    const successState = document.getElementById('uploadSuccessState');
+  
+    if (phaseText) phaseText.textContent = 'Phase 1: Uploading video...';
+    if (phaseDot) { phaseDot.className = 'phase-dot'; }
+    if (progressLabel) progressLabel.textContent = 'Uploading your reel...';
+    if (etaLabel) etaLabel.textContent = '';
+    if (successState) successState.style.display = 'none';
+  
+    uploadStartTime = Date.now();
+  
+    try {
+      // Phase 1: Upload with true upload progress
+      const effectiveUID = auth.currentUser?.uid || myUID || 'anon';
+      const uploadResult = await uploadReelVideo(selectedReelFile, {
+        uid: effectiveUID,
+        quality: 'auto:best',
+        fetchFormat: 'auto',
+        videoCodec: 'h264',
+        bitRate: bitRate,
+        onXHRCreated: (xhr) => { currentUploadXHR = xhr; },
+        onProgress: (percent, msg, vaultName) => {
+          reelProgressBarFill.style.width = `${percent}%`;
+          reelProgressPercent.textContent = `${percent}%`;
+          reelProgressVault.textContent = `Uploading (${msg})`;
+          if (progressLabel) progressLabel.textContent = `Uploading your reel... ${percent}%`;
+  
+          if (percent > 0 && percent < 100 && uploadStartTime) {
+            const elapsed = (Date.now() - uploadStartTime) / 1000;
+            const totalEstimate = (elapsed / percent) * 100;
+            const remaining = Math.max(0, totalEstimate - elapsed);
+            if (remaining > 60) {
+              if (etaLabel) etaLabel.textContent = `~${Math.ceil(remaining / 60)} min remaining`;
+            } else if (remaining > 0) {
+              if (etaLabel) etaLabel.textContent = `~${Math.ceil(remaining)}s remaining`;
+            }
+          }
+        },
+      });
+  
+      // Phase 1 complete — transition to Phase 2
+      reelProgressBarFill.style.width = '100%';
+      reelProgressPercent.textContent = '100%';
+      if (phaseText) phaseText.textContent = 'Phase 2: Processing...';
+      if (progressLabel) progressLabel.textContent = 'Processing uploaded video...';
+      if (phaseDot) { phaseDot.className = 'phase-dot phase-done'; }
+      if (etaLabel) etaLabel.textContent = '';
+      reelProgressVault.textContent = 'Server-side optimization in progress...';
+  
+      console.log('[CamShot] HD Video Saved to Vault:', uploadResult.vault);
+  
+      // Safety Guard: Verify video was uploaded to cloud and not an ephemeral local blob URL
+      if (!uploadResult || !uploadResult.url || uploadResult.url.startsWith('blob:') || uploadResult.vaultIndex === -2) {
+        throw new Error('Cloud storage upload failed. Video could not be saved to any cloud vault. Please check your internet connection and try again.');
+      }
+  
+      // Phase 2: Upload thumbnail
+      let thumbnailUrl = '';
+      if (selectedReelThumbnailBlob) {
+        try {
+          reelProgressVault.textContent = 'Uploading poster thumbnail...';
+          const thumbUpload = await uploadImageToCloudinary(selectedReelThumbnailBlob, {
+            folder: 'nexchat-reels-posters',
+          });
+          if (thumbUpload && (thumbUpload.secure_url || thumbUpload.url)) {
+            thumbnailUrl = thumbUpload.secure_url || thumbUpload.url;
+          }
+        } catch (tErr) {
+          console.warn('Thumbnail upload warning:', tErr);
+        }
+      }
+  
+      // Phase 2.8: Neural Deepfake & Synthetic Media C2PA Validation
+      let c2paManifest = null;
+      let syntheticMetrics = null;
+      if (window.NexSyntheticValidator) {
+        try {
+          reelProgressVault.textContent = 'Verifying C2PA hardware provenance & neural landmarks...';
+          const valRes = await window.NexSyntheticValidator.validateVideo(selectedReelFile);
+          c2paManifest = valRes.c2paManifest;
+          syntheticMetrics = valRes.metrics;
+        } catch (c2paErr) {
+          console.warn('[C2PA VALIDATION NOTICE]', c2paErr);
+        }
+      }
+  
+      // Phase 3: Commit to CamShot stream (Admin-verified session required)
+      reelProgressVault.textContent = 'Publishing to CamShot stream...';
+      if (!auth?.currentUser || !_reelsAdminAuthorized) {
+        throw new Error('Verified administrator session required to publish Reels.');
+      }
+      const realAuthorId = auth.currentUser.uid;
+      const reelData = {
+        videoUrl: uploadResult.url,
+        thumbnailUrl: thumbnailUrl || '',
+        rawBlobUrl: uploadResult.rawBlobUrl || uploadResult.url,
+        pathname: uploadResult.pathname || '',
+        vault: uploadResult.vault || 'Cloudinary Vault Pool',
+        vaultIndex: uploadResult.vaultIndex ?? 0,
+        access: 'public',
+        duration: uploadResult.duration || 0,
+        qualityMode: selectedQualityMode,
+        caption: caption,
+        sound: soundTrackName,
+        audioUrl: customAudioUrl,
+        authorId: realAuthorId,
+        authorName: publishAuthorName,
+        authorPic: publishAuthorPic,
+        publishingIdentity: chosenPersona,
+        c2paManifest: c2paManifest,
+        syntheticMetrics: syntheticMetrics,
+        provenanceStatus: c2paManifest ? 'C2PA_VERIFIED_AUTHENTIC' : 'STANDARD_UPLOAD',
+        likes: [],
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
+        views: 1,
+      };
+  
+      // Extract interactive poll sticker and token bounty if creator enabled them
+      const enablePollSticker = document.getElementById('enablePollStickerCheckbox')?.checked;
+      const pollQ = document.getElementById('pollQuestionInput')?.value.trim();
+      const pollO1 = document.getElementById('pollOption1Input')?.value.trim();
+      const pollO2 = document.getElementById('pollOption2Input')?.value.trim();
+      if (enablePollSticker && pollQ) {
+        reelData.poll = {
+          question: pollQ,
+          options: [
+            { text: pollO1 || 'Option A', votes: 0 },
+            { text: pollO2 || 'Option B', votes: 0 },
+          ],
+        };
+      }
+  
+      let publishedReelId = null;
+      let committedSuccessfully = false;
+  
+      // Dual-strategy commit: 1. Firestore (if authenticated), 2. Serverless ingestion API fallback
+      if (auth?.currentUser && realAuthorId === auth.currentUser.uid && db && addDoc) {
+        try {
+          const reelDocRef = await addDoc(collection(db, 'reels'), {
+            ...reelData,
+            createdAt: serverTimestamp(),
+          });
+          publishedReelId = reelDocRef.id;
+          firestoreReelIds.add(publishedReelId);
+          committedSuccessfully = true;
+          console.log('[CamShot] Saved reel to Firestore:', publishedReelId);
+        } catch (fErr) {
+          console.warn('[CamShot] Direct Firestore write bypassed:', fErr.message);
+        }
+      }
+  
+      if (!committedSuccessfully) {
+        try {
+          const idToken = await auth.currentUser.getIdToken(true);
+          const ingestRes = await fetch('/api/reels', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${idToken}`,
+            },
+            body: JSON.stringify(reelData),
+          });
+          if (ingestRes.ok) {
+            const ingestJson = await ingestRes.json();
+            publishedReelId = ingestJson.id;
+            committedSuccessfully = true;
+            console.log('[CamShot] Ingested reel via serverless API:', publishedReelId);
+          } else {
+            const errJson = await ingestRes.json().catch(() => ({}));
+            throw new Error(errJson.error || `Server rejected reel publish (${ingestRes.status})`);
+          }
+        } catch (apiErr) {
+          console.warn('[CamShot] Ingestion API fallback notice:', apiErr.message);
+          throw apiErr;
+        }
+      }
+  
+      // Immediately push to local client feed so user sees their reel in stream
+      const localReel = {
+        id: publishedReelId || `reel_${Date.now()}`,
+        ...reelData,
+        createdAt: { toMillis: () => Date.now(), seconds: Math.floor(Date.now() / 1000) },
+      };
+      allLoadedReels.unshift(localReel);
+      applyFeedFilter();
+  
+      // Show success state
+      if (successState) successState.style.display = 'flex';
+      if (phaseText) phaseText.textContent = 'Complete!';
+      if (phaseDot) { phaseDot.className = 'phase-dot phase-done'; }
+      if (progressLabel) progressLabel.textContent = 'CamShot posted successfully!';
+      reelProgressVault.textContent = '';
+      if (etaLabel) etaLabel.textContent = '';
+      submitReelBtn.innerHTML = '<i class="fa-solid fa-check"></i> Posted!';
+      showToast('HD CamShot posted successfully!');
+  
+      // Auto-close after 2 seconds
+      setTimeout(() => {
+        closeCreatorStudio();
+      }, 2000);
+  
+    } catch (err) {
+      // BUG FIX: Better error handling with retry
+      if (err.name === 'AbortError' || err.message?.includes('abort')) {
+        showToast('Upload cancelled');
+      } else {
+        console.error('Reel upload error:', err);
+        showToast(`Upload failed: ${err.message}`);
+      }
+      submitReelBtn.disabled = false;
+      submitReelBtn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Retry Upload';
+      if (etaLabel) etaLabel.textContent = '';
+      if (phaseText) phaseText.textContent = 'Upload failed';
+      if (phaseDot) phaseDot.className = 'phase-dot';
+      currentUploadXHR = null;
+    }
+  });
+  if (closeProfileBtn) closeProfileBtn.addEventListener('click', closeCreatorProfile);
+  if (closeProfileBackdrop) closeProfileBackdrop.addEventListener('click', closeCreatorProfile);
+  
+  // Tab switching
+  document.querySelectorAll('.profile-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.profile-tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const tab = btn.dataset.tab;
+  
+      if (profileReelsGrid) profileReelsGrid.style.display = tab === 'reels' ? 'grid' : 'none';
+      if (profilePicsGrid) profilePicsGrid.style.display = tab === 'pics' ? 'grid' : 'none';
+      if (profileLikedGrid) profileLikedGrid.style.display = tab === 'liked' ? 'grid' : 'none';
+      if (profileSavedGrid) profileSavedGrid.style.display = tab === 'saved' ? 'grid' : 'none';
+  
+      if (tab === 'liked' && activeProfileAuthor) {
+        loadCreatorLiked(activeProfileAuthor);
+      } else if (tab === 'saved') {
+        loadCreatorSaved();
+      }
+    });
+  });
+  
+  // Follow toggle in profile
+  if (profileFollowBtn) {
+    profileFollowBtn.addEventListener('click', () => {
+      if (!activeProfileAuthor) return;
+      const author = activeProfileAuthor;
+      const isFollowing = followedAuthors.has(author);
+  
+      if (isFollowing) {
+        followedAuthors.delete(author);
+        profileFollowBtn.classList.remove('following');
+        profileFollowBtn.innerHTML = '<i class="fa-solid fa-user-plus"></i> <span>Follow</span>';
+        showToast(`Unfollowed @${author}`);
+      } else {
+        followedAuthors.add(author);
+        profileFollowBtn.classList.add('following');
+        profileFollowBtn.innerHTML = '<i class="fa-solid fa-user-check"></i> <span>Following</span>';
+        showToast(`Following @${author}`);
+      }
+      localStorage.setItem('nex_followed_authors', JSON.stringify([...followedAuthors]));
+  
+      // Update followers count
+      const fCountEl = document.getElementById('profileFollowersCount');
+      if (fCountEl) {
+        fCountEl.textContent = formatNumber(isFollowing ? 28400 : 28401);
+      }
+    });
+  }
+  
+  // Message button -> direct to chat (or parent shell in embedded mode)
+  if (profileMessageBtn) {
+    profileMessageBtn.addEventListener('click', () => {
+      if (!activeProfileAuthor) return;
+      if (isEmbeddedReelsMode()) {
+        postParentMessage({ type: 'nex:route-back', route: 'reels', chatWith: activeProfileAuthor });
+      } else {
+        window.location.href = `chat.html?chatWith=${encodeURIComponent(activeProfileAuthor)}`;
+      }
+    });
+  }
+  
+  // Copy link button
+  if (profileCopyLinkBtn) {
+    profileCopyLinkBtn.addEventListener('click', () => {
+      if (activeProfileAuthor) {
+        const url = `${window.location.origin}${window.location.pathname}#user/@${activeProfileAuthor}`;
+        navigator.clipboard.writeText(url).then(() => {
+          showToast(`Copied profile link for @${activeProfileAuthor}`);
+        }).catch(() => {
+          showToast('Link copied');
+        });
+      }
+    });
+  }
+  
+  if (shareProfileTopBtn) {
+    shareProfileTopBtn.addEventListener('click', () => {
+      if (activeProfileAuthor) {
+        const url = `${window.location.origin}${window.location.pathname}#user/@${activeProfileAuthor}`;
+        if (navigator.share) {
+          navigator.share({
+            title: `NEXCHAT: @${activeProfileAuthor}`,
+            text: `Check out @${activeProfileAuthor}'s Ultra HD reels and photos on NEXCHAT!`,
+            url: url,
+          }).catch(() => {});
+        } else {
+          navigator.clipboard.writeText(url);
+          showToast('Profile link copied to clipboard!');
+        }
+      }
+    });
+  }
+  if (closeLightboxBtn) closeLightboxBtn.addEventListener('click', closePicLightbox);
+  if (closeLightboxBackdrop) closeLightboxBackdrop.addEventListener('click', closePicLightbox);
+  setTimeout(checkUrlHashForProfile, 600);
+  document.querySelectorAll('.settings-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchSettingsTab(btn.dataset.tab));
+  });
+  
+  if (openReelsSettingsBtn) {
+    openReelsSettingsBtn.addEventListener('click', () => openReelsSettings('playback'));
+  }
+  
+  if (closeReelsSettingsBtn) {
+    closeReelsSettingsBtn.addEventListener('click', closeReelsSettings);
+  }
+  
+  // Edit My Profile button inside drawer opens Creator tab directly
+  if (editMyReelsProfileBtn) {
+    editMyReelsProfileBtn.addEventListener('click', () => openReelsSettings('creator'));
+  }
+  
+  // Save Playback setting changes locally (R5: strictly local persistence)
+  function savePlaybackSettings() {
+    localStorage.setItem('camshot_settings', JSON.stringify(reelsSettings));
+    localStorage.setItem('nex_reels_settings', JSON.stringify(reelsSettings));
+  }
+  
+  if (settingAutoScroll) {
+    settingAutoScroll.addEventListener('change', (e) => {
+      reelsSettings.autoScroll = e.target.checked;
+      savePlaybackSettings();
+      showToast(reelsSettings.autoScroll ? 'Autoplay stream enabled' : 'Autoplay stream disabled');
+    });
+  }
+  
+  if (settingDefaultSound) {
+    settingDefaultSound.addEventListener('change', (e) => {
+      reelsSettings.defaultSound = e.target.checked;
+      savePlaybackSettings();
+    });
+  }
+  
+  if (settingDoubleTapLike) {
+    settingDoubleTapLike.addEventListener('change', (e) => {
+      reelsSettings.doubleTapLike = e.target.checked;
+      savePlaybackSettings();
+    });
+  }
+  
+  settingQualityPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      settingQualityPills.forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      reelsSettings.quality = pill.dataset.quality;
+      savePlaybackSettings();
+      showToast(`Streaming quality set to: ${pill.textContent}`);
+    });
+  });
+  
+  if (settingAllowComments) {
+    settingAllowComments.addEventListener('change', (e) => {
+      reelsSettings.allowComments = e.target.checked ? 'all' : 'off';
+      savePlaybackSettings();
+    });
+  }
+  
+  if (settingAllowDownloads) {
+    settingAllowDownloads.addEventListener('change', (e) => {
+      reelsSettings.allowDownloads = e.target.checked;
+      savePlaybackSettings();
+    });
+  }
+  
+  if (settingShowViews) {
+    settingShowViews.addEventListener('change', (e) => {
+      reelsSettings.showViews = e.target.checked;
+      savePlaybackSettings();
+    });
+  }
+  
+  if (settingResumePlayback) {
+    settingResumePlayback.addEventListener('change', (e) => {
+      reelsSettings.resumePlayback = e.target.checked;
+      savePlaybackSettings();
+      showToast(reelsSettings.resumePlayback ? 'Resume playback position enabled' : 'Resume playback position disabled');
+    });
+  }
+  
+  // Avatar Mode Switching
+  if (modeCardGeneral) {
+    modeCardGeneral.addEventListener('click', () => {
+      useCustomReelsAvatar = false;
+      if (avatarModeGeneral) avatarModeGeneral.checked = true;
+      modeCardGeneral.classList.add('selected');
+      if (modeCardCustom) modeCardCustom.classList.remove('selected');
+      if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'General Profile';
+      if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = generalProfilePic || 'favicon.png';
+    });
+  }
+  
+  if (modeCardCustom) {
+    modeCardCustom.addEventListener('click', () => {
+      useCustomReelsAvatar = true;
+      if (avatarModeCustom) avatarModeCustom.checked = true;
+      modeCardCustom.classList.add('selected');
+      if (modeCardGeneral) modeCardGeneral.classList.remove('selected');
+      if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'Custom Creator Avatar';
+      if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = customReelsAvatar || generalProfilePic || 'favicon.png';
+    });
+  }
+  
+  // Custom Avatar File Picker
+  if (changeReelsAvatarBtn && customReelsAvatarInput) {
+    changeReelsAvatarBtn.addEventListener('click', () => customReelsAvatarInput.click());
+  
+    customReelsAvatarInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+  
+      if (file.size > 5 * 1024 * 1024) {
+        showToast('Image size must be under 5MB');
+        return;
+      }
+  
+      if (avatarUploadStatus) avatarUploadStatus.textContent = 'Optimizing avatar...';
+  
+      // Instant local preview
+      const previewUrl = URL.createObjectURL(file);
+      if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = previewUrl;
+
+      try {
+        // R5: Keep custom Reels avatar strictly local (DataURL, zero server upload)
+        customReelsAvatar = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve(ev.target.result);
+          reader.onerror = () => reject(new Error('Failed to read avatar file'));
+          reader.readAsDataURL(file);
+        });
+        try { URL.revokeObjectURL(previewUrl); } catch (_) {}
+
+        useCustomReelsAvatar = true;
+        if (avatarModeCustom) avatarModeCustom.checked = true;
+        if (modeCardCustom) modeCardCustom.classList.add('selected');
+        if (modeCardGeneral) modeCardGeneral.classList.remove('selected');
+        if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'Custom Creator Avatar';
+        if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = customReelsAvatar;
+        if (avatarUploadStatus) avatarUploadStatus.textContent = 'Local custom avatar ready! Click Save to apply.';
+        showToast('Custom avatar prepared locally!');
+      } catch (err) {
+        try { URL.revokeObjectURL(previewUrl); } catch (_) {}
+        console.warn('[REELS] Local avatar read failed:', err);
+        if (avatarUploadStatus) avatarUploadStatus.textContent = 'Unable to load image file.';
+      }
+    });
+  }
+  
+  // Revert to General Avatar
+  if (syncGeneralAvatarBtn) {
+    syncGeneralAvatarBtn.addEventListener('click', () => {
+      useCustomReelsAvatar = false;
+      if (avatarModeGeneral) avatarModeGeneral.checked = true;
+      if (modeCardGeneral) modeCardGeneral.classList.add('selected');
+      if (modeCardCustom) modeCardCustom.classList.remove('selected');
+      if (settingsAvatarSourceBadge) settingsAvatarSourceBadge.textContent = 'General Profile';
+      if (settingsAvatarPreviewImg) settingsAvatarPreviewImg.src = generalProfilePic || 'favicon.png';
+      if (avatarUploadStatus) avatarUploadStatus.textContent = 'Reverted to general profile photo.';
+      showToast('Reverted to primary profile picture');
+    });
+  }
+  
+  // Save Creator Profile Settings
+  if (saveCreatorProfileSettingsBtn) {
+    saveCreatorProfileSettingsBtn.addEventListener('click', async () => {
+      const isCustomMode = avatarModeCustom ? avatarModeCustom.checked : useCustomReelsAvatar;
+      useCustomReelsAvatar = isCustomMode;
+  
+      const newCreatorName = settingCreatorName?.value.trim() || myUsername;
+      const newCreatorBio = settingCreatorBio?.value.trim() || '';
+  
+      myCreatorName = newCreatorName;
+      myCreatorBio = newCreatorBio;
+      myUsername = newCreatorName;
+  
+      if (useCustomReelsAvatar && customReelsAvatar) {
+        myProfilePic = customReelsAvatar;
+      } else {
+        myProfilePic = generalProfilePic || 'favicon.png';
+      }
+  
+      saveCreatorProfileSettingsBtn.disabled = true;
+      saveCreatorProfileSettingsBtn.innerHTML = '<div class="cyber-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;"></div> Saving...';
+  
+      try {
+        // R5: Persist Reels creator & avatar preferences strictly locally
+        localStorage.setItem('camshot_creator_profile', JSON.stringify({
+          useCustomReelsAvatar,
+          customReelsAvatar: customReelsAvatar || '',
+          myCreatorName,
+          myCreatorBio,
+        }));
+
+        showToast('Creator Profile & Avatar saved locally!');
+        closeReelsSettings();
+
+        // If active profile drawer is open for me, update its view
+        if (activeProfileAuthor === myUsername || (myCreatorName && activeProfileAuthor === myCreatorName)) {
+          openCreatorProfile(myUsername, myProfilePic);
+        }
+      } catch (err) {
+        console.error('[REELS] Save creator profile error:', err);
+        showToast('Unable to save profile locally.');
+        closeReelsSettings();
+      } finally {
+        saveCreatorProfileSettingsBtn.disabled = false;
+        saveCreatorProfileSettingsBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Creator Profile';
+      }
+    });
+  }
+  
+  // Clear Stream Cache & History
+  if (clearReelsCacheBtn) {
+    clearReelsCacheBtn.addEventListener('click', () => {
+      localStorage.removeItem('camshot_cache');
+      localStorage.removeItem('nex_reels_cache');
+      localStorage.removeItem('nex_watched_reels');
+      showToast('Stream cache and watch history cleared.');
+    });
+  }
+  
+  // ══════════════════════════════════════════════════
+  // MOBILE-FIRST FEATURE SUITE
+  // ══════════════════════════════════════════════════
+  
+  // 1. Picture-in-Picture Mini-Player
+  // [deferred to initReelsStageBindings] pipBtn
+  if (pipBtn) {
+    pipBtn.addEventListener('click', async () => {
+      try {
+        const curCard = getCurrentActiveCard();
+        const video = curCard ? curCard.querySelector('video') : null;
+        if (!video) {
+          showToast('No active video for Picture-in-Picture');
+          return;
+        }
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+          showToast('Exited Picture-in-Picture');
+        } else if (video.requestPictureInPicture) {
+          await video.requestPictureInPicture();
+          showToast('Picture-in-Picture Mini-Player activated!');
+          if (navigator.vibrate) navigator.vibrate(25);
+        } else {
+          showToast('Picture-in-Picture is not supported on this device');
+        }
+      } catch (err) {
+        console.warn('[CamShot] PiP error:', err);
+        showToast('Picture-in-Picture could not be started');
+      }
+    });
+  }
+  if (theaterModeBtn) {
+    theaterModeBtn.addEventListener('click', () => {
+      setTheaterMode(!isTheaterMode);
+    });
+  }
+  
+  // Restore saved theater mode preference on desktop startup
+  if (isTheaterMode && window.innerWidth >= 900) {
+    document.body.classList.add('theater-mode-active');
+    if (theaterModeBtn) {
+      theaterModeBtn.classList.add('active');
+      theaterModeBtn.innerHTML = '<i class="fa-solid fa-compress"></i>';
+    }
+  }
+  if (dockHomeBtn) {
+    dockHomeBtn.addEventListener('click', () => {
+      if (reelsFeed) {
+        reelsFeed.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (navigator.vibrate) navigator.vibrate(15);
+    });
+  }
+  
+  if (dockCreateBtn) {
+    dockCreateBtn.addEventListener('click', () => {
+      openCreatorStudio();
+      if (navigator.vibrate) navigator.vibrate(25);
+    });
+  }
+  
+  if (dockActivityBtn) {
+    dockActivityBtn.addEventListener('click', () => {
+      const curCard = getCurrentActiveCard();
+      if (curCard && curCard.dataset.reelId) {
+        openCommentsDrawer(curCard.dataset.reelId);
+      } else {
+        showToast('Select a CamShot to view comments and activity');
+      }
+      if (navigator.vibrate) navigator.vibrate(15);
+    });
+  }
+  
+  if (dockProfileBtn) {
+    dockProfileBtn.addEventListener('click', () => {
+      openCreatorProfile(myUsername || 'creator', myProfilePic);
+      if (navigator.vibrate) navigator.vibrate(20);
+    });
+  }
+  
+  // Sync avatar on mobile dock
+  // [deferred to initReelsStageBindings] mobileDockAvatar
+  if (mobileDockAvatar) {
+    if (myProfilePic) mobileDockAvatar.src = myProfilePic;
+  }
+  requestScreenWakeLock();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      requestScreenWakeLock();
+    }
+  });
+  
+  // ── 4. Mobile Pull-Down-to-Refresh Controller ──
+  // [deferred to initReelsStageBindings] ptrIndicator
+  // [deferred to initReelsStageBindings] ptrText
+  // [deferred to initReelsStageBindings] ptrIcon
+  
+  let ptrStartY = 0;
+  let ptrIsPulling = false;
+  let ptrDist = 0;
+  
+  if (reelsFeed && ptrIndicator) {
+    reelsFeed.addEventListener('touchstart', (e) => {
+      if (reelsFeed.scrollTop <= 5 && e.touches.length === 1) {
+        ptrStartY = e.touches[0].clientY;
+        ptrIsPulling = true;
+        ptrDist = 0;
+      }
+    }, { passive: true });
+  
+    reelsFeed.addEventListener('touchmove', (e) => {
+      if (!ptrIsPulling || e.touches.length !== 1) return;
+      const currentY = e.touches[0].clientY;
+      const diff = currentY - ptrStartY;
+      if (diff > 10 && reelsFeed.scrollTop <= 5) {
+        ptrDist = Math.min(85, diff * 0.45);
+        ptrIndicator.style.display = 'flex';
+        ptrIndicator.style.transform = `translateX(-50%) translateY(${ptrDist}px)`;
+        if (ptrIcon) ptrIcon.style.transform = `rotate(${ptrDist * 5}deg)`;
+        if (ptrText) ptrText.textContent = ptrDist > 55 ? 'Release to refresh' : 'Pull to refresh';
+      }
+    }, { passive: true });
+  
+    reelsFeed.addEventListener('touchend', async () => {
+      if (!ptrIsPulling) return;
+      ptrIsPulling = false;
+      if (ptrDist > 55) {
+        if (ptrText) ptrText.textContent = 'Refreshing CamShot...';
+        if (ptrIcon) {
+          ptrIcon.classList.add('spinning');
+          ptrIcon.style.transform = 'none';
+        }
+        if (navigator.vibrate) navigator.vibrate(25);
+        await loadReelsFromFirestore(activeFeedMode);
+        showToast('Feed updated with latest CamShots');
+        setTimeout(() => {
+          ptrIndicator.style.display = 'none';
+          ptrIndicator.style.transform = 'translateX(-50%)';
+          if (ptrIcon) ptrIcon.classList.remove('spinning');
+        }, 400);
+      } else {
+        ptrIndicator.style.display = 'none';
+        ptrIndicator.style.transform = 'translateX(-50%)';
+      }
+    }, { passive: true });
+  }
+  if (openShortcutsBtn) openShortcutsBtn.addEventListener('click', () => toggleKeyboardShortcutsModal(true));
+  if (closeShortcutsBtn) closeShortcutsBtn.addEventListener('click', () => toggleKeyboardShortcutsModal(false));
+  initTrendingTagsRibbon();
+  document.querySelectorAll('.sound-fx-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.sound-fx-pill').forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      const fxType = pill.getAttribute('data-fx') || 'normal';
+      if (soundHubAudioEl) {
+        applyAudioFxToElement(soundHubAudioEl, fxType);
+      }
+      const curCard = getCurrentActiveCard();
+      if (curCard) {
+        const v = curCard.querySelector('video');
+        if (v) applyAudioFxToElement(v, fxType);
+        if (curCard._customAudio) applyAudioFxToElement(curCard._customAudio, fxType);
+      }
+      showToast(`Audio DSP: ${pill.textContent.trim()}`);
+      if (navigator.vibrate) navigator.vibrate(20);
+    });
+  });
+  
+  // Launch feed ONLY after server-verified admin unlock
+  if (_reelsAdminAuthorized && _reelsStageMounted) {
+    bootReelsApp();
+  }
+  document.getElementById('closeReelDetailsBtn')?.addEventListener('click', closeReelDetailsSlideUp);
+  document.getElementById('reelDetailsBackdrop')?.addEventListener('click', closeReelDetailsSlideUp);
+  
+  // Swipe down on panel to close
+  // [deferred to initReelsStageBindings] slideUpPanelEl
+  if (slideUpPanelEl) {
+    let panelStartY = 0;
+    slideUpPanelEl.addEventListener('touchstart', (e) => {
+      panelStartY = e.touches[0].clientY;
+    }, { passive: true });
+    slideUpPanelEl.addEventListener('touchend', (e) => {
+      const panelEndY = e.changedTouches[0].clientY;
+      if (panelEndY - panelStartY > 40) {
+        closeReelDetailsSlideUp();
+      }
+    }, { passive: true });
+  }
+  
+  // CC Button in slide-up
+  document.getElementById('slideUpCcBtn')?.addEventListener('click', () => {
+    if (!currentSlideUpReel) return;
+    const ccBox = document.querySelector(`.reel-card[data-reel-id="${currentSlideUpReel.id}"] .reel-live-cc-box`);
+    if (!ccBox) return;
+    const isVisible = ccBox.style.display !== 'none';
+    ccBox.style.display = isVisible ? 'none' : 'block';
+    const ccLabel = document.getElementById('slideUpCcLabel');
+    if (ccLabel) ccLabel.textContent = isVisible ? 'Toggle Live Captions (CC)' : 'Hide Captions (CC Active)';
+    if (typeof showToast === 'function') showToast(isVisible ? 'Closed captions turned OFF' : 'Closed captions turned ON');
+  });
+  if (categoryDropdownArrow) {
+    categoryDropdownArrow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleCategoryDropdown();
+    });
+  }
+  
+  // When tapping For You tab, if already active, toggle category dropdown
+  if (tabForYou) {
+    tabForYou.addEventListener('click', () => {
+      if (activeFeedMode === 'foryou') {
+        toggleCategoryDropdown();
+      }
+    });
+  }
+  
+  // Tap video or anywhere outside category ribbon closes it
+  document.addEventListener('click', (e) => {
+    if (trendingTagsWrapper && trendingTagsWrapper.classList.contains('open')) {
+      if (!e.target.closest('#trendingTagsRibbonWrapper') && !e.target.closest('#tabForYou') && !e.target.closest('#categoryDropdownArrow')) {
+        toggleCategoryDropdown(false);
+      }
+    }
+  });
+  
+  // Category pills click auto-slides up category ribbon
+  document.querySelectorAll('.tag-filter-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      setTimeout(() => toggleCategoryDropdown(false), 150);
+    });
+  });
+  
+  // Top Search Drawer wireup
+  // [deferred to initReelsStageBindings] reelsSearchBtn
+  // [deferred to initReelsStageBindings] reelsSearchDrawer
+  // [deferred to initReelsStageBindings] reelsSearchInput
+  // [deferred to initReelsStageBindings] closeReelsSearchBtn
+  
+  if (reelsSearchBtn && reelsSearchDrawer) {
+    reelsSearchBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isShowing = reelsSearchDrawer.style.display !== 'none';
+      if (isShowing) {
+        reelsSearchDrawer.classList.remove('open');
+        setTimeout(() => reelsSearchDrawer.style.display = 'none', 200);
+      } else {
+        reelsSearchDrawer.style.display = 'flex';
+        requestAnimationFrame(() => {
+          reelsSearchDrawer.classList.add('open');
+          reelsSearchInput?.focus();
+        });
+      }
+    });
+  
+    closeReelsSearchBtn?.addEventListener('click', () => {
+      reelsSearchDrawer.classList.remove('open');
+      setTimeout(() => reelsSearchDrawer.style.display = 'none', 200);
+    });
+  
+    reelsSearchInput?.addEventListener('input', (e) => {
+      const q = e.target.value.toLowerCase().trim();
+      if (!q) {
+        applyFeedFilter();
+        return;
+      }
+      const source = Array.isArray(allLoadedReels) ? allLoadedReels : [];
+      const filtered = source.filter(r =>
+        (r.caption && r.caption.toLowerCase().includes(q)) ||
+        ((r.authorName || r.author || '').toLowerCase().includes(q)) ||
+        ((r.sound || r.soundTrack || r.soundTitle || '').toLowerCase().includes(q))
+      );
+      renderReels(filtered);
+    });
+  }
+}
+
+// ============================================================
+// SERVER-VERIFIED ADMIN LOCK & DISCREET UNLOCK CONTROLLER (R2)
+// ============================================================
+const ADMIN_STAGE_OPTIONAL_SCRIPTS = [
+  './src/js/synthetic-media-validator.js',
+  './src/js/reels-watermark-engine.js',
+  './src/js/ai-security-scanner-api.js',
+  './src/js/report-activity-monitor.js',
+  './src/js/extension-consent-hub.js',
+  './src/js/reels-advanced-suite.js',
+  './src/js/nextgen-eight-suite.js',
+  './src/js/verification-badges-catalog.js',
+  './src/js/strategic-marketing-suite.js',
+  './src/js/reels-quantum-suite.js',
+  './src/js/reels-viral-engagement-suite.js',
+  './src/js/reels-audio-dsp-eq.js',
+  './src/js/reels-greenscreen.js',
+];
+
+let _optionalStageScriptsLoaded = false;
+function loadAuthorizedStageScripts() {
+  if (_optionalStageScriptsLoaded) return;
+  _optionalStageScriptsLoaded = true;
+  ADMIN_STAGE_OPTIONAL_SCRIPTS.forEach((src) => {
+    try {
+      const script = document.createElement('script');
+      if (src.includes('ai-security-scanner-api')) {
+        script.type = 'module';
+      } else {
+        script.defer = true;
+      }
+      script.src = src;
+      document.body.appendChild(script);
+    } catch (_) {}
+  });
+}
+
+async function verifyReelsAdminWithServer(idToken) {
+  if (!idToken || typeof idToken !== 'string') {
+    return { authorized: false, status: 401 };
+  }
+  try {
+    const res = await fetch('/api/reels?action=verify-admin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ action: 'verify-admin' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      authorized: res.ok && data?.authorized === true,
+      status: res.status,
+      data,
+    };
+  } catch (err) {
+    return {
+      authorized: false,
+      status: 0,
+      error: err?.message || 'Verification request failed',
+    };
+  }
+}
+
+async function unlockAuthorizedReelsStage() {
+  if (!_reelsAdminAuthorized) return false;
+  if (!mountAuthorizedReelsStage()) return false;
+  initReelsStageBindings();
+  loadAuthorizedStageScripts();
+  notifyReelsRouteReady();
+  return true;
+}
+
+function initReelsAdminGate() {
+  const lockSection = document.getElementById('reelsUnderDevLock');
+  const lockBadge = document.getElementById('reelsLockBadge');
+  const lockFeedback = document.getElementById('reelsLockFeedback');
+  const modal = document.getElementById('reelsAdminAuthModal');
+  const backdrop = document.getElementById('reelsAdminAuthBackdrop');
+  const closeBtn = document.getElementById('reelsAdminAuthCloseBtn');
+  const form = document.getElementById('reelsAdminSignInForm');
+  const emailInput = document.getElementById('reelsAdminEmailInput');
+  const passwordInput = document.getElementById('reelsAdminPasswordInput');
+  const errorEl = document.getElementById('reelsAdminAuthError');
+  const submitBtn = document.getElementById('reelsAdminSubmitBtn');
+  const googleBtn = document.getElementById('reelsAdminGoogleBtn');
+
+  function setLockFeedback(msg, isError = false) {
+    if (!lockFeedback) return;
+    if (!msg) {
+      lockFeedback.hidden = true;
+      lockFeedback.textContent = '';
+      return;
+    }
+    lockFeedback.textContent = msg;
+    lockFeedback.classList.toggle('is-error', Boolean(isError));
+    lockFeedback.hidden = false;
+  }
+
+  function setModalError(msg) {
+    if (!errorEl) return;
+    if (!msg) {
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+      return;
+    }
+    errorEl.textContent = msg;
+    errorEl.hidden = false;
+  }
+
+  function openAdminModal() {
+    if (!modal || _reelsAdminAuthorized) return;
+    setModalError('');
+    modal.hidden = false;
+    modal.removeAttribute('hidden');
+    modal.setAttribute('aria-hidden', 'false');
+    requestAnimationFrame(() => emailInput?.focus());
+  }
+
+  function closeAdminModal() {
+    if (!modal) return;
+    setModalError('');
+    modal.setAttribute('aria-hidden', 'true');
+    modal.hidden = true;
+  }
+
+  async function waitForResolvedAuthUser() {
+    if (auth?.currentUser) return auth.currentUser;
+    if (typeof auth?.authStateReady === 'function') {
+      try { await auth.authStateReady(); } catch (_) {}
+      if (auth?.currentUser) return auth.currentUser;
+    }
+    if (!auth || !onAuthStateChanged) return null;
+    return await new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { unsub(); } catch (_) {}
+        resolve(auth?.currentUser || null);
+      }, 1200);
+      const unsub = onAuthStateChanged(auth, (u) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { unsub(); } catch (_) {}
+        resolve(u || null);
+      });
+    });
+  }
+
+  async function attemptCurrentUserAdminUnlock({ openModalOnMissingOrDenied = false } = {}) {
+    if (_reelsAdminAuthorized) return true;
+    try {
+      setLockFeedback('Verifying administrator access...');
+      await ensureFirebaseModules();
+      const user = await waitForResolvedAuthUser();
+      if (!user) {
+        setLockFeedback('');
+        if (openModalOnMissingOrDenied) openAdminModal();
+        return false;
+      }
+      const idToken = await user.getIdToken(true);
+      const result = await verifyReelsAdminWithServer(idToken);
+      if (result.authorized) {
+        _reelsAdminAuthorized = true;
+        closeAdminModal();
+        setLockFeedback('');
+        await unlockAuthorizedReelsStage();
+        return true;
+      }
+      _reelsAdminAuthorized = false;
+      setLockFeedback('');
+      if (openModalOnMissingOrDenied) {
+        openAdminModal();
+        setModalError('Account is authenticated but lacks verified administrator privileges.');
+      }
+      return false;
+    } catch (err) {
+      _reelsAdminAuthorized = false;
+      setLockFeedback('');
+      if (openModalOnMissingOrDenied) {
+        openAdminModal();
+        setModalError(err?.message || 'Unable to verify Firebase administrator session.');
+      }
+      return false;
+    }
+  }
+
+  // Discreet Entry 1: 5 rapid taps OR 1.5s long-press on #reelsLockBadge
+  if (lockBadge) {
+    let tapCount = 0;
+    let tapResetTimer = null;
+    let longPressTimer = null;
+    let longPressTriggered = false;
+
+    const triggerDiscreetEntry = async () => {
+      await attemptCurrentUserAdminUnlock({ openModalOnMissingOrDenied: true });
+    };
+
+    lockBadge.addEventListener('pointerdown', () => {
+      longPressTriggered = false;
+      if (longPressTimer) clearTimeout(longPressTimer);
+      longPressTimer = setTimeout(() => {
+        longPressTriggered = true;
+        tapCount = 0;
+        triggerDiscreetEntry();
+      }, 1500);
+    });
+
+    const cancelLongPress = () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    };
+    lockBadge.addEventListener('pointerup', cancelLongPress);
+    lockBadge.addEventListener('pointercancel', cancelLongPress);
+    lockBadge.addEventListener('pointerleave', cancelLongPress);
+
+    lockBadge.addEventListener('click', () => {
+      if (longPressTriggered) {
+        longPressTriggered = false;
+        return;
+      }
+      tapCount += 1;
+      if (tapResetTimer) clearTimeout(tapResetTimer);
+      if (tapCount >= 5) {
+        tapCount = 0;
+        triggerDiscreetEntry();
+        return;
+      }
+      tapResetTimer = setTimeout(() => {
+        tapCount = 0;
+      }, 1600);
+    });
+  }
+
+  // Discreet Entry 2: Shift+Alt+R shortcut
+  window.addEventListener('keydown', (e) => {
+    if (_reelsAdminAuthorized) return;
+    if (e.shiftKey && e.altKey && (e.key === 'R' || e.key === 'r')) {
+      e.preventDefault();
+      attemptCurrentUserAdminUnlock({ openModalOnMissingOrDenied: true });
+    } else if (e.key === 'Escape' && modal && !modal.hidden) {
+      closeAdminModal();
+    }
+  });
+
+  backdrop?.addEventListener('click', closeAdminModal);
+  closeBtn?.addEventListener('click', closeAdminModal);
+
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setModalError('');
+      const email = String(emailInput?.value || '').trim();
+      const password = String(passwordInput?.value || '');
+      if (!email || !password) {
+        setModalError('Enter your Firebase administrator email and password.');
+        return;
+      }
+      try {
+        if (submitBtn) submitBtn.disabled = true;
+        await ensureFirebaseModules();
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        const idToken = await cred.user.getIdToken(true);
+        const result = await verifyReelsAdminWithServer(idToken);
+        if (result.authorized) {
+          _reelsAdminAuthorized = true;
+          closeAdminModal();
+          await unlockAuthorizedReelsStage();
+        } else {
+          setModalError('Server denied access: administrator privileges required.');
+        }
+      } catch (err) {
+        setModalError(err?.message || 'Firebase authentication failed.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  if (googleBtn) {
+    googleBtn.addEventListener('click', async () => {
+      setModalError('');
+      try {
+        googleBtn.disabled = true;
+        await ensureFirebaseModules();
+        let cred = null;
+        const nativeAuth = window.Capacitor?.isNativePlatform?.()
+          ? window.Capacitor?.Plugins?.FirebaseAuthentication
+          : null;
+        if (nativeAuth && typeof nativeAuth.signInWithGoogle === 'function') {
+          let nativeResult;
+          try {
+            nativeResult = await nativeAuth.signInWithGoogle({ skipNativeAuth: true });
+          } catch (cmErr) {
+            if (/\bcancel(l)?ed\b/i.test(String(cmErr?.message || ''))) throw cmErr;
+            nativeResult = await nativeAuth.signInWithGoogle({ skipNativeAuth: true, useCredentialManager: false });
+          }
+          const googleIdToken = nativeResult?.credential?.idToken || '';
+          if (!googleIdToken) throw new Error('Google sign-in did not return an ID token.');
+          cred = await signInWithCredential(auth, GoogleAuthProvider.credential(googleIdToken));
+        } else {
+          const provider = new GoogleAuthProvider();
+          cred = await signInWithPopup(auth, provider);
+        }
+        const idToken = await cred.user.getIdToken(true);
+        const result = await verifyReelsAdminWithServer(idToken);
+        if (result.authorized) {
+          _reelsAdminAuthorized = true;
+          closeAdminModal();
+          await unlockAuthorizedReelsStage();
+        } else {
+          setModalError('Server denied access: Google account is not a verified administrator.');
+        }
+      } catch (err) {
+        setModalError(err?.message || 'Google sign-in failed.');
+      } finally {
+        googleBtn.disabled = false;
+      }
+    });
+  }
+
+  async function initReelsWaitlistPanel() {
+    const wlForm = document.getElementById('reelsWaitlistForm');
+    const wlEmailInput = document.getElementById('reelsWaitlistEmailInput');
+    const wlNoteInput = document.getElementById('reelsWaitlistNoteInput');
+    const wlSubmitBtn = document.getElementById('reelsWaitlistSubmitBtn');
+    const wlTicketBox = document.getElementById('reelsWaitlistTicketBox');
+    const wlQueueVal = document.getElementById('reelsWaitlistQueueVal');
+    const wlCodeVal = document.getElementById('reelsWaitlistCodeVal');
+    const wlPill = document.getElementById('reelsWaitlistStatePill');
+    const wlSub = document.getElementById('reelsWaitlistSubtitle');
+    const wlMsg = document.getElementById('reelsWaitlistStatusMsg');
+    if (!wlForm) return;
+
+    const setWlStatus = (text, isErr = false) => {
+      if (!wlMsg) return;
+      if (!text) {
+        wlMsg.hidden = true;
+        wlMsg.textContent = '';
+        return;
+      }
+      wlMsg.textContent = text;
+      wlMsg.classList.toggle('is-error', Boolean(isErr));
+      wlMsg.hidden = false;
+    };
+
+    const applyTicketUI = (entry) => {
+      if (!entry) return;
+      if (wlTicketBox) wlTicketBox.hidden = false;
+      if (wlQueueVal) wlQueueVal.textContent = `#${entry.queueNumber || '001'}`;
+      if (wlCodeVal) wlCodeVal.textContent = entry.reserveCode || 'REELS-VIP';
+      const isGranted = Boolean(entry.reserveGranted || entry.specialReserve || entry.status === 'approved');
+      if (wlPill) {
+        wlPill.textContent = isGranted ? 'Special Reserve Unlocked' : 'Spot Reserved';
+        wlPill.classList.toggle('is-granted', isGranted);
+      }
+      if (wlSub && isGranted) {
+        wlSub.innerHTML = 'Your <strong>Special Reserve</strong> invitation is active! Check your Gmail for launch instructions.';
+      }
+      if (wlEmailInput && entry.email && !wlEmailInput.value) {
+        wlEmailInput.value = entry.email;
+      }
+      if (wlSubmitBtn) {
+        wlSubmitBtn.innerHTML = `<i class="fa-solid fa-check"></i><span>${isGranted ? 'Special Reserve Active' : 'Update Waitlist Email'}</span>`;
+      }
+    };
+
+    try {
+      await ensureFirebaseModules();
+      const user = await waitForResolvedAuthUser();
+      if (user) {
+        if (wlEmailInput && user.email && !wlEmailInput.value) {
+          wlEmailInput.value = user.email;
+        }
+        try {
+          const snap = await getDoc(doc(db, 'reels_waitlist', user.uid));
+          if (snap && snap.exists()) {
+            applyTicketUI(snap.data());
+          }
+        } catch (_) {}
+      } else if (wlEmailInput && !wlEmailInput.value) {
+        const cachedEmail = localStorage.getItem('auth_email') || localStorage.getItem('nex_last_login_email') || '';
+        if (cachedEmail) wlEmailInput.value = cachedEmail;
+      }
+    } catch (_) {}
+
+    wlForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setWlStatus('');
+      const email = String(wlEmailInput?.value || '').trim().toLowerCase();
+      const note = String(wlNoteInput?.value || '').trim();
+      if (!email || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(email)) {
+        setWlStatus('Enter a valid Gmail / email address to join the waitlist.', true);
+        return;
+      }
+
+      try {
+        if (wlSubmitBtn) {
+          wlSubmitBtn.disabled = true;
+          wlSubmitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Reserving Spot...</span>';
+        }
+        await ensureFirebaseModules();
+        const user = await waitForResolvedAuthUser();
+        if (!user) {
+          setWlStatus('Please sign in to NEXCHAT first so your Reels waitlist spot binds to your account.', true);
+          return;
+        }
+
+        const existingSnap = await getDoc(doc(db, 'reels_waitlist', user.uid)).catch(() => null);
+        const existingData = existingSnap && existingSnap.exists() ? (existingSnap.data() || {}) : null;
+        const queueNum = existingData?.queueNumber || String(100 + Math.floor(Math.random() * 8900));
+        const reserveCode = existingData?.reserveCode || `REELS-${String(user.uid).slice(0, 6).toUpperCase()}`;
+        const displayName = user.displayName || localStorage.getItem('myUsername') || email.split('@')[0];
+
+        if (existingData) {
+          await setDoc(doc(db, 'reels_waitlist', user.uid), {
+            email,
+            note,
+            username: displayName,
+            displayName,
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+        } else {
+          await setDoc(doc(db, 'reels_waitlist', user.uid), {
+            uid: user.uid,
+            email,
+            username: displayName,
+            displayName,
+            queueNumber: String(queueNum),
+            note,
+            status: 'waiting',
+            reserveGranted: false,
+            specialReserve: false,
+            emailSent: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        }
+
+        const idToken = await user.getIdToken();
+        const emailRes = await fetch('/api/send-email-alert', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            type: 'reels_waitlist_reserve',
+            toEmail: email,
+            data: {
+              username: displayName,
+              queueNumber: String(queueNum),
+              reserveCode
+            }
+          })
+        }).catch(() => null);
+
+        const emailJson = emailRes ? await emailRes.json().catch(() => ({})) : {};
+        applyTicketUI({
+          ...(existingData || {}),
+          email,
+          queueNumber: String(queueNum),
+          reserveCode
+        });
+        if (emailRes?.ok && emailJson.liveDispatched) {
+          await setDoc(doc(db, 'reels_waitlist', user.uid), {
+            emailSent: true,
+            emailSentAt: Date.now()
+          }, { merge: true }).catch(() => {});
+          setWlStatus(`Reserved! Confirmation sent from nexchatlab@gmail.com to ${email}.`);
+        } else {
+          setWlStatus(`Waitlist spot #${queueNum} saved! (${emailJson.error || 'Email confirmation queued'}).`);
+        }
+      } catch (err) {
+        setWlStatus(err?.message || 'Unable to reserve Reels waitlist spot right now.', true);
+      } finally {
+        if (wlSubmitBtn) {
+          wlSubmitBtn.disabled = false;
+          if (wlSubmitBtn.textContent.includes('Reserving')) {
+            wlSubmitBtn.innerHTML = '<i class="fa-solid fa-bell"></i><span>Reserve Early Access</span>';
+          }
+        }
+      }
+    });
+  }
+
+  initReelsWaitlistPanel();
+
+  if (lockSection && !lockSection.hidden) {
+    notifyReelsRouteReady();
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initReelsAdminGate, { once: true });
+} else {
+  initReelsAdminGate();
 }

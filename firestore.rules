@@ -1,6 +1,19 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Models (Concise Summary)
+    // ===============================================================
+    // users/{uid}: Profile, privacy, social lists, tokens (owner-only read/write except peer followers/approvedChatUsers).
+    // messages/{id}, chats/{chatId}, chatThreads/{threadId}: Direct messages (from/to or senderId/receiverId), receipts, reactions, deletedFor.
+    // groups/{groupId}, groups/{groupId}/messages/{id}, groupMessages/{id}, groupInvites/{code}, groupJoinRequests|joinRequests/{id}, groupPolls/{id}, groupWarRooms/{id}: Group RBAC (creatorId/createdBy/creator/ownerId, admins, moderators, members/memberIds, roles).
+    // statuses|status|status_updates/{id}, status_moods/{id}: Ephemeral 24h status stories, views, reactions, Mood Ripple audio.
+    // reels/{id} (+comments, likes, prediction_bets), reels_waitlist/{id}: Public video reels & engagement.
+    // global_drops/{id} (+comments, replies, reactions, likes, reposts): Public feed drops & threads.
+    // channels/{id} (+posts, subscribers), posts/{id}: Broadcast channels & posts.
+    // advertisements/{id}: Marketplace listings (sellerUID owner CRUD, public read).
+    // calls|callHistory|nearby_radar|reports|tokens|tokenGifts|transactions|link_sessions|linked_device_tokens|signup_ip_quotas|vibe_clashes|meme_rounds.
+    // ===============================================================
     function isAuthenticated() {
       return request.auth != null && request.auth.uid != null;
     }
@@ -24,9 +37,13 @@ service cloud.firestore {
     function isGroupDocMemberData(grp) {
       return grp != null && (
         ('members' in grp && grp.members is list && request.auth.uid in grp.members) ||
+        ('memberIds' in grp && grp.memberIds is list && request.auth.uid in grp.memberIds) ||
+        ('admins' in grp && grp.admins is list && request.auth.uid in grp.admins) ||
+        ('moderators' in grp && grp.moderators is list && request.auth.uid in grp.moderators) ||
         ('creatorId' in grp && request.auth.uid == grp.creatorId) ||
         ('createdBy' in grp && request.auth.uid == grp.createdBy) ||
-        ('creator' in grp && request.auth.uid == grp.creator)
+        ('creator' in grp && request.auth.uid == grp.creator) ||
+        ('ownerId' in grp && request.auth.uid == grp.ownerId)
       );
     }
     function isGroupDocAdminData(grp) {
@@ -34,7 +51,8 @@ service cloud.firestore {
         ('admins' in grp && grp.admins is list && request.auth.uid in grp.admins) ||
         ('creatorId' in grp && request.auth.uid == grp.creatorId) ||
         ('createdBy' in grp && request.auth.uid == grp.createdBy) ||
-        ('creator' in grp && request.auth.uid == grp.creator)
+        ('creator' in grp && request.auth.uid == grp.creator) ||
+        ('ownerId' in grp && request.auth.uid == grp.ownerId)
       );
     }
     function isGroupMember(groupId) {
@@ -51,11 +69,12 @@ service cloud.firestore {
       return isAuthenticated() && data != null && (
         ('creatorId' in data && data.creatorId == request.auth.uid) ||
         ('createdBy' in data && data.createdBy == request.auth.uid) ||
-        ('creator' in data && data.creator == request.auth.uid)
+        ('creator' in data && data.creator == request.auth.uid) ||
+        ('ownerId' in data && data.ownerId == request.auth.uid)
       );
     }
     function hasAnyOwnerField(data) {
-      return 'creatorId' in data || 'createdBy' in data || 'creator' in data;
+      return 'creatorId' in data || 'createdBy' in data || 'creator' in data || 'ownerId' in data;
     }
     function isGroupDocModeratorData(grp) {
       return isGroupDocAdminData(grp) ||
@@ -73,27 +92,33 @@ service cloud.firestore {
                request.resource.data[field] in request.resource.data.admins
              );
     }
-    function isValidGroupOwnerTransferField(field) {
-      return isValidOwnerTransferField(field);
-    }
-    function isValidChannelOwnerTransferField(field) {
-      return isValidOwnerTransferField(field);
-    }
     function isGroupModerator(groupId) {
       return isAuthenticated() &&
              hasGroupDoc(groupId) &&
              isGroupDocModeratorData(get(/databases/$(database)/documents/groups/$(groupId)).data);
     }
     function isMessageSender(data) {
-      return ('from' in data && request.auth.uid == data.from) ||
-             ('senderId' in data && request.auth.uid == data.senderId);
+      return data != null && (
+        ('from' in data && request.auth.uid == data.from) ||
+        ('senderId' in data && request.auth.uid == data.senderId)
+      );
     }
     function isMessageRecipient(data) {
-      return ('to' in data && request.auth.uid == data.to) ||
-             ('receiverId' in data && request.auth.uid == data.receiverId);
+      return data != null && (
+        ('to' in data && request.auth.uid == data.to) ||
+        ('receiverId' in data && request.auth.uid == data.receiverId)
+      );
     }
     function isMessageParticipant(data) {
       return isMessageSender(data) || isMessageRecipient(data);
+    }
+    function isMessageDeliveredOrExpired(data) {
+      return data != null && (
+        ('delivered' in data && data.delivered == true) ||
+        ('status' in data && data.status in ['delivered', 'read', 'seen']) ||
+        ('gatewayExpiresAtMs' in data && data.gatewayExpiresAtMs is int && data.gatewayExpiresAtMs <= request.time.toMillis()) ||
+        ('gatewayExpiresAt' in data && data.gatewayExpiresAt is timestamp && data.gatewayExpiresAt <= request.time)
+      );
     }
     function hasOnlyAllowedFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
@@ -120,14 +145,7 @@ service cloud.firestore {
       );
     }
     function isGroupDocParticipant(data) {
-      return isAuthenticated() && data != null && (
-        ('members' in data && data.members is list && request.auth.uid in data.members) ||
-        ('admins' in data && data.admins is list && request.auth.uid in data.admins) ||
-        ('moderators' in data && data.moderators is list && request.auth.uid in data.moderators) ||
-        ('creatorId' in data && data.creatorId == request.auth.uid) ||
-        ('createdBy' in data && data.createdBy == request.auth.uid) ||
-        ('creator' in data && data.creator == request.auth.uid)
-      );
+      return isAuthenticated() && isGroupDocMemberData(data);
     }
     function isThreadAuthorized(threadId) {
       return isAuthenticated() &&
@@ -196,7 +214,13 @@ service cloud.firestore {
     }
     function isValidUrl(url) {
       return url is string && (
-        (url.size() <= 2048 && (url == "" || url.matches("^(https?://|/).*") || (url.matches("^(\\./)?[a-zA-Z0-9_-][^:\\s<>\"']*$") && !url.matches(".*\\.\\..*")))) ||
+        (url.size() <= 2048 && (
+          url == "" ||
+          (url.size() >= 1 && url[0:1] == "/") ||
+          (url.size() >= 7 && url[0:7] == "http://") ||
+          (url.size() >= 8 && url[0:8] == "https://") ||
+          !url.matches(".*(:|\\.\\.|\\s|<|>|\"|').*")
+        )) ||
         (url.size() <= 1500000 && url.size() >= 5 && url[0:5] in ["data:", "blob:"])
       );
     }
@@ -224,27 +248,15 @@ service cloud.firestore {
     }
     function isValidIpList(field, maxCount) {
       let d = request.resource.data;
-      let l = d[field];
+      let l = d.get(field, null);
       return !(field in d) || l == null || (
         l is list && l.size() <= maxCount &&
-        (l.size() < 1 || (l[0] is string && l[0].size() <= 45)) &&
-        (l.size() < 2 || (l[1] is string && l[1].size() <= 45)) &&
-        (l.size() < 3 || (l[2] is string && l[2].size() <= 45)) &&
-        (l.size() < 4 || (l[3] is string && l[3].size() <= 45))
+        (l.size() == 0 || (l[0] is string && l[0].size() <= 45))
       );
     }
     function isValidScopeList(scopes) {
       return scopes is list && scopes.size() <= 10 &&
-             (scopes.size() < 1 || (scopes[0] is string && scopes[0].size() <= 64)) &&
-             (scopes.size() < 2 || (scopes[1] is string && scopes[1].size() <= 64)) &&
-             (scopes.size() < 3 || (scopes[2] is string && scopes[2].size() <= 64)) &&
-             (scopes.size() < 4 || (scopes[3] is string && scopes[3].size() <= 64)) &&
-             (scopes.size() < 5 || (scopes[4] is string && scopes[4].size() <= 64)) &&
-             (scopes.size() < 6 || (scopes[5] is string && scopes[5].size() <= 64)) &&
-             (scopes.size() < 7 || (scopes[6] is string && scopes[6].size() <= 64)) &&
-             (scopes.size() < 8 || (scopes[7] is string && scopes[7].size() <= 64)) &&
-             (scopes.size() < 9 || (scopes[8] is string && scopes[8].size() <= 64)) &&
-             (scopes.size() < 10 || (scopes[9] is string && scopes[9].size() <= 64));
+             (scopes.size() == 0 || (scopes[0] is string && scopes[0].size() <= 64));
     }
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
@@ -312,34 +324,15 @@ service cloud.firestore {
           'totalContributions', 'followers', 'following', 'tier',
           'topLanguages', 'repositories', 'recentCommits', 'syncedAt'
         ]) &&
-        isOptionalMapStr(stats, 'username', 64) &&
         (!('profileUrl' in stats) || stats.profileUrl == null || isValidUrl(stats.profileUrl)) &&
-        isOptionalMapStr(stats, 'bio', 500) &&
-        isOptionalMapStr(stats, 'company', 200) &&
-        isOptionalMapStr(stats, 'location', 200) &&
-        isOptionalMapStr(stats, 'blog', 500) &&
-        isOptionalMapStr(stats, 'twitterUsername', 64) &&
-        (!('hireable' in stats) || stats.hireable == null || stats.hireable is bool) &&
-        (!('joinedAt' in stats) || isValidTimestampOrNumber(stats.joinedAt)) &&
-        isOptionalMapNum(stats, 'publicRepos', 1000000) &&
-        isOptionalMapNum(stats, 'publicGists', 1000000) &&
-        isOptionalMapNum(stats, 'totalStars', 100000000) &&
-        isOptionalMapNum(stats, 'totalForks', 100000000) &&
-        isOptionalMapNum(stats, 'totalOpenIssues', 100000000) &&
-        isOptionalMapNum(stats, 'totalCommits', 100000000) &&
-        isOptionalMapNum(stats, 'totalContributions', 100000000) &&
-        isOptionalMapNum(stats, 'followers', 100000000) &&
-        isOptionalMapNum(stats, 'following', 100000000) &&
-        isOptionalMapStr(stats, 'tier', 50) &&
         (!('topLanguages' in stats) || stats.topLanguages == null || isValidList(stats.topLanguages, 10)) &&
         (!('repositories' in stats) || stats.repositories == null || isValidList(stats.repositories, 1000)) &&
-        (!('recentCommits' in stats) || stats.recentCommits == null || isValidList(stats.recentCommits, 50)) &&
-        (!('syncedAt' in stats) || isValidTimestampOrNumber(stats.syncedAt))
+        (!('recentCommits' in stats) || stats.recentCommits == null || isValidList(stats.recentCommits, 50))
       );
     }
     function isSelfListToggle(prevData, nextData, field, maxSize) {
-      let nextList = nextData[field];
-      let prevList = prevData[field];
+      let nextList = nextData.get(field, null);
+      let prevList = prevData.get(field, null);
       let uid = request.auth.uid;
       return field in nextData && nextList is list && nextList.size() <= maxSize && (
         ((!(field in prevData) || prevList == null) && (nextList == [uid] || nextList == [])) ||
@@ -355,14 +348,13 @@ service cloud.firestore {
       );
     }
     function isCallParticipant(callId) {
+      let c = get(/databases/$(database)/documents/calls/$(callId)).data;
       return isAuthenticated() &&
              exists(/databases/$(database)/documents/calls/$(callId)) &&
              (
-               get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid ||
-               get(/databases/$(database)/documents/calls/$(callId)).data.receiverId == request.auth.uid ||
-               ('participants' in get(/databases/$(database)/documents/calls/$(callId)).data &&
-                get(/databases/$(database)/documents/calls/$(callId)).data.participants is list &&
-                request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participants)
+               ('callerId' in c && c.callerId == request.auth.uid) ||
+               ('receiverId' in c && c.receiverId == request.auth.uid) ||
+               ('participants' in c && c.participants is list && request.auth.uid in c.participants)
              );
     }
     function isLinkSessionOwner(sessionId) {
@@ -638,14 +630,22 @@ service cloud.firestore {
     }
     function isValidMessageCreate(data) {
       return (
-               (('from' in data && data.from == request.auth.uid) && ('to' in data && data.to is string && data.to.size() <= 128)) ||
-               (('senderId' in data && data.senderId == request.auth.uid) && ('receiverId' in data && data.receiverId is string && data.receiverId.size() <= 128))
+               (('from' in data && data.from == request.auth.uid) && ('to' in data && data.to is string && data.to.size() > 0 && data.to.size() <= 128)) ||
+               (('senderId' in data && data.senderId == request.auth.uid) && ('receiverId' in data && data.receiverId is string && data.receiverId.size() > 0 && data.receiverId.size() <= 128))
              ) &&
+             (!('from' in data) || data.from == request.auth.uid) &&
+             (!('senderId' in data) || data.senderId == request.auth.uid) &&
+             (!('to' in data) || (data.to is string && data.to.size() > 0 && data.to.size() <= 128)) &&
+             (!('receiverId' in data) || (data.receiverId is string && data.receiverId.size() > 0 && data.receiverId.size() <= 128)) &&
              optStr('text', 10000) &&
              optStr('content', 10000) &&
              optStr('message', 10000) &&
              optStr('type', 50) &&
              optStr('status', 50) &&
+             optStr('senderName', 100) &&
+             optStr('senderUsername', 100) &&
+             isValidOptionalUrl('senderAvatar') &&
+             isValidOptionalUrl('attachmentUrl') &&
              isValidOptionalReactions('reactions') &&
              isValidOptionalList('deletedFor', 500);
     }
@@ -689,7 +689,7 @@ service cloud.firestore {
     function isValidGroupInvite(data, inviteCode) {
       return hasOnlyAllowedFields([
                'groupId', 'inviteCode', 'name', 'description', 'profilePic',
-               'privacy', 'approval', 'memberCount', 'createdBy', 'updatedAt'
+               'privacy', 'approval', 'memberCount', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              request.resource.data.keys().hasAll(['groupId', 'inviteCode', 'name', 'createdBy']) &&
              inviteCode is string &&
@@ -705,7 +705,8 @@ service cloud.firestore {
              (!('approval' in data) || data.approval == null || (data.approval is string && data.approval in ['auto', 'admin'])) &&
              (!('memberCount' in data) || data.memberCount == null || (data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 1000)) &&
              validStringLength('createdBy', 1, 128) &&
-             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+             optTs('createdAt') &&
+             optTs('updatedAt');
     }
     function isValidGroupMessage(data) {
       return (
@@ -728,13 +729,8 @@ service cloud.firestore {
           'id', 'trackName', 'artistName', 'collectionName', 'previewUrl', 'artworkUrl',
           'durationSec', 'startSec', 'endSec', 'clipDuration', 'syncWithVideo', 'volume'
         ]) &&
-        (!('id' in m) || m.id == null || m.id is number || (m.id is string && m.id.size() <= 128)) &&
         isOptionalMapStr(m, 'trackName', 200) && isOptionalMapStr(m, 'artistName', 200) &&
-        isOptionalMapStr(m, 'collectionName', 200) && isOptionalMapStr(m, 'previewUrl', 4096) &&
-        isOptionalMapStr(m, 'artworkUrl', 4096) && isOptionalMapNum(m, 'durationSec', 86400) &&
-        isOptionalMapNum(m, 'startSec', 86400) && isOptionalMapNum(m, 'endSec', 86400) &&
-        isOptionalMapNum(m, 'clipDuration', 86400) && isOptionalMapNum(m, 'volume', 2) &&
-        (!('syncWithVideo' in m) || m.syncWithVideo == null || m.syncWithVideo is bool)
+        isOptionalMapStr(m, 'previewUrl', 4096) && isOptionalMapStr(m, 'artworkUrl', 4096)
       );
     }
     function isValidStatusPoll(p) {
@@ -810,6 +806,16 @@ service cloud.firestore {
       (!('likesCount' in data) || data.likesCount == null || (data.likesCount is number && data.likesCount >= 0)) &&
       isValidOptionalReactions('reactions');
     }
+    function isValidStatusInitialBounds(data) {
+      return (!('views' in data) || data.views == null || (data.views is number && data.views >= 0 && data.views <= 1) || data.views == []) &&
+             (!('viewCount' in data) || data.viewCount == null || (data.viewCount is number && data.viewCount >= 0 && data.viewCount <= 1)) &&
+             (!('viewsCount' in data) || data.viewsCount == null || (data.viewsCount is number && data.viewsCount >= 0 && data.viewsCount <= 1)) &&
+             optEmptyList('viewers') &&
+             optEmptyList('viewersList') &&
+             optEmptyList('likedBy') &&
+             (!('likes' in data) || data.likes == null || data.likes == 0 || data.likes == []) &&
+             optZeroNum('likesCount');
+    }
     function isStatusDocOwner() {
       return isAuthenticated() && resource != null &&
              (
@@ -841,8 +847,8 @@ service cloud.firestore {
       );
     }
     function isValidStatusPollVoteUpdate(field, affected) {
-      let nextP = request.resource.data[field];
-      let prevP = resource.data[field];
+      let nextP = request.resource.data.get(field, null);
+      let prevP = resource.data.get(field, null);
       return !affected.hasAny([field]) || (
         field in request.resource.data &&
         isValidStatusPoll(nextP) &&
@@ -1034,6 +1040,15 @@ service cloud.firestore {
       (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
       (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
     }
+    function isValidReelCreateBounds(data) {
+      return optEmptyList('likes') &&
+             optZeroNum('likesCount') &&
+             optZeroNum('commentsCount') &&
+             optZeroNum('sharesCount') &&
+             optZeroNum('tokensTipped') &&
+             (!('views' in data) || data.views == null || (data.views is number && data.views >= 0 && data.views <= 1)) &&
+             (!('viewsCount' in data) || data.viewsCount == null || (data.viewsCount is number && data.viewsCount >= 0 && data.viewsCount <= 1));
+    }
     function isValidGlobalDropLocation(loc) {
       return loc == null ||
              (loc is string && loc.size() <= 200) ||
@@ -1041,13 +1056,8 @@ service cloud.firestore {
                loc is map &&
                loc.size() <= 10 &&
                loc.keys().hasOnly(['city', 'country', 'countryCode', 'label', 'lat', 'lng', 'timestamp']) &&
-               isOptionalMapStr(loc, 'city', 120) &&
-               isOptionalMapStr(loc, 'country', 120) &&
-               isOptionalMapStr(loc, 'countryCode', 16) &&
-               isOptionalMapStr(loc, 'label', 200) &&
                (!('lat' in loc) || loc.lat == null || (loc.lat is number && loc.lat >= -90 && loc.lat <= 90)) &&
-               (!('lng' in loc) || loc.lng == null || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180)) &&
-               (!('timestamp' in loc) || isValidTimestampOrNumber(loc.timestamp))
+               (!('lng' in loc) || loc.lng == null || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180))
              );
     }
     function isValidGlobalDropMediaItem(item) {
@@ -1058,35 +1068,23 @@ service cloud.firestore {
             item.size() <= 8 &&
             item.keys().hasOnly(['url', 'downloadUrl', 'type', 'name', 'alt', 'width', 'height', 'duration']) &&
             (!('url' in item) || isValidStatusMedia(item.url)) &&
-            (!('downloadUrl' in item) || isValidStatusMedia(item.downloadUrl)) &&
-            isOptionalMapStr(item, 'type', 32) &&
-            isOptionalMapStr(item, 'name', 255) &&
-            isOptionalMapStr(item, 'alt', 500) &&
-            isOptionalMapNum(item, 'width', 20000) &&
-            isOptionalMapNum(item, 'height', 20000) &&
-            isOptionalMapNum(item, 'duration', 86400)
+            (!('downloadUrl' in item) || isValidStatusMedia(item.downloadUrl))
           );
     }
     function isValidGlobalDropMediaItems(field, maxSize) {
       let d = request.resource.data;
-      let l = d[field];
-      return !(field in d) || d[field] == null || (
+      let l = d.get(field, null);
+      return !(field in d) || l == null || (
         l is list && l.size() <= maxSize &&
-        (l.size() < 1 || isValidGlobalDropMediaItem(l[0])) &&
-        (l.size() < 2 || l[1] is string || l[1] is map) &&
-        (l.size() < 3 || l[2] is string || l[2] is map) &&
-        (l.size() < 4 || l[3] is string || l[3] is map)
+        (l.size() == 0 || isValidGlobalDropMediaItem(l[0]))
       );
     }
     function isValidGlobalDropStringList(field, maxSize, maxItemLen) {
       let d = request.resource.data;
-      let l = d[field];
+      let l = d.get(field, null);
       return !(field in d) || d[field] == null || (
         l is list && l.size() <= maxSize &&
-        (l.size() < 1 || (l[0] is string && l[0].size() <= maxItemLen)) &&
-        (l.size() < 2 || (l[1] is string && l[1].size() <= maxItemLen)) &&
-        (l.size() < 3 || (l[2] is string && l[2].size() <= maxItemLen)) &&
-        (l.size() < 4 || (l[3] is string && l[3].size() <= maxItemLen))
+        (l.size() == 0 || (l[0] is string && l[0].size() <= maxItemLen))
       );
     }
     function isValidGlobalDropQuotedDrop(q) {
@@ -1097,19 +1095,10 @@ service cloud.firestore {
           'id', 'dropId', 'authorId', 'userId', 'authorName', 'authorHandle',
           'authorPhoto', 'content', 'text', 'mediaType', 'mediaUrls', 'createdAt', 'createdAtMs'
         ]) &&
-        isOptionalMapStr(q, 'id', 128) &&
-        isOptionalMapStr(q, 'dropId', 128) &&
-        isOptionalMapStr(q, 'authorId', 128) &&
-        isOptionalMapStr(q, 'userId', 128) &&
-        isOptionalMapStr(q, 'authorName', 100) &&
-        isOptionalMapStr(q, 'authorHandle', 100) &&
         (!('authorPhoto' in q) || isValidStatusAvatar(q.authorPhoto)) &&
         isOptionalMapStr(q, 'content', 5000) &&
         isOptionalMapStr(q, 'text', 5000) &&
-        isOptionalMapStr(q, 'mediaType', 50) &&
-        (!('mediaUrls' in q) || q.mediaUrls == null || isValidList(q.mediaUrls, 20)) &&
-        (!('createdAt' in q) || isValidTimestampOrNumber(q.createdAt)) &&
-        (!('createdAtMs' in q) || q.createdAtMs == null || (q.createdAtMs is number && q.createdAtMs >= 0))
+        (!('mediaUrls' in q) || q.mediaUrls == null || isValidList(q.mediaUrls, 20))
       );
     }
     function isValidGlobalDrop(data) {
@@ -1206,6 +1195,7 @@ service cloud.firestore {
              isValidOptionalList('subscribers', 10000) &&
              isValidOptionalList('vipMembers', 10000) &&
              optBool('isPublic') &&
+             optBool('allowReactions') &&
              optBool('monetizationEnabled') &&
              optTs('updatedAt');
     }
@@ -1214,6 +1204,7 @@ service cloud.firestore {
              (!('creatorId' in data) || data.creatorId == request.auth.uid) &&
              (!('createdBy' in data) || data.createdBy == request.auth.uid) &&
              (!('creator' in data) || data.creator == request.auth.uid) &&
+             (!('ownerId' in data) || data.ownerId == request.auth.uid) &&
              isValidChannelCommonFields() &&
              (!('subscriberCount' in data) || (data.subscriberCount is int && data.subscriberCount >= 0 && data.subscriberCount <= 1)) &&
              (!('followerCount' in data) || (data.followerCount is int && data.followerCount >= 0 && data.followerCount <= 1)) &&
@@ -1250,6 +1241,7 @@ service cloud.firestore {
              optNum('views') &&
              optNum('tipsTotal') &&
              (!('likes' in data) || data.likes == null || (data.likes is number && data.likes >= 0) || isValidList(data.likes, 10000)) &&
+             isValidOptionalReactions('reactions') &&
              optTs('createdAt') &&
              optTs('updatedAt');
     }
@@ -1268,7 +1260,14 @@ service cloud.firestore {
       isValidPostFields(data);
     }
     function isValidAdvertisement(data) {
-      return ('sellerUID' in data && data.sellerUID == request.auth.uid) &&
+      return hasOnlyAllowedFields([
+        'title', 'productName', 'description', 'productDescription', 'country', 'shippingScope',
+        'currency', 'currencySymbol', 'productCategory', 'category', 'mediaType',
+        'sellerUID', 'sellerUsername', 'sellerEmail', 'status', 'productPrice', 'price',
+        'imageURL', 'imageUrl', 'linkUrl', 'views', 'durationHours', 'durationTokens',
+        'createdAt', 'updatedAt', 'expiresAt'
+      ]) &&
+      ('sellerUID' in data && data.sellerUID == request.auth.uid) &&
       (
         validStringLength('title', 1, 150) ||
         validStringLength('productName', 1, 150)
@@ -1280,10 +1279,11 @@ service cloud.firestore {
       optStr('currency', 10) &&
       optStr('currencySymbol', 10) &&
       optStr('productCategory', 100) &&
+      optStr('category', 100) &&
       optStr('mediaType', 50) &&
       optStr('sellerUsername', 100) &&
       optStr('sellerEmail', 255) &&
-      optStr('status', 50) &&
+      (!('status' in data) || data.status == null || (data.status is string && data.status in ['active', 'pending', 'draft', 'sold', 'paused', 'expired'])) &&
       optNum('productPrice') &&
       optNum('price') &&
       isValidOptionalUrl('imageURL') &&
@@ -1365,26 +1365,32 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)) ||
              isQuotaDataAllowingCreate(get(/databases/$(database)/documents/signup_ip_quotas/$(ipHash)).data);
     }
-    function isValidTombstoneWrite(affected, allowMessageField) {
-      return affected.hasOnly(['isDeleted', 'deletedForEveryone', 'deletedAt', 'deletedFor', 'attachment']) ||
-             (
-               (allowMessageField
-                 ? affected.hasOnly(['isDeleted', 'deletedForEveryone', 'deletedAt', 'deletedFor', 'attachment', 'text', 'content', 'message'])
-                 : affected.hasOnly(['isDeleted', 'deletedForEveryone', 'deletedAt', 'deletedFor', 'attachment', 'text', 'content'])) &&
-               (('isDeleted' in request.resource.data && request.resource.data.isDeleted == true) || ('deletedForEveryone' in request.resource.data && request.resource.data.deletedForEveryone == true))
-             );
-    }
-    function isValidMsgTextEdit(affected, isOwnerUser, isPrivileged, allowMessageField) {
-      return (isOwnerUser || (isPrivileged && isValidTombstoneWrite(affected, allowMessageField))) &&
-             optStr('text', 10000) &&
-             optStr('content', 10000);
+    function isValidMsgTextFields() {
+      return optStr('text', 10000) &&
+             optStr('content', 10000) &&
+             optStr('message', 10000) &&
+             optBool('edited') &&
+             optBool('isEdited') &&
+             optBool('isDeleted') &&
+             optBool('deletedForEveryone') &&
+             optTs('editedAt') &&
+             optTs('deletedAt') &&
+             optTs('updatedAt');
     }
     function isValidDirectMsgCore(affected, isSenderUser, isPeerUser) {
       return isAuthenticated() &&
-             areImmutableFieldsUnchanged(['from', 'to', 'senderId', 'receiverId', 'createdAt', 'timestamp']) &&
-             isValidOptionalList('deletedFor', 500) &&
+             areImmutableFieldsUnchanged(['from', 'to', 'senderId', 'receiverId', 'createdAt', 'timestamp', 'time']) &&
+             (!affected.hasAny(['deletedFor']) || isSelfListToggle(resource.data, request.resource.data, 'deletedFor', 500)) &&
              isValidOptionalReactions('reactions') && (
-        isValidMsgTextEdit(affected, isSenderUser, isPeerUser, false) ||
+        (
+          isSenderUser &&
+          affected.hasOnly([
+            'text', 'content', 'message', 'edited', 'isEdited', 'editedAt', 'updatedAt',
+            'isDeleted', 'deletedForEveryone', 'deletedAt', 'deletedFor', 'attachment',
+            'reactions', 'status', 'read', 'readAt', 'delivered', 'deliveredAt'
+          ]) &&
+          isValidMsgTextFields()
+        ) ||
         (isPeerUser && affected.hasOnly(['status', 'read', 'readAt', 'delivered', 'deliveredAt', 'reactions', 'deletedFor']))
       );
     }
@@ -1396,20 +1402,38 @@ service cloud.firestore {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return isValidDirectMsgCore(affected, isMessageSender(resource.data), isChatParticipant(chatId));
     }
-    function isValidGroupMsgCore(affected, gid, isPriv, allowMessageField) {
-      let isSenderUser = request.auth.uid == resource.data.senderId || request.auth.uid == resource.data.from;
-      return (
-        isValidMsgTextEdit(affected, isSenderUser, isPriv, allowMessageField) ||
+    function isValidGroupMsgCore(gid, allowMessageField) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let priv = isGroupModerator(gid);
+      return (!affected.hasAny(['deletedFor']) || priv || isSelfListToggle(resource.data, request.resource.data, 'deletedFor', 500)) &&
+             isValidOptionalReactions('reactions') && (
+        (
+          isMessageSender(resource.data) &&
+          affected.hasOnly([
+            'text', 'content', 'message', 'edited', 'isEdited', 'editedAt', 'updatedAt',
+            'isDeleted', 'deletedForEveryone', 'deletedAt', 'deletedFor', 'attachment',
+            'reactions', 'status', 'read', 'readAt', 'delivered', 'deliveredAt',
+            'readBy', 'isPinned', 'pinned', 'pinnedAt', 'pinnedBy'
+          ]) &&
+          (allowMessageField || !affected.hasAny(['message'])) &&
+          isValidMsgTextFields()
+        ) ||
         (
           (
             (
-              isPriv &&
+              priv &&
               affected.hasOnly([
                 'isPinned', 'pinned', 'pinnedAt', 'pinnedBy', 'isDeleted', 'deletedForEveryone',
                 'deletedAt', 'deletedFor', 'attachment', 'reactions', 'readBy', 'readAt',
                 'status', 'read', 'hasThread', 'threadRootId', 'replyCount', 'threadCount',
-                'lastReplyAt', 'threadLastReplyAt', 'threadLastReplySnippet', 'participantUids', 'updatedAt'
-              ])
+                'lastReplyAt', 'threadLastReplyAt', 'threadLastReplySnippet', 'participantUids', 'updatedAt',
+                'text', 'content', 'message'
+              ]) &&
+              (allowMessageField || !affected.hasAny(['message'])) &&
+              (!affected.hasAny(['text', 'content', 'message']) ||
+                (('isDeleted' in request.resource.data && request.resource.data.isDeleted == true) ||
+                 ('deletedForEveryone' in request.resource.data && request.resource.data.deletedForEveryone == true))) &&
+              optStr('text', 10000) && optStr('content', 10000) && optStr('message', 10000)
             ) ||
             (
               isGroupMember(gid) &&
@@ -1428,17 +1452,14 @@ service cloud.firestore {
     function isValidSubgroupMsgUpdate(groupId) {
       return isAuthenticated() &&
              areImmutableFieldsUnchanged(['senderId', 'from', 'createdAt', 'timestamp']) &&
-             isValidOptionalList('deletedFor', 500) &&
-             isValidOptionalReactions('reactions') &&
-             isValidGroupMsgCore(request.resource.data.diff(resource.data).affectedKeys(), groupId, isGroupAdmin(groupId), false);
+             isValidGroupMsgCore(groupId, false);
     }
     function isValidTopGroupMsgUpdate() {
-      let gid = resource.data.groupId;
       return isAuthenticated() &&
+             'groupId' in resource.data &&
+             resource.data.groupId is string &&
              areImmutableFieldsUnchanged(['from', 'senderId', 'groupId', 'createdAt', 'timestamp']) &&
-             isValidOptionalList('deletedFor', 500) &&
-             isValidOptionalReactions('reactions') &&
-             isValidGroupMsgCore(request.resource.data.diff(resource.data).affectedKeys(), gid, isGroupModerator(gid), true);
+             isValidGroupMsgCore(resource.data.groupId, true);
     }
     function isValidChatCreate(chatId) {
       let d = request.resource.data;
@@ -1470,29 +1491,31 @@ service cloud.firestore {
             (
               isCreatorOwner(resource.data) &&
               hasAnyOwnerField(d) &&
-              isValidGroupOwnerTransferField('creatorId') &&
-              isValidGroupOwnerTransferField('createdBy') &&
-              isValidGroupOwnerTransferField('creator')
+              isValidOwnerTransferField('creatorId') &&
+              isValidOwnerTransferField('createdBy') &&
+              isValidOwnerTransferField('creator') &&
+              isValidOwnerTransferField('ownerId')
             ) ||
             (
               isGroupAdmin(groupId) &&
-              areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator'])
+              areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId'])
             )
           ) &&
           isValidOptionalString('name', 1, 128) &&
           optStr('description', 1000) &&
           isValidOptionalList('members', 1000) &&
+          isValidOptionalList('memberIds', 1000) &&
           isValidOptionalList('admins', 100) &&
           isValidOptionalList('moderators', 100)
         ) ||
         (
           isGroupModerator(groupId) &&
-          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator']) &&
+          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId']) &&
           affected.hasOnly(['pinnedMessages', 'mutedMembers', 'settings', 'updatedAt'])
         ) ||
         (
           isGroupMember(groupId) &&
-          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator']) &&
+          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId']) &&
           affected.hasOnly(['lastMessage', 'lastMessageTime', 'lastSender', 'updatedAt']) &&
           optStr('lastMessage', 10000) &&
           optStr('lastSender', 128)
@@ -1501,7 +1524,7 @@ service cloud.firestore {
           (!('privacy' in resource.data) || resource.data.privacy != 'private') &&
           (!('approval' in resource.data) || resource.data.approval != 'admin') &&
           (!('suspendedMembers' in resource.data) || !(resource.data.suspendedMembers is list) || !(request.auth.uid in resource.data.suspendedMembers)) &&
-          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'admins', 'moderators', 'roles', 'privacy', 'approval', 'suspendedMembers']) &&
+          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId', 'admins', 'moderators', 'roles', 'privacy', 'approval', 'suspendedMembers']) &&
           affected.hasOnly(['members', 'updatedAt']) &&
           (!affected.hasAny(['updatedAt']) || isValidTimestampOrNumber(d.updatedAt)) &&
           isSelfListToggle(resource.data, d, 'members', 1000)
@@ -1510,7 +1533,7 @@ service cloud.firestore {
           'members' in resource.data &&
           resource.data.members is list &&
           request.auth.uid in resource.data.members &&
-          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'roles', 'privacy', 'approval', 'suspendedMembers']) &&
+          areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId', 'roles', 'privacy', 'approval', 'suspendedMembers']) &&
           affected.hasOnly(['members', 'admins', 'moderators', 'updatedAt']) &&
           (!affected.hasAny(['updatedAt']) || isValidTimestampOrNumber(d.updatedAt)) &&
           isSelfListToggle(resource.data, d, 'members', 1000) &&
@@ -1523,9 +1546,10 @@ service cloud.firestore {
     function isValidPostEngagementUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return areImmutableFieldsUnchanged(['authorId', 'createdAt', 'channelId', 'text', 'content', 'image', 'imageUrl', 'mediaUrl', 'authorName', 'type']) &&
-             affected.hasOnly(['views', 'likes', 'tipsTotal']) &&
+             affected.hasOnly(['views', 'likes', 'tipsTotal', 'reactions']) &&
              isStatusCounterPlusOne('views', affected) &&
              (!affected.hasAny(['tipsTotal']) || (request.resource.data.tipsTotal is number && request.resource.data.tipsTotal >= resource.data.get('tipsTotal', 0))) &&
+             isValidOptionalReactions('reactions') &&
              (!affected.hasAny(['likes']) ||
               isStatusCounterPlusMinusOne('likes', affected) ||
               isSelfListToggle(resource.data, request.resource.data, 'likes', 10000));
@@ -1576,20 +1600,21 @@ service cloud.firestore {
                        isValidUserPeerToggleUpdate(uid);
       match /{devColl}/{deviceId} {
         allow read: if devColl in ['linkedDevices', 'devices'] && isOwner(uid);
-        allow create: if devColl in ['linkedDevices', 'devices'] && isOwner(uid) && isValidLinkedDevice(request.resource.data);
-        allow update: if devColl in ['linkedDevices', 'devices'] &&
-                         isOwner(uid) &&
-                         (!('linkedAt' in resource.data) || !('linkedAt' in request.resource.data) || request.resource.data.linkedAt == resource.data.linkedAt) &&
-                         isValidLinkedDevice(request.resource.data);
-        allow delete: if devColl in ['linkedDevices', 'devices'] && isOwner(uid);
+        allow write: if devColl in ['linkedDevices', 'devices'] && isOwner(uid) && (
+          request.resource == null || (
+            (resource == null || !('linkedAt' in resource.data) || !('linkedAt' in request.resource.data) || request.resource.data.linkedAt == resource.data.linkedAt) &&
+            isValidLinkedDevice(request.resource.data)
+          )
+        );
       }
       match /authorized_extensions/{extensionId} {
         allow read: if isOwner(uid);
-        allow create: if isOwner(uid) && isValidAuthorizedExtension(request.resource.data, extensionId);
-        allow update: if isOwner(uid) &&
-                         areImmutableFieldsUnchanged(['extensionId', 'createdAt']) &&
-                         isValidAuthorizedExtension(request.resource.data, extensionId);
-        allow delete: if isOwner(uid);
+        allow write: if isOwner(uid) && (
+          request.resource == null || (
+            (resource == null || areImmutableFieldsUnchanged(['extensionId', 'createdAt'])) &&
+            isValidAuthorizedExtension(request.resource.data, extensionId)
+          )
+        );
       }
       match /notifications/{notifId} {
         allow read: if isOwner(uid);
@@ -1614,16 +1639,49 @@ service cloud.firestore {
         allow read, write: if isOwner(uid);
       }
     }
+    function isMsgReactionOwner(reactionId, data) {
+      return data != null &&
+             (!('userId' in data) || data.userId == null || data.userId == request.auth.uid) &&
+             (!('uid' in data) || data.uid == null || data.uid == request.auth.uid) &&
+             (
+               reactionId == request.auth.uid ||
+               (reactionId.size() > request.auth.uid.size() && reactionId[0:request.auth.uid.size() + 1] == request.auth.uid + '_') ||
+               ('userId' in data && data.userId == request.auth.uid) ||
+               ('uid' in data && data.uid == request.auth.uid)
+             );
+    }
+    function isValidMsgReactionWrite(reactionId) {
+      let d = request.resource.data;
+      return isAuthenticated() &&
+             d.keys().hasOnly(['userId', 'uid', 'reaction', 'emoji', 'key', 'type', 'username', 'createdAt', 'updatedAt']) &&
+             isMsgReactionOwner(reactionId, d) &&
+             optStr('reaction', 50) &&
+             optStr('emoji', 32) &&
+             optStr('key', 50) &&
+             optStr('type', 50) &&
+             optStr('username', 100) &&
+             optTs('createdAt') &&
+             optTs('updatedAt');
+    }
     match /messages/{messageId} {
-      allow read: if isAuthenticated() && (
-        resource.data.to == request.auth.uid ||
-        resource.data.from == request.auth.uid ||
-        ('receiverId' in resource.data && resource.data.receiverId == request.auth.uid) ||
-        ('senderId' in resource.data && resource.data.senderId == request.auth.uid)
-      );
+      allow read: if isAuthenticated() && isMessageParticipant(resource.data);
       allow create: if isAuthenticated() && isValidMessageCreate(request.resource.data);
       allow update: if isValidDirectMessageUpdate();
-      allow delete: if isAuthenticated() && isMessageSender(resource.data);
+      allow delete: if isAuthenticated() && resource != null && (
+        isMessageSender(resource.data) ||
+        (isMessageRecipient(resource.data) && isMessageDeliveredOrExpired(resource.data))
+      );
+      match /reactions/{reactionId} {
+        allow read: if isAuthenticated() &&
+                       exists(/databases/$(database)/documents/messages/$(messageId)) &&
+                       isMessageParticipant(get(/databases/$(database)/documents/messages/$(messageId)).data);
+        allow write: if isAuthenticated() &&
+                        exists(/databases/$(database)/documents/messages/$(messageId)) &&
+                        isMessageParticipant(get(/databases/$(database)/documents/messages/$(messageId)).data) && (
+                          (request.resource == null && isMsgReactionOwner(reactionId, resource.data)) ||
+                          (request.resource != null && (resource == null || (isMsgReactionOwner(reactionId, resource.data) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']))) && isValidMsgReactionWrite(reactionId))
+                        );
+      }
     }
     match /chats/{chatId} {
       allow get: if isAuthenticated() && (isChatParticipant(chatId) || !resourceExists());
@@ -1642,12 +1700,21 @@ service cloud.firestore {
                        optStr('lastSender', 128) &&
                        (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt)) &&
                        (!('lastMessageTime' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.lastMessageTime));
-      allow delete: if isAuthenticated() && (resource.data.creatorId == request.auth.uid || resource.data.userId == request.auth.uid);
+      allow delete: if isAuthenticated() && (
+        ('creatorId' in resource.data && resource.data.creatorId == request.auth.uid) ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid)
+      );
       match /messages/{messageId} {
         allow read: if isAuthenticated() && (isChatParticipant(chatId) || isMessageParticipant(resource.data));
         allow create: if isAuthenticated() && isChatParticipant(chatId) && isValidMessageCreate(request.resource.data);
         allow update: if isValidChatSubMessageUpdate(chatId);
-        allow delete: if isAuthenticated() && isChatParticipant(chatId) && isMessageSender(resource.data);
+        allow delete: if isAuthenticated() && resource != null && isChatParticipant(chatId) && (
+          isMessageSender(resource.data) ||
+          (
+            (isMessageRecipient(resource.data) || ((!('to' in resource.data) || resource.data.to == null) && (!('receiverId' in resource.data) || resource.data.receiverId == null))) &&
+            isMessageDeliveredOrExpired(resource.data)
+          )
+        );
       }
       match /threads/{threadId} {
         allow read: if isAuthenticated() && (isChatParticipant(chatId) || !resourceExists());
@@ -1659,7 +1726,10 @@ service cloud.firestore {
                          areImmutableFieldsUnchanged(['creatorId', 'userId', 'createdAt']) &&
                          optStr('title', 200) &&
                          optStr('summaryText', 15000);
-        allow delete: if isAuthenticated() && (resource.data.creatorId == request.auth.uid || resource.data.userId == request.auth.uid);
+        allow delete: if isAuthenticated() && (
+        ('creatorId' in resource.data && resource.data.creatorId == request.auth.uid) ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid)
+      );
         function isChatThreadMsgAuthor(d) {
           return ('senderId' in d && d.senderId == request.auth.uid) ||
                  ('userId' in d && d.userId == request.auth.uid) ||
@@ -1668,14 +1738,13 @@ service cloud.firestore {
         }
         match /messages/{msgId} {
           allow read: if isAuthenticated() && isChatParticipant(chatId);
-          allow create: if isAuthenticated() && isChatParticipant(chatId) && isValidThreadMessage(request.resource.data);
-          allow update: if isAuthenticated() && isChatParticipant(chatId) && (
+          allow create, update: if isAuthenticated() && isChatParticipant(chatId) && (
             (
-              isChatThreadMsgAuthor(resource.data) &&
-              areImmutableFieldsUnchanged(['senderId', 'userId', 'from', 'authorId', 'createdAt']) &&
+              (resource == null || (isChatThreadMsgAuthor(resource.data) && areImmutableFieldsUnchanged(['senderId', 'userId', 'from', 'authorId', 'createdAt']))) &&
               isValidThreadMessage(request.resource.data)
             ) ||
             (
+              resource != null &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'deletedFor']) &&
               isValidOptionalReactions('reactions') &&
               isValidOptionalList('deletedFor', 500)
@@ -1700,90 +1769,104 @@ service cloud.firestore {
         ('creatorId' in resource.data && resource.data.creatorId == request.auth.uid) ||
         ('userId' in resource.data && resource.data.userId == request.auth.uid)
       );
-      allow create: if isThreadAuthorized(threadId) &&
-                       hasOnlyAllowedFields(['threadId', 'creatorId', 'userId', 'summaryText', 'isMerged', 'mergedAt', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       (!('creatorId' in request.resource.data) || request.resource.data.creatorId == request.auth.uid) &&
-                       (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
-                       optStr('threadId', 128) &&
-                       (!('threadId' in request.resource.data) || request.resource.data.threadId == threadId) &&
-                       optStr('summaryText', 15000) &&
-                       (!('isMerged' in request.resource.data) || request.resource.data.isMerged is bool) &&
-                       isValidOptionalList('participantUids', 500) &&
-                       (!('mergedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.mergedAt)) &&
-                       (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                       (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-      allow update: if isThreadAuthorized(threadId) &&
-                       hasOnlyAllowedFields(['threadId', 'creatorId', 'userId', 'summaryText', 'isMerged', 'mergedAt', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       areImmutableFieldsUnchanged(['creatorId', 'userId', 'threadId', 'createdAt']) &&
-                       optStr('summaryText', 15000) &&
-                       (!('isMerged' in request.resource.data) || request.resource.data.isMerged is bool) &&
-                       isValidOptionalList('participantUids', 500) &&
-                       (!('mergedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.mergedAt)) &&
-                       (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-      allow delete: if isThreadAuthorized(threadId) && (
-        ('creatorId' in resource.data && resource.data.creatorId == request.auth.uid) ||
-        ('userId' in resource.data && resource.data.userId == request.auth.uid)
+      allow write: if isThreadAuthorized(threadId) && (
+        (
+          request.resource == null && resource != null && (
+            ('creatorId' in resource.data && resource.data.creatorId == request.auth.uid) ||
+            ('userId' in resource.data && resource.data.userId == request.auth.uid)
+          )
+        ) ||
+        (
+          request.resource != null &&
+          hasOnlyAllowedFields(['threadId', 'creatorId', 'userId', 'summaryText', 'isMerged', 'mergedAt', 'participantUids', 'createdAt', 'updatedAt']) &&
+          optStr('summaryText', 15000) &&
+          (!('isMerged' in request.resource.data) || request.resource.data.isMerged is bool) &&
+          isValidOptionalList('participantUids', 500) &&
+          (!('mergedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.mergedAt)) &&
+          (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt)) && (
+            (
+              resource == null &&
+              (!('creatorId' in request.resource.data) || request.resource.data.creatorId == request.auth.uid) &&
+              (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
+              optStr('threadId', 128) &&
+              (!('threadId' in request.resource.data) || request.resource.data.threadId == threadId) &&
+              (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt))
+            ) ||
+            (resource != null && areImmutableFieldsUnchanged(['creatorId', 'userId', 'threadId', 'createdAt']))
+          )
+        )
       );
       match /replies/{replyId} {
         allow read: if isThreadAuthorized(threadId);
-        allow create: if isThreadAuthorized(threadId) &&
-                         hasOnlyAllowedFields(['threadId', 'senderUid', 'senderId', 'authorId', 'userId', 'senderName', 'senderAvatar', 'text', 'isE2EE', 'createdAt', 'updatedAt']) &&
-                         (
-                           ('senderUid' in request.resource.data && request.resource.data.senderUid == request.auth.uid) ||
-                           ('senderId' in request.resource.data && request.resource.data.senderId == request.auth.uid) ||
-                           ('authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid) ||
-                           ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
-                         ) &&
-                         (!('senderUid' in request.resource.data) || request.resource.data.senderUid == request.auth.uid) &&
-                         (!('senderId' in request.resource.data) || request.resource.data.senderId == request.auth.uid) &&
-                         (!('authorId' in request.resource.data) || request.resource.data.authorId == request.auth.uid) &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
-                         (!('threadId' in request.resource.data) || request.resource.data.threadId == threadId) &&
-                         validStringLength('text', 1, 10000) &&
-                         optStr('threadId', 128) &&
-                         optStr('senderName', 100) &&
-                         isValidOptionalUrl('senderAvatar') &&
-                         (!('isE2EE' in request.resource.data) || request.resource.data.isE2EE is bool) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-        allow update: if isThreadAuthorized(threadId) &&
-                         (
-                           ('senderUid' in resource.data && resource.data.senderUid == request.auth.uid) ||
-                           ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
-                           ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
-                           ('userId' in resource.data && resource.data.userId == request.auth.uid)
-                         ) &&
-                         hasOnlyAllowedFields(['threadId', 'senderUid', 'senderId', 'authorId', 'userId', 'senderName', 'senderAvatar', 'text', 'isE2EE', 'createdAt', 'updatedAt']) &&
-                         areImmutableFieldsUnchanged(['senderUid', 'senderId', 'authorId', 'userId', 'threadId', 'createdAt']) &&
-                         validStringLength('text', 1, 10000) &&
-                         optStr('senderName', 100) &&
-                         isValidOptionalUrl('senderAvatar') &&
-                         (!('isE2EE' in request.resource.data) || request.resource.data.isE2EE is bool) &&
-                         (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-        allow delete: if isThreadAuthorized(threadId) && (
-          ('senderUid' in resource.data && resource.data.senderUid == request.auth.uid) ||
-          ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
-          ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
-          ('userId' in resource.data && resource.data.userId == request.auth.uid)
+        allow write: if isThreadAuthorized(threadId) && (
+          (
+            request.resource == null && resource != null && (
+              ('senderUid' in resource.data && resource.data.senderUid == request.auth.uid) ||
+              ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
+              ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
+              ('userId' in resource.data && resource.data.userId == request.auth.uid)
+            )
+          ) ||
+          (
+            request.resource != null &&
+            hasOnlyAllowedFields(['threadId', 'senderUid', 'senderId', 'authorId', 'userId', 'senderName', 'senderAvatar', 'text', 'isE2EE', 'createdAt', 'updatedAt']) &&
+            validStringLength('text', 1, 10000) &&
+            optStr('senderName', 100) &&
+            isValidOptionalUrl('senderAvatar') &&
+            (!('isE2EE' in request.resource.data) || request.resource.data.isE2EE is bool) &&
+            (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt)) && (
+              (
+                resource == null &&
+                (
+                  ('senderUid' in request.resource.data && request.resource.data.senderUid == request.auth.uid) ||
+                  ('senderId' in request.resource.data && request.resource.data.senderId == request.auth.uid) ||
+                  ('authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid) ||
+                  ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
+                ) &&
+                (!('senderUid' in request.resource.data) || request.resource.data.senderUid == request.auth.uid) &&
+                (!('senderId' in request.resource.data) || request.resource.data.senderId == request.auth.uid) &&
+                (!('authorId' in request.resource.data) || request.resource.data.authorId == request.auth.uid) &&
+                (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
+                (!('threadId' in request.resource.data) || request.resource.data.threadId == threadId) &&
+                optStr('threadId', 128) &&
+                (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt))
+              ) ||
+              (
+                resource != null &&
+                (
+                  ('senderUid' in resource.data && resource.data.senderUid == request.auth.uid) ||
+                  ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
+                  ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
+                  ('userId' in resource.data && resource.data.userId == request.auth.uid)
+                ) &&
+                areImmutableFieldsUnchanged(['senderUid', 'senderId', 'authorId', 'userId', 'threadId', 'createdAt'])
+              )
+            )
+          )
         );
       }
     }
     match /groups/{groupId} {
       allow get: if isAuthenticated() && (!resourceExists() || isGroupDocParticipant(resource.data) || ('privacy' in resource.data && resource.data.privacy == 'public'));
       allow list: if isAuthenticated() && (
-        request.auth.uid in resource.data.members ||
-        request.auth.uid in resource.data.admins ||
-        request.auth.uid in resource.data.moderators ||
-        resource.data.creatorId == request.auth.uid ||
-        resource.data.createdBy == request.auth.uid ||
-        resource.data.creator == request.auth.uid
+        ('members' in resource.data && resource.data.members is list && request.auth.uid in resource.data.members) ||
+        ('memberIds' in resource.data && resource.data.memberIds is list && request.auth.uid in resource.data.memberIds) ||
+        ('admins' in resource.data && resource.data.admins is list && request.auth.uid in resource.data.admins) ||
+        ('moderators' in resource.data && resource.data.moderators is list && request.auth.uid in resource.data.moderators) ||
+        ('creatorId' in resource.data && resource.data.creatorId == request.auth.uid) ||
+        ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid) ||
+        ('creator' in resource.data && resource.data.creator == request.auth.uid) ||
+        ('ownerId' in resource.data && resource.data.ownerId == request.auth.uid) ||
+        ('privacy' in resource.data && resource.data.privacy == 'public')
       );
       allow create: if isAuthenticated() &&
                        isCreatorOwner(request.resource.data) &&
                        validStringLength('name', 1, 128) &&
                        optStr('description', 1000) &&
-                       isValidList(request.resource.data.members, 1000) &&
-                       isValidList(request.resource.data.admins, 100);
+                       isValidOptionalList('members', 1000) &&
+                       isValidOptionalList('memberIds', 1000) &&
+                       isValidOptionalList('admins', 100) &&
+                       isValidOptionalList('moderators', 100);
       allow update: if isValidGroupUpdate(groupId);
       allow delete: if isCreatorOwner(resource.data);
       match /messages/{messageId} {
@@ -1791,44 +1874,63 @@ service cloud.firestore {
         allow create: if isGroupMember(groupId) && isValidGroupMessage(request.resource.data);
         allow update: if isValidSubgroupMsgUpdate(groupId);
         allow delete: if isAuthenticated() && (
-          request.auth.uid == resource.data.senderId ||
-          request.auth.uid == resource.data.from ||
-          isGroupAdmin(groupId)
+          isMessageSender(resource.data) ||
+          isGroupModerator(groupId)
         );
+        match /reactions/{reactionId} {
+          allow read: if isGroupMember(groupId);
+          allow write: if isGroupMember(groupId) && (
+                          (request.resource == null && isMsgReactionOwner(reactionId, resource.data)) ||
+                          (request.resource != null && exists(/databases/$(database)/documents/groups/$(groupId)/messages/$(messageId)) && (resource == null || (isMsgReactionOwner(reactionId, resource.data) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']))) && isValidMsgReactionWrite(reactionId))
+                        );
+        }
       }
       match /documents/{documentId} {
         allow read: if isAuthenticated() && isGroupMember(groupId);
-        allow create: if isAuthenticated() && isGroupMember(groupId) && request.resource.data.uploadedBy == request.auth.uid;
-        allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.uploadedBy || isGroupAdmin(groupId));
+        allow create: if isAuthenticated() && isGroupMember(groupId) && 'uploadedBy' in request.resource.data && request.resource.data.uploadedBy == request.auth.uid;
+        allow update, delete: if isAuthenticated() && (('uploadedBy' in resource.data && request.auth.uid == resource.data.uploadedBy) || isGroupAdmin(groupId));
       }
       match /sharedMedia/{mediaId} {
         allow read: if isAuthenticated() && isGroupMember(groupId);
-        allow create: if isAuthenticated() && isGroupMember(groupId) && request.resource.data.senderId == request.auth.uid;
-        allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.senderId || isGroupAdmin(groupId));
+        allow create: if isAuthenticated() && isGroupMember(groupId) && 'senderId' in request.resource.data && request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if isAuthenticated() && (('senderId' in resource.data && request.auth.uid == resource.data.senderId) || isGroupAdmin(groupId));
       }
     }
     match /groupMessages/{messageId} {
-      allow read: if isAuthenticated() && isGroupMember(resource.data.groupId);
+      allow read: if isAuthenticated() && 'groupId' in resource.data && isGroupMember(resource.data.groupId);
       allow create: if isAuthenticated() &&
+                       'groupId' in request.resource.data &&
                        request.resource.data.groupId is string &&
                        isGroupMember(request.resource.data.groupId) &&
                        isValidGroupMessage(request.resource.data);
       allow update: if isValidTopGroupMsgUpdate();
       allow delete: if isAuthenticated() && (
-        request.auth.uid == resource.data.from ||
-        request.auth.uid == resource.data.senderId ||
-        isGroupModerator(resource.data.groupId)
+        isMessageSender(resource.data) ||
+        ('groupId' in resource.data && isGroupModerator(resource.data.groupId))
       );
+      match /reactions/{reactionId} {
+        allow read: if isAuthenticated() &&
+                       exists(/databases/$(database)/documents/groupMessages/$(messageId)) &&
+                       'groupId' in get(/databases/$(database)/documents/groupMessages/$(messageId)).data &&
+                       isGroupMember(get(/databases/$(database)/documents/groupMessages/$(messageId)).data.groupId);
+        allow write: if isAuthenticated() &&
+                        exists(/databases/$(database)/documents/groupMessages/$(messageId)) &&
+                        'groupId' in get(/databases/$(database)/documents/groupMessages/$(messageId)).data &&
+                        isGroupMember(get(/databases/$(database)/documents/groupMessages/$(messageId)).data.groupId) && (
+                          (request.resource == null && isMsgReactionOwner(reactionId, resource.data)) ||
+                          (request.resource != null && (resource == null || (isMsgReactionOwner(reactionId, resource.data) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']))) && isValidMsgReactionWrite(reactionId))
+                        );
+      }
     }
     match /chatRequests/{requestId} {
       allow read: if isAuthenticated() && (
-        request.auth.uid == resource.data.from ||
-        request.auth.uid == resource.data.to
+        ('from' in resource.data && request.auth.uid == resource.data.from) ||
+        ('to' in resource.data && request.auth.uid == resource.data.to)
       );
-      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.from;
+      allow create: if isAuthenticated() && 'from' in request.resource.data && request.auth.uid == request.resource.data.from;
       allow update, delete: if isAuthenticated() && (
-        request.auth.uid == resource.data.from ||
-        request.auth.uid == resource.data.to
+        ('from' in resource.data && request.auth.uid == resource.data.from) ||
+        ('to' in resource.data && request.auth.uid == resource.data.to)
       );
     }
     function isValidGroupJoinRequest(data) {
@@ -1847,17 +1949,12 @@ service cloud.firestore {
     match /groupInvites/{inviteCode} {
       allow get: if isAuthenticated();
       allow list: if isAuthenticated() && 'createdBy' in resource.data && resource.data.createdBy == request.auth.uid;
-      allow create: if isAuthenticated() &&
-                       isValidGroupInvite(request.resource.data, inviteCode) &&
-                       isGroupAdmin(request.resource.data.groupId) &&
-                       request.resource.data.createdBy == request.auth.uid;
-      allow update: if isAuthenticated() &&
-                       resource != null &&
-                       isValidGroupInvite(request.resource.data, inviteCode) &&
-                       'groupId' in resource.data &&
-                       isGroupAdmin(resource.data.groupId) &&
-                       isGroupAdmin(request.resource.data.groupId) &&
-                       areImmutableFieldsUnchanged(['groupId', 'inviteCode', 'createdBy']);
+      allow create, update: if isAuthenticated() &&
+                               isValidGroupInvite(request.resource.data, inviteCode) &&
+                               isGroupAdmin(request.resource.data.groupId) && (
+                                 (resource == null && request.resource.data.createdBy == request.auth.uid) ||
+                                 (resource != null && 'groupId' in resource.data && isGroupAdmin(resource.data.groupId) && areImmutableFieldsUnchanged(['groupId', 'inviteCode', 'createdBy', 'createdAt']))
+                               );
       allow delete: if isAuthenticated() && (
         ('groupId' in resource.data && isGroupAdmin(resource.data.groupId)) ||
         ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid)
@@ -1866,25 +1963,21 @@ service cloud.firestore {
     match /{reqColl}/{requestId} {
       allow read: if reqColl in ['groupJoinRequests', 'joinRequests'] &&
                      isAuthenticated() && (
-                       request.auth.uid == resource.data.userId ||
+                       ('userId' in resource.data && request.auth.uid == resource.data.userId) ||
                        ('groupId' in resource.data && isGroupAdmin(resource.data.groupId))
                      );
-      allow create: if reqColl in ['groupJoinRequests', 'joinRequests'] &&
-                       isAuthenticated() &&
-                       isValidGroupJoinRequest(request.resource.data) &&
-                       request.resource.data.userId == request.auth.uid &&
-                       (!('status' in request.resource.data) || request.resource.data.status == 'pending');
-      allow update: if reqColl in ['groupJoinRequests', 'joinRequests'] &&
-                       isAuthenticated() &&
-                       resource != null &&
-                       isValidGroupJoinRequest(request.resource.data) &&
-                       areImmutableFieldsUnchanged(['groupId', 'userId', 'requestedAt', 'createdAt']) && (
-                         ('groupId' in resource.data && isGroupAdmin(resource.data.groupId) && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'accepted', 'declined'])) ||
-                         (request.auth.uid == resource.data.userId && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'cancelled']))
-                       );
+      allow create, update: if reqColl in ['groupJoinRequests', 'joinRequests'] &&
+                               isAuthenticated() &&
+                               isValidGroupJoinRequest(request.resource.data) && (
+                                 (resource == null && request.resource.data.userId == request.auth.uid && (!('status' in request.resource.data) || request.resource.data.status == 'pending')) ||
+                                 (resource != null && areImmutableFieldsUnchanged(['groupId', 'userId', 'requestedAt', 'createdAt']) && (
+                                   ('groupId' in resource.data && isGroupAdmin(resource.data.groupId) && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'accepted', 'declined'])) ||
+                                   ('userId' in resource.data && request.auth.uid == resource.data.userId && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'cancelled']))
+                                 ))
+                               );
       allow delete: if reqColl in ['groupJoinRequests', 'joinRequests'] &&
                        isAuthenticated() && (
-                         request.auth.uid == resource.data.userId ||
+                         ('userId' in resource.data && request.auth.uid == resource.data.userId) ||
                          ('groupId' in resource.data && isGroupAdmin(resource.data.groupId))
                        );
     }
@@ -1930,8 +2023,7 @@ service cloud.firestore {
       );
       match /pollVotes/{voteId} {
         function isValidPollVoteCommon() {
-          return isPollGroupMember(pollId) &&
-                 voteId == request.auth.uid &&
+          return voteId == request.auth.uid &&
                  exists(/databases/$(database)/documents/groupPolls/$(pollId)) &&
                  (!('closed' in get(/databases/$(database)/documents/groupPolls/$(pollId)).data) ||
                   get(/databases/$(database)/documents/groupPolls/$(pollId)).data.closed == false) &&
@@ -1942,22 +2034,20 @@ service cloud.firestore {
                  optTs('updatedAt');
         }
         allow read: if isPollGroupMember(pollId);
-        allow create: if isValidPollVoteCommon() &&
-                         request.resource.data.userId == request.auth.uid &&
-                         optTs('createdAt');
-        allow update: if isValidPollVoteCommon() &&
-                         resource.data.userId == request.auth.uid &&
-                         areImmutableFieldsUnchanged(['userId', 'createdAt']);
-        allow delete: if isPollGroupMember(pollId) && request.auth.uid == resource.data.userId;
+        allow write: if isPollGroupMember(pollId) && (
+          (request.resource == null && 'userId' in resource.data && request.auth.uid == resource.data.userId) ||
+          (request.resource != null && isValidPollVoteCommon() && (
+            (resource == null && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid && optTs('createdAt')) ||
+            (resource != null && 'userId' in resource.data && resource.data.userId == request.auth.uid && areImmutableFieldsUnchanged(['userId', 'createdAt']))
+          ))
+        );
       }
     }
     match /groupWarRooms/{roomId} {
       allow get: if isWarRoomMember(roomId);
-      allow create: if isWarRoomMember(roomId) && isValidWarRoom(request.resource.data);
-      allow update: if isWarRoomMember(roomId) &&
-                       areImmutableFieldsUnchanged(['groupId', 'createdAt']) &&
-                       (!('isDestructed' in resource.data) || resource.data.isDestructed != true) &&
-                       isValidWarRoom(request.resource.data);
+      allow create, update: if isWarRoomMember(roomId) &&
+                               (resource == null || (areImmutableFieldsUnchanged(['groupId', 'createdAt']) && (!('isDestructed' in resource.data) || resource.data.isDestructed != true))) &&
+                               isValidWarRoom(request.resource.data);
     }
     match /pinnedMatrices/{chatId} {
       allow get: if isAuthenticated() && (isGroupMember(chatId) || isChatParticipant(chatId));
@@ -1976,20 +2066,22 @@ service cloud.firestore {
     }
     match /{statusColl}/{statusId} {
       allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
-      allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isValidStatusStoryCreate(request.resource.data);
+      allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isValidStatusStoryCreate(request.resource.data) && isValidStatusInitialBounds(request.resource.data);
       allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isValidStatusUpdate();
       allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && canDeleteStatusDoc();
       match /views/{viewId} {
         allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
-        allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isValidStatusViewWrite(viewId);
-        allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusViewOwner(viewId) && areImmutableFieldsUnchanged(['uid', 'viewerId', 'userId', 'createdAt']) && isValidStatusViewWrite(viewId);
-        allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusViewOwner(viewId);
+        allow write: if statusColl in ['statuses', 'status', 'status_updates'] && (
+          (request.resource == null && isAuthenticated() && isStatusViewOwner(viewId)) ||
+          (request.resource != null && (resource == null || (isStatusViewOwner(viewId) && areImmutableFieldsUnchanged(['uid', 'viewerId', 'userId', 'createdAt']))) && isValidStatusViewWrite(viewId))
+        );
       }
       match /reactions/{reactionId} {
         allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
-        allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isValidStatusReactionWrite(reactionId);
-        allow update: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']) && isValidStatusReactionWrite(reactionId);
-        allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isStatusReactionOwner(reactionId);
+        allow write: if statusColl in ['statuses', 'status', 'status_updates'] && (
+          (request.resource == null && isAuthenticated() && isStatusReactionOwner(reactionId)) ||
+          (request.resource != null && (resource == null || (isStatusReactionOwner(reactionId) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']))) && isValidStatusReactionWrite(reactionId))
+        );
       }
     }
     match /status_moods/{statusId} {
@@ -2010,7 +2102,7 @@ service cloud.firestore {
                data.palette in ['hype', 'chill', 'electric', 'warm'] &&
                (!('particleStyle' in data) || data.particleStyle in ['aurora', 'fireflies', 'glitch-shards']) &&
                (!('username' in data) || data.username == null || (data.username is string && data.username.size() <= 100)) &&
-               (!('profilePic' in data) || data.profilePic == null || (data.profilePic is string && data.profilePic.size() <= 150000)) &&
+               (!('profilePic' in data) || isValidStatusAvatar(data.profilePic)) &&
                (!('caption' in data) || data.caption == null || (data.caption is string && data.caption.size() <= 300)) &&
                (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 60)) &&
                (!('moodTimeline' in data) || (data.moodTimeline is list && data.moodTimeline.size() <= 60)) &&
@@ -2023,18 +2115,18 @@ service cloud.firestore {
                (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
       }
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidMoodCreate(request.resource.data);
-      allow update: if isAuthenticated() && (
+      allow create, update: if isAuthenticated() && (
         (
-          isMoodOwner(resource.data) &&
-          areImmutableFieldsUnchanged(['statusId', 'id', 'userId', 'createdAt', 'createdAtMs']) &&
+          (resource == null || (isMoodOwner(resource.data) && areImmutableFieldsUnchanged(['statusId', 'id', 'userId', 'createdAt', 'createdAtMs']))) &&
           isValidMoodCreate(request.resource.data)
         ) ||
         (
+          resource != null &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vibeReplies']) &&
           request.resource.data.vibeReplies is list &&
           request.resource.data.vibeReplies.size() <= 50 &&
-          (!('vibeReplies' in resource.data) || request.resource.data.vibeReplies.size() >= resource.data.vibeReplies.size())
+          (!('vibeReplies' in resource.data) || resource.data.vibeReplies == null ||
+           (resource.data.vibeReplies is list && request.resource.data.vibeReplies.size() >= resource.data.vibeReplies.size()))
         )
       );
       allow delete: if isMoodOwner(resource.data);
@@ -2075,63 +2167,69 @@ service cloud.firestore {
           )
         ));
       }
-      allow read: if true;
-      allow create: if isAuthenticated() && isValidReel(request.resource.data);
-      allow update: if isAuthenticated() && (
-        (
-          isReelOwner(resource.data) &&
-          areImmutableFieldsUnchanged(['authorId', 'authorUid', 'userId', 'createdAt']) &&
-          isValidReel(request.resource.data)
-        ) ||
-        isValidReelEngagementUpdate()
-      );
-      allow delete: if isReelOwner(resource.data);
+      allow read, create, update, delete: if isSuperAdmin();
       match /comments/{commentId} {
-        allow read: if true;
-        allow create: if isAuthenticated() &&
-                         hasOnlyAllowedFields(['authorId', 'userId', 'authorName', 'authorPic', 'text', 'likes', 'likesCount', 'likedBy', 'createdAt', 'updatedAt']) &&
-                         (
-                           ('authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid) ||
-                           ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
-                         ) &&
-                         (!('authorId' in request.resource.data) || request.resource.data.authorId == null || request.resource.data.authorId == request.auth.uid) &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid) &&
-                         validStringLength('text', 1, 1000) &&
-                         optStr('authorName', 100) &&
-                         isValidOptionalUrl('authorPic') &&
-                         isValidOptionalList('likedBy', 10000) &&
-                         (!('likesCount' in request.resource.data) || (request.resource.data.likesCount is number && request.resource.data.likesCount >= 0)) &&
-                         (!('likes' in request.resource.data) || request.resource.data.likes == null || (request.resource.data.likes is number && request.resource.data.likes >= 0) || isValidList(request.resource.data.likes, 10000)) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-        allow update: if isValidReelCommentUpdate();
-        allow delete: if isAuthenticated() && (
-          (
-            ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
-            ('userId' in resource.data && resource.data.userId == request.auth.uid)
-          ) &&
-          (!('authorId' in resource.data) || resource.data.authorId == null || resource.data.authorId == request.auth.uid) &&
-          (!('userId' in resource.data) || resource.data.userId == null || resource.data.userId == request.auth.uid)
-        );
+        allow read, create, update, delete: if isSuperAdmin();
       }
       match /likes/{likeId} {
-        allow read: if true;
-        allow create: if isAuthenticated() &&
-                         likeId == request.auth.uid &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
-                         hasOnlyAllowedFields(['userId', 'createdAt', 'timestamp']) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp));
-        allow delete: if isAuthenticated() && (likeId == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid));
-      }
-      match /prediction_bets/{betId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
-        allow update: if isAuthenticated() && request.auth.uid == resource.data.userId && areImmutableFieldsUnchanged(['userId', 'createdAt']);
+        allow read, write: if isSuperAdmin();
       }
     }
-    match /reels_waitlist/{docId} {
-      allow create: if true;
+    match /reels_waitlist/{waitId} {
+      function isValidReelsWaitlistCreate(data, waitId) {
+        return hasOnlyAllowedFields([
+                 'uid', 'email', 'username', 'displayName', 'queueNumber', 'note',
+                 'status', 'reserveGranted', 'specialReserve',
+                 'emailSent', 'emailSentAt', 'createdAt', 'updatedAt'
+               ]) &&
+               'uid' in data &&
+               data.uid is string &&
+               data.uid == request.auth.uid &&
+               data.uid == waitId &&
+               validStringLength('email', 1, 254) &&
+               'status' in data &&
+               data.status is string &&
+               data.status == 'waiting' &&
+               (!('reserveGranted' in data) || data.reserveGranted == false) &&
+               (!('specialReserve' in data) || data.specialReserve == false) &&
+               optStr('username', 100) &&
+               optStr('displayName', 100) &&
+               optStr('note', 1000) &&
+               (!('queueNumber' in data) || data.queueNumber == null || (data.queueNumber is int && data.queueNumber >= 0 && data.queueNumber <= 100000000) || (data.queueNumber is string && data.queueNumber.size() <= 32)) &&
+               optBool('emailSent') &&
+               optTs('emailSentAt') &&
+               optTs('createdAt') &&
+               optTs('updatedAt');
+      }
+      function isValidReelsWaitlistOwnerUpdate(data, prev, waitId) {
+        let affected = data.diff(prev).affectedKeys();
+        return isAuthenticated() &&
+               waitId == request.auth.uid &&
+               (!('uid' in prev) || prev.uid == request.auth.uid) &&
+               areImmutableFieldsUnchanged([
+                 'uid', 'status', 'reserveGranted', 'specialReserve',
+                 'reserveCode', 'approvedAt', 'approvedBy', 'queueNumber',
+                 'inviteEmailSent', 'createdAt'
+               ]) &&
+               affected.hasOnly([
+                 'email', 'username', 'displayName', 'note',
+                 'emailSent', 'emailSentAt', 'updatedAt'
+               ]) &&
+               validStringLength('email', 1, 254) &&
+               optStr('username', 100) &&
+               optStr('displayName', 100) &&
+               optStr('note', 1000) &&
+               optBool('emailSent') &&
+               optTs('emailSentAt') &&
+               optTs('updatedAt');
+      }
+      allow read: if isSuperAdmin() || (isAuthenticated() && waitId == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                       waitId == request.auth.uid &&
+                       isValidReelsWaitlistCreate(request.resource.data, waitId);
+      allow update: if isSuperAdmin() ||
+                       (isAuthenticated() && waitId == request.auth.uid && isValidReelsWaitlistOwnerUpdate(request.resource.data, resource.data, waitId));
+      allow delete: if isSuperAdmin() || (isAuthenticated() && waitId == request.auth.uid);
     }
     match /global_drops/{dropId} {
       function isGlobalDropOwner(data) {
@@ -2144,8 +2242,8 @@ service cloud.firestore {
                (!('userId' in data) || data.userId == null || data.userId == request.auth.uid);
       }
       function isValidGlobalDropPollVoteUpdate(affected) {
-        let nextP = request.resource.data.poll;
-        let prevP = resource.data.poll;
+        let nextP = request.resource.data.get('poll', null);
+        let prevP = resource.data.get('poll', null);
         let uid = request.auth.uid;
         return !affected.hasAny(['poll']) || (
           'poll' in request.resource.data &&
@@ -2208,21 +2306,20 @@ service cloud.firestore {
         isStatusCounterPlusOne('viewsCount', affected) &&
         isValidGlobalDropPollVoteUpdate(affected);
       }
-      allow read: if true;
-      allow create: if isAuthenticated() &&
-                       isValidGlobalDrop(request.resource.data) &&
-                       isValidGlobalDropCreateConstraints(request.resource.data);
-      allow update: if isAuthenticated() && (
+      allow read: if isSuperAdmin();
+      allow create, update: if isAuthenticated() && (
         (
-          isGlobalDropOwner(resource.data) &&
-          areImmutableFieldsUnchanged([
-            'authorId', 'userId', 'createdAt', 'createdAtMs', 'pinned', 'authorVerified',
-            'likes', 'likesCount', 'signals', 'signalsCount', 'echoes', 'echoesCount',
-            'repostsCount', 'repliesCount', 'viewsCount'
-          ]) &&
+          (
+            (resource == null && isValidGlobalDropCreateConstraints(request.resource.data)) ||
+            (resource != null && isGlobalDropOwner(resource.data) && areImmutableFieldsUnchanged([
+              'authorId', 'userId', 'createdAt', 'createdAtMs', 'pinned', 'authorVerified',
+              'likes', 'likesCount', 'signals', 'signalsCount', 'echoes', 'echoesCount',
+              'repostsCount', 'repliesCount', 'viewsCount'
+            ]))
+          ) &&
           isValidGlobalDrop(request.resource.data)
         ) ||
-        isValidGlobalDropEngagementUpdate()
+        (resource != null && isValidGlobalDropEngagementUpdate())
       );
       allow delete: if isGlobalDropOwner(resource.data);
       match /{replyColl}/{replyId} {
@@ -2252,102 +2349,99 @@ service cloud.firestore {
                  isStatusCounterPlusMinusOne('signalsCount', affected);
         }
         allow read: if replyColl in ['comments', 'replies'];
-        allow create: if replyColl in ['comments', 'replies'] &&
-                         isAuthenticated() &&
-                         exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
-                         isValidDropReplyBody(replyColl == 'comments' ? 2000 : 5000) &&
-                         (
-                           ('authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid) ||
-                           ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
-                         ) &&
-                         (!('authorId' in request.resource.data) || request.resource.data.authorId == null || request.resource.data.authorId == request.auth.uid) &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('createdAtMs' in request.resource.data) || request.resource.data.createdAtMs == null || (request.resource.data.createdAtMs is number && request.resource.data.createdAtMs >= 0)) &&
-                         (!('likes' in request.resource.data) || request.resource.data.likes == null || request.resource.data.likes == []) &&
-                         (!('signals' in request.resource.data) || request.resource.data.signals == null || request.resource.data.signals == []) &&
-                         (!('likesCount' in request.resource.data) || request.resource.data.likesCount == null || request.resource.data.likesCount == 0) &&
-                         (!('signalsCount' in request.resource.data) || request.resource.data.signalsCount == null || request.resource.data.signalsCount == 0);
-        allow update: if replyColl in ['comments', 'replies'] && isAuthenticated() && (
+        allow create, update: if replyColl in ['comments', 'replies'] && isAuthenticated() && (
           (
-            isGlobalDropOwner(resource.data) &&
-            areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt', 'createdAtMs', 'likes', 'likesCount', 'signals', 'signalsCount']) &&
+            (
+              (
+                resource == null &&
+                exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
+                (
+                  ('authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid) ||
+                  ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
+                ) &&
+                (!('authorId' in request.resource.data) || request.resource.data.authorId == null || request.resource.data.authorId == request.auth.uid) &&
+                (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid) &&
+                (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
+                (!('createdAtMs' in request.resource.data) || request.resource.data.createdAtMs == null || (request.resource.data.createdAtMs is number && request.resource.data.createdAtMs >= 0)) &&
+                (!('likes' in request.resource.data) || request.resource.data.likes == null || request.resource.data.likes == []) &&
+                (!('signals' in request.resource.data) || request.resource.data.signals == null || request.resource.data.signals == []) &&
+                (!('likesCount' in request.resource.data) || request.resource.data.likesCount == null || request.resource.data.likesCount == 0) &&
+                (!('signalsCount' in request.resource.data) || request.resource.data.signalsCount == null || request.resource.data.signalsCount == 0)
+              ) ||
+              (
+                resource != null &&
+                isGlobalDropOwner(resource.data) &&
+                areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt', 'createdAtMs', 'likes', 'likesCount', 'signals', 'signalsCount'])
+              )
+            ) &&
             isValidDropReplyBody(replyColl == 'comments' ? 2000 : 5000)
           ) ||
-          isValidDropReplyEngagementUpdate()
+          (resource != null && isValidDropReplyEngagementUpdate())
         );
         allow delete: if replyColl in ['comments', 'replies'] && isGlobalDropOwner(resource.data);
       }
       match /reactions/{reactionId} {
         allow read: if true;
-        allow create: if isAuthenticated() &&
-                         exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
-                         hasOnlyAllowedFields(['userId', 'reaction', 'emoji', 'type', 'createdAt', 'updatedAt']) &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
-                         (reactionId == request.auth.uid || reactionId.matches('^' + request.auth.uid + '_.*')) &&
-                         optStr('reaction', 50) &&
-                         optStr('emoji', 32) &&
-                         optStr('type', 50) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-        allow update: if isAuthenticated() &&
-                         hasOnlyAllowedFields(['userId', 'reaction', 'emoji', 'type', 'createdAt', 'updatedAt']) &&
-                         (reactionId == request.auth.uid || reactionId.matches('^' + request.auth.uid + '_.*') || ('userId' in resource.data && resource.data.userId == request.auth.uid)) &&
-                         (!('userId' in resource.data) || resource.data.userId == request.auth.uid) &&
-                         areImmutableFieldsUnchanged(['userId', 'createdAt']) &&
-                         optStr('reaction', 50) &&
-                         optStr('emoji', 32) &&
-                         optStr('type', 50) &&
-                         (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt));
-        allow delete: if isAuthenticated() &&
-                         (reactionId == request.auth.uid || reactionId.matches('^' + request.auth.uid + '_.*') || ('userId' in resource.data && resource.data.userId == request.auth.uid)) &&
-                         (!('userId' in resource.data) || resource.data.userId == request.auth.uid);
+        allow write: if isAuthenticated() && (
+          (request.resource == null && isMsgReactionOwner(reactionId, resource.data)) ||
+          (request.resource != null && exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
+            hasOnlyAllowedFields(['userId', 'reaction', 'emoji', 'type', 'createdAt', 'updatedAt']) &&
+            (resource == null || (isMsgReactionOwner(reactionId, resource.data) && areImmutableFieldsUnchanged(['userId', 'createdAt']))) &&
+            (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
+            (reactionId == request.auth.uid || (reactionId.size() > request.auth.uid.size() && reactionId[0:request.auth.uid.size() + 1] == request.auth.uid + '_')) &&
+            optStr('reaction', 50) && optStr('emoji', 32) && optStr('type', 50) && optTs('createdAt') && optTs('updatedAt'))
+        );
       }
       match /likes/{likeId} {
-        allow read: if true;
-        allow create: if isAuthenticated() &&
-                         exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
-                         likeId == request.auth.uid &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
-                         hasOnlyAllowedFields(['userId', 'createdAt', 'timestamp']) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp));
-        allow delete: if isAuthenticated() && (likeId == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid));
+        allow read: if isSuperAdmin();
+        allow write: if isAuthenticated() && (
+          (request.resource == null && (likeId == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid))) ||
+          (request.resource != null && resource == null && exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
+            likeId == request.auth.uid &&
+            (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
+            hasOnlyAllowedFields(['userId', 'createdAt', 'timestamp']) &&
+            (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
+            (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp)))
+        );
       }
       match /reposts/{repostId} {
         allow read: if true;
-        allow create: if isAuthenticated() &&
-                         exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
-                         repostId == request.auth.uid &&
-                         (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
-                         (!('authorId' in request.resource.data) || request.resource.data.authorId == request.auth.uid) &&
-                         hasOnlyAllowedFields(['userId', 'authorId', 'createdAt', 'createdAtMs', 'timestamp']) &&
-                         (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
-                         (!('createdAtMs' in request.resource.data) || request.resource.data.createdAtMs == null || (request.resource.data.createdAtMs is number && request.resource.data.createdAtMs >= 0)) &&
-                         (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp));
-        allow delete: if isAuthenticated() && (
-          repostId == request.auth.uid ||
-          ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
-          ('authorId' in resource.data && resource.data.authorId == request.auth.uid)
+        allow write: if isAuthenticated() && (
+          (request.resource == null && (
+            repostId == request.auth.uid ||
+            ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+            ('authorId' in resource.data && resource.data.authorId == request.auth.uid)
+          )) ||
+          (request.resource != null && resource == null && exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
+            repostId == request.auth.uid &&
+            (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
+            (!('authorId' in request.resource.data) || request.resource.data.authorId == request.auth.uid) &&
+            hasOnlyAllowedFields(['userId', 'authorId', 'createdAt', 'createdAtMs', 'timestamp']) &&
+            (!('createdAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.createdAt)) &&
+            (!('createdAtMs' in request.resource.data) || request.resource.data.createdAtMs == null || (request.resource.data.createdAtMs is number && request.resource.data.createdAtMs >= 0)) &&
+            (!('timestamp' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.timestamp)))
         );
       }
     }
     match /calls/{callId} {
       allow read: if isAuthenticated() && (
-        request.auth.uid == resource.data.callerId ||
-        request.auth.uid == resource.data.receiverId
+        ('callerId' in resource.data && request.auth.uid == resource.data.callerId) ||
+        ('receiverId' in resource.data && request.auth.uid == resource.data.receiverId) ||
+        ('participants' in resource.data && resource.data.participants is list && request.auth.uid in resource.data.participants)
       );
-      allow create: if isAuthenticated() && (
-        request.auth.uid == request.resource.data.callerId ||
-        request.auth.uid == request.resource.data.receiverId
-      ) && isValidCallSession(request.resource.data);
-      allow update: if isAuthenticated() &&
-        (request.auth.uid == resource.data.callerId || request.auth.uid == resource.data.receiverId) &&
-        areImmutableFieldsUnchanged(['callerId', 'createdAt']) &&
-        isValidCallSession(request.resource.data);
+      allow create, update: if isAuthenticated() && isValidCallSession(request.resource.data) && (
+        resource == null || (
+          (
+            ('callerId' in resource.data && request.auth.uid == resource.data.callerId) ||
+            ('receiverId' in resource.data && request.auth.uid == resource.data.receiverId) ||
+            ('participants' in resource.data && resource.data.participants is list && request.auth.uid in resource.data.participants)
+          ) &&
+          areImmutableFieldsUnchanged(['callerId', 'createdAt'])
+        )
+      );
       allow delete: if isAuthenticated() && (
-        request.auth.uid == resource.data.callerId ||
-        request.auth.uid == resource.data.receiverId
+        ('callerId' in resource.data && request.auth.uid == resource.data.callerId) ||
+        ('receiverId' in resource.data && request.auth.uid == resource.data.receiverId)
       );
       match /iceCandidates/{candidateId} {
         allow read, write: if isCallParticipant(callId);
@@ -2358,28 +2452,28 @@ service cloud.firestore {
     }
     match /callHistory/{historyId} {
       allow read: if isAuthenticated() && (
-        request.auth.uid == resource.data.callerId ||
-        request.auth.uid == resource.data.receiverId ||
-        request.auth.uid == resource.data.from ||
-        request.auth.uid == resource.data.to
+        ('callerId' in resource.data && request.auth.uid == resource.data.callerId) ||
+        ('receiverId' in resource.data && request.auth.uid == resource.data.receiverId) ||
+        ('from' in resource.data && request.auth.uid == resource.data.from) ||
+        ('to' in resource.data && request.auth.uid == resource.data.to)
       );
       allow create: if isAuthenticated() && (
-        request.auth.uid == request.resource.data.callerId ||
-        request.auth.uid == request.resource.data.receiverId ||
-        request.auth.uid == request.resource.data.from ||
-        request.auth.uid == request.resource.data.to
+        ('callerId' in request.resource.data && request.auth.uid == request.resource.data.callerId) ||
+        ('receiverId' in request.resource.data && request.auth.uid == request.resource.data.receiverId) ||
+        ('from' in request.resource.data && request.auth.uid == request.resource.data.from) ||
+        ('to' in request.resource.data && request.auth.uid == request.resource.data.to)
       );
       allow update, delete: if isAuthenticated() && (
-        request.auth.uid == resource.data.callerId ||
-        request.auth.uid == resource.data.receiverId ||
-        request.auth.uid == resource.data.from ||
-        request.auth.uid == resource.data.to
+        ('callerId' in resource.data && request.auth.uid == resource.data.callerId) ||
+        ('receiverId' in resource.data && request.auth.uid == resource.data.receiverId) ||
+        ('from' in resource.data && request.auth.uid == resource.data.from) ||
+        ('to' in resource.data && request.auth.uid == resource.data.to)
       );
     }
     match /channels/{channelId} {
       function isValidChannelSubscriberCounterUpdate() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
-        return areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'createdAt', 'admins', 'name', 'handle', 'description', 'avatar', 'profilePic', 'icon', 'creatorName', 'isVerified', 'isPublic', 'postsCount', 'lastPostSnippet', 'lastPostTime', 'monetizationEnabled', 'subscriptionFeeTokens', 'storefrontUrl']) &&
+        return areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId', 'createdAt', 'admins', 'name', 'handle', 'description', 'avatar', 'profilePic', 'icon', 'creatorName', 'isVerified', 'isPublic', 'allowReactions', 'postsCount', 'lastPostSnippet', 'lastPostTime', 'monetizationEnabled', 'subscriptionFeeTokens', 'storefrontUrl']) &&
                affected.hasOnly(['subscriberCount', 'followerCount', 'subscribersCount', 'subscribers', 'members', 'vipMembers', 'totalRevenueTokens']) &&
                isStatusCounterPlusMinusOne('subscriberCount', affected) &&
                isStatusCounterPlusMinusOne('followerCount', affected) &&
@@ -2389,7 +2483,7 @@ service cloud.firestore {
                (!affected.hasAny(['vipMembers']) || isSelfListToggle(resource.data, request.resource.data, 'vipMembers', 10000)) &&
                (!affected.hasAny(['totalRevenueTokens']) || (request.resource.data.totalRevenueTokens is number && request.resource.data.totalRevenueTokens >= resource.data.get('totalRevenueTokens', 0)));
       }
-      allow read: if isAuthenticated() || (resource.data.isPublic == true);
+      allow read: if isAuthenticated() || ('isPublic' in resource.data && resource.data.isPublic == true);
       allow create: if isAuthenticated() && isValidChannelCreate(request.resource.data);
       allow update: if isAuthenticated() && (
         (
@@ -2398,13 +2492,14 @@ service cloud.firestore {
               isCreatorOwner(resource.data) &&
               areImmutableFieldsUnchanged(['createdAt']) &&
               hasAnyOwnerField(request.resource.data) &&
-              isValidChannelOwnerTransferField('creatorId') &&
-              isValidChannelOwnerTransferField('createdBy') &&
-              isValidChannelOwnerTransferField('creator')
+              isValidOwnerTransferField('creatorId') &&
+              isValidOwnerTransferField('createdBy') &&
+              isValidOwnerTransferField('creator') &&
+              isValidOwnerTransferField('ownerId')
             ) ||
             (
               isChannelAdminOrOwner(channelId) &&
-              areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'createdAt', 'admins', 'isVerified'])
+              areImmutableFieldsUnchanged(['creatorId', 'createdBy', 'creator', 'ownerId', 'createdAt', 'admins', 'isVerified'])
             )
           ) &&
           isValidChannelUpdate()
@@ -2413,7 +2508,11 @@ service cloud.firestore {
       );
       allow delete: if isAuthenticated() && isCreatorOwner(resource.data);
       match /posts/{postId} {
-        allow read: if isAuthenticated() || (exists(/databases/$(database)/documents/channels/$(channelId)) && get(/databases/$(database)/documents/channels/$(channelId)).data.isPublic == true);
+        allow read: if isAuthenticated() || (
+          exists(/databases/$(database)/documents/channels/$(channelId)) &&
+          'isPublic' in get(/databases/$(database)/documents/channels/$(channelId)).data &&
+          get(/databases/$(database)/documents/channels/$(channelId)).data.isPublic == true
+        );
         allow create: if isAuthenticated() && isValidPostCreate(request.resource.data, channelId);
         allow update: if isAuthenticated() && (
           (
@@ -2425,7 +2524,7 @@ service cloud.firestore {
         );
         allow delete: if isAuthenticated() && (
           isChannelAdminOrOwner(channelId) ||
-          resource.data.authorId == request.auth.uid
+          ('authorId' in resource.data && resource.data.authorId == request.auth.uid)
         );
       }
       match /subscribers/{userId} {
@@ -2438,13 +2537,14 @@ service cloud.firestore {
       allow create: if isAuthenticated() && isValidPostCreate(request.resource.data, '');
       allow update: if isAuthenticated() && (
         (
+          'authorId' in resource.data &&
           resource.data.authorId == request.auth.uid &&
           areImmutableFieldsUnchanged(['authorId', 'createdAt']) &&
           isValidPostFields(request.resource.data)
         ) ||
         isValidPostEngagementUpdate()
       );
-      allow delete: if isAuthenticated() && resource.data.authorId == request.auth.uid;
+      allow delete: if isAuthenticated() && 'authorId' in resource.data && resource.data.authorId == request.auth.uid;
     }
     match /subscribers/{userId} {
       allow read: if isAuthenticated();
@@ -2453,11 +2553,13 @@ service cloud.firestore {
     match /link_sessions/{sessionId} {
       allow get: if true;
       allow list: if isAuthenticated();
-      allow create: if request.resource.data.status == 'pending' &&
+      allow create: if 'status' in request.resource.data &&
+                       request.resource.data.status == 'pending' &&
                        isValidLinkSessionCreate(request.resource.data, sessionId);
       allow update: if isAuthenticated() && (
         (
           (
+            'status' in resource.data &&
             resource.data.status == 'pending' &&
             request.resource.data.status == 'approved' &&
             !('primaryUid' in resource.data) &&
@@ -2466,6 +2568,7 @@ service cloud.firestore {
             'uid' in request.resource.data && request.resource.data.uid == request.auth.uid
           ) ||
           (
+            'status' in resource.data &&
             resource.data.status == 'pending' &&
             request.resource.data.status in ['rejected', 'expired']
           ) ||
@@ -2480,7 +2583,7 @@ service cloud.firestore {
         ('primaryUid' in resource.data && resource.data.primaryUid == request.auth.uid) ||
         ('uid' in resource.data && resource.data.uid == request.auth.uid)
       )) ||
-      (resource.data.expiresAt is int && resource.data.expiresAt <= request.time.toMillis());
+      ('expiresAt' in resource.data && resource.data.expiresAt is int && resource.data.expiresAt <= request.time.toMillis());
       match /authorized_extensions/{extensionId} {
         allow read, write: if isLinkSessionOwner(sessionId);
       }
@@ -2507,7 +2610,9 @@ service cloud.firestore {
                        (!('expiresAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.expiresAt));
       allow update: if isLinkedTokenOwner(resource.data) &&
         areImmutableFieldsUnchanged(['token', 'sessionId', 'uid', 'userId', 'createdAt', 'expiresAt', 'expireAfterSeconds', 'ttl']) &&
+        'isUsed' in resource.data &&
         resource.data.isUsed == false &&
+        'isUsed' in request.resource.data &&
         request.resource.data.isUsed == true &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isUsed', 'consumedAt', 'status']) &&
         (!('status' in request.resource.data) || request.resource.data.status in ['used', 'consumed', 'expired']) &&
@@ -2515,51 +2620,65 @@ service cloud.firestore {
       allow delete: if isLinkedTokenOwner(resource.data);
     }
     match /advertisements/{adId} {
-      allow read: if true;
-      allow create: if isAuthenticated() &&
-                       request.resource.data.sellerUID == request.auth.uid &&
-                       isValidAdvertisement(request.resource.data);
-      allow update: if isAuthenticated() && (
+      allow read: if isSuperAdmin();
+      allow create, update: if isAuthenticated() && (
         (
-          request.auth.uid == resource.data.sellerUID &&
-          areImmutableFieldsUnchanged(['sellerUID', 'createdAt']) &&
+          (
+            (
+              resource == null &&
+              'sellerUID' in request.resource.data &&
+              request.resource.data.sellerUID == request.auth.uid &&
+              (!('views' in request.resource.data) || request.resource.data.views == null || (request.resource.data.views is number && request.resource.data.views >= 0 && request.resource.data.views <= 1)) &&
+              (!('status' in request.resource.data) || request.resource.data.status in ['active', 'pending', 'draft'])
+            ) ||
+            (
+              resource != null &&
+              'sellerUID' in resource.data &&
+              request.auth.uid == resource.data.sellerUID &&
+              areImmutableFieldsUnchanged(['sellerUID', 'createdAt'])
+            )
+          ) &&
           isValidAdvertisement(request.resource.data)
         ) ||
         (
+          resource != null &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']) &&
-          request.resource.data.views is number &&
-          (!('views' in resource.data) || request.resource.data.views >= resource.data.views)
+          isStatusCounterPlusOne('views', request.resource.data.diff(resource.data).affectedKeys())
         )
       );
-      allow delete: if isAuthenticated() && request.auth.uid == resource.data.sellerUID;
+      allow delete: if isAuthenticated() && 'sellerUID' in resource.data && request.auth.uid == resource.data.sellerUID;
     }
     match /tokens/{tokenId} {
       allow read: if isAuthenticated() && (
-        request.auth.uid == resource.data.userId ||
-        request.auth.uid == resource.data.ownerId ||
+        ('userId' in resource.data && request.auth.uid == resource.data.userId) ||
+        ('ownerId' in resource.data && request.auth.uid == resource.data.ownerId) ||
         tokenId == request.auth.uid
       );
     }
     match /tokenGifts/{giftId} {
       allow read: if isAuthenticated() && (
-        request.auth.uid == resource.data.senderId ||
-        request.auth.uid == resource.data.recipientId
+        ('senderId' in resource.data && request.auth.uid == resource.data.senderId) ||
+        ('recipientId' in resource.data && request.auth.uid == resource.data.recipientId)
       );
-      allow create: if isAuthenticated() && request.resource.data.senderId == request.auth.uid;
-      allow update: if isAuthenticated() && (
-        (request.auth.uid == resource.data.recipientId &&
+      allow create: if isAuthenticated() && 'senderId' in request.resource.data && request.resource.data.senderId == request.auth.uid;
+      allow update: if isAuthenticated() && 'status' in resource.data && (
+        ('recipientId' in resource.data &&
+         request.auth.uid == resource.data.recipientId &&
          resource.data.status == 'pending' &&
+         'status' in request.resource.data &&
          request.resource.data.status in ['accepted', 'declined'] &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedAt', 'declinedAt', 'updatedAt'])) ||
-        (request.auth.uid == resource.data.senderId &&
+        ('senderId' in resource.data &&
+         request.auth.uid == resource.data.senderId &&
          resource.data.status == 'pending' &&
+         'status' in request.resource.data &&
          request.resource.data.status == 'cancelled' &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt', 'updatedAt']))
       );
     }
     match /transactions/{txId} {
-      allow read: if isAuthenticated() && request.auth.uid == resource.data.userId;
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read: if isAuthenticated() && 'userId' in resource.data && request.auth.uid == resource.data.userId;
+      allow create: if isAuthenticated() && 'userId' in request.resource.data && request.resource.data.userId == request.auth.uid;
     }
     match /creator_badges/{badgeId} {
       function isNonOfficialBadge(data) {
@@ -2592,24 +2711,27 @@ service cloud.firestore {
                 ((!('claimedBy' in resource.data) || resource.data.claimedBy == null) && request.resource.data.claimedBy == request.auth.uid) ||
                 isSelfListToggle(resource.data, request.resource.data, 'claimedBy', 10000)) &&
                isStatusCounterPlusOne('minted', affected) &&
-               (!('lastClaimedBy' in request.resource.data) || request.resource.data.lastClaimedBy == request.auth.uid) &&
-               isValidCreatorBadge();
+               (!('lastClaimedBy' in request.resource.data) || request.resource.data.lastClaimedBy == request.auth.uid);
       }
       allow read: if true;
-      allow create: if isAuthenticated() &&
-        isNonOfficialBadge(request.resource.data) &&
-        isBadgeOwner(request.resource.data) &&
-        (!('claimedBy' in request.resource.data) || request.resource.data.claimedBy == null || request.resource.data.claimedBy == request.auth.uid || request.resource.data.claimedBy == [] || request.resource.data.claimedBy == [request.auth.uid]) &&
-        isValidCreatorBadge();
-      allow update: if isAuthenticated() && (
+      allow create, update: if isAuthenticated() && isValidCreatorBadge() && (
         (
-          isNonOfficialBadge(resource.data) &&
+          resource == null &&
           isNonOfficialBadge(request.resource.data) &&
-          isBadgeOwner(resource.data) &&
-          areImmutableFieldsUnchanged(['userId', 'ownerId', 'createdAt', 'issuedBy', 'signature', 'verificationRootHash', 'issuedAt', 'verified', 'isOfficial']) &&
-          isValidCreatorBadge()
+          isBadgeOwner(request.resource.data) &&
+          (!('claimedBy' in request.resource.data) || request.resource.data.claimedBy == null || request.resource.data.claimedBy == request.auth.uid || request.resource.data.claimedBy == [] || request.resource.data.claimedBy == [request.auth.uid])
         ) ||
-        isValidBadgeClaimUpdate()
+        (
+          resource != null && (
+            (
+              isNonOfficialBadge(resource.data) &&
+              isNonOfficialBadge(request.resource.data) &&
+              isBadgeOwner(resource.data) &&
+              areImmutableFieldsUnchanged(['userId', 'ownerId', 'createdAt', 'issuedBy', 'signature', 'verificationRootHash', 'issuedAt', 'verified', 'isOfficial'])
+            ) ||
+            isValidBadgeClaimUpdate()
+          )
+        )
       );
       allow delete: if isNonOfficialBadge(resource.data) && isBadgeOwner(resource.data);
     }
@@ -2617,19 +2739,20 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() &&
                                isOwner(uid) &&
+                               'uid' in request.resource.data &&
                                request.resource.data.uid == request.auth.uid &&
                                isValidNearbyRadar(request.resource.data, uid);
       allow delete: if isOwner(uid);
     }
     match /videos/{videoId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.authorId == request.auth.uid;
-      allow update, delete: if isAuthenticated() && request.auth.uid == resource.data.authorId;
+      allow create: if isAuthenticated() && 'authorId' in request.resource.data && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && 'authorId' in resource.data && request.auth.uid == resource.data.authorId;
     }
     match /messageActivity/{activityId} {
       allow create: if isAuthenticated() && (
-        request.resource.data.senderId == request.auth.uid ||
-        request.resource.data.userId == request.auth.uid
+        ('senderId' in request.resource.data && request.resource.data.senderId == request.auth.uid) ||
+        ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
       );
       allow read: if isAuthenticated() && (
         ('senderId' in resource.data && resource.data.senderId == request.auth.uid) ||
@@ -2639,19 +2762,19 @@ service cloud.firestore {
     match /typingStatus/{docId} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() &&
-                               (request.resource.data.userId == request.auth.uid ||
+                               (('userId' in request.resource.data && request.resource.data.userId == request.auth.uid) ||
                                 docId.matches(request.auth.uid + '_.*') ||
                                 docId.matches('.*_' + request.auth.uid)) &&
                                optStr('username', 100);
       allow delete: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
+        ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
         docId.matches(request.auth.uid + '_.*') ||
         docId.matches('.*_' + request.auth.uid)
       );
     }
     match /reports/{reportId} {
       allow create: if isAuthenticated() && isValidReport(request.resource.data);
-      allow read: if isAuthenticated() && request.auth.uid == resource.data.reportedBy;
+      allow read: if isAuthenticated() && 'reportedBy' in resource.data && request.auth.uid == resource.data.reportedBy;
     }
     match /reputation/{reputationId} {
       allow read: if isAuthenticated();
@@ -2791,14 +2914,12 @@ service cloud.firestore {
     }
     match /presence/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() &&
-                       request.auth.uid == userId &&
-                       isValidPresence(request.resource.data, userId);
-      allow update: if isAuthenticated() &&
-                       request.auth.uid == userId &&
-                       areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']) &&
-                       isValidPresence(request.resource.data, userId);
-      allow delete: if isAuthenticated() && request.auth.uid == userId;
+      allow write: if isAuthenticated() && request.auth.uid == userId && (
+        request.resource == null || (
+          (resource == null || areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt'])) &&
+          isValidPresence(request.resource.data, userId)
+        )
+      );
     }
     match /userBackgrounds/{uid} {
       allow read: if isAuthenticated();
@@ -2819,22 +2940,22 @@ service cloud.firestore {
     }
     match /friends/{friendId} {
       allow read: if isAuthenticated() && (
-        request.auth.uid == resource.data.userId ||
-        request.auth.uid == resource.data.friendId
+        ('userId' in resource.data && request.auth.uid == resource.data.userId) ||
+        ('friendId' in resource.data && request.auth.uid == resource.data.friendId)
       );
       allow create: if isAuthenticated() && (
-        request.auth.uid == request.resource.data.userId ||
-        request.auth.uid == request.resource.data.friendId
+        ('userId' in request.resource.data && request.auth.uid == request.resource.data.userId) ||
+        ('friendId' in request.resource.data && request.auth.uid == request.resource.data.friendId)
       );
       allow update, delete: if isAuthenticated() && (
-        request.auth.uid == resource.data.userId ||
-        request.auth.uid == resource.data.friendId
+        ('userId' in resource.data && request.auth.uid == resource.data.userId) ||
+        ('friendId' in resource.data && request.auth.uid == resource.data.friendId)
       );
     }
     match /followers/{followId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.followerId;
-      allow delete: if isAuthenticated() && request.auth.uid == resource.data.followerId;
+      allow create: if isAuthenticated() && 'followerId' in request.resource.data && request.auth.uid == request.resource.data.followerId;
+      allow delete: if isAuthenticated() && 'followerId' in resource.data && request.auth.uid == resource.data.followerId;
     }
     match /password_reset_codes/{docId} {
       function isResetCodeOwner(data) {
@@ -2870,6 +2991,7 @@ service cloud.firestore {
       allow update: if
         isResetCodeOwner(resource.data) &&
         areImmutableFieldsUnchanged(['email', 'uid', 'createdAt']) &&
+        'used' in resource.data &&
         resource.data.used == false &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'usedAt', 'attempts']) &&
         (!('used' in request.resource.data) || request.resource.data.used is bool) &&

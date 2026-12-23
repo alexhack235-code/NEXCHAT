@@ -845,14 +845,9 @@
     const reelsStatus = localStorage.getItem('nex_ext_reels_status');
     const urlParams = new URLSearchParams(window.location.search);
 
-    // On CAMSHOT (reels.html): update button state and IMMEDIATELY prompt on load
+    // On CAMSHOT (reels.html): update header pill state only; never auto-open blocking consent modal on load
     if (isReelsPage) {
       updateCamshotHeaderPill(reelsStatus);
-      const dismissed = sessionStorage.getItem('nex_reels_consent_dismissed');
-      // If user hasn't explicitly dismissed this session, OR status is not approved, OR prompt requested:
-      if (!dismissed || reelsStatus !== 'approved' || urlParams.has('authorize_reels') || urlParams.has('prompt')) {
-        setTimeout(() => openConsentModal('nex-reels'), 30);
-      }
       return;
     }
 
@@ -863,18 +858,6 @@
     if (urlParams.has('authorize_reels')) {
       setTimeout(() => openConsentModal('nex-reels'), 200);
       return;
-    }
-
-    // For new users who haven't made a decision yet:
-    // Prompt only on reels.html or when explicit prompt query is present
-    if (isReelsPage && reelsStatus === null) {
-      const delay = 400; // Primary first popup screen for new users
-      setTimeout(() => {
-        const alreadyDecided = localStorage.getItem('nex_ext_reels_status');
-        if (alreadyDecided === null) {
-          openConsentModal('nex-reels');
-        }
-      }, delay);
     }
   }
 
@@ -888,19 +871,18 @@
       });
     });
 
-    // Intercept reels buttons across desktop and mobile headers
+    // Intercept reels buttons only when not inside persistent app shell router
     const reelsTriggers = document.querySelectorAll('#reels-btn-header, #mobileReelsBtn, [data-action="open-camshot"]');
     reelsTriggers.forEach(btn => {
+      if (typeof window.handleNavigation === 'function') return;
       btn.removeAttribute('onclick');
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        const status = getExtensionStatus('nex-reels');
-        if (status === 'approved') {
-          window.location.href = 'reels.html';
-        } else {
-          // Open consent modal first
-          openConsentModal('nex-reels');
+        if (typeof window.handleNavigation === 'function') {
+          window.handleNavigation('reels');
+          return;
         }
+        window.location.href = 'reels.html';
       });
     });
   }

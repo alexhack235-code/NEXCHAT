@@ -175,6 +175,25 @@
       try {
         let healed = false;
 
+        const isElVisiblyOpen = (el) => {
+          if (!el || !el.isConnected || el.hidden || el.hasAttribute('hidden') || el.classList.contains('hidden')) {
+            return false;
+          }
+          const isSheet = el.id === 'mobileMoreSheet' || el.classList.contains('mobile-more-sheet') || el.classList.contains('fab-action-sheet-overlay');
+          const hasOpenClass = el.classList.contains('open') || el.classList.contains('active') || el.classList.contains('show') || el.classList.contains('is-active');
+          if (isSheet && hasOpenClass) return true;
+          const inlineDisp = (el.style?.display || '').toLowerCase();
+          if (inlineDisp === 'none') return false;
+          if (hasOpenClass || (inlineDisp && inlineDisp !== 'none')) return true;
+          if (typeof window.getComputedStyle === 'function') {
+            try {
+              const cs = window.getComputedStyle(el);
+              return Boolean(cs && cs.display !== 'none' && cs.visibility !== 'hidden');
+            } catch (_) { }
+          }
+          return false;
+        };
+
         // A. Recover stuck loading indicators or hung modals
         const stuckSpinners = document.querySelectorAll('#chronex-ai-loading, .loading-spinner, .cyber-spinner');
         stuckSpinners.forEach(el => {
@@ -184,14 +203,62 @@
           }
         });
 
-        // B. Recover body scrolling lock if a modal crashed while open
-        const openOverlays = document.querySelectorAll('.modal-overlay[style*="display: block"], .search-overlay[style*="display: block"]');
-        if (openOverlays.length === 0 && document.body.style.overflow === 'hidden') {
-          document.body.style.overflow = '';
-          healed = true;
+        // B. Clear stale chat options backdrop when #chatOptionsMenu is not visibly open
+        const chatMenu = document.getElementById('chatOptionsMenu');
+        const detailView = document.getElementById('chatDetailView');
+        const detailHidden = Boolean(
+          detailView && (
+            !detailView.isConnected ||
+            detailView.hidden ||
+            detailView.hasAttribute('hidden') ||
+            detailView.classList.contains('hidden') ||
+            (detailView.style?.display || '').toLowerCase() === 'none' ||
+            (typeof window.getComputedStyle === 'function' && window.getComputedStyle(detailView).display === 'none')
+          )
+        );
+        const menuVisiblyOpen = Boolean(chatMenu && !detailHidden && isElVisiblyOpen(chatMenu));
+        if (!menuVisiblyOpen) {
+          document.querySelectorAll('.nex-chat-options-backdrop.open').forEach(bd => {
+            bd.classList.remove('open');
+            healed = true;
+          });
         }
 
-        // C. Clean up hanging audio tracks if mic crashed
+        // C. Clear stuck inert on visibly open modals/sheets
+        const MODAL_SHEET_SELECTOR = '.modal, .mobile-more-sheet, .fab-action-sheet-overlay, .cyber-hub-modal, .cyber-modal-backdrop, .nextgen-modal-overlay, .nex-ext-modal-backdrop, .channels-modal-overlay, .vc-modal-backdrop, [role="dialog"], [aria-modal="true"]';
+        document.querySelectorAll(MODAL_SHEET_SELECTOR).forEach(el => {
+          if (!el.inert && !el.hasAttribute('inert')) return;
+          if (!isElVisiblyOpen(el)) return;
+          el.inert = false;
+          el.removeAttribute('inert');
+          el.removeAttribute('data-nex-modal-closed');
+          if (el.getAttribute('aria-hidden') === 'true') {
+            el.setAttribute('aria-hidden', 'false');
+          }
+          const isSheet = el.id === 'mobileMoreSheet' || el.classList.contains('mobile-more-sheet') || el.classList.contains('fab-action-sheet-overlay');
+          if (isSheet && (el.style?.display || '').toLowerCase() === 'none') {
+            el.style.removeProperty('display');
+          }
+          healed = true;
+        });
+
+        // D. Recover body/root scrolling lock if no modal is open (and view is not maximized)
+        const openModals = Array.from(document.querySelectorAll(
+          '.modal-overlay, .search-overlay, .quantum-peek-overlay, ' + MODAL_SHEET_SELECTOR
+        )).filter(isElVisiblyOpen);
+        const isMaximized = document.querySelector('.app')?.dataset?.maximized === 'true';
+        if (openModals.length === 0 && !isMaximized) {
+          if (document.body.style.overflow === 'hidden') {
+            document.body.style.overflow = '';
+            healed = true;
+          }
+          if (document.documentElement.style.overflow === 'hidden') {
+            document.documentElement.style.overflow = '';
+            healed = true;
+          }
+        }
+
+        // E. Clean up hanging audio tracks if mic crashed
         if (window.activeAudioStream && typeof window.activeAudioStream.getTracks === 'function') {
           try {
             window.activeAudioStream.getTracks().forEach(t => t.stop());
@@ -200,7 +267,7 @@
           } catch (_) {}
         }
 
-        // D. Re-enable any permanently disabled action buttons
+        // F. Re-enable any permanently disabled action buttons
         document.querySelectorAll('button:disabled[data-auto-recover="true"]').forEach(btn => {
           btn.disabled = false;
           healed = true;

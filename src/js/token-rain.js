@@ -423,8 +423,8 @@
         const coin = document.createElement('div');
         coin.className = 'floating-coin-particle';
         coin.innerHTML = '<i class="fa-solid fa-coins" style="color: #ffd700;"></i>';
-        coin.style.left = `${Math.random() * 80 + 10}vw`;
-        coin.style.bottom = '20vh';
+        coin.style.left = `${Math.random() * 80 + 10}%`;
+        coin.style.bottom = '20%';
         coin.style.animationDelay = `${Math.random() * 0.3}s`;
         coin.style.animationDuration = `${1.2 + Math.random() * 0.6}s`;
         document.body.appendChild(coin);

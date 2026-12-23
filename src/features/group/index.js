@@ -97,7 +97,7 @@ import {
 } from './components/message-bubble.js';
 import { insertDateSeparators, createDateSeparator } from './components/date-separator.js';
 import { insertUnreadDivider, createUnreadDivider } from './components/unread-divider.js';
-import { createReactionPicker, showReactionPicker, hideReactionPicker, renderReactionsRow } from './components/message-reactions.js';
+import { createReactionPicker, showReactionPicker, hideReactionPicker, renderReactionsRow, normalizeReactionEntries } from './components/message-reactions.js';
 import { showReplyPreview, hideReplyPreview, createQuotedBlock, getReplyPayload, isReplying, getCurrentReplyTarget } from './components/message-reply.js';
 import { createTickElement, getTickState, createReadObserver, batchMarkAsRead, showReadByModal } from './components/read-receipts.js';
 import { createPinnedBar, updatePinnedBar, showPinnedBar, hidePinnedBar } from './components/pinned-messages.js';
@@ -126,6 +126,10 @@ let _isOpen = false;
 let _initialized = false;
 let _storeUnsubs = [];
 let _slowModePillInterval = null;
+let _composerResizeObserver = null;
+let _composerViewportResizeHandler = null;
+let _composerUnreadCount = 0;
+let _lastKnownMsgIds = new Set();
 const _dismissedAnnouncements = new Set();
 const _pinnedFallbackCache = new Map();
 let _inGroupSearchQuery = '';
@@ -138,7 +142,7 @@ function _computeFeedSig(messages) {
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (!m) continue;
-    const reactions = m.reactions ? JSON.stringify(m.reactions) : '';
+    const reactions = m.reactions ? JSON.stringify(normalizeReactionEntries(m.reactions)) : '';
     const attachment = m.attachment ? JSON.stringify(m.attachment) : '';
     const poll = m.poll ? JSON.stringify(m.poll) : '';
     const readLen = Array.isArray(m.readBy)
@@ -269,10 +273,22 @@ async function open(groupId, messagesContainer, options = {}) {
   });
 
   if (initialCached) {
+    _lastKnownMsgIds = new Set(initialCached.map(m => m && m.id).filter(Boolean));
     const processed = _processMessages(initialCached, currentUid);
     _lastRenderedFeedSig = _computeFeedSig(initialCached);
     _scroller.setItems(processed);
+  } else {
+    _lastKnownMsgIds = new Set();
   }
+  _composerUnreadCount = 0;
+  _bindGroupScrollAnchoring(messagesContainer);
+
+  _scroller._onBottomReached = () => {
+    if (_composerUnreadCount !== 0) {
+      _composerUnreadCount = 0;
+      _syncGroupScrollFabBadge();
+    }
+  };
 
   // Initialize read receipt observer (debounced batched Firestore commits)
   _readObserver = createReadObserver(messagesContainer, async (messageIds) => {
@@ -346,8 +362,30 @@ async function open(groupId, messagesContainer, options = {}) {
         if (_isFetchingOlder) _prependHandledInSub = true;
         _scroller.prependItems(processed, { replace: true });
       } else {
+        const wasAtBottom = _scroller.isNearBottom();
+        let addedUnread = 0;
+        if (!wasAtBottom && _lastKnownMsgIds.size > 0) {
+          for (let i = 0; i < messages.length; i++) {
+            const m = messages[i];
+            if (!m || !m.id) continue;
+            if (!_lastKnownMsgIds.has(m.id)) {
+              const sId = m.senderId || m.from || '';
+              const isMine = currentUid && (sId === currentUid || (typeof window !== 'undefined' && window.isSameSupabaseUid && window.isSameSupabaseUid(sId, currentUid)));
+              if (!isMine && !m.isSystem && m.type !== 'system') {
+                addedUnread++;
+              }
+            }
+          }
+        }
         _scroller.setItems(processed);
+        if (wasAtBottom) {
+          _composerUnreadCount = 0;
+        } else if (addedUnread > 0) {
+          _composerUnreadCount += addedUnread;
+        }
+        _syncGroupScrollFabBadge();
       }
+      _lastKnownMsgIds = new Set(messages.map(m => m && m.id).filter(Boolean));
       requestAnimationFrame(() => cleanupDisconnectedPollListeners());
     }
     const pinned = groupStore.getState().pinnedMessages;
@@ -709,6 +747,10 @@ function _cleanupActiveSession() {
     _slowModePillInterval = null;
   }
 
+  _unbindGroupScrollAnchoring();
+  _composerUnreadCount = 0;
+  _lastKnownMsgIds.clear();
+
   if (_groupMetaUnsubscribe) {
     try { _groupMetaUnsubscribe(); } catch (_) {}
     _groupMetaUnsubscribe = null;
@@ -861,7 +903,7 @@ function _computeRenderBaseSig(item) {
   if (item.type === 'system') {
     return `system:${item.id || ''}:${item.text || ''}`;
   }
-  const reactions = item.reactions ? JSON.stringify(item.reactions) : '';
+  const reactions = item.reactions ? JSON.stringify(normalizeReactionEntries(item.reactions)) : '';
   const replyKey = item.replyTo ? (item.replyTo.messageId || item.replyTo.id || item.replyTo.text || '1') : '';
   const attachmentKey = item.attachment ? JSON.stringify(item.attachment) : '';
   const pollKey = `${item.isPoll ? '1' : '0'}|${item.pollId || ''}|${item.poll ? JSON.stringify(item.poll) : ''}`;
@@ -1033,14 +1075,22 @@ function _renderItem(item, element, currentUid, options = {}) {
     },
     onReact: (msg) => {
       const bubble = element.querySelector('.nex-msg-bubble');
+      const liveMsg = element.querySelector('.nex-msg-wrapper')?._nexCurrentMsg || msg;
+      const msgId = liveMsg?.id || msg?.id;
+      const storeMsg = msgId ? (groupStore.getState().messages || []).find((m) => m && m.id === msgId) : null;
+      const activeReactions = storeMsg?.reactions ?? liveMsg?.reactions ?? msg?.reactions ?? [];
+      const myUid = currentUid || auth.currentUser?.uid || (typeof window !== 'undefined' ? window.myUID : '') || '';
       if (bubble) {
         showReactionPicker(bubble, async (emoji) => {
           try {
-            await addReaction(msg.id, emoji);
+            await addReaction(msgId, emoji);
           } catch (e) {
             console.error('[GroupChat] Reaction failed:', e);
           }
           hideReactionPicker();
+        }, {
+          currentReactions: activeReactions,
+          currentUid: myUid
         });
       }
     },
@@ -1243,6 +1293,77 @@ function _openAnnouncementEditorUI() {
   if (input) {
     input.value = getGroupAnnouncementText(group);
     input.focus();
+  }
+}
+
+function _syncGroupScrollFabBadge() {
+  if (!_scroller || !_scroller._scrollToBottomBtn) return;
+  const btn = _scroller._scrollToBottomBtn;
+  let badge = btn.querySelector('.nex-scroll-unread-badge');
+  if (_composerUnreadCount > 0 && !_scroller.isNearBottom()) {
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'nex-scroll-unread-badge';
+      btn.appendChild(badge);
+    }
+    badge.textContent = _composerUnreadCount > 99 ? '99+' : String(_composerUnreadCount);
+    badge.style.display = 'inline-flex';
+    btn.classList.add('has-unread');
+    btn.setAttribute('aria-label', `Scroll to bottom (${_composerUnreadCount} unread)`);
+  } else {
+    if (badge) {
+      badge.style.display = 'none';
+      badge.textContent = '';
+    }
+    btn.classList.remove('has-unread');
+    btn.setAttribute('aria-label', 'Scroll to bottom');
+  }
+}
+
+function _bindGroupScrollAnchoring(messagesContainer) {
+  _unbindGroupScrollAnchoring();
+  if (typeof window === 'undefined' || !messagesContainer) return;
+
+  const anchorIfNearBottom = () => {
+    if (!_isOpen || !_scroller || _scroller._destroyed) return;
+    if (_scroller.isNearBottom() && (Date.now() - (_scroller._lastUserScrollUpAt || 0) >= 800)) {
+      requestAnimationFrame(() => {
+        if (!_isOpen || !_scroller || _scroller._destroyed) return;
+        if (_scroller.isNearBottom()) {
+          _scroller.scrollToBottom(false);
+        }
+      });
+    } else {
+      _syncGroupScrollFabBadge();
+    }
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    _composerResizeObserver = new ResizeObserver(() => {
+      anchorIfNearBottom();
+    });
+    const inputArea = document.querySelector('.message-input-area') || document.getElementById('message-form')?.parentElement;
+    const detailView = document.getElementById('chatDetailView');
+    const stickerDrawer = document.getElementById('nexStickerHubDrawer');
+    if (inputArea) _composerResizeObserver.observe(inputArea);
+    if (detailView) _composerResizeObserver.observe(detailView);
+    if (stickerDrawer) _composerResizeObserver.observe(stickerDrawer);
+  }
+
+  _composerViewportResizeHandler = () => anchorIfNearBottom();
+  window.visualViewport?.addEventListener('resize', _composerViewportResizeHandler, { passive: true });
+  window.addEventListener('resize', _composerViewportResizeHandler, { passive: true });
+}
+
+function _unbindGroupScrollAnchoring() {
+  if (_composerResizeObserver) {
+    try { _composerResizeObserver.disconnect(); } catch (_) {}
+    _composerResizeObserver = null;
+  }
+  if (_composerViewportResizeHandler && typeof window !== 'undefined') {
+    window.visualViewport?.removeEventListener('resize', _composerViewportResizeHandler);
+    window.removeEventListener('resize', _composerViewportResizeHandler);
+    _composerViewportResizeHandler = null;
   }
 }
 

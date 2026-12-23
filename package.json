@@ -1,6 +1,6 @@
 {
   "name": "nexchat",
-  "version": "1.0.0",
+  "version": "1.0.0-rc.1",
   "type": "module",
   "description": "NEXCHAT - Modern chat application",
   "main": "index.html",
@@ -12,13 +12,18 @@
     "android:icons": "powershell -ExecutionPolicy Bypass -File scripts/generate_android_icons.ps1",
     "android:build": "scripts\\build-android-apk.bat",
     "android:sync": "node ./node_modules/@capacitor/cli/bin/capacitor sync android",
+    "wasm:build": "powershell -ExecutionPolicy Bypass -File scripts/build-rust-wasm.ps1",
+    "rust:android": "powershell -ExecutionPolicy Bypass -File scripts/build-rust-android.ps1",
     "health:check": "node scripts/supabase-health-check.mjs",
     "heal": "node code-healer/index.js",
     "heal:scan": "node code-healer/index.js --scan",
     "heal:web": "node code-healer/server.js"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
     "@capacitor/android": "^8.5.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
     "@capacitor/cli": "^8.5.3",
     "@capacitor/core": "^8.5.3",
     "@vercel/blob": "^2.8.0",

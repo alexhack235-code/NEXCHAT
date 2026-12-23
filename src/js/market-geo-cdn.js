@@ -157,7 +157,8 @@ class MarketGeoCdnEngine {
    * Cross-Border Privacy Rule:
    * - A listing marked domestic-only for Russia will NEVER appear in Canada.
    * - A listing marked domestic-only for Canada will NEVER appear in Russia.
-   * - Only listings with shippingScope === 'global' or matching country are shown.
+   * - In Global Market mode (including default fallback when detectUserCountry() returns 'GLOBAL'),
+   *   both local and global listings remain visible so ads are never hidden.
    */
   isAdVisible(ad) {
     if (!ad) return false;
@@ -165,9 +166,9 @@ class MarketGeoCdnEngine {
     const adCountry = (ad.country || 'GLOBAL').toUpperCase();
     const adScope = (ad.shippingScope || 'local').toLowerCase();
 
-    // If user is browsing in Global Mode
+    // If user is browsing in Global Mode (or default fallback), show local and global listings
     if (this.activeCountry === 'GLOBAL') {
-      return adScope === 'global' || adCountry === 'GLOBAL';
+      return adScope === 'local' || adScope === 'global' || adCountry === 'GLOBAL';
     }
 
     // Direct country match (e.g. Canadian user browsing Canadian ad)
@@ -216,7 +217,7 @@ class MarketGeoCdnEngine {
               ${optionsHtml}
             </select>
           </div>
-          
+
           <div class="geo-partition-subrow">
             <label class="geo-scope-toggle-label" title="Show international listings willing to ship to your country">
               <input type="checkbox" id="geoIncludeGlobalToggle" ${this.includeGlobal ? 'checked' : ''}>
@@ -229,6 +230,7 @@ class MarketGeoCdnEngine {
             </div>
           </div>
         </div>
+      </div>
     `;
 
     // Bind event listeners

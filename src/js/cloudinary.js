@@ -62,7 +62,7 @@ const resolveApiEndpoint = (path) => {
 
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6500);
+  const timeoutId = setTimeout(() => controller.abort(), 4500);
   try {
     const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(resolveApiEndpoint('/api/vault'), {
@@ -89,14 +89,20 @@ async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media')
  * Reports a failed vault to COLD-VAULT for automatic 5-minute quarantine
  */
 async function reportVaultFailure(vaultId, reason) {
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), 4000);
   try {
     const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     await fetch(resolveApiEndpoint('/api/vault'), {
       method: 'POST',
       headers,
-      body: JSON.stringify({ action: 'report_failure', vaultId, reason })
+      body: JSON.stringify({ action: 'report_failure', vaultId, reason }),
+      signal: controller.signal
     });
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    clearTimeout(tid);
+  }
 }
 
 /**
@@ -118,8 +124,10 @@ export async function uploadMediaToCloudinary(file, options = {}) {
   let resourceType = options.resourceType;
   if (!resourceType) {
     const mime = (file.type || '').toLowerCase();
-    if (mime.startsWith('video/') || mime.startsWith('audio/')) {
+    if (mime.startsWith('video/')) {
       resourceType = 'video';
+    } else if (mime.startsWith('audio/')) {
+      resourceType = 'auto';
     } else if (mime.startsWith('image/')) {
       resourceType = 'image';
     } else {
@@ -130,9 +138,9 @@ export async function uploadMediaToCloudinary(file, options = {}) {
   const folder = options.folder || 'nexchat-media';
   const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
 
-  // Probe up to 3 active dispatches cleanly so misconfigured vaults fail fast without multi-minute stalls
-  const maxDispatches = 6;
-  const maxUploadAttempts = 3;
+  // Probe up to 2 active dispatches cleanly with bounded timeout so misconfigured vaults fail fast
+  const maxDispatches = 3;
+  const maxUploadAttempts = 2;
   const seenVaultIds = new Set();
   let uploadAttempts = 0;
   let lastError = null;
@@ -188,8 +196,28 @@ export async function uploadMediaToCloudinary(file, options = {}) {
 function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSizeMb, onProgress, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.timeout = resourceType === 'video' ? 60000 : 18000;
-    xhr.ontimeout = () => reject(new Error(`Cloudinary upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
+    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    const externalSignal = options.signal;
+    const onExternalAbort = () => {
+      try { xhr.abort(); } catch (_) {}
+    };
+    const cleanupSignal = () => {
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        reject(new DOMException('Upload aborted', 'AbortError'));
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    xhr.ontimeout = () => {
+      cleanupSignal();
+      reject(new Error(`Cloudinary upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
+    };
     const endpoint = vault.uploadUrl || `https://api.cloudinary.com/v1_1/${encodeURIComponent(vault.cloudName)}/${resourceType}/upload`;
 
     if (typeof options.onXHRCreated === 'function') {
@@ -210,6 +238,7 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
     xhr.open('POST', endpoint, true);
 
     xhr.onabort = () => {
+      cleanupSignal();
       reject(new DOMException('Upload aborted by user', 'AbortError'));
     };
 
@@ -224,6 +253,7 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
     }
 
     xhr.onload = () => {
+      cleanupSignal();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const res = JSON.parse(xhr.responseText);
@@ -255,6 +285,7 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
     };
 
     xhr.onerror = () => {
+      cleanupSignal();
       reject(new Error(`Network connection error to Cloudinary CDN`));
     };
 
@@ -290,7 +321,7 @@ export async function uploadImageToCloudinary(file, options = {}) {
 export async function uploadAudioToCloudinary(file, options = {}) {
   return uploadMediaToCloudinary(file, {
     ...options,
-    resourceType: 'video',
+    resourceType: 'auto',
     folder: options.folder || 'nexchat-voice',
   });
 }

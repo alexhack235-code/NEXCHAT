@@ -1,9 +1,26 @@
 import { marketGeoCdn, SUPPORTED_COUNTRIES } from './src/js/market-geo-cdn.js';
-import { auth, db } from './firebase-config.js';
-import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js';
-import { collection, addDoc, getDocs, query, where, deleteDoc, doc, updateDoc, getDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
-import { uploadAnyMedia } from './src/js/media-upload.js';
-import { fortressShield } from './src/js/security-shield.js';
+
+let auth = null;
+let db = null;
+let onAuthStateChangedFn = null;
+let collectionFn = null;
+let addDocFn = null;
+let getDocsFn = null;
+let queryFn = null;
+let whereFn = null;
+let deleteDocFn = null;
+let docFn = null;
+let updateDocFn = null;
+let getDocFn = null;
+let serverTimestampFn = null;
+let uploadAnyMediaFn = null;
+
+let _firebaseInitPromise = null;
+let _firebaseInitFailed = false;
+let _authListenerBound = false;
+let _adsLoadPromise = null;
+let _initialLoadStarted = false;
+let _expiryIntervalId = null;
 
 let currentUser = null;
 let currentView = 'browse'; // 'browse' (default), 'upload', 'myads', 'cart', 'detail'
@@ -16,6 +33,129 @@ let userUID = null;
 let userUsername = null;
 let userEmail = null;
 let userTokens = 0;
+
+if (typeof window !== 'undefined') {
+  window.__nexMarketBooted = true;
+}
+
+function isEmbeddedMarket() {
+  try {
+    return new URLSearchParams(window.location.search).get('embedded') === '1' || window.self !== window.top;
+  } catch (_) {
+    return window.self !== window.top;
+  }
+}
+
+function postParentMessage(payload) {
+  if (!isEmbeddedMarket() || !window.parent || window.parent === window) return;
+  try {
+    const targetOrigin = (window.location.origin && window.location.origin !== 'null')
+      ? window.location.origin
+      : '*';
+    window.parent.postMessage(payload, targetOrigin);
+  } catch (_) {
+    try {
+      window.parent.postMessage(payload, '*');
+    } catch (_2) {}
+  }
+}
+
+function notifyParentRouteReady() {
+  if (typeof window !== 'undefined' && typeof window.__nexMarketNotifyReady === 'function') {
+    window.__nexMarketNotifyReady();
+    return;
+  }
+  postParentMessage({ type: 'nex:route-ready', route: 'marketplace' });
+}
+
+function navigateBackToChat() {
+  if (isEmbeddedMarket()) {
+    postParentMessage({ type: 'nex:route-back', route: 'marketplace' });
+    return;
+  }
+  window.location.href = 'chat.html';
+}
+
+function openSellerChat(sellerUID, sellerUsername, productName) {
+  if (!sellerUID) return;
+  try {
+    sessionStorage.setItem('targetUserUID', sellerUID);
+    sessionStorage.setItem('targetUsername', sellerUsername || 'Seller');
+    sessionStorage.setItem('productName', productName || '');
+    sessionStorage.setItem('fromAdvertisement', 'true');
+  } catch (_) {}
+
+  const qs = new URLSearchParams();
+  qs.set('chatWith', sellerUID);
+  qs.set('chatName', sellerUsername || 'Seller');
+  qs.set('product', productName || '');
+  try {
+    const parentParams = new URLSearchParams(window.location.search);
+    if (parentParams.get('test_auth') === 'true') {
+      qs.set('test_auth', 'true');
+    }
+  } catch (_) {}
+  const targetUrl = `chat.html?${qs.toString()}`;
+
+  if (isEmbeddedMarket()) {
+    postParentMessage({
+      type: 'nex:open-chat',
+      route: 'marketplace',
+      chatWith: sellerUID,
+      chatName: sellerUsername || 'Seller',
+      product: productName || ''
+    });
+    setTimeout(() => {
+      try {
+        if (window.top && window.top !== window) {
+          window.top.location.href = targetUrl;
+          return;
+        }
+      } catch (_) {}
+      postParentMessage({ type: 'nex:route-back', route: 'marketplace' });
+    }, 400);
+    return;
+  }
+
+  setTimeout(() => {
+    window.location.href = targetUrl;
+  }, 400);
+}
+
+function withTimeout(promise, ms, label = 'Request') {
+  let timerId = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timerId = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    })
+  ]).finally(() => {
+    if (timerId !== null) clearTimeout(timerId);
+  });
+}
+
+function parseAdExpiry(expiresAt) {
+  if (!expiresAt) return null;
+  let d = null;
+  if (typeof expiresAt.toDate === 'function') {
+    d = expiresAt.toDate();
+  } else if (typeof expiresAt.seconds === 'number') {
+    d = new Date(expiresAt.seconds * 1000);
+  } else if (expiresAt instanceof Date) {
+    d = expiresAt;
+  } else if (typeof expiresAt === 'number' || typeof expiresAt === 'string') {
+    d = new Date(expiresAt);
+  }
+  if (!d || Number.isNaN(d.getTime())) return null;
+  return d;
+}
+
+function getRemainingHours(expiresAt) {
+  const exp = parseAdExpiry(expiresAt);
+  if (!exp) return null;
+  const diffMs = exp.getTime() - Date.now();
+  return Math.max(0, Math.ceil(diffMs / 3600000));
+}
 
 // ============================================================
 // THEME ENGINE SYNC (10 LIGHT + 10 DARK + OLED MODES)
@@ -90,13 +230,15 @@ function resolveMarketThemeState() {
     const candidate = safeGetThemeStorage('nex_light_variant') ||
       (appVariant && MARKET_LIGHT_THEMES[appVariant] ? appVariant : 'light-theme-alabaster');
     const variant = MARKET_LIGHT_THEMES[candidate] ? candidate : 'light-theme-alabaster';
-    return { mode: 'light', variant, bg: MARKET_LIGHT_THEMES[variant], oled: false };
+    return { mode: 'light', variant, bg: MARKET_LIGHT_THEMES[variant], oled: false, hasExplicit: true };
   }
 
-  const candidate = safeGetThemeStorage('nex_dark_variant') ||
-    (appVariant && MARKET_DARK_THEMES[appVariant] ? appVariant : 'dark-theme-obsidian');
-  const variant = MARKET_DARK_THEMES[candidate] ? candidate : 'dark-theme-obsidian';
-  return { mode: 'dark', variant, bg: MARKET_DARK_THEMES[variant], oled: variant === 'dark-theme-oled-black' };
+  const explicitDark = safeGetThemeStorage('nex_dark_variant') ||
+    (appVariant && MARKET_DARK_THEMES[appVariant] ? appVariant : '');
+  const hasExplicit = Boolean(explicitDark && MARKET_DARK_THEMES[explicitDark]);
+  const variant = hasExplicit ? explicitDark : 'dark-theme-obsidian';
+  const bg = hasExplicit ? MARKET_DARK_THEMES[variant] : '#0a0f0d';
+  return { mode: 'dark', variant, bg, oled: variant === 'dark-theme-oled-black', hasExplicit };
 }
 
 function applyThemeClassesToTarget(el, state) {
@@ -108,23 +250,33 @@ function applyThemeClassesToTarget(el, state) {
   el.classList.toggle('dark-mode', !isLight);
   el.classList.toggle('dark-theme', !isLight);
   el.classList.toggle('oled-mode', !!state.oled);
-  el.classList.add(state.variant);
-  el.dataset.appTheme = state.variant;
+  if (state.hasExplicit) {
+    el.classList.add(state.variant);
+  }
+  el.dataset.appTheme = state.hasExplicit ? state.variant : 'default-dark';
   el.dataset.themeMode = state.mode;
 }
 
 function syncMarketTheme() {
   if (typeof document === 'undefined') return null;
   const state = resolveMarketThemeState();
+  const isEmbedded = isEmbeddedMarket();
   const root = document.documentElement;
   if (root) {
     applyThemeClassesToTarget(root, state);
     root.style.colorScheme = state.mode;
     root.style.backgroundColor = state.bg;
+    root.classList.toggle('is-embedded', isEmbedded);
+    if (!state.hasExplicit && state.mode === 'dark') {
+      root.style.setProperty('--nex-theme-bg-app', '#0a0f0d');
+    } else {
+      root.style.removeProperty('--nex-theme-bg-app');
+    }
   }
   if (document.body) {
     applyThemeClassesToTarget(document.body, state);
     document.body.style.backgroundColor = state.bg;
+    document.body.classList.toggle('is-embedded', isEmbedded);
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', state.bg);
@@ -203,17 +355,99 @@ function escapeHtml(t) {
 }
 
 // ============================================================
-// AUTH STATE INITIALIZATION
+// FIREBASE BACKEND INITIALIZATION & AUTH STATE (WITH ERROR BOUNDARY)
 // ============================================================
-onAuthStateChanged(auth, async (user) => {
+async function initFirebaseBackend(forceRetry = false) {
+  if (db && auth && getDocsFn && queryFn && collectionFn && !forceRetry) {
+    return true;
+  }
+  if (_firebaseInitPromise && !forceRetry) {
+    return _firebaseInitPromise;
+  }
+  if (forceRetry) {
+    _firebaseInitFailed = false;
+  }
+
+  _firebaseInitPromise = (async () => {
+    try {
+      const [cfgMod, authMod, fsMod] = await withTimeout(
+        Promise.all([
+          import('./firebase-config.js'),
+          import('https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js'),
+          import('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js')
+        ]),
+        6500,
+        'Firebase SDK import'
+      );
+
+      auth = cfgMod.auth;
+      db = cfgMod.db;
+      onAuthStateChangedFn = authMod.onAuthStateChanged;
+      collectionFn = fsMod.collection;
+      addDocFn = fsMod.addDoc;
+      getDocsFn = fsMod.getDocs;
+      queryFn = fsMod.query;
+      whereFn = fsMod.where;
+      deleteDocFn = fsMod.deleteDoc;
+      docFn = fsMod.doc;
+      updateDocFn = fsMod.updateDoc;
+      getDocFn = fsMod.getDoc;
+      serverTimestampFn = fsMod.serverTimestamp;
+      _firebaseInitFailed = false;
+
+      if (auth && typeof onAuthStateChangedFn === 'function' && !_authListenerBound) {
+        _authListenerBound = true;
+        onAuthStateChangedFn(auth, handleAuthUserChanged, (authErr) => {
+          console.warn('Auth state listener warning:', authErr);
+          handleAuthUserChanged(null);
+        });
+      }
+
+      // Lazy-load upload helper in background (non-blocking for Browse)
+      import('./src/js/media-upload.js')
+        .then((m) => { uploadAnyMediaFn = m.uploadAnyMedia; })
+        .catch(() => {});
+
+      return true;
+    } catch (err) {
+      _firebaseInitFailed = true;
+      console.warn('Firebase initialization failed:', err);
+      return false;
+    } finally {
+      _firebaseInitPromise = null;
+    }
+  })();
+
+  return _firebaseInitPromise;
+}
+
+function applyGuestUserState() {
+  currentUser = null;
+  userUID = null;
+  userEmail = null;
+  userUsername = null;
+  userTokens = 0;
+
+  const nexUserEl = document.getElementById('nexUsername');
+  const userEmailEl = document.getElementById('userEmail');
+  const userUIDEl = document.getElementById('userUID');
+  const sellerDisplay = document.getElementById('sellerUsernameDisplay');
+  if (nexUserEl) nexUserEl.value = '';
+  if (userEmailEl) userEmailEl.value = '';
+  if (userUIDEl) userUIDEl.value = '';
+  if (sellerDisplay) sellerDisplay.textContent = 'Guest (Sign in to post ads)';
+  updateTokenDisplay();
+}
+
+async function handleAuthUserChanged(user) {
   if (user) {
     currentUser = user;
     userUID = user.uid;
     userEmail = user.email || 'No email';
 
     try {
-      const userRef = doc(db, 'users', userUID);
-      const userSnap = await getDoc(userRef);
+      const userRef = docFn(db, 'users', userUID);
+      const userSnap = await withTimeout(getDocFn(userRef), 4500, 'User profile');
       if (userSnap.exists()) {
         const userData = userSnap.data();
         userUsername = userData.username || userData.name || user.displayName || 'NEX User';
@@ -228,7 +462,6 @@ onAuthStateChanged(auth, async (user) => {
       userTokens = 0;
     }
 
-    // Populate auto-fill elements
     const nexUserEl = document.getElementById('nexUsername');
     const userEmailEl = document.getElementById('userEmail');
     const userUIDEl = document.getElementById('userUID');
@@ -239,14 +472,55 @@ onAuthStateChanged(auth, async (user) => {
     if (sellerDisplay) sellerDisplay.textContent = `${userUsername} (${userEmail})`;
 
     updateTokenDisplay();
-    loadAllAds();
     loadCartFromLocalStorage();
+    if (!_initialLoadStarted) {
+      loadAllAds();
+    }
     checkExpiredAds();
-    setInterval(checkExpiredAds, 600000); // Check every 10 mins
+    if (!_expiryIntervalId) {
+      _expiryIntervalId = setInterval(checkExpiredAds, 600000);
+    }
   } else {
-    // If not logged in, redirect to login
-    window.location.href = 'index.html';
+    // Allow guest / embedded / test_auth browsing without redirecting to index.html
+    applyGuestUserState();
+    loadCartFromLocalStorage();
+    if (!_initialLoadStarted) {
+      loadAllAds();
+    }
   }
+}
+
+async function bootMarketplace() {
+  loadCartFromLocalStorage();
+  const ok = await initFirebaseBackend(false);
+  if (!ok) {
+    applyGuestUserState();
+    renderAdsErrorFallback('Unable to connect to Marketplace services. Please check your network and retry.');
+    notifyParentRouteReady();
+    return;
+  }
+  if (!_initialLoadStarted) {
+    await loadAllAds();
+  }
+  notifyParentRouteReady();
+}
+
+window.addEventListener('error', (event) => {
+  console.warn('[Market Error Boundary]', event?.message || event?.error);
+  const container = document.getElementById('adsList');
+  if (container && container.textContent?.includes('Loading Marketplace')) {
+    renderAdsErrorFallback('An unexpected error occurred while loading Marketplace.');
+  }
+  notifyParentRouteReady();
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  console.warn('[Market Rejection Boundary]', event?.reason?.message || event?.reason);
+  const container = document.getElementById('adsList');
+  if (container && container.textContent?.includes('Loading Marketplace')) {
+    renderAdsErrorFallback('A network or data error occurred while loading Marketplace.');
+  }
+  notifyParentRouteReady();
 });
 
 // Initialize cart from localStorage immediately during script init or DOMContentLoaded
@@ -259,7 +533,10 @@ if (document.readyState === 'loading') {
 // ============================================================
 // DOM EVENT LISTENERS
 // ============================================================
-document.addEventListener('DOMContentLoaded', () => {
+let _marketDomInitialized = false;
+function initMarketDOM() {
+  if (_marketDomInitialized) return;
+  _marketDomInitialized = true;
   // Ensure active Light / Dark / 20-palette theme classes are synced on DOM ready
   syncMarketTheme();
 
@@ -280,9 +557,31 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Navigation Buttons
-  document.getElementById('backBtn')?.addEventListener('click', () => {
-    window.location.href = 'chat.html';
-  });
+  document.getElementById('backBtn')?.addEventListener('click', navigateBackToChat);
+  const logoBtn = document.getElementById('headerLogoImg');
+  if (logoBtn) {
+    logoBtn.addEventListener('click', navigateBackToChat);
+    logoBtn.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        navigateBackToChat();
+      }
+    });
+  }
+  document.getElementById('bottomNavChats')?.addEventListener('click', navigateBackToChat);
+
+  // Offline / Online Banner Sync
+  const syncOfflineBanner = () => {
+    const el = document.getElementById('offlineIndicator');
+    if (el) el.style.display = navigator.onLine === false ? 'flex' : 'none';
+  };
+  syncOfflineBanner();
+  window.addEventListener('online', syncOfflineBanner);
+  window.addEventListener('offline', syncOfflineBanner);
+
+  // Start marketplace boot & notify parent shell
+  bootMarketplace();
+  notifyParentRouteReady();
 
   // Top tabs listeners (Desktop)
   document.querySelectorAll('.top-nav-tab').forEach(tab => {
@@ -414,12 +713,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (isVideo) {
         previewContainer.innerHTML = `
           <video src="${objectUrl}" style="width:100%; max-height:240px; object-fit:cover;" controls autoplay muted playsinline></video>
-          <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media"></button>
+          <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media" aria-label="Remove Media"><i class="fa-solid fa-xmark"></i></button>
         `;
       } else {
         previewContainer.innerHTML = `
           <img src="${objectUrl}" style="width:100%; max-height:240px; object-fit:cover;" alt="Preview">
-          <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media"></button>
+          <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media" aria-label="Remove Media"><i class="fa-solid fa-xmark"></i></button>
         `;
       }
 
@@ -449,7 +748,7 @@ document.addEventListener('DOMContentLoaded', () => {
       previewContainer.style.display = 'none';
       previewContainer.innerHTML = `
         <img id="previewImg" src="" alt="Preview">
-        <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media"></button>
+        <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media" aria-label="Remove Media"><i class="fa-solid fa-xmark"></i></button>
       `;
     }
     if (uploadArea) uploadArea.style.display = 'block';
@@ -469,15 +768,19 @@ document.addEventListener('DOMContentLoaded', () => {
       sessionStorage.setItem('fromAdvertisement', 'true');
 
       showNotification('Opening chat with seller...', 'success');
-      setTimeout(() => {
-        window.location.href = `chat.html?chatWith=${encodeURIComponent(item.sellerUID)}&chatName=${encodeURIComponent(item.sellerUsername)}&product=${encodeURIComponent(item.productName)}`;
-      }, 600);
+      openSellerChat(item.sellerUID, item.sellerUsername, item.productName);
     }
   });
 
   // Post Ad Form Submit
   document.getElementById('adForm')?.addEventListener('submit', handleAdSubmit);
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initMarketDOM, { once: true });
+} else {
+  initMarketDOM();
+}
 
 // ============================================================
 // VIEW SWITCHING
@@ -548,6 +851,13 @@ function updateTokenDisplay() {
   const warningEl = document.getElementById('tokenWarning');
   if (!warningEl) return;
 
+  if (!currentUser || !userUID) {
+    warningEl.innerHTML = `<i class="fa-solid fa-circle-info"></i> Sign in required to publish advertisements (${plan.tokens} Tokens per ${plan.hours}h listing).`;
+    warningEl.className = 'token-warning error';
+    warningEl.style.display = 'block';
+    return;
+  }
+
   if (userTokens < plan.tokens) {
     warningEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Insufficient tokens! You need ${plan.tokens} tokens, but currently have ${formatBalanceDisplay(userTokens)}. <a href="cart.html" style="color: var(--nex-theme-accent, #00f076); font-weight: 700; text-decoration: underline; margin-left: 6px;">Get Tokens</a>`;
     warningEl.className = 'token-warning error';
@@ -559,38 +869,95 @@ function updateTokenDisplay() {
   }
 }
 
+function renderAdsErrorFallback(message) {
+  const container = document.getElementById('adsList');
+  if (!container) return;
+  const safeMsg = escapeHtml(message || 'Please verify your network connection and try again.');
+  container.innerHTML = `
+    <div class="empty-state market-error-fallback">
+      <div class="empty-icon" style="color: var(--danger-color);"><i class="fa-solid fa-circle-exclamation"></i></div>
+      <p class="empty-title">Unable to Load Marketplace</p>
+      <p class="empty-sub">${safeMsg}</p>
+      <button type="button" class="btn-primary mt-12" id="adsRetryBtn" style="max-width: 200px; margin: 12px auto 0;">
+        <i class="fa-solid fa-rotate-right"></i> Retry
+      </button>
+    </div>
+  `;
+  document.getElementById('adsRetryBtn')?.addEventListener('click', () => {
+    retryMarketLoad();
+  });
+}
+
+async function retryMarketLoad() {
+  const container = document.getElementById('adsList');
+  if (container) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon"><i class="fa-solid fa-spinner fa-spin"></i></div>
+        <p class="empty-title">Reconnecting to Marketplace...</p>
+        <p class="empty-sub">Fetching verified products from NEXCHAT users</p>
+      </div>
+    `;
+  }
+  const ok = await initFirebaseBackend(true);
+  if (!ok) {
+    renderAdsErrorFallback('Marketplace services are still unreachable. Please check your connection and try again.');
+    notifyParentRouteReady();
+    return;
+  }
+  await loadAllAds(true);
+}
+
 // ============================================================
 // LOAD ALL ADVERTISEMENTS (EXPLORE FEED)
 // ============================================================
-async function loadAllAds() {
-  try {
-    const snap = await getDocs(query(collection(db, 'advertisements'), where('status', '==', 'active')));
-    allAds = [];
-    const now = new Date();
-
-    snap.forEach(d => {
-      const data = d.data();
-      const exp = data.expiresAt?.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt);
-      if (exp > now) {
-        allAds.push({ id: d.id, ...data });
-      }
-    });
-
-    allAds.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-    renderFilteredAds();
-  } catch (err) {
-    console.warn('Failed to load advertisements:', err);
-    const container = document.getElementById('adsList');
-    if (container) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-icon" style="color: var(--danger-color);"><i class="fa-solid fa-circle-exclamation"></i></div>
-          <p class="empty-title">Unable to Load Ads</p>
-          <p class="empty-sub">Please verify your network connection and try again.</p>
-        </div>
-      `;
-    }
+async function loadAllAds(forceReload = false) {
+  if (_adsLoadPromise && !forceReload) {
+    return _adsLoadPromise;
   }
+  _initialLoadStarted = true;
+
+  _adsLoadPromise = (async () => {
+    try {
+      const ok = await initFirebaseBackend(false);
+      if (!ok || !db || !getDocsFn || !queryFn || !collectionFn || !whereFn) {
+        renderAdsErrorFallback('Marketplace backend unavailable. Please check your connection and retry.');
+        notifyParentRouteReady();
+        return;
+      }
+
+      const fetchTimeoutMs = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 3000 : 7000;
+      const snap = await withTimeout(
+        getDocsFn(queryFn(collectionFn(db, 'advertisements'), whereFn('status', '==', 'active'))),
+        fetchTimeoutMs,
+        'Marketplace ads fetch'
+      );
+
+      allAds = [];
+      const nowMs = Date.now();
+
+      snap.forEach(d => {
+        const data = d.data();
+        const exp = parseAdExpiry(data.expiresAt);
+        // Never drop valid ads when expiresAt is missing or unparseable
+        if (!exp || exp.getTime() > nowMs) {
+          allAds.push({ id: d.id, ...data });
+        }
+      });
+
+      allAds.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      renderFilteredAds();
+      notifyParentRouteReady();
+    } catch (err) {
+      console.warn('Failed to load advertisements:', err);
+      renderAdsErrorFallback(err?.message || 'Please verify your network connection and try again.');
+      notifyParentRouteReady();
+    } finally {
+      _adsLoadPromise = null;
+    }
+  })();
+
+  return _adsLoadPromise;
 }
 
 // ============================================================
@@ -619,11 +986,19 @@ function displayAds(ads) {
   if (!container) return;
 
   if (ads.length === 0) {
+    const isCatalogEmpty = allAds.length === 0 && !searchTerm && !selectedCategory;
+    const emptyTitle = isCatalogEmpty
+      ? 'No Marketplace Listings Yet'
+      : (searchTerm ? 'No Matching Products' : 'No Listings in this Category');
+    const emptySub = isCatalogEmpty
+      ? 'Be the first seller to post an item on NEXCHAT Marketplace!'
+      : (searchTerm ? 'Try a different search keyword.' : 'No listings match the current region or category filter.');
+
     container.innerHTML = `
       <div class="empty-state">
         <div class="empty-icon"><i class="fa-solid fa-box-open"></i></div>
-        <p class="empty-title">${searchTerm ? 'No Matching Products' : 'No Listings in this Category'}</p>
-        <p class="empty-sub">${searchTerm ? 'Try a different search keyword.' : 'Be the first seller to post an item in this category!'}</p>
+        <p class="empty-title">${emptyTitle}</p>
+        <p class="empty-sub">${emptySub}</p>
         <button type="button" class="btn-primary mt-12" style="max-width: 220px; margin: 12px auto 0;" onclick="window.showMarketView('upload')">
           <i class="fa-solid fa-plus"></i> Post an Ad
         </button>
@@ -633,8 +1008,9 @@ function displayAds(ads) {
   }
 
   container.innerHTML = ads.map(ad => {
-    const exp = ad.expiresAt?.toDate ? ad.expiresAt.toDate() : new Date(ad.expiresAt);
-    const hours = Math.max(0, Math.ceil((exp - new Date()) / 3600000));
+    const hours = getRemainingHours(ad.expiresAt);
+    const expiryBadgeText = hours === null ? 'Active' : `${hours}h`;
+    const expiryListText = hours === null ? 'Active' : `${hours}h left`;
     let rawImg = (ad.imageURL && typeof ad.imageURL === 'string' && ad.imageURL.trim()) ? ad.imageURL.trim() : 'logo.jpg';
     const isRealVideo = typeof rawImg === 'string' && /\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(rawImg);
     const catInfo = CATEGORY_MAP[ad.productCategory] || { emoji: '', label: ad.productCategory || 'Other', icon: 'fa-box' };
@@ -643,16 +1019,16 @@ function displayAds(ads) {
     const formattedPrice = marketGeoCdn.formatPrice(ad.productPrice, ad.country);
 
     const mediaHtml = isRealVideo
-      ? `<video src="${rawImg}" class="ad-card-image" autoplay muted loop playsinline></video>`
-      : `<img src="${rawImg}" class="ad-card-image" alt="${escapeHtml(ad.productName)}" loading="lazy" onerror="this.onerror=null;this.src='logo.jpg';">`;
+      ? `<video src="${escapeHtml(rawImg)}" class="ad-card-image" autoplay muted loop playsinline></video>`
+      : `<img src="${escapeHtml(rawImg)}" class="ad-card-image" alt="${escapeHtml(ad.productName)}" loading="lazy" onerror="this.onerror=null;this.src='logo.jpg';">`;
 
     return `
       <div class="ad-card" onclick="window.viewAdDetail('${ad.id}')">
         <div class="ad-card-media-wrap">
           ${mediaHtml}
           <div class="ad-card-badges-overlay">
-            <span class="ad-card-category-badge"><i class="fa-solid ${catInfo.icon || 'fa-box'}"></i> ${catInfo.label}</span>
-            <span class="ad-card-expiry-badge"><i class="fa-regular fa-clock"></i> ${hours}h</span>
+            <span class="ad-card-category-badge"><i class="fa-solid ${catInfo.icon || 'fa-box'}"></i> ${escapeHtml(catInfo.label)}</span>
+            <span class="ad-card-expiry-badge"><i class="fa-regular fa-clock"></i> ${expiryBadgeText}</span>
             <div class="ad-card-geo-badge">
               <span class="country-pill-tag"><i class="fa-solid fa-location-dot"></i> ${escapeHtml(countryCode)}</span>
               ${isGlobal ? '<span class="shipping-pill-tag"><i class="fa-solid fa-plane"></i> Global</span>' : ''}
@@ -661,9 +1037,9 @@ function displayAds(ads) {
         </div>
         <div class="ad-card-content">
           <div class="ad-card-list-meta">
-            <span class="ad-list-cat-pill"><i class="fa-solid ${catInfo.icon || 'fa-box'}"></i> ${catInfo.label}</span>
+            <span class="ad-list-cat-pill"><i class="fa-solid ${catInfo.icon || 'fa-box'}"></i> ${escapeHtml(catInfo.label)}</span>
             <span class="ad-list-country-pill"><i class="fa-solid fa-location-dot"></i> ${escapeHtml(countryCode)}</span>
-            <span class="ad-list-time-pill"><i class="fa-regular fa-clock"></i> ${hours}h left</span>
+            <span class="ad-list-time-pill"><i class="fa-regular fa-clock"></i> ${expiryListText}</span>
           </div>
           <div class="ad-card-title" title="${escapeHtml(ad.productName)}">${escapeHtml(ad.productName)}</div>
           <div class="ad-card-price-row">
@@ -690,12 +1066,33 @@ function displayAds(ads) {
 // MY ADVERTISEMENTS
 // ============================================================
 async function loadUserAds() {
-  if (!userUID) return;
   const container = document.getElementById('myAdsList');
   if (!container) return;
 
+  if (!userUID) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon"><i class="fa-solid fa-user-lock"></i></div>
+        <p class="empty-title">Sign in to Manage Listings</p>
+        <p class="empty-sub">Sign in to your NEXCHAT account to create, track, and manage your marketplace advertisements.</p>
+        <button type="button" class="btn-secondary mt-12" style="max-width: 220px; margin: 12px auto 0;" onclick="window.showMarketView('browse')">
+          <i class="fa-solid fa-shop"></i> Browse Marketplace
+        </button>
+      </div>
+    `;
+    return;
+  }
+
   try {
-    const snap = await getDocs(query(collection(db, 'advertisements'), where('sellerUID', '==', userUID)));
+    const ok = await initFirebaseBackend(false);
+    if (!ok || !db || !getDocsFn || !queryFn || !collectionFn || !whereFn) {
+      throw new Error('Marketplace backend unavailable.');
+    }
+    const snap = await withTimeout(
+      getDocsFn(queryFn(collectionFn(db, 'advertisements'), whereFn('sellerUID', '==', userUID))),
+      6500,
+      'User ads fetch'
+    );
     const userAds = [];
     snap.forEach(d => userAds.push({ id: d.id, ...d.data() }));
     userAds.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
@@ -715,24 +1112,25 @@ async function loadUserAds() {
     }
 
     container.innerHTML = userAds.map(ad => {
-      const exp = ad.expiresAt?.toDate ? ad.expiresAt.toDate() : new Date(ad.expiresAt);
-      const expired = exp <= new Date();
-      const hours = Math.max(0, Math.ceil((exp - new Date()) / 3600000));
+      const exp = parseAdExpiry(ad.expiresAt);
+      const expired = Boolean(exp && exp.getTime() <= Date.now());
+      const hours = getRemainingHours(ad.expiresAt);
+      const expiryLabel = hours === null ? 'Active' : `${hours}h`;
       const imageUrl = ad.imageURL || 'logo.jpg';
       const isVideo = typeof imageUrl === 'string' && /\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(imageUrl);
       const catInfo = CATEGORY_MAP[ad.productCategory] || { emoji: '', label: ad.productCategory || 'Other' };
 
       const mediaHtml = isVideo
-        ? `<video src="${imageUrl}" class="ad-card-image" autoplay muted loop playsinline></video>`
-        : `<img src="${imageUrl}" class="ad-card-image" alt="${escapeHtml(ad.productName)}" loading="lazy" onerror="this.onerror=null;this.src='logo.jpg';">`;
+        ? `<video src="${escapeHtml(imageUrl)}" class="ad-card-image" autoplay muted loop playsinline></video>`
+        : `<img src="${escapeHtml(imageUrl)}" class="ad-card-image" alt="${escapeHtml(ad.productName)}" loading="lazy" onerror="this.onerror=null;this.src='logo.jpg';">`;
 
       return `
         <div class="ad-card ${expired ? 'expired' : ''}">
           <div class="ad-card-media-wrap" onclick="window.viewAdDetail('${ad.id}')">
             ${mediaHtml}
-            <div class="ad-card-category-badge"><i class="fa-solid ${catInfo.icon || 'fa-box'}"></i> ${catInfo.label}</div>
+            <div class="ad-card-category-badge"><i class="fa-solid ${catInfo.icon || 'fa-box'}"></i> ${escapeHtml(catInfo.label)}</div>
             <div class="ad-card-expiry-badge">
-              ${expired ? '<i class="fa-solid fa-ban"></i> EXPIRED' : `<i class="fa-regular fa-clock"></i> ${hours}h`}
+              ${expired ? '<i class="fa-solid fa-ban"></i> EXPIRED' : `<i class="fa-regular fa-clock"></i> ${expiryLabel}`}
             </div>
           </div>
           <div class="ad-card-content">
@@ -754,6 +1152,16 @@ async function loadUserAds() {
     }).join('');
   } catch (err) {
     console.warn('Error loading user ads:', err);
+    container.innerHTML = `
+      <div class="empty-state market-error-fallback">
+        <div class="empty-icon" style="color: var(--danger-color);"><i class="fa-solid fa-circle-exclamation"></i></div>
+        <p class="empty-title">Unable to Load Your Listings</p>
+        <p class="empty-sub">${escapeHtml(err?.message || 'Please check your connection and try again.')}</p>
+        <button type="button" class="btn-secondary mt-12" style="max-width: 200px; margin: 12px auto 0;" onclick="window.showMarketView('myads')">
+          <i class="fa-solid fa-rotate-right"></i> Retry
+        </button>
+      </div>
+    `;
   }
 }
 
@@ -782,8 +1190,7 @@ function viewAdDetail(adId) {
     }
   }
 
-  const exp = currentDetailAd.expiresAt?.toDate ? currentDetailAd.expiresAt.toDate() : new Date(currentDetailAd.expiresAt);
-  const hours = Math.max(0, Math.ceil((exp - new Date()) / 3600000));
+  const hours = getRemainingHours(currentDetailAd.expiresAt);
 
   const nameEl = document.getElementById('detailName');
   const priceEl = document.getElementById('detailPrice');
@@ -797,7 +1204,7 @@ function viewAdDetail(adId) {
   if (priceEl) priceEl.textContent = `$${parseFloat(currentDetailAd.productPrice || 0).toFixed(2)}`;
   if (descEl) descEl.textContent = currentDetailAd.productDescription || 'No description provided.';
   if (catEl) catEl.textContent = currentDetailAd.productCategory || 'General';
-  if (expEl) expEl.textContent = `${hours} hours remaining`;
+  if (expEl) expEl.textContent = hours === null ? 'Active' : `${hours} hours remaining`;
   if (userEl) userEl.textContent = currentDetailAd.sellerUsername || 'Verified Seller';
   if (uidEl) uidEl.textContent = `UID: ${currentDetailAd.sellerUID || 'N/A'}`;
 
@@ -823,20 +1230,84 @@ function contactSeller(e, id) {
   const ad = id ? (allAds.find(a => a.id === id) || currentDetailAd) : currentDetailAd;
   if (!ad) return;
 
-  if (ad.sellerUID === userUID) {
+  if (ad.sellerUID && ad.sellerUID === userUID) {
     showNotification('This is your own advertisement listing.', 'info');
     return;
   }
 
-  sessionStorage.setItem('targetUserUID', ad.sellerUID);
-  sessionStorage.setItem('targetUsername', ad.sellerUsername);
-  sessionStorage.setItem('productName', ad.productName);
-  sessionStorage.setItem('fromAdvertisement', 'true');
+  showNotification(`Connecting with ${ad.sellerUsername || 'Seller'}...`, 'success');
+  openSellerChat(ad.sellerUID, ad.sellerUsername, ad.productName);
+}
 
-  showNotification(`Connecting with ${ad.sellerUsername}...`, 'success');
-  setTimeout(() => {
-    window.location.href = `chat.html?chatWith=${encodeURIComponent(ad.sellerUID)}&chatName=${encodeURIComponent(ad.sellerUsername)}&product=${encodeURIComponent(ad.productName)}`;
-  }, 400);
+const MAX_INLINE_DATAURL_CHARS = 450000;
+
+function readFileAsDataUrlBounded(file, maxChars = MAX_INLINE_DATAURL_CHARS) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read media file for fallback.'));
+    reader.onload = (ev) => {
+      const result = ev?.target?.result;
+      if (typeof result !== 'string' || result.length > maxChars) {
+        reject(new Error('Media exceeds safe Firestore inline limit. Please retry with a smaller file.'));
+        return;
+      }
+      resolve(result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function compressImageToBoundedDataUrl(file, maxChars = MAX_INLINE_DATAURL_CHARS) {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image could not be decoded for compression.'));
+      el.src = objectUrl;
+    });
+
+    const maxDims = [960, 720, 480];
+    const qualities = [0.76, 0.6, 0.45];
+
+    for (const maxDim of maxDims) {
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round((img.width || 1) * scale));
+      const h = Math.max(1, Math.round((img.height || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.drawImage(img, 0, 0, w, h);
+
+      for (const q of qualities) {
+        const dataUrl = canvas.toDataURL('image/jpeg', q);
+        if (dataUrl && dataUrl.length <= maxChars) {
+          return dataUrl;
+        }
+      }
+    }
+    throw new Error('Cloud upload failed and compressed image still exceeds safe Firestore limit.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function encodeBoundedDataUrlFallback(file) {
+  if (!file) throw new Error('No file provided.');
+  if (file.type && file.type.startsWith('image/')) {
+    if (file.size <= 250 * 1024) {
+      try {
+        return await readFileAsDataUrlBounded(file, MAX_INLINE_DATAURL_CHARS);
+      } catch (_) {}
+    }
+    return compressImageToBoundedDataUrl(file, MAX_INLINE_DATAURL_CHARS);
+  }
+  if (file.size > 300 * 1024) {
+    throw new Error('Cloud upload failed and video exceeds safe inline fallback size limit.');
+  }
+  return readFileAsDataUrlBounded(file, MAX_INLINE_DATAURL_CHARS);
 }
 
 // ============================================================
@@ -844,6 +1315,18 @@ function contactSeller(e, id) {
 // ============================================================
 async function handleAdSubmit(e) {
   e.preventDefault();
+
+  if (!currentUser || !userUID) {
+    showNotification('Please sign in to publish an advertisement.', 'error');
+    showStatus('Sign in required before publishing.', 'error');
+    return;
+  }
+
+  const ok = await initFirebaseBackend(false);
+  if (!ok || !db || !addDocFn || !collectionFn) {
+    showNotification('Marketplace backend unavailable. Please check your connection and retry.', 'error');
+    return;
+  }
 
   const fileInput = document.getElementById('productImage');
   const imageFile = fileInput?.files?.[0];
@@ -906,7 +1389,11 @@ async function handleAdSubmit(e) {
   try {
     let url = '';
     try {
-      const uploadRes = await uploadAnyMedia(imageFile, {
+      if (!uploadAnyMediaFn) {
+        const mediaMod = await import('./src/js/media-upload.js');
+        uploadAnyMediaFn = mediaMod.uploadAnyMedia;
+      }
+      const uploadRes = await uploadAnyMediaFn(imageFile, {
         folder: `advertisements/${userUID}`,
         uid: userUID,
         onProgress: (percent) => {
@@ -915,12 +1402,8 @@ async function handleAdSubmit(e) {
       });
       url = uploadRes.url || uploadRes.downloadUrl;
     } catch (upErr) {
-      console.warn('Cloud Storage API upload failed, encoding DataURL fallback:', upErr);
-      url = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => resolve(ev.target.result);
-        reader.readAsDataURL(imageFile);
-      });
+      console.warn('Cloud Storage API upload failed, encoding bounded DataURL fallback:', upErr);
+      url = await encodeBoundedDataUrlFallback(imageFile);
     }
 
     const expiresAt = new Date(Date.now() + plan.hours * 60 * 60 * 1000);
@@ -945,8 +1428,8 @@ async function handleAdSubmit(e) {
       sellerUID: userUID,
       sellerUsername: userUsername,
       sellerEmail: userEmail,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      createdAt: serverTimestampFn(),
+      updatedAt: serverTimestampFn(),
       expiresAt: expiresAt,
       durationHours: plan.hours,
       durationTokens: plan.tokens,
@@ -954,14 +1437,14 @@ async function handleAdSubmit(e) {
       views: 0
     };
 
-    await addDoc(collection(db, 'advertisements'), adData);
+    await addDocFn(collectionFn(db, 'advertisements'), adData);
     await deductUserTokens(plan.tokens);
 
     showStatus('Advertisement published successfully!', 'success');
     showNotification('Your advertisement is now live on NEXCHAT Marketplace!', 'success');
 
     resetAdForm();
-    await loadAllAds();
+    await loadAllAds(true);
 
     setTimeout(() => {
       showView('browse');
@@ -980,8 +1463,9 @@ async function handleAdSubmit(e) {
 
 async function deductUserTokens(amount) {
   try {
+    if (!db || !updateDocFn || !docFn || !userUID) return;
     userTokens = Math.max(0, userTokens - amount);
-    await updateDoc(doc(db, 'users', userUID), { tokens: userTokens });
+    await updateDocFn(docFn(db, 'users', userUID), { tokens: userTokens });
     updateTokenDisplay();
   } catch (err) {
     console.warn('Token deduction failed:', err);
@@ -1136,12 +1620,20 @@ function loadCartFromLocalStorage() {
 // ============================================================
 async function deleteAd(e, id) {
   if (e) e.stopPropagation();
+  if (!currentUser || !userUID) {
+    showNotification('Please sign in to delete your advertisement.', 'error');
+    return;
+  }
+  if (!db || !deleteDocFn || !docFn) {
+    showNotification('Marketplace backend unavailable.', 'error');
+    return;
+  }
   if (confirm('Are you sure you want to delete this advertisement?')) {
     try {
-      await deleteDoc(doc(db, 'advertisements', id));
+      await deleteDocFn(docFn(db, 'advertisements', id));
       showNotification('Advertisement deleted.', 'info');
       loadUserAds();
-      loadAllAds();
+      loadAllAds(true);
     } catch (err) {
       showNotification('Failed to delete ad: ' + err.message, 'error');
     }
@@ -1149,19 +1641,27 @@ async function deleteAd(e, id) {
 }
 
 // ============================================================
-// CLEANUP EXPIRED ADS
+// CLEANUP EXPIRED ADS (OWNER-SCOPED TO PREVENT CROSS-SELLER PERMISSION-DENIED)
 // ============================================================
 async function checkExpiredAds() {
+  if (!currentUser || !userUID || !db || !getDocsFn || !queryFn || !collectionFn || !whereFn || !deleteDocFn) {
+    return;
+  }
   try {
-    const snap = await getDocs(query(collection(db, 'advertisements'), where('status', '==', 'active')));
-    const now = new Date();
-    snap.forEach(async d => {
+    const snap = await getDocsFn(queryFn(collectionFn(db, 'advertisements'), whereFn('sellerUID', '==', userUID)));
+    const nowMs = Date.now();
+    const deletions = [];
+    snap.forEach(d => {
       const data = d.data();
-      const exp = data.expiresAt?.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt);
-      if (exp <= now) {
-        await deleteDoc(d.ref);
+      if (data.sellerUID !== userUID) return;
+      const exp = parseAdExpiry(data.expiresAt);
+      if (exp && exp.getTime() <= nowMs) {
+        deletions.push(deleteDocFn(d.ref).catch(() => {}));
       }
     });
+    if (deletions.length > 0) {
+      await Promise.allSettled(deletions);
+    }
   } catch (err) {
     // Ignore background expiry failures
   }
@@ -1176,7 +1676,7 @@ function showNotification(msg, type = 'info') {
   const n = document.createElement('div');
   n.className = `notification ${type}`;
   const icon = type === 'success' ? '<i class="fa-solid fa-circle-check"></i>' : (type === 'error' ? '<i class="fa-solid fa-circle-exclamation"></i>' : '<i class="fa-solid fa-bell"></i>');
-  n.innerHTML = `${icon} <span>${msg}</span>`;
+  n.innerHTML = `${icon} <span>${escapeHtml(msg)}</span>`;
   c.appendChild(n);
   setTimeout(() => n.remove(), 3200);
 }
@@ -1199,6 +1699,7 @@ window.viewAdDetail = viewAdDetail;
 window.deleteAd = deleteAd;
 window.updateCartItemQuantity = updateCartItemQuantity;
 window.removeFromCart = removeFromCart;
+window.retryMarketLoad = retryMarketLoad;
 
 if (typeof window !== 'undefined' && (window.__NEX_DEBUG === true || window.localStorage?.getItem('nex_debug_logs') === '1')) {
   console.log(' NEXCHAT Marketplace Initialized');

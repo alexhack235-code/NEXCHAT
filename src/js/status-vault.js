@@ -66,6 +66,81 @@ export function createMonotonicProgress(onProgress) {
   };
 }
 
+async function precompressStatusImage(file, options = {}) {
+  if (!file || options.skipCompression === true || typeof document === 'undefined') return file;
+  const mime = (file.type || '').toLowerCase();
+  if (!mime.startsWith('image/') || mime === 'image/gif' || mime === 'image/svg+xml') {
+    return file;
+  }
+  if (Number.isFinite(file.size) && file.size > 0 && file.size <= 160 * 1024) {
+    return file;
+  }
+  const maxDimension = Math.max(480, Number(options.maxDimension) || 1600);
+  const quality = Math.min(0.92, Math.max(0.45, Number(options.quality) || 0.82));
+
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (out) => {
+      if (done) return;
+      done = true;
+      resolve(out || file);
+    };
+    const objUrl = URL.createObjectURL(file);
+    const timer = setTimeout(() => {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      finish(file);
+    }, 4000);
+    const img = new Image();
+    img.onload = () => {
+      clearTimeout(timer);
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      try {
+        let w = img.naturalWidth || img.width || 0;
+        let h = img.naturalHeight || img.height || 0;
+        if (!w || !h) { finish(file); return; }
+        if (w > maxDimension || h > maxDimension) {
+          if (w > h) {
+            h = Math.max(1, Math.round((h * maxDimension) / w));
+            w = maxDimension;
+          } else {
+            w = Math.max(1, Math.round((w * maxDimension) / h));
+            h = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          canvas.width = 0;
+          canvas.height = 0;
+          finish(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          canvas.width = 0;
+          canvas.height = 0;
+          if (blob && blob.size > 0 && blob.size < file.size) {
+            const base = (file.name || 'status').replace(/\.[^/.]+$/, '');
+            finish(new File([blob], `${base}.webp`, { type: 'image/webp', lastModified: Date.now() }));
+          } else {
+            finish(file);
+          }
+        }, 'image/webp', quality);
+      } catch (_) {
+        finish(file);
+      }
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      finish(file);
+    };
+    img.src = objUrl;
+  });
+}
+
 /**
  * Uploads status media to a specific Status Vault via /api/upload.
  * @private
@@ -85,11 +160,32 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => {
+      try { xhr.abort(); } catch (_) {}
+    };
+    const cleanupSignal = () => {
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        reject(new DOMException('Upload aborted', 'AbortError'));
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
     const relEndpoint = `/api/upload?type=status&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`;
     const portNum = typeof window !== 'undefined' ? Number(window.location?.port || 0) : 0;
     const isDesktopLocalHost = typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
     const isNativeCap = isDesktopLocalHost || (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:'));
     const endpoint = isNativeCap ? `https://nexchat-drab.vercel.app${relEndpoint}` : relEndpoint;
+
+    if (typeof options.onXHRCreated === 'function') {
+      try { options.onXHRCreated(xhr); } catch (_) {}
+    }
 
     xhr.open('POST', endpoint, true);
     xhr.setRequestHeader('x-filename', filename);
@@ -112,10 +208,18 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
       };
     }
 
-    xhr.timeout = (file.type || '').startsWith('video/') ? 45000 : 18000;
-    xhr.ontimeout = () => reject(new Error(`${vault.name} upload timed out`));
+    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    xhr.ontimeout = () => {
+      cleanupSignal();
+      reject(new Error(`${vault.name} upload timed out`));
+    };
+    xhr.onabort = () => {
+      cleanupSignal();
+      reject(new DOMException('Upload aborted by user', 'AbortError'));
+    };
 
     xhr.onload = () => {
+      cleanupSignal();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const res = JSON.parse(xhr.responseText);
@@ -148,6 +252,7 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
     };
 
     xhr.onerror = () => {
+      cleanupSignal();
       reject(new Error(`Network error uploading to ${vault.name}`));
     };
 
@@ -173,11 +278,12 @@ export async function uploadStatusMedia(file, options = {}) {
     throw new Error('No media file provided for status upload.');
   }
 
-  const cleanName = (file.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || ''));
-  const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || ''));
+  const uploadFile = await precompressStatusImage(file, options);
+  const cleanName = (uploadFile.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const isVideoFile = Boolean(uploadFile.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(uploadFile.name || ''));
+  const isAudioFile = Boolean(uploadFile.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(uploadFile.name || ''));
   const resolvedCategory = isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image');
-  const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
+  const fileSizeMb = (uploadFile.size / (1024 * 1024)).toFixed(2);
   const progress = createMonotonicProgress(options.onProgress);
 
   progress.reportStage(2, `Preparing upload (${fileSizeMb} MB)...`, 'Status Pipeline');
@@ -186,13 +292,15 @@ export async function uploadStatusMedia(file, options = {}) {
     const cldOpts = {
       folder: 'nexchat-statuses',
       onXHRCreated: options.onXHRCreated,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
       onProgress: (percent, msg) => {
         progress.reportWire(percent, msg, 'Cloudinary Vault');
       },
     };
     const cldRes = isVideoFile
-      ? await uploadVideoToCloudinary(file, cldOpts)
-      : (isAudioFile ? await uploadAudioToCloudinary(file, cldOpts) : await uploadImageToCloudinary(file, cldOpts));
+      ? await uploadVideoToCloudinary(uploadFile, cldOpts)
+      : (isAudioFile ? await uploadAudioToCloudinary(uploadFile, cldOpts) : await uploadImageToCloudinary(uploadFile, cldOpts));
     const resolvedUrl = cldRes?.secure_url || cldRes?.downloadURL || cldRes?.url;
     if (!resolvedUrl) throw new Error('Cloudinary returned no URL');
     progress.reportStage(97, 'Verified on Cloudinary CDN', cldRes.vault || 'Cloudinary Global Vault');
@@ -203,17 +311,19 @@ export async function uploadStatusMedia(file, options = {}) {
       vault: cldRes.vault || 'Cloudinary Global Vault',
       vaultIndex: -1,
       access: 'public',
-      fileName: file.name || cleanName,
-      fileSize: file.size,
-      fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+      fileName: uploadFile.name || cleanName,
+      fileSize: uploadFile.size,
+      fileType: uploadFile.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
       mediaType: resolvedCategory,
     };
   };
 
   const tryImageKit = async () => {
-    const ikRes = await uploadToImageKit(file, {
+    const ikRes = await uploadToImageKit(uploadFile, {
       folder: '/nexchat-statuses',
       uid: options.uid,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
       onProgress: (percent, msg, vName) => progress.reportWire(percent, msg, vName || 'ImageKit Vault'),
       onXHRCreated: options.onXHRCreated,
       onVaultSwitch: options.onVaultSwitch,
@@ -227,21 +337,23 @@ export async function uploadStatusMedia(file, options = {}) {
       vault: ikRes.vault || 'ImageKit Status Vault',
       vaultIndex: ikRes.vaultIndex || -1,
       access: 'public',
-      fileName: ikRes.name || file.name || cleanName,
-      fileSize: ikRes.size || file.size,
-      fileType: ikRes.fileType || file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+      fileName: ikRes.name || uploadFile.name || cleanName,
+      fileSize: ikRes.size || uploadFile.size,
+      fileType: ikRes.fileType || uploadFile.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
       mediaType: resolvedCategory,
     };
   };
 
   const tryGateway = async () => {
-    if (file.size > 3.2 * 1024 * 1024) throw new Error('File exceeds gateway 3.2MB ceiling');
+    if (uploadFile.size > 3.2 * 1024 * 1024) throw new Error('File exceeds gateway 3.2MB ceiling');
     progress.reportStage(Math.max(progress.getCurrent(), 35), `Uploading via Storage Gateway (${fileSizeMb} MB)...`, 'NEX-STORAGE-API');
-    const gwRes = await storageApiClient.uploadMedia(file, {
-      fileName: file.name || cleanName,
+    const gwRes = await storageApiClient.uploadMedia(uploadFile, {
+      fileName: uploadFile.name || cleanName,
       fileType: resolvedCategory,
       category: 'status',
       userId: options.uid || 'anon',
+      timeoutMs: Math.min(15000, Math.max(4000, Number(options.timeoutMs) || 12000)),
+      signal: options.signal || null,
     });
     if (!gwRes || !gwRes.url) throw new Error('Storage Gateway returned no URL');
     progress.reportStage(97, 'Verified on Storage Gateway', gwRes.vaultName || 'NEX-STORAGE-API Status');
@@ -252,31 +364,21 @@ export async function uploadStatusMedia(file, options = {}) {
       vault: gwRes.vaultName || 'NEX-STORAGE-API Status',
       vaultIndex: gwRes.vaultId || -1,
       access: 'public',
-      fileName: file.name || cleanName,
-      fileSize: gwRes.bytes || file.size,
-      fileType: file.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
+      fileName: uploadFile.name || cleanName,
+      fileSize: gwRes.bytes || uploadFile.size,
+      fileType: uploadFile.type || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'image/jpeg')),
       mediaType: resolvedCategory,
     };
   };
 
   const tryBlob = async () => {
     const startIndex = options.startVault !== undefined ? Math.max(1, Math.min(5, options.startVault)) : 1;
-    const blobCandidates = [startIndex, startIndex === 5 ? 1 : startIndex + 1];
-    let lastBlobErr = null;
-    for (const vaultIdx of blobCandidates) {
-      try {
-        const res = await uploadToSingleStatusVault(file, vaultIdx, {
-          ...options,
-          onProgress: (pct, msg, vName) => progress.reportWire(pct, msg, vName),
-        });
-        progress.reportStage(97, 'Verified on Status Vault', res.vault);
-        return res;
-      } catch (err) {
-        lastBlobErr = err;
-        if (__isNexDebug()) console.warn(`[NEX-STATUS] Status Blob Vault ${vaultIdx} failed:`, err.message);
-      }
-    }
-    throw lastBlobErr || new Error('Status Blob vaults unavailable');
+    const res = await uploadToSingleStatusVault(uploadFile, startIndex, {
+      ...options,
+      onProgress: (pct, msg, vName) => progress.reportWire(pct, msg, vName),
+    });
+    progress.reportStage(97, 'Verified on Status Vault', res.vault);
+    return res;
   };
 
   // Use ImageKit first for status images (matching working group chat image routing) while keeping Cloudinary (Cold Vault) first for video/audio

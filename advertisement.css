@@ -4,7 +4,7 @@
    ========================================================================== */
 
 :root {
-  --bg-app: #060912;
+  --bg-app: #0a0f0d;
   --bg-surface: rgba(14, 20, 36, 0.7);
   --bg-surface-elevated: rgba(20, 29, 52, 0.85);
   --bg-surface-hover: rgba(28, 42, 74, 0.9);
@@ -51,6 +51,7 @@
 
 html, body {
   width: 100%;
+  max-width: 100%;
   height: 100%;
   overflow-x: hidden;
   background-color: var(--bg-app);
@@ -65,9 +66,13 @@ html, body {
 .app {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   min-height: 100vh;
   min-height: 100dvh;
   position: relative;
+  background-color: var(--bg-app);
   background: 
     radial-gradient(circle at 10% 20%, rgba(0, 240, 118, 0.04) 0%, transparent 40%),
     radial-gradient(circle at 90% 80%, rgba(0, 212, 255, 0.04) 0%, transparent 40%),
@@ -338,6 +343,7 @@ html, body {
 
 .search-input-box {
   flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -353,8 +359,9 @@ html, body {
 
 .search-input {
   width: 100%;
+  min-width: 0;
   height: 42px;
-  padding: 0 40px;
+  padding: 0 38px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -392,6 +399,7 @@ html, body {
 
 .view-controls {
   display: flex;
+  flex-shrink: 0;
   gap: 4px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -490,6 +498,8 @@ html, body {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   cursor: pointer;
@@ -1066,6 +1076,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 12.5px;
 }
 
@@ -1076,6 +1088,8 @@ html, body {
 .meta-value {
   font-weight: 700;
   color: var(--accent-primary);
+  min-width: 0;
+  word-break: break-word;
 }
 
 /* Buttons */
@@ -1140,6 +1154,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   margin-bottom: 16px;
   gap: 12px;
 }
@@ -1386,6 +1401,7 @@ html, body {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -1394,6 +1410,8 @@ html, body {
   font-weight: 800;
   color: var(--text-primary);
   line-height: 1.3;
+  min-width: 0;
+  word-break: break-word;
 }
 
 .detail-price-tag {
@@ -1839,6 +1857,8 @@ html, body {
 .geo-region-selector-mount {
   margin-bottom: 14px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .geo-partition-bar {
@@ -1846,81 +1866,115 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
-  background: rgba(14, 20, 36, 0.75);
-  border: 1px solid rgba(0, 240, 118, 0.25);
-  border-radius: 12px;
+  padding: 12px 14px;
+  background: linear-gradient(180deg, rgba(16, 24, 21, 0.94) 0%, rgba(11, 17, 15, 0.96) 100%);
+  border: 1px solid rgba(0, 240, 118, 0.22);
+  border-radius: 14px;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   flex-wrap: wrap;
   box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .geo-partition-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 10px 14px;
   flex-wrap: wrap;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .geo-region-chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(0, 240, 118, 0.1);
-  border: 1px solid rgba(0, 240, 118, 0.35);
+  background: rgba(0, 240, 118, 0.08);
+  border: 1px solid rgba(0, 240, 118, 0.28);
   color: var(--accent-primary);
-  padding: 5px 10px;
-  border-radius: 8px;
+  padding: 7px 12px;
+  border-radius: 10px;
   font-size: 12px;
   font-weight: 700;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .geo-country-label {
-  color: var(--text-muted);
+  color: #9ca3af;
   font-size: 11px;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.6px;
+  flex-shrink: 0;
 }
 
 .geo-country-dropdown {
   background: transparent;
   border: none;
-  color: #fff;
+  color: #f0fdf4;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   outline: none;
   padding: 2px 4px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
 }
 
 .geo-country-dropdown option {
-  background: #0b1120;
-  color: #fff;
+  background: #0d1411;
+  color: #f0fdf4;
+}
+
+.geo-partition-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .geo-scope-toggle-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--text-secondary);
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #cbd5e1;
   cursor: pointer;
   user-select: none;
+  padding: 4px 2px;
+  min-width: 0;
 }
 
 .geo-scope-toggle-label input[type="checkbox"] {
   accent-color: var(--accent-primary);
   width: 15px;
   height: 15px;
+  margin: 0;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
 .geo-partition-right {
   display: flex;
   align-items: center;
+  margin-left: auto;
+  min-width: 0;
 }
 
 .geo-privacy-badge {
@@ -1929,11 +1983,12 @@ html, body {
   gap: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--accent-secondary);
-  background: rgba(0, 212, 255, 0.08);
-  border: 1px solid rgba(0, 212, 255, 0.3);
-  padding: 4px 10px;
-  border-radius: 20px;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  padding: 5px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .form-row-2col {
@@ -1950,13 +2005,26 @@ html, body {
   .geo-partition-bar {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
+    gap: 10px;
+    padding: 10px 12px;
   }
   .geo-partition-left {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .geo-region-chip {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .geo-partition-subrow {
+    width: 100%;
     justify-content: space-between;
+    gap: 8px;
   }
   .geo-partition-right {
     justify-content: flex-end;
+    margin-left: auto;
   }
 }
 
@@ -2005,7 +2073,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   width: 100%;
+  min-width: 0;
   gap: 8px;
 }
 
@@ -3276,4 +3346,89 @@ body[class*="dark-theme-"] .bottom-nav .nav-badge {
   background: var(--nex-theme-accent, var(--accent-primary));
   color: var(--nex-theme-accent-fg, #ffffff);
   box-shadow: none;
+}
+
+/* ==========================================================================
+   EMBEDDED MODE (?embedded=1 / iframe inside chat.html persistent shell)
+   Hides duplicate outer bottom-nav & standalone logo chrome while keeping
+   in-market Explore / Post Ad / My Ads / Cart controls accessible everywhere.
+   ========================================================================== */
+html.is-embedded .bottom-nav,
+body.is-embedded .bottom-nav,
+html.is-embedded #headerLogoImg,
+body.is-embedded #headerLogoImg {
+  display: none !important;
+}
+
+html.is-embedded .ads-main,
+body.is-embedded .ads-main {
+  padding-bottom: 24px !important;
+}
+
+html.is-embedded .desktop-nav-tabs,
+body.is-embedded .desktop-nav-tabs {
+  display: flex !important;
+  align-items: center;
+}
+
+html.is-embedded .offline-indicator,
+body.is-embedded .offline-indicator {
+  bottom: 0 !important;
+}
+
+@media (max-width: 899px) {
+  html.is-embedded .top-header,
+  body.is-embedded .top-header {
+    height: auto !important;
+    min-height: 52px;
+    flex-wrap: wrap !important;
+    padding: 8px 10px !important;
+    padding-top: calc(8px + env(safe-area-inset-top, 0px)) !important;
+    row-gap: 8px !important;
+  }
+
+  html.is-embedded .header-right,
+  body.is-embedded .header-right {
+    display: contents !important;
+  }
+
+  html.is-embedded #cartHeaderBtn,
+  body.is-embedded #cartHeaderBtn {
+    order: 3;
+  }
+
+  html.is-embedded .desktop-nav-tabs,
+  body.is-embedded .desktop-nav-tabs {
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
+    display: flex !important;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  html.is-embedded .desktop-nav-tabs .top-nav-tab,
+  body.is-embedded .desktop-nav-tabs .top-nav-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 8px 6px;
+    font-size: 12px;
+    min-height: 38px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Fallback & Error State Container */
+.market-error-fallback {
+  background-color: #0a0f0d;
+}
+
+body.light-mode .market-error-fallback,
+body.light-theme .market-error-fallback,
+body[class*="light-theme-"] .market-error-fallback {
+  background-color: var(--nex-theme-card, #ffffff);
 }

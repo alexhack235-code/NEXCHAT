@@ -42,9 +42,18 @@ class StorageApiClient {
    * @param {string} [options.userId='anonymous']
    * @returns {Promise<{ success: boolean, url: string, vaultId?: number, publicId?: string }>}
    */
-  async _postJson(endpoint, payload, timeoutMs = 20000) {
+  async _postJson(endpoint, payload, timeoutMs = 12000, externalSignal = null) {
+    const boundedTimeout = Math.min(15000, Math.max(4000, Number(timeoutMs) || 12000));
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), timeoutMs);
+    const tid = setTimeout(() => controller.abort(), boundedTimeout);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(tid);
+        throw new DOMException('Upload aborted', 'AbortError');
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     try {
       const response = await fetch(`${this.baseUrl}${endpoint}`, {
         method: 'POST',
@@ -61,6 +70,9 @@ class StorageApiClient {
       return await response.json();
     } finally {
       clearTimeout(tid);
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
     }
   }
 
@@ -70,6 +82,8 @@ class StorageApiClient {
       fileType = 'image',
       category = 'status',
       userId = 'anonymous',
+      timeoutMs = 12000,
+      signal = null,
     } = options;
 
     if (typeof file !== 'string' && file?.size > 3.2 * 1024 * 1024) {
@@ -84,7 +98,7 @@ class StorageApiClient {
         fileType,
         category,
         userId,
-      });
+      }, timeoutMs, signal);
     } catch (err) {
       console.warn('[StorageApiClient] API upload failed:', err.message);
       throw err;
@@ -107,6 +121,8 @@ class StorageApiClient {
       fileName = 'avatar.jpg',
       userId = 'anonymous',
       type = 'avatar',
+      timeoutMs = 12000,
+      signal = null,
     } = options;
 
     if (typeof file !== 'string' && file?.size > 3.2 * 1024 * 1024) {
@@ -120,7 +136,7 @@ class StorageApiClient {
         fileName,
         userId,
         type,
-      });
+      }, timeoutMs, signal);
     } catch (err) {
       console.warn('[StorageApiClient] Profile API upload failed:', err.message);
       throw err;
@@ -132,11 +148,15 @@ class StorageApiClient {
    * @returns {Promise<boolean>}
    */
   async checkHealth() {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 4500);
     try {
-      const res = await fetch(`${this.baseUrl}/api/storage/health`);
+      const res = await fetch(`${this.baseUrl}/api/storage/health`, { signal: controller.signal });
       return res.ok;
     } catch (_) {
       return false;
+    } finally {
+      clearTimeout(tid);
     }
   }
 }

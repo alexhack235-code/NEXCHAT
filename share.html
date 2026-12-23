@@ -752,7 +752,7 @@
               privacy: 'public',
               verified: Boolean(drop.authorVerified || snap.v),
               count: Number(drop.likesCount ?? snap.c ?? 0),
-              avatar: drop.authorAvatar || snap.av
+              avatar: drop.authorAvatar || drop.authorPhoto || snap.av
             });
             const replies = await fetchPublicCollection(`global_drops/${encodeURIComponent(parsed.id)}/replies`, 10).catch(() => []);
             renderPublicFeed(replies, 'Public Replies');
@@ -768,7 +768,7 @@
               description: snap.d || `Viewing ${drops.length} recent public Global Drops.`,
               privacy: 'public',
               verified: Boolean(first.authorVerified || snap.v),
-              avatar: first.authorAvatar || snap.av
+              avatar: first.authorAvatar || first.authorPhoto || snap.av
             });
           }
           renderPublicFeed(drops, 'Recent Public Global Drops');

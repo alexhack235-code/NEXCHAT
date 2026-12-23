@@ -8,8 +8,26 @@
 (function(global) {
   'use strict';
 
+  if (global.__eliteSlashCommandsLoaded && global.eliteSlashCommands) {
+    return;
+  }
+  global.__eliteSlashCommandsLoaded = true;
+
   const COMMANDS = [
     { cmd: '/all', title: 'Tag All Group Members', desc: 'Mention everyone in the active group chat at once', icon: 'fa-bullhorn', color: '#00f076' },
+    { cmd: '/mute all', title: 'Silence Spell (Mute Group)', desc: 'Admins/mods: mute all non-staff with a funny sticker swarm', icon: 'fa-volume-xmark', color: '#f43f5e' },
+    { cmd: '/unmute all', title: 'Lift Silence Spell', desc: 'Admins/mods: restore group messaging for everyone', icon: 'fa-volume-high', color: '#10b981' },
+    { cmd: '/mute', title: 'Mute Member / Test Swarm', desc: 'Usage: /mute @user [mins] [theme] or /mute test', icon: 'fa-user-slash', color: '#fb7185' },
+    { cmd: '/unmute', title: 'Unmute Member', desc: 'Usage: /unmute @user — restore a muted member', icon: 'fa-user-check', color: '#34d399' },
+    { cmd: '/quack', title: 'Chaos Duck Speak', desc: 'Transform outgoing messages into duck speak (/quack all for everyone)', icon: 'fa-feather-pointed', color: '#facc15' },
+    { cmd: '/unquack', title: 'Clear Duck Speak', desc: 'Restore normal messages in this group', icon: 'fa-broom', color: '#a3e635' },
+    { cmd: '/confetti', title: 'Confetti Sticker Shower', desc: 'Launch celebration confetti + sticker swarm burst', icon: 'fa-champagne-glasses', color: '#c084fc' },
+    { cmd: '/party', title: 'Party Swarm Burst', desc: 'Launch a party sticker + confetti shower across chat', icon: 'fa-burst', color: '#ec4899' },
+    { cmd: '/drama', title: 'Breaking Trailer Mode', desc: 'Wrap your next message in a gold BREAKING TRAILER reveal', icon: 'fa-film', color: '#fbbf24' },
+    { cmd: '/tiny', title: 'Tiny Whisper Text', desc: 'Shrink your next message into tiny whisper text', icon: 'fa-compress', color: '#38bdf8' },
+    { cmd: '/echo', title: 'Fading Echo Text', desc: 'Add dramatic fading echo tails to your next message', icon: 'fa-wave-square', color: '#818cf8' },
+    { cmd: '/farm', title: 'Group Farm', desc: 'Open the collaborative Group Farm & crop harvest modal', icon: 'fa-seedling', color: '#22c55e' },
+    { cmd: '/leaderboard', title: 'Group Farm Leaderboard', desc: 'View top farming groups ranked by XP and harvests', icon: 'fa-ranking-star', color: '#f59e0b' },
     { cmd: '/achievements', title: 'Group Achievements', desc: 'View unlocked group-to-group badges, XP & level progress', icon: 'fa-trophy', color: '#fbbf24' },
     { cmd: '/canvas', title: 'Nano-Canvas Annotator', desc: 'Open floating scratchpad to sketch diagrams and send to chat', icon: 'fa-paintbrush', color: '#00f2fe' },
     { cmd: '/deaddrop', title: 'Quantum Ephemeral Dead Drop', desc: 'Send secret message protected by hold-to-reveal & tilt sensor', icon: 'fa-atom', color: '#c084fc' },
@@ -48,6 +66,8 @@
       const input = document.getElementById('message-input');
       const palette = document.getElementById('slashCommandPalette');
       if (!input || !palette) return;
+      if (input.dataset.nexSlashBound === '1') return;
+      input.dataset.nexSlashBound = '1';
 
       input.addEventListener('input', () => {
         const val = input.value || '';
@@ -104,6 +124,32 @@
       const lower = rawVal.toLowerCase().trim();
       if (lower === '/all' || lower.startsWith('/all ')) {
         this.executeCommand({ cmd: '/all', rawArg: rawVal.replace(/^\/all\s*/i, '').trim() });
+      } else if (lower === '/mute all' || lower.startsWith('/mute all ')) {
+        this.executeCommand({ cmd: '/mute all', rawArg: rawVal.replace(/^\/mute\s+all\s*/i, '').trim() });
+      } else if (lower === '/unmute all' || lower.startsWith('/unmute all ')) {
+        this.executeCommand({ cmd: '/unmute all', rawArg: rawVal.replace(/^\/unmute\s+all\s*/i, '').trim() });
+      } else if (lower === '/mute' || lower.startsWith('/mute ')) {
+        this.executeCommand({ cmd: '/mute', rawArg: rawVal.replace(/^\/mute\s*/i, '').trim() });
+      } else if (lower === '/unmute' || lower.startsWith('/unmute ')) {
+        this.executeCommand({ cmd: '/unmute', rawArg: rawVal.replace(/^\/unmute\s*/i, '').trim() });
+      } else if (lower === '/quack' || lower.startsWith('/quack ')) {
+        this.executeCommand({ cmd: '/quack', rawArg: rawVal.replace(/^\/quack\s*/i, '').trim() });
+      } else if (lower === '/unquack' || lower.startsWith('/unquack ')) {
+        this.executeCommand({ cmd: '/unquack' });
+      } else if (lower === '/confetti' || lower.startsWith('/confetti ')) {
+        this.executeCommand({ cmd: '/confetti', rawArg: rawVal.replace(/^\/confetti\s*/i, '').trim() });
+      } else if (lower === '/party' || lower.startsWith('/party ')) {
+        this.executeCommand({ cmd: '/party', rawArg: rawVal.replace(/^\/party\s*/i, '').trim() });
+      } else if (lower === '/drama' || lower.startsWith('/drama ')) {
+        this.executeCommand({ cmd: '/drama', rawArg: rawVal.replace(/^\/drama\s*/i, '').trim() });
+      } else if (lower === '/tiny' || lower.startsWith('/tiny ')) {
+        this.executeCommand({ cmd: '/tiny', rawArg: rawVal.replace(/^\/tiny\s*/i, '').trim() });
+      } else if (lower === '/echo' || lower.startsWith('/echo ')) {
+        this.executeCommand({ cmd: '/echo', rawArg: rawVal.replace(/^\/echo\s*/i, '').trim() });
+      } else if (lower === '/farm' || lower.startsWith('/farm ')) {
+        this.executeCommand({ cmd: '/farm' });
+      } else if (lower === '/leaderboard' || lower.startsWith('/leaderboard ') || lower === '/lb') {
+        this.executeCommand({ cmd: '/leaderboard' });
       } else if (lower === '/achievements' || lower.startsWith('/ach')) {
         this.executeCommand({ cmd: '/achievements' });
       } else if (lower.startsWith('/engine') || lower.startsWith('/probing') || lower.startsWith('/analyze') || lower.startsWith('/debug')) {
@@ -260,6 +306,218 @@
           }
           if (typeof window.showNotif === 'function') {
             window.showNotif(`Tagged all ${totalCount || 'group'} members — press Send to notify everyone.`, 'success', 2500);
+          }
+          break;
+        }
+        case '/mute all': {
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group' || !groupId) {
+            if (typeof window.showNotif === 'function') {
+              window.showNotif('Use /mute all inside a group chat.', 'info', 2400);
+            }
+            break;
+          }
+          const theme = (command.rawArg || '').split(/\s+/)[0] || 'classic';
+          if (window.NexGroupPrankFX?.setGroupMuteAll) {
+            window.NexGroupPrankFX.setGroupMuteAll(groupId, true, theme)
+              .then(() => {
+                if (typeof window.showNotif === 'function') {
+                  window.showNotif(`Silence Spell ON (${theme})! Non-admins get the sticker swarm when sending.`, 'success', 3000);
+                }
+              })
+              .catch((err) => {
+                if (typeof window.showNotif === 'function') {
+                  window.showNotif(err?.message || 'Unable to enable /mute all', 'error', 2800);
+                }
+              });
+          }
+          break;
+        }
+        case '/unmute all': {
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group' || !groupId) {
+            if (typeof window.showNotif === 'function') {
+              window.showNotif('Use /unmute all inside a group chat.', 'info', 2400);
+            }
+            break;
+          }
+          if (window.NexGroupPrankFX?.setGroupMuteAll) {
+            window.NexGroupPrankFX.setGroupMuteAll(groupId, false)
+              .then(() => {
+                window.NexGroupPrankFX?.dismissSwarm?.();
+                if (typeof window.showNotif === 'function') {
+                  window.showNotif('Silence Spell lifted! Everyone can send messages again.', 'success', 2600);
+                }
+              })
+              .catch((err) => {
+                if (typeof window.showNotif === 'function') {
+                  window.showNotif(err?.message || 'Unable to run /unmute all', 'error', 2800);
+                }
+              });
+          }
+          break;
+        }
+        case '/mute': {
+          const arg = String(command.rawArg || '').trim();
+          if (!arg) {
+            if (input) {
+              input.value = '/mute @';
+              input.focus();
+            }
+            if (typeof window.showNotif === 'function') {
+              window.showNotif('Type /mute @username [mins] or /mute test or /mute all', 'info', 2600);
+            }
+            break;
+          }
+          const parts = arg.split(/\s+/);
+          if (parts[0].toLowerCase() === 'test') {
+            const theme = parts[1] || 'classic';
+            window.NexGroupPrankFX?.triggerFunnyStickerSwarm?.({
+              mode: 'mute',
+              theme,
+              reason: 'Previewing Silence Spell Sticker Swarm'
+            });
+            break;
+          }
+          if (parts[0].toLowerCase() === 'all') {
+            this.executeCommand({ cmd: '/mute all', rawArg: parts.slice(1).join(' ') });
+            break;
+          }
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group' || !groupId) {
+            if (typeof window.showNotif === 'function') window.showNotif('Use /mute @user inside a group chat.', 'info', 2400);
+            break;
+          }
+          const targetUid = window.NexGroupPrankFX?.resolveMemberUid?.(parts[0]);
+          if (!targetUid) {
+            if (typeof window.showNotif === 'function') window.showNotif(`Member "${parts[0]}" not found in this group.`, 'warning', 2600);
+            break;
+          }
+          const minsRaw = parts[1] ? Number(parts[1]) : 60;
+          const durationMinutes = Number.isFinite(minsRaw) && minsRaw >= 0 ? minsRaw : 60;
+          const theme = (parts[2] || (Number.isFinite(minsRaw) ? 'classic' : parts[1]) || 'classic');
+          window.NexGroupPrankFX?.setGroupMemberMute?.(groupId, targetUid, true, theme, durationMinutes)
+            .then(() => {
+              if (typeof window.showNotif === 'function') {
+                window.showNotif(`Muted ${parts[0]} (${durationMinutes === 0 ? 'indefinite' : durationMinutes + 'm'}).`, 'success', 2600);
+              }
+            })
+            .catch((err) => {
+              if (typeof window.showNotif === 'function') window.showNotif(err?.message || 'Unable to mute member', 'error', 2600);
+            });
+          break;
+        }
+        case '/unmute': {
+          const arg = String(command.rawArg || '').trim();
+          if (!arg) {
+            if (input) {
+              input.value = '/unmute @';
+              input.focus();
+            }
+            if (typeof window.showNotif === 'function') {
+              window.showNotif('Type /unmute @username or /unmute all', 'info', 2400);
+            }
+            break;
+          }
+          const first = arg.split(/\s+/)[0];
+          if (first.toLowerCase() === 'all') {
+            this.executeCommand({ cmd: '/unmute all' });
+            break;
+          }
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group' || !groupId) {
+            if (typeof window.showNotif === 'function') window.showNotif('Use /unmute @user inside a group chat.', 'info', 2400);
+            break;
+          }
+          const targetUid = window.NexGroupPrankFX?.resolveMemberUid?.(first);
+          if (!targetUid) {
+            if (typeof window.showNotif === 'function') window.showNotif(`Member "${first}" not found in this group.`, 'warning', 2600);
+            break;
+          }
+          window.NexGroupPrankFX?.setGroupMemberMute?.(groupId, targetUid, false)
+            .then(() => {
+              if (typeof window.showNotif === 'function') window.showNotif(`Unmuted ${first}.`, 'success', 2400);
+            })
+            .catch((err) => {
+              if (typeof window.showNotif === 'function') window.showNotif(err?.message || 'Unable to unmute member', 'error', 2600);
+            });
+          break;
+        }
+        case '/quack': {
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group' || !groupId) {
+            if (typeof window.showNotif === 'function') window.showNotif('Use /quack inside a group chat.', 'info', 2400);
+            break;
+          }
+          const scope = String(command.rawArg || '').toLowerCase().trim() === 'all' ? 'all' : 'members';
+          window.NexGroupPrankFX?.setGroupPrankMode?.(groupId, { type: 'duck', scope })
+            .then(() => {
+              if (typeof window.showNotif === 'function') {
+                window.showNotif(`Quack Speak activated (${scope === 'all' ? 'everyone' : 'members'})!`, 'success', 2600);
+              }
+            })
+            .catch((err) => {
+              if (typeof window.showNotif === 'function') window.showNotif(err?.message || 'Unable to activate /quack', 'error', 2600);
+            });
+          break;
+        }
+        case '/unquack': {
+          const chatType = window.currentChatType || 'direct';
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          if (chatType !== 'group' || !groupId) {
+            if (typeof window.showNotif === 'function') window.showNotif('Use /unquack inside a group chat.', 'info', 2400);
+            break;
+          }
+          window.NexGroupPrankFX?.setGroupPrankMode?.(groupId, null)
+            .then(() => {
+              if (typeof window.showNotif === 'function') window.showNotif('Quack Speak cleared! Normal speech restored.', 'success', 2400);
+            })
+            .catch((err) => {
+              if (typeof window.showNotif === 'function') window.showNotif(err?.message || 'Unable to run /unquack', 'error', 2600);
+            });
+          break;
+        }
+        case '/confetti':
+        case '/party': {
+          window.NexGroupPrankFX?.triggerConfettiBurst?.({
+            reason: command.rawArg || (command.cmd === '/party' ? 'Party time in the chat!' : 'Celebration shower!')
+          });
+          break;
+        }
+        case '/drama':
+        case '/tiny':
+        case '/echo': {
+          const prankType = command.cmd.slice(1);
+          window._nexNextMsgPrank = prankType;
+          const labels = {
+            drama: 'BREAKING TRAILER card armed for your next message!',
+            tiny: 'Tiny whisper mode armed for your next message!',
+            echo: 'Fading echo mode armed for your next message!'
+          };
+          const rawArg = String(command.rawArg || '').trim();
+          if (rawArg && typeof window.sendMessage === 'function') {
+            window.sendMessage(null, { text: rawArg });
+          } else {
+            if (input) input.focus();
+            if (typeof window.showNotif === 'function') {
+              window.showNotif(labels[prankType] || 'Prank armed for next message!', 'success', 2400);
+            }
+          }
+          break;
+        }
+        case '/farm':
+        case '/leaderboard': {
+          const groupId = window.currentChatUser || window._currentGroupId || '';
+          const opts = command.cmd === '/leaderboard' ? { tab: 'leaderboard' } : undefined;
+          if (window.NexGroupFarming && typeof window.NexGroupFarming.openModal === 'function') {
+            window.NexGroupFarming.openModal(groupId, opts);
+          } else if (typeof window.showNotif === 'function') {
+            window.showNotif('Group Farming engine is loading...', 'info', 2000);
           }
           break;
         }

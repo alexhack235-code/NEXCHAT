@@ -48,11 +48,26 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <style id="nexMarketCriticalBg">html,body,#root{background-color:#0a0f0d;}body.light-mode,body.light-mode #root{background-color:#f3f6f9;}</style>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+  <noscript>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  </noscript>
+  <style id="nexMarketCriticalBg">html,body,#root,.app{background-color:#0a0f0d;}body.light-mode,body.light-mode #root,body.light-mode .app{background-color:#f3f6f9;}html.is-embedded .bottom-nav,body.is-embedded .bottom-nav{display:none !important;}html.is-embedded #headerLogoImg,body.is-embedded #headerLogoImg{display:none !important;}</style>
   <script>
     (function () {
+      var isEmbedded = false;
+      try {
+        isEmbedded = (new URLSearchParams(window.location.search).get('embedded') === '1') || (window.self !== window.top);
+      } catch (_) {
+        isEmbedded = window.self !== window.top;
+      }
+      window.__nexMarketIsEmbedded = isEmbedded;
+      if (isEmbedded && document.documentElement) {
+        document.documentElement.classList.add('is-embedded');
+      }
+
       var LIGHT_BG = {
         'light-theme-alabaster': '#f4f6f9',
         'light-theme-cream': '#faf6ee',
@@ -98,11 +113,13 @@
         if (isLight) {
           var lightCandidate = safeGet('nex_light_variant') || (appVariant && LIGHT_BG[appVariant] ? appVariant : 'light-theme-alabaster');
           variant = LIGHT_BG[lightCandidate] ? lightCandidate : 'light-theme-alabaster';
-          return { mode: 'light', variant: variant, bg: LIGHT_BG[variant], oled: false };
+          return { mode: 'light', variant: variant, bg: LIGHT_BG[variant], oled: false, hasExplicit: true };
         }
-        var darkCandidate = safeGet('nex_dark_variant') || (appVariant && DARK_BG[appVariant] ? appVariant : 'dark-theme-obsidian');
-        variant = DARK_BG[darkCandidate] ? darkCandidate : 'dark-theme-obsidian';
-        return { mode: 'dark', variant: variant, bg: DARK_BG[variant], oled: variant === 'dark-theme-oled-black' };
+        var explicitDark = safeGet('nex_dark_variant') || (appVariant && DARK_BG[appVariant] ? appVariant : '');
+        var hasExplicit = Boolean(explicitDark && DARK_BG[explicitDark]);
+        variant = hasExplicit ? explicitDark : 'dark-theme-obsidian';
+        var bg = hasExplicit ? DARK_BG[variant] : '#0a0f0d';
+        return { mode: 'dark', variant: variant, bg: bg, oled: variant === 'dark-theme-oled-black', hasExplicit: hasExplicit };
       }
 
       function applyClasses(el, state) {
@@ -116,8 +133,10 @@
         el.classList.toggle('dark-mode', !isLight);
         el.classList.toggle('dark-theme', !isLight);
         el.classList.toggle('oled-mode', !!state.oled);
-        el.classList.add(state.variant);
-        el.dataset.appTheme = state.variant;
+        if (state.hasExplicit) {
+          el.classList.add(state.variant);
+        }
+        el.dataset.appTheme = state.hasExplicit ? state.variant : 'default-dark';
         el.dataset.themeMode = state.mode;
       }
 
@@ -128,11 +147,19 @@
           applyClasses(root, state);
           root.style.colorScheme = state.mode;
           root.style.backgroundColor = state.bg;
+          if (!state.hasExplicit && state.mode === 'dark') {
+            root.style.setProperty('--nex-theme-bg-app', '#0a0f0d');
+          } else {
+            root.style.removeProperty('--nex-theme-bg-app');
+          }
         }
         var bodyEl = targetBody || document.body;
         if (bodyEl) {
           applyClasses(bodyEl, state);
           bodyEl.style.backgroundColor = state.bg;
+          if (isEmbedded) {
+            bodyEl.classList.add('is-embedded');
+          }
         }
         var metaTheme = document.querySelector('meta[name="theme-color"]');
         if (metaTheme) metaTheme.setAttribute('content', state.bg);
@@ -299,7 +326,7 @@
         <button id="backBtn" class="back-button" title="Back to Chat" aria-label="Back to Chat">
           <i class="fa-solid fa-arrow-left"></i>
         </button>
-        <div class="nex-logo" id="headerLogoImg" onclick="window.location.href='chat.html'">
+        <div class="nex-logo" id="headerLogoImg" role="button" tabindex="0" aria-label="Back to NEXCHAT">
           <span class="nex-text">NEXCHAT</span>
           <span class="market-subtext">MARKET</span>
         </div>
@@ -403,7 +430,7 @@
             </div>
             <div id="imagePreview" class="image-preview" style="display: none;">
               <img id="previewImg" src="" alt="Preview">
-              <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media"></button>
+              <button type="button" class="remove-image-btn" id="removeImageBtn" title="Remove Media" aria-label="Remove Media"><i class="fa-solid fa-xmark"></i></button>
             </div>
           </div>
 
@@ -699,7 +726,7 @@
         <span class="nav-label">Cart</span>
       </button>
 
-      <button type="button" class="nav-item" onclick="window.location.href='chat.html'" title="Back to NEXCHAT">
+      <button type="button" class="nav-item" id="bottomNavChats" title="Back to NEXCHAT">
         <div class="nav-icon-wrapper">
           <i class="fa-solid fa-comments"></i>
         </div>
@@ -717,6 +744,69 @@
     </div>
   </div>
 
+  <!-- Early Boot Error Boundary & Embedded Parent Handshake Guard -->
+  <script>
+    (function () {
+      var readySent = false;
+      function postToParent(payload) {
+        if (!window.__nexMarketIsEmbedded || !window.parent || window.parent === window) return;
+        try {
+          var origin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : '*';
+          window.parent.postMessage(payload, origin);
+        } catch (_) {
+          try { window.parent.postMessage(payload, '*'); } catch (_2) {}
+        }
+      }
+      window.__nexMarketPostParent = postToParent;
+      window.__nexMarketNotifyReady = function () {
+        if (readySent) return;
+        readySent = true;
+        postToParent({ type: 'nex:route-ready', route: 'marketplace' });
+      };
+      window.__nexMarketRenderBootFallback = function (reason) {
+        var adsList = document.getElementById('adsList');
+        if (adsList && !window.__nexMarketBooted) {
+          var msg = reason ? String(reason) : 'Unable to connect to Marketplace services.';
+          adsList.innerHTML =
+            '<div class="empty-state market-error-fallback" style="background-color:#0a0f0d;">' +
+              '<div class="empty-icon" style="color: var(--danger-color);"><i class="fa-solid fa-circle-exclamation"></i></div>' +
+              '<p class="empty-title">Unable to Load Marketplace</p>' +
+              '<p class="empty-sub">' + msg.replace(/[<>&"']/g, '') + '</p>' +
+              '<button type="button" class="btn-primary mt-12" id="marketBootRetryBtn" style="max-width:200px;margin:12px auto 0;">' +
+                '<i class="fa-solid fa-rotate-right"></i> Retry' +
+              '</button>' +
+            '</div>';
+          var retryBtn = document.getElementById('marketBootRetryBtn');
+          if (retryBtn) {
+            retryBtn.addEventListener('click', function () {
+              if (typeof window.retryMarketLoad === 'function') {
+                window.retryMarketLoad();
+              } else {
+                window.location.reload();
+              }
+            });
+          }
+        }
+        window.__nexMarketNotifyReady();
+      };
+      window.addEventListener('error', function (e) {
+        if (!window.__nexMarketBooted) {
+          window.__nexMarketRenderBootFallback(e && e.message ? e.message : 'Marketplace script failed to load.');
+        }
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        if (!window.__nexMarketBooted) {
+          var msg = (e && e.reason && (e.reason.message || e.reason)) || 'Marketplace network request failed.';
+          window.__nexMarketRenderBootFallback(msg);
+        }
+      });
+      setTimeout(function () {
+        if (!window.__nexMarketBooted) {
+          window.__nexMarketRenderBootFallback('Marketplace timed out while loading. Please check your connection and retry.');
+        }
+      }, 4500);
+    })();
+  </script>
   <!-- Firebase & Marketplace Logic -->
   <script type="module" src="./src/js/security-shield.js"></script>
   <script type="module" src="advertisement.js"></script>

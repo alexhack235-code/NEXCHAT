@@ -1,11 +1,111 @@
 import { enforceRateLimit, applySecurityHeaders, verifyFirebaseIdToken, handleCors } from './_security.js';
+import { firebaseConfig } from '../firebase-public-config.js';
+
+const CANONICAL_ADMIN_UIDS = new Set([
+  'demonalexander526',
+  'alexhack235',
+  'ZhvqSK7NNtQUP1sqszYfo1kzXSb2',
+]);
+
+const CANONICAL_ADMIN_EMAILS = new Set([
+  'demonalexander526@gmail.com',
+  'alexhack235@gmail.com',
+  'alexandergamedeveloper74@gmail.com',
+]);
+
+function parseCsvAllowlist(rawValue, lowercase = false) {
+  if (!rawValue || typeof rawValue !== 'string') return [];
+  return rawValue
+    .split(',')
+    .map((entry) => {
+      const trimmed = entry.trim();
+      return lowercase ? trimmed.toLowerCase() : trimmed;
+    })
+    .filter(Boolean);
+}
+
+function extractBearerToken(req) {
+  const authorization = String(req?.headers?.authorization || '');
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+  const token = match[1].trim();
+  return token && token.length >= 20 ? token : null;
+}
+
+async function fetchFirestoreDocument(collectionName, docId, idToken) {
+  const projectId = firebaseConfig?.projectId || 'nexchat-47326';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${collectionName}/${encodeURIComponent(docId)}`;
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+      signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function hasFirestoreAdminPrivilege(uid, idToken) {
+  if (!uid || !idToken) return false;
+  const [adminDoc, userDoc] = await Promise.all([
+    fetchFirestoreDocument('admins', uid, idToken),
+    fetchFirestoreDocument('users', uid, idToken),
+  ]);
+
+  if (adminDoc && adminDoc.name) {
+    return true;
+  }
+
+  const userRole = String(userDoc?.fields?.role?.stringValue || '').trim().toLowerCase();
+  return userRole === 'admin' || userRole === 'superadmin';
+}
 
 /**
- * /api/reels - Create and manage Reels
- * 
- * Supports:
- * - POST: Publish a new reel with validated metadata, identity, and stream references
- * - GET: Fetch recent reels or check status of a transcoding job
+ * Unified Server-Verified Reels Admin Check (aligned with firestore.rules isSuperAdmin()).
+ * Never trusts client-supplied UID/role/admin headers or body flags.
+ */
+export async function verifyReelsAdmin(req) {
+  const idToken = extractBearerToken(req);
+  if (!idToken) return null;
+
+  const verifiedUser = await verifyFirebaseIdToken(req);
+  if (!verifiedUser || !verifiedUser.uid) return null;
+
+  const allowedUids = new Set([
+    ...CANONICAL_ADMIN_UIDS,
+    ...parseCsvAllowlist(process.env.SUPER_ADMIN_UIDS, false),
+    ...parseCsvAllowlist(process.env.ADMIN_UIDS, false),
+  ]);
+
+  if (allowedUids.has(verifiedUser.uid)) {
+    return verifiedUser;
+  }
+
+  const normalizedEmail = String(verifiedUser.email || '').trim().toLowerCase();
+  const allowedEmails = new Set([
+    ...CANONICAL_ADMIN_EMAILS,
+    ...parseCsvAllowlist(process.env.ADMIN_EMAILS, true),
+  ]);
+
+  if (verifiedUser.emailVerified === true && normalizedEmail && allowedEmails.has(normalizedEmail)) {
+    return verifiedUser;
+  }
+
+  const hasFirestoreRole = await hasFirestoreAdminPrivilege(verifiedUser.uid, idToken);
+  if (hasFirestoreRole) {
+    return verifiedUser;
+  }
+
+  return null;
+}
+
+/**
+ * /api/reels - Server-Gated Reels Endpoint (Under Development Lock for Non-Admins)
  */
 export default async function handler(req, res) {
   applySecurityHeaders(res);
@@ -15,11 +115,37 @@ export default async function handler(req, res) {
     return;
   }
 
+  const action = String(req.query?.action || '').trim().toLowerCase();
+
   if (req.method === 'GET') {
-    // Status check or health
-    const { id } = req.query;
+    const adminUser = await verifyReelsAdmin(req);
+
+    if (action === 'admin-status') {
+      if (!adminUser) {
+        return res.status(403).json({
+          authorized: false,
+          underDevelopment: true,
+        });
+      }
+      return res.status(200).json({
+        authorized: true,
+        uid: adminUser.uid,
+        email: adminUser.email || null,
+      });
+    }
+
+    if (!adminUser) {
+      return res.status(403).json({
+        authorized: false,
+        underDevelopment: true,
+        feed: [],
+      });
+    }
+
+    const { id } = req.query || {};
     if (id) {
       return res.status(200).json({
+        authorized: true,
         id,
         status: 'ready',
         message: 'Reel stream is optimized and ready for playback',
@@ -28,23 +154,41 @@ export default async function handler(req, res) {
     }
 
     return res.status(200).json({
+      authorized: true,
       status: 'online',
       service: 'CamShot Stream Ingestion API',
+      feed: [],
       timestamp: Date.now(),
     });
   }
 
   if (req.method === 'POST') {
-    try {
-      // Optional Firebase auth verification if token provided
-      let authUser = null;
-      try {
-        authUser = await verifyFirebaseIdToken(req);
-      } catch (authErr) {
-        // Allow anonymous / local guest posting with fallback
-        console.warn('[REELS API] Optional auth check bypassed:', authErr.message);
-      }
+    const adminUser = await verifyReelsAdmin(req);
 
+    if (action === 'verify-admin') {
+      if (!adminUser) {
+        return res.status(403).json({
+          authorized: false,
+          underDevelopment: true,
+        });
+      }
+      return res.status(200).json({
+        authorized: true,
+        uid: adminUser.uid,
+        email: adminUser.email || null,
+      });
+    }
+
+    if (!adminUser) {
+      return res.status(403).json({
+        authorized: false,
+        underDevelopment: true,
+        error: 'Reels is currently under development. Verified admin access required.',
+        code: 'REELS_UNDER_DEVELOPMENT',
+      });
+    }
+
+    try {
       const body = req.body || {};
       const {
         videoUrl,
@@ -59,14 +203,12 @@ export default async function handler(req, res) {
         caption = '',
         sound = 'Original Audio',
         audioUrl = '',
-        authorId,
         authorName,
         authorPic = '',
-        publishingIdentity = 'primary', // 'primary' | 'creator'
-        sourceResolution = null, // e.g. { width: 576, height: 1024 }
+        publishingIdentity = 'primary',
+        sourceResolution = null,
       } = body;
 
-      // Validation
       if (!videoUrl) {
         return res.status(400).json({
           error: 'Missing required field: videoUrl',
@@ -78,12 +220,11 @@ export default async function handler(req, res) {
         ? (publishingIdentity === 'creator' || publishingIdentity === 'custom' ? 'creator' : 'primary')
         : 'primary';
 
-      // Generate Reel ID
       const reelId = `reel_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-
-      // STRICT IDENTITY INTEGRITY: Anonymous uploads cannot spoof arbitrary authorId
-      const effectiveAuthorId = authUser?.uid || 'user_anon';
-      const effectiveAuthorName = (authUser ? authorName : null) || (safePublishingIdentity === 'creator' ? 'Creator Persona' : 'Anonymous Operative');
+      const effectiveAuthorId = adminUser.uid;
+      const effectiveAuthorName = (typeof authorName === 'string' && authorName.trim())
+        ? authorName.trim().slice(0, 60)
+        : (adminUser.email ? adminUser.email.split('@')[0] : 'Admin');
 
       const reelRecord = {
         id: reelId,
@@ -102,7 +243,7 @@ export default async function handler(req, res) {
         authorId: effectiveAuthorId,
         authorName: effectiveAuthorName,
         authorPic: authorPic || 'favicon.png',
-        publishingIdentity: (publishingIdentity === 'custom' || publishingIdentity === 'creator') ? 'creator' : 'primary',
+        publishingIdentity: safePublishingIdentity,
         sourceResolution: sourceResolution ? {
           width: Number(sourceResolution.width) || 0,
           height: Number(sourceResolution.height) || 0,
@@ -114,8 +255,6 @@ export default async function handler(req, res) {
         status: 'published',
         createdAt: new Date().toISOString(),
       };
-
-      console.log(`[REELS API] New reel created: ${reelId} by @${effectiveAuthorName} (${reelRecord.publishingIdentity})`);
 
       return res.status(201).json({
         success: true,

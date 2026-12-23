@@ -1,0 +1,16 @@
+[package]
+name = "nexium_physics"
+version = "1.0.0"
+edition = "2021"
+description = "Zero-GC Rust WebAssembly UI spring physics and chat windowing core for NEXCHAT"
+
+[lib]
+name = "nexium_physics"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

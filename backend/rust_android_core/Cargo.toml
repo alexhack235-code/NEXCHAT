@@ -1,0 +1,16 @@
+[package]
+name = "nexium_rust_android"
+version = "1.0.0"
+edition = "2021"
+description = "NEXCHAT Native Android Rust Core: RFC 8439 ChaCha20-Poly1305 AEAD, SHA-256, and Local-First Ephemeral Vault Journal"
+
+[lib]
+name = "nexium_rust_android"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

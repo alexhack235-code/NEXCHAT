@@ -54,7 +54,10 @@ export function getVideoDuration(file) {
  * @private
  */
 async function uploadToSingleVault(file, vaultIndex, options = {}) {
-  const vault = REELS_VAULTS[vaultIndex] || { name: `Vault ${vaultIndex}`, access: 'public' };
+  const vault = REELS_VAULTS.find(v => v.index === vaultIndex) || REELS_VAULTS[vaultIndex] || { name: `Vault ${vaultIndex}`, access: 'public', configured: false };
+  if (vault.configured === false) {
+    throw new Error(`${vault.name} is not configured`);
+  }
   const cleanName = (file.name || 'reel.mp4').replace(/[^a-zA-Z0-9._-]/g, '_');
   const uid = options.uid || 'anon';
   const filename = `reels/${uid}/${Date.now()}_${cleanName}`;
@@ -69,6 +72,22 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const endpoint = `/api/upload?type=reels&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`;
+    const externalSignal = options.signal;
+    const onExternalAbort = () => {
+      try { xhr.abort(); } catch (_) {}
+    };
+    const cleanup = () => {
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        reject(new DOMException('Upload aborted', 'AbortError'));
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
 
     // BUG FIX: Expose XHR for abort support
     if (options.onXHRCreated) {
@@ -76,6 +95,7 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
     }
 
     xhr.open('POST', endpoint, true);
+    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
     xhr.setRequestHeader('x-filename', filename);
     xhr.setRequestHeader('x-upload-type', 'reels');
     xhr.setRequestHeader('x-vault-index', String(vaultIndex));
@@ -96,12 +116,19 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
       };
     }
 
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(new Error(`${vault.name} upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
+    };
+
     // BUG FIX: Handle abort event
     xhr.onabort = () => {
+      cleanup();
       reject(new DOMException('Upload aborted by user', 'AbortError'));
     };
 
     xhr.onload = () => {
+      cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const res = JSON.parse(xhr.responseText);
@@ -130,6 +157,7 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
     };
 
     xhr.onerror = () => {
+      cleanup();
       reject(new Error(`Network error uploading to ${vault.name}`));
     };
 
@@ -223,21 +251,22 @@ export async function uploadReelVideo(file, options = {}) {
     console.warn('[NEX-REELS] ImageKit pool warning, trying Blob vaults fallback:', ikErr.message);
   }
 
-  // 2. Secondary Strategy: Sequential Vercel Blob Vaults (if hosted on Vercel)
-  const vaultOrder = [0, 1, 2, 3, 4, 5];
-  const startIndex = options.startVault !== undefined ? options.startVault : 0;
+  // 2. Secondary Strategy: Sequential Vercel Blob Vaults (skip unconfigured vaults like VAULT 1)
+  const configuredVaults = REELS_VAULTS.filter(v => v.configured !== false);
+  const startVaultIdx = options.startVault !== undefined ? options.startVault : 0;
+  const startPos = Math.max(0, configuredVaults.findIndex(v => v.index === startVaultIdx));
   const orderedVaults = [
-    ...vaultOrder.slice(startIndex),
-    ...vaultOrder.slice(0, startIndex),
-  ];
+    ...configuredVaults.slice(startPos),
+    ...configuredVaults.slice(0, startPos),
+  ].slice(0, 3);
 
   let lastError = null;
 
-  for (const vaultIdx of orderedVaults) {
-    const vaultInfo = REELS_VAULTS[vaultIdx];
+  for (const vaultInfo of orderedVaults) {
+    const vaultIdx = vaultInfo.index;
     try {
-      if (options.onVaultSwitch && vaultIdx !== startIndex) {
-        options.onVaultSwitch(REELS_VAULTS[startIndex]?.name, vaultInfo.name);
+      if (options.onVaultSwitch && vaultIdx !== startVaultIdx) {
+        options.onVaultSwitch(REELS_VAULTS[startVaultIdx]?.name, vaultInfo.name);
       }
       console.log(`[NEX-REELS] Attempting upload to ${vaultInfo.name} (${vaultInfo.access})...`);
       
@@ -248,9 +277,10 @@ export async function uploadReelVideo(file, options = {}) {
         duration: duration,
       };
     } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
       console.warn(`[NEX-REELS] ${vaultInfo.name} failed:`, err.message);
       lastError = err;
-      // Cascade to the next vault sequentially
+      // Cascade to the next configured vault
     }
   }
 

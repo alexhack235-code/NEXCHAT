@@ -5,6 +5,7 @@ import {
   sendPasswordResetEmail,
   onAuthStateChanged,
   signInWithRedirect,
+  signInWithCredential,
   getRedirectResult,
   signOut,
   deleteUser,
@@ -15,6 +16,87 @@ import {
   browserLocalPersistence,
   browserSessionPersistence
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
+
+function isNativeCapacitorPlatform() {
+  try {
+    return typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+  } catch (_) {
+    return false;
+  }
+}
+
+function getCapacitorPlugin(name) {
+  try {
+    return (typeof window !== 'undefined' && window.Capacitor?.Plugins?.[name]) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function syncNativeSignOut() {
+  try {
+    const nativeAuth = getCapacitorPlugin('FirebaseAuthentication');
+    if (nativeAuth && typeof nativeAuth.signOut === 'function') {
+      await nativeAuth.signOut().catch(() => {});
+    }
+  } catch (_) {}
+}
+
+function isNativeAuthCancelled(error) {
+  if (!error) return false;
+  const code = String(error?.code || '').trim();
+  const msg = String(error?.message || error || '').trim();
+  const cancelCodes = new Set([
+    'auth/popup-closed-by-user',
+    'auth/cancelled-popup-request',
+    'auth/user-cancelled',
+    'auth/redirect-cancelled-by-user',
+    '12501',
+    '16',
+    'CANCELED',
+    'CANCELLED'
+  ]);
+  if (cancelCodes.has(code)) return true;
+  return /\b(cancel(l)?ed|user[_\s-]*cancel(l)?ed|dismissed\s+by\s+user)\b/i.test(msg);
+}
+
+async function completeNativeGoogleCredential(nativeResult) {
+  const idToken = nativeResult?.credential?.idToken || '';
+  if (!idToken) {
+    const err = new Error('Google sign-in did not return an ID token. Check Firebase SHA-1 and google-services.json.');
+    err.code = 'auth/missing-id-token';
+    throw err;
+  }
+  await setPersistence(auth, indexedDBLocalPersistence).catch(() =>
+    setPersistence(auth, browserLocalPersistence).catch(() => {})
+  );
+  const credential = GoogleAuthProvider.credential(idToken);
+  showLoginLoader('Signing you in...', 'Restoring your encrypted chats...');
+  const jsCredResult = await signInWithCredential(auth, credential);
+  await processGoogleUser(jsCredResult.user, jsCredResult);
+  return jsCredResult;
+}
+
+async function completeNativeGitHubCredential(nativeResult) {
+  const accessToken = nativeResult?.credential?.accessToken || '';
+  const ghUsername = nativeResult?.additionalUserInfo?.username || '';
+  if (!accessToken) {
+    const err = new Error('GitHub sign-in did not return an OAuth access token.');
+    err.code = 'auth/missing-oauth-credential';
+    throw err;
+  }
+  await setPersistence(auth, indexedDBLocalPersistence).catch(() =>
+    setPersistence(auth, browserLocalPersistence).catch(() => {})
+  );
+  const credential = GithubAuthProvider.credential(accessToken);
+  showLoginLoader('Signing you in...', 'Verifying NEX//FORGE developer session...');
+  const jsCredResult = await signInWithCredential(auth, credential);
+  await processGitHubUser(jsCredResult.user, jsCredResult, {
+    accessToken,
+    username: ghUsername
+  });
+  return jsCredResult;
+}
 
 function syncAuthenticatedIdentityCache(uid, meta = {}) {
   if (!uid) return;
@@ -742,6 +824,7 @@ function attachLoginHandler() {
       const existingData = userSnap && userSnap.exists() ? (userSnap.data() || {}) : {};
       const ipSessionCheck = await enforceSingleAccountIpSession(cred.user, existingData);
       if (!ipSessionCheck.allowed) {
+        await syncNativeSignOut();
         await signOut(auth).catch(() => {});
         window._nexRegistrationInProgress = false;
         hideLoginLoader();
@@ -894,6 +977,7 @@ function attachRegisterHandler() {
         );
       } catch (rErr) {
         await deleteUser(cred.user).catch(() => {});
+        await syncNativeSignOut();
         await signOut(auth).catch(() => {});
         throw new Error(rErr?.message || 'Only 1 account per IP/network is permitted.');
       }
@@ -972,6 +1056,9 @@ function attachRegisterHandler() {
       } catch (rtdbErr) {
         console.warn('[AUTH] RTDB set skipped:', rtdbErr?.message);
       }
+
+      // 5. Welcome email via nexchatlab@gmail.com for new registrations
+      await dispatchNewUserWelcomeEmail(cred.user, { username, authMethod: 'Email & Password' });
 
       window._nexRegistrationInProgress = false;
       showLoginLoader('Registration Complete!', 'Redirecting to your workspace...');
@@ -1211,12 +1298,193 @@ function hideLoginLoader() {
   const overlay = document.getElementById('loginLoaderOverlay');
   if (overlay) {
     overlay.classList.remove('active');
+    overlay.setAttribute('aria-hidden', 'true');
   }
   document.body.classList.remove('login-loading');
-  const activeSubmitBtn = document.querySelector('form button[type="submit"]');
-  if (activeSubmitBtn) {
-    activeSubmitBtn.classList.remove('loading');
-    activeSubmitBtn.disabled = false;
+  const submitBtns = document.querySelectorAll('form button[type="submit"]');
+  submitBtns.forEach((btn) => {
+    btn.classList.remove('loading');
+    btn.disabled = false;
+  });
+}
+
+let _authBackToastTimer = null;
+function showAuthBackExitToast(message = 'Press back again to exit') {
+  try {
+    let toast = document.getElementById('nexAuthBackToast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'nexAuthBackToast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      toast.style.cssText = [
+        'position:fixed',
+        'left:50%',
+        'bottom:max(28px, env(safe-area-inset-bottom, 28px))',
+        'transform:translate3d(-50%, 0, 0)',
+        'background:rgba(10, 15, 13, 0.94)',
+        'color:#f1f5f9',
+        'border:1px solid rgba(0, 255, 136, 0.28)',
+        'padding:10px 18px',
+        'border-radius:999px',
+        'font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif',
+        'font-size:13px',
+        'font-weight:500',
+        'letter-spacing:0.01em',
+        'box-shadow:0 8px 24px rgba(0, 0, 0, 0.45)',
+        'z-index:2147483000',
+        'pointer-events:none',
+        'opacity:0',
+        'transition:opacity 180ms ease'
+      ].join(';');
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.style.opacity = '1';
+    if (_authBackToastTimer) clearTimeout(_authBackToastTimer);
+    _authBackToastTimer = setTimeout(() => {
+      if (toast) toast.style.opacity = '0';
+    }, 1800);
+  } catch (_) {}
+}
+
+function isAuthPagePath() {
+  const path = (window.location.pathname || '').toLowerCase();
+  if (path.includes('chat.html') || path.endsWith('/chat')) return false;
+  return (
+    path === '' ||
+    path === '/' ||
+    path.endsWith('/') ||
+    path.endsWith('index.html') ||
+    path.includes('login.html') ||
+    path.includes('register.html') ||
+    path.includes('reset.html')
+  );
+}
+
+function isRootAuthPagePath() {
+  const path = (window.location.pathname || '').toLowerCase();
+  return (
+    path === '' ||
+    path === '/' ||
+    path.endsWith('/') ||
+    path.endsWith('index.html') ||
+    path.includes('login.html')
+  );
+}
+
+function isLoginLoaderVisible() {
+  const overlay = document.getElementById('loginLoaderOverlay');
+  if (overlay) {
+    if (overlay.classList.contains('active')) return true;
+    try {
+      const cs = window.getComputedStyle(overlay);
+      if (
+        cs.display !== 'none' &&
+        cs.visibility !== 'hidden' &&
+        cs.pointerEvents !== 'none' &&
+        parseFloat(cs.opacity || '1') > 0.05
+      ) {
+        return true;
+      }
+    } catch (_) {}
+  }
+  if (document.body?.classList?.contains('login-loading')) return true;
+  const docCls = document.documentElement?.classList;
+  if (docCls && (docCls.contains('nex-fast-splash-active') || docCls.contains('nex-oauth-redirect-active'))) {
+    return true;
+  }
+  return false;
+}
+
+function isFusionIntroVisible() {
+  const overlay = document.getElementById('nexshotFusionOverlay');
+  if (!overlay || overlay.classList.contains('fusion-completed')) return false;
+  try {
+    const cs = window.getComputedStyle(overlay);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05;
+  } catch (_) {
+    return overlay.style.display !== 'none';
+  }
+}
+
+let _lastAuthBackTs = 0;
+let _lastAuthExitTapTs = 0;
+function handleAuthBackButton(event) {
+  const now = Date.now();
+  if (now - _lastAuthBackTs < 150) return true;
+  _lastAuthBackTs = now;
+
+  // 1. Dismiss cinematic intro overlay cleanly if active
+  if (isFusionIntroVisible()) {
+    if (typeof window.__nexDismissFusionIntro === 'function') {
+      window.__nexDismissFusionIntro();
+    } else {
+      const overlay = document.getElementById('nexshotFusionOverlay');
+      if (overlay) {
+        overlay.classList.add('fusion-completed');
+        overlay.style.display = 'none';
+      }
+    }
+    return true;
+  }
+
+  // 2. Cancel/hide active OAuth or form login loader cleanly
+  if (isLoginLoaderVisible()) {
+    try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+    window._nexRegistrationInProgress = false;
+    dismissLaunchSplash();
+    hideLoginLoader();
+    return true;
+  }
+
+  // 3. Navigate back on secondary auth pages (register.html, reset.html)
+  const canGoBack = Boolean(event?.canGoBack) || window.history.length > 1;
+  if (!isRootAuthPagePath() && canGoBack) {
+    window.history.back();
+    return true;
+  }
+
+  // 4. Double-tap Back within 2s exits smoothly at root auth page
+  if (now - _lastAuthExitTapTs < 2000) {
+    _lastAuthExitTapTs = 0;
+    const appPlugin = getCapacitorPlugin('App');
+    if (appPlugin && typeof appPlugin.exitApp === 'function') {
+      try { appPlugin.exitApp(); } catch (_) {}
+    }
+    return true;
+  }
+
+  _lastAuthExitTapTs = now;
+  showAuthBackExitToast('Press back again to exit');
+  return true;
+}
+
+function initAuthBackButtonGuard() {
+  if (typeof window === 'undefined' || !isAuthPagePath()) return false;
+  if (window.__nexAuthBackGuardAttached) return true;
+  const appPlugin = getCapacitorPlugin('App');
+  if (!appPlugin || typeof appPlugin.addListener !== 'function') return false;
+
+  try {
+    appPlugin.addListener('backButton', handleAuthBackButton);
+    window.__nexAuthBackGuardAttached = true;
+    window.__nexHandleAuthBackButton = handleAuthBackButton;
+    return true;
+  } catch (err) {
+    console.warn('[AUTH] Failed to attach Capacitor backButton listener:', err?.message || err);
+    return false;
+  }
+}
+
+if (typeof window !== 'undefined' && isAuthPagePath()) {
+  if (!initAuthBackButtonGuard()) {
+    document.addEventListener('deviceready', initAuthBackButtonGuard, { once: true });
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => {
+        initAuthBackButtonGuard();
+      }, { once: true });
+    }
   }
 }
 
@@ -1345,6 +1613,24 @@ const _redirectResultPromise = (async () => {
   }
 
   try {
+    if (isNativeCapacitorPlatform()) {
+      const nativeAuth = getCapacitorPlugin('FirebaseAuthentication');
+      if (nativeAuth && typeof nativeAuth.getPendingAuthResult === 'function') {
+        const pendingNative = await nativeAuth.getPendingAuthResult().catch(() => null);
+        if (pendingNative?.credential?.accessToken || pendingNative?.credential?.idToken) {
+          _redirectResultHandledUser = true;
+          try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+          const nativeProviderId = pendingNative?.credential?.providerId || pendingInfo?.provider || '';
+          if (nativeProviderId === 'github.com' || nativeProviderId === 'github') {
+            await completeNativeGitHubCredential(pendingNative);
+          } else {
+            await completeNativeGoogleCredential(pendingNative);
+          }
+          return pendingNative;
+        }
+      }
+    }
+
     const result = await getRedirectResult(auth);
     try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
     if (result && result.user) {
@@ -1395,7 +1681,41 @@ if (auth.currentUser && _redirectHandlingCompleted && !_redirectResultHandledUse
 
 let googleSignInInitialized = false;
 
+async function dispatchNewUserWelcomeEmail(user, { username = '', authMethod = 'Email' } = {}) {
+  try {
+    const email = String(user?.email || '').trim();
+    if (!user?.uid || !email) return;
+    const key = `nex_welcome_emailed_${user.uid}`;
+    try {
+      if (localStorage.getItem(key) === '1') return;
+      localStorage.setItem(key, '1');
+    } catch (_) {}
+    const idToken = await user.getIdToken?.().catch(() => '');
+    if (!idToken) return;
+    await Promise.race([
+      fetch('/api/send-email-alert', {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          type: 'welcome_account',
+          toEmail: email,
+          data: {
+            username: username || user.displayName || email.split('@')[0],
+            authMethod
+          }
+        })
+      }).catch(() => null),
+      new Promise((resolve) => setTimeout(resolve, 450))
+    ]);
+  } catch (_) {}
+}
+
 async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
+  let isNewUser = false;
   const syncPromise = (async () => {
     try {
       const userRef = doc(db, 'users', user.uid);
@@ -1403,6 +1723,7 @@ async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
       const writeOps = [];
 
       if (!userDoc || !userDoc.exists()) {
+        isNewUser = true;
         let detectedIp = null;
         try { detectedIp = await detectIPAndVPN(); } catch (_) {}
         const quota = await checkIpRegistrationLimit(detectedIp?.ip || null, user.email || '', user.uid);
@@ -1452,6 +1773,7 @@ async function syncOAuthUserProfile(user, primaryUserData, extras = {}) {
   })();
 
   await withTimeout(syncPromise, 6500, 'OAuth cloud sync timeout');
+  return { isNewUser };
 }
 
 async function processGoogleUser(user, credentialResult) {
@@ -1481,14 +1803,19 @@ async function processGoogleUser(user, credentialResult) {
     lastLogin: new Date().toISOString()
   };
 
+  let oauthSyncRes = { isNewUser: false };
   try {
-    await syncOAuthUserProfile(user, primaryUserData);
+    oauthSyncRes = (await syncOAuthUserProfile(user, primaryUserData)) || { isNewUser: false };
   } catch (ipErr) {
+    await syncNativeSignOut();
     await signOut(auth).catch(() => {});
     window._nexRegistrationInProgress = false;
     hideLoginLoader();
     showResult(ipErr.message || 'Blocked: Only 1 account per IP is permitted.', true);
     return;
+  }
+  if (oauthSyncRes.isNewUser) {
+    await dispatchNewUserWelcomeEmail(user, { username, authMethod: 'Google' });
   }
 
   try {
@@ -1531,13 +1858,7 @@ function handleOAuthError(error, providerLabel = 'Google') {
   dismissLaunchSplash();
   if (!error) return;
   const errCode = error?.code || '';
-  const cancelCodes = new Set([
-    'auth/popup-closed-by-user',
-    'auth/cancelled-popup-request',
-    'auth/user-cancelled',
-    'auth/redirect-cancelled-by-user'
-  ]);
-  if (cancelCodes.has(errCode)) {
+  if (isNativeAuthCancelled(error)) {
     // Stay on login page quietly when user cancels sign-in
     return;
   }
@@ -1592,6 +1913,32 @@ function handleOAuthError(error, providerLabel = 'Google') {
 
 async function handleGoogleSignIn() {
   showResult('', false);
+  if (isNativeCapacitorPlatform()) {
+    const nativeAuth = getCapacitorPlugin('FirebaseAuthentication');
+    if (nativeAuth && typeof nativeAuth.signInWithGoogle === 'function') {
+      showLoginLoader('Signing you in...', 'Opening Google account chooser...');
+      try {
+        await syncNativeSignOut();
+        let nativeResult;
+        try {
+          nativeResult = await nativeAuth.signInWithGoogle({ skipNativeAuth: true });
+        } catch (cmErr) {
+          if (isNativeAuthCancelled(cmErr)) throw cmErr;
+          console.warn('[AUTH] Credential Manager fallback to GoogleSignInClient:', cmErr?.message || cmErr);
+          nativeResult = await nativeAuth.signInWithGoogle({
+            skipNativeAuth: true,
+            useCredentialManager: false
+          });
+        }
+        await completeNativeGoogleCredential(nativeResult);
+        return;
+      } catch (error) {
+        handleOAuthError(error, 'Google');
+        return;
+      }
+    }
+  }
+
   showLoginLoader('Signing you in...', 'Redirecting to Google authentication...');
   try {
     try {
@@ -1823,8 +2170,9 @@ async function processGitHubUser(user, credentialResult, options = {}) {
   showLoginLoader('Detecting Developer Profile...', 'Verifying NEX//FORGE GitHub repositories, stars & cryptographic crest.');
 
   const credential = GithubAuthProvider.credentialFromResult(credentialResult);
-  const accessToken = credential?.accessToken || '';
+  const accessToken = options?.accessToken || credential?.accessToken || '';
   const ghScreenName =
+    options?.username ||
     credentialResult?.additionalUserInfo?.username ||
     user?.reloadUserInfo?.screenName ||
     '';
@@ -1884,21 +2232,26 @@ async function processGitHubUser(user, credentialResult, options = {}) {
       ...devFields
     };
 
+    let ghSyncRes = { isNewUser: false };
     try {
-      await syncOAuthUserProfile(user, primaryUserData, {
+      ghSyncRes = (await syncOAuthUserProfile(user, primaryUserData, {
         firestoreFields: devFields,
         rtdbPaths: {
           isDeveloper: true,
           devBadgeTier: 'DEV_GITHUB_FORGE',
           githubStats: devFields.githubStats
         }
-      });
+      })) || { isNewUser: false };
     } catch (ipErr) {
+      await syncNativeSignOut();
       await signOut(auth).catch(() => {});
       window._nexRegistrationInProgress = false;
       hideLoginLoader();
       showResult(ipErr.message || 'Blocked: Only 1 account per IP is permitted.', true);
       return;
+    }
+    if (ghSyncRes.isNewUser) {
+      await dispatchNewUserWelcomeEmail(user, { username, authMethod: 'GitHub' });
     }
 
     try {
@@ -1916,6 +2269,35 @@ async function processGitHubUser(user, credentialResult, options = {}) {
 
     window._nexRegistrationInProgress = false;
     hideLoginLoader();
+    if (user.email) {
+      try {
+        const sentKey = `nex_gh_badge_emailed_${user.uid}`;
+        if (!localStorage.getItem(sentKey)) {
+          localStorage.setItem(sentKey, '1');
+          const idToken = await user.getIdToken().catch(() => '');
+          if (idToken) {
+            fetch('/api/send-email-alert', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${idToken}`
+              },
+              body: JSON.stringify({
+                type: 'badge_awarded',
+                toEmail: user.email,
+                data: {
+                  username,
+                  badgeName: 'NEX//FORGE GitHub Developer Badge',
+                  badgeKey: 'DEV_GITHUB_FORGE',
+                  certHash: 'sha256:github-oauth-verified',
+                  issuedBy: 'NEXCHAT Developer Conduit'
+                }
+              })
+            }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
     const starsTxt = githubStats ? ` (${githubStats.publicRepos} repos · ${githubStats.totalStars} stars)` : '';
     showResult(`NEX//FORGE GitHub Developer verified${starsTxt}! Redirecting...`, false);
     await clearCacheAndRedirectToChat('chat.html', true);
@@ -1923,6 +2305,29 @@ async function processGitHubUser(user, credentialResult, options = {}) {
 
 async function handleGitHubSignIn() {
   showResult('', false);
+  if (isNativeCapacitorPlatform()) {
+    const nativeAuth = getCapacitorPlugin('FirebaseAuthentication');
+    if (nativeAuth && typeof nativeAuth.signInWithGithub === 'function') {
+      showLoginLoader('Signing you in...', 'Opening GitHub authentication...');
+      try {
+        try {
+          localStorage.setItem('nex_oauth_redirect_pending', JSON.stringify({ provider: 'github', ts: Date.now(), native: true }));
+        } catch (_) {}
+        await syncNativeSignOut();
+        const nativeResult = await nativeAuth.signInWithGithub({
+          scopes: ['read:user', 'user:email']
+        });
+        try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+        await completeNativeGitHubCredential(nativeResult);
+        return;
+      } catch (error) {
+        try { localStorage.removeItem('nex_oauth_redirect_pending'); } catch (_) {}
+        handleOAuthError(error, 'GitHub');
+        return;
+      }
+    }
+  }
+
   showLoginLoader('Signing you in...', 'Redirecting to GitHub authentication...');
   try {
     try {
@@ -2250,6 +2655,7 @@ function initNexshotFusionIntro() {
       if (canvasAnimId) cancelAnimationFrame(canvasAnimId);
     }, 650);
   }
+  window.__nexDismissFusionIntro = dismissOverlay;
 
   // Event Listeners
   if (skipBtn) {

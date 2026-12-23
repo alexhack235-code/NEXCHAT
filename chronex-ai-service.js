@@ -625,57 +625,25 @@ class ChronexAI {
         return; // Skip saving transient polish/autocorrect/silent utility/translations/summaries to Firestore
       }
 
-      // Persist to local cache immediately
+      // Persist to local cache immediately (deduplicated against live displayChronexAI* writers)
       try {
         if (typeof window !== 'undefined') {
           const key = 'chronex_history_' + effectiveUid;
           const existing = JSON.parse(localStorage.getItem(key) || '[]');
           const now = Date.now();
+          const normUser = String(userMessage || '').trim();
+          const normAi = String(aiResponse || '').trim();
           const uObj = { id: 'ai_u_' + now, docId: 'ai_u_' + now, from: effectiveUid, to: 'chronex-ai', text: userMessage, time: now, timestamp: now, chatType: 'ai', status: 'sent', isUser: true, senderName: 'You' };
           const aObj = { id: 'ai_r_' + (now + 1), docId: 'ai_r_' + (now + 1), from: 'chronex-ai', to: effectiveUid, text: aiResponse, time: now + 1, timestamp: now + 1, chatType: 'ai', status: 'sent', isAiResponse: true, senderName: 'ChronEX AI' };
-          if (!existing.some(m => m.text === userMessage && Math.abs((m.timestamp || m.time || 0) - now) < 3000)) {
+          if (!existing.some(m => String(m?.text || '').trim() === normUser && Math.abs((m.timestamp || m.time || 0) - now) < 60000)) {
             existing.push(uObj);
           }
-          if (!existing.some(m => m.text === aiResponse && Math.abs((m.timestamp || m.time || 0) - now) < 3000)) {
+          if (!existing.some(m => String(m?.text || '').trim() === normAi && Math.abs((m.timestamp || m.time || 0) - now) < 60000)) {
             existing.push(aObj);
           }
           localStorage.setItem(key, JSON.stringify(existing.slice(-100)));
-          if (typeof window.cacheDirectChatMessages === 'function') {
-            window.cacheDirectChatMessages(effectiveUid, 'chronex-ai', existing);
-          }
         }
       } catch (_) {}
-
-      // Dual-sync to Cloud Firestore messages collection
-      await addDoc(collection(db, "messages"), {
-        from: effectiveUid,
-        senderId: effectiveUid,
-        to: "chronex-ai",
-        receiverId: "chronex-ai",
-        text: userMessage,
-        time: serverTimestamp(),
-        timestamp: Date.now(),
-        chatType: 'ai',
-        read: true,
-        type: 'text'
-      }).catch(e => console.warn('[AI Save Note] User msg:', e?.message));
-
-      await addDoc(collection(db, "messages"), {
-        from: effectiveUid,
-        senderId: effectiveUid,
-        to: "chronex-ai",
-        receiverId: "chronex-ai",
-        text: aiResponse,
-        time: serverTimestamp(),
-        timestamp: Date.now(),
-        chatType: 'ai',
-        isAiResponse: true,
-        read: true,
-        type: 'text',
-        clientId: clientId
-      }).catch(e => console.warn('[AI Save Note] AI resp:', e?.message));
-
-      console.log(" Chronex AI history synchronized with Firestore (Secure Link)");
     } catch (error) {
       console.warn("[WARN] AI History Sync Note:", error.message);
     }

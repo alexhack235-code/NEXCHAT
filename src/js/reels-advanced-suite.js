@@ -1,11 +1,9 @@
 /**
  * CAMSHOT REELS - Advanced Cyber Suite
  * 1. Kinetic Karaoke AI Auto-Captions with Neon Glow
- * 2. Interactive In-Video Loot Stashes & Timestamp Bounties
- * 3. Real-Time WebGL Video Shaders & Lens Emulators
- * 4. Collaborative Split-Screen Duet & Video Reaction Booth
- * 5. Creator Tip Jar & Holographic Particle Fireworks
- * 6. Send Reel to NEXCHAT Stream Bridge
+ * 2. Real-Time WebGL Video Shaders & Lens Emulators
+ * 3. Collaborative Split-Screen Duet & Video Reaction Booth
+ * 4. Send Reel to NEXCHAT Stream Bridge
  * STRICTLY NO EMOJIS: Clean typography and FontAwesome vector icons.
  */
 
@@ -16,7 +14,6 @@
     constructor() {
       this.activeShader = 'none';
       this.captionsEnabled = false;
-      this.activeLootClaimed = new Set();
       this.init();
     }
 
@@ -31,7 +28,6 @@
     bindDOM() {
       this.injectHeaderControls();
       this.injectDuetModal();
-      this.injectTipModal();
       this.hookActiveReel();
       this.initParticleCanvas();
     }
@@ -133,118 +129,10 @@
     enhanceReelCard(card) {
       if (!card || card.dataset.enhancedSuite === 'true') return;
       card.dataset.enhancedSuite = 'true';
-
-      const stage = card.querySelector('.reel-stage');
-      const video = card.querySelector('.reel-video');
-      const actionCol = card.querySelector('.reel-actions-column');
-
-      // 1. Kinetic Karaoke Caption Overlay: Disabled per user UX directive (Zero text overlays)
-      /* Kinetic captions overlay removed */
-
-      // 2. Interactive Loot Stash Radar Blip
-      if (stage && !stage.querySelector('.in-reel-loot-stash')) {
-        const lootBlip = document.createElement('div');
-        lootBlip.className = 'in-reel-loot-stash';
-        lootBlip.innerHTML = `
-          <div class="loot-pulse-ring"></div>
-          <button type="button" class="loot-claim-trigger" title="Claim Token Bounty">
-            <i class="fa-solid fa-coins text-[#ffd700]"></i>
-            <span class="loot-label">+50 NEX</span>
-          </button>
-        `;
-        stage.appendChild(lootBlip);
-
-        lootBlip.querySelector('.loot-claim-trigger').addEventListener('click', (e) => {
-          e.stopPropagation();
-          const reelId = card.id || 'current_reel';
-          if (this.activeLootClaimed.has(reelId)) {
-            if (typeof window.showToast === 'function') window.showToast('Loot already claimed on this clip');
-            return;
-          }
-          this.activeLootClaimed.add(reelId);
-          lootBlip.classList.add('claimed');
-          lootBlip.innerHTML = `<span class="claimed-badge"><i class="fa-solid fa-check"></i> CLAIMED</span>`;
-
-          // Add tokens
-          const cur = parseInt(localStorage.getItem('nexchat_user_tokens') || '4000', 10);
-          localStorage.setItem('nexchat_user_tokens', (cur + 50).toString());
-
-          // Trigger particle burst
-          this.spawnFireworks(e.clientX || window.innerWidth / 2, e.clientY || window.innerHeight / 2);
-          if (typeof window.showToast === 'function') {
-            window.showToast('Claimed +50 NEX Escrow Bounty!');
-          }
-        });
-      }
-
-      // 3. Tip Jar, Duet Booth, & Send to Chat:
-      // Integrated into the 3-Dot More Actions menu to keep right action rail clean and uncongested!
     }
 
-    /* ------------------------------------------------------------------------
-       CREATOR TIP JAR MODAL & PARTICLES
-       ------------------------------------------------------------------------ */
-    injectTipModal() {
-      if (document.getElementById('creatorTipModal')) return;
-
-      const modal = document.createElement('div');
-      modal.id = 'creatorTipModal';
-      modal.className = 'reels-modal-overlay';
-      modal.style.display = 'none';
-
-      modal.innerHTML = `
-        <div class="creator-tip-card p-5 max-w-sm rounded-2xl bg-zinc-950/95 border border-[rgba(255,215,0,0.3)] shadow-2xl backdrop-blur-2xl">
-          <div class="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
-            <div class="flex items-center gap-2">
-              <i class="fa-solid fa-gift text-[#ffd700] text-lg"></i>
-              <h3 class="text-sm font-bold text-white">CREATOR TOKEN TIP</h3>
-            </div>
-            <button type="button" class="text-gray-400 hover:text-white" id="closeTipModalBtn"><i class="fa-solid fa-xmark"></i></button>
-          </div>
-
-          <div class="text-xs text-gray-300 mb-4">
-            Reward the operative creator with cryptographic NEX tokens. Triggers high-priority visual celebratory fireworks.
-          </div>
-
-          <div class="grid grid-cols-3 gap-2 mb-4">
-            <button type="button" class="tip-amount-btn active" data-amount="25">25 NEX</button>
-            <button type="button" class="tip-amount-btn" data-amount="100">100 NEX</button>
-            <button type="button" class="tip-amount-btn" data-amount="500">500 NEX</button>
-          </div>
-
-          <button type="button" class="reels-btn-primary w-full py-2.5 text-xs font-bold" id="confirmDispatchTipBtn">
-            <i class="fa-solid fa-paper-plane"></i> DISPATCH TOKEN TIP
-          </button>
-        </div>
-      `;
-
-      document.body.appendChild(modal);
-
-      modal.querySelector('#closeTipModalBtn').addEventListener('click', () => modal.style.display = 'none');
-
-      modal.querySelectorAll('.tip-amount-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          modal.querySelectorAll('.tip-amount-btn').forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
-        });
-      });
-
-      modal.querySelector('#confirmDispatchTipBtn').addEventListener('click', () => {
-        const activeBtn = modal.querySelector('.tip-amount-btn.active');
-        const amount = parseInt(activeBtn ? activeBtn.dataset.amount : '25', 10);
-        modal.style.display = 'none';
-
-        // Particle explosion
-        this.spawnFireworks(window.innerWidth / 2, window.innerHeight / 2);
-        if (typeof window.showToast === 'function') {
-          window.showToast(`Dispatched ${amount} NEX tip to creator!`);
-        }
-      });
-    }
-
-    openTipModal(card) {
-      const modal = document.getElementById('creatorTipModal');
-      if (modal) modal.style.display = 'flex';
+    openTipModal() {
+      // Tip jar removed per product spec (no-op stub for caller compatibility)
     }
 
     /* ------------------------------------------------------------------------
@@ -342,10 +230,10 @@
        SEND REEL TO CHAT BRIDGE
        ------------------------------------------------------------------------ */
     sendReelToChat(card) {
-      const vid = card.querySelector('.reel-video');
-      const author = card.querySelector('.action-creator-avatar-wrap')?.dataset.author || 'Operative';
+      const vid = card?.querySelector('.reel-video');
+      const author = card?.querySelector('.action-creator-avatar-wrap')?.dataset.author || 'Operative';
       const reelPayload = {
-        id: card.id || 'reel_' + Date.now(),
+        id: card?.dataset?.reelId || card?.id || 'reel_' + Date.now(),
         videoUrl: vid ? vid.src : '',
         author: author,
         timestamp: new Date().toISOString()
@@ -355,6 +243,22 @@
       try {
         localStorage.setItem('nex_pending_shared_reel', JSON.stringify(reelPayload));
       } catch (e) {}
+
+      let isEmbedded = false;
+      try {
+        isEmbedded = new URLSearchParams(window.location.search).get('embedded') === '1' || window.self !== window.top;
+      } catch (_) {}
+
+      if (isEmbedded) {
+        if (typeof window.showToast === 'function') {
+          window.showToast('Reel attached to chat queue! Returning to chat...');
+        }
+        try {
+          window.parent.postMessage({ type: 'nex:share-reel', route: 'reels', payload: reelPayload }, window.location.origin);
+          window.parent.postMessage({ type: 'nex:route-back', route: 'reels', action: 'share-reel', payload: reelPayload }, window.location.origin);
+        } catch (_) {}
+        return;
+      }
 
       if (typeof window.showToast === 'function') {
         window.showToast('Reel attached to chat queue! Redirecting to chat...');

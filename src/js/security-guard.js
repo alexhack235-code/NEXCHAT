@@ -15,6 +15,7 @@ const PUBLIC_PAGES = new Set([
   'link-device.html',
   'landing.html',
   'reels.html',
+  'reels',
   'chat.html',
   'chat',
   'terms.html',

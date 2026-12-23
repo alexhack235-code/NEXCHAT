@@ -88,6 +88,23 @@
         { "fieldPath": "to", "order": "ASCENDING" },
         { "fieldPath": "timestamp", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "group_leaderboard",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [
+        { "fieldPath": "farmXp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "group_leaderboard",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [
+        { "fieldPath": "seasonId", "order": "ASCENDING" },
+        { "fieldPath": "farmXp", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

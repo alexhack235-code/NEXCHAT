@@ -1246,7 +1246,11 @@ export async function verifyFirebaseIdToken(req) {
     const payload = await response.json();
     const user = payload.users?.[0];
     if (user?.localId) {
-      const verifiedUser = { uid: user.localId, email: user.email || null };
+      const verifiedUser = {
+        uid: user.localId,
+        email: user.email || null,
+        emailVerified: Boolean(user.emailVerified),
+      };
       setCachedVerifiedUser(tokenHash, verifiedUser, jwtExpSec, now);
       return verifiedUser;
     }

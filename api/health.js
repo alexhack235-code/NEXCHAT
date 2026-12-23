@@ -1,6 +1,10 @@
 import { checkHealth } from '../lib/translator.js';
 import { applySecurityHeaders, handleCors, getClientIp } from './_security.js';
 import handleRegisterGuardRequest from './_register-guard.js';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const { getEmailerHealthSummary } = require('../src/js/email-dispatcher.cjs');
 
 /**
  * NEXCHAT /api/health
@@ -93,12 +97,18 @@ export default async function handler(req, res) {
 
   // 3. Email Alert & Dispatcher Gateway Health
   if (isEmail) {
+    const summary = getEmailerHealthSummary();
     return res.status(200).json({
-      configured: true,
-      serviceReady: true,
-      provider: 'nexchat_alert_matrix',
-      server: 'smtp.gmail.com:465',
-      senderName: 'NEXCHAT Sentinel Gateway',
+      configured: summary.configured,
+      dualSendersReady: summary.dualSendersReady,
+      serviceReady: summary.configured,
+      provider: 'gmail_smtp',
+      user: summary.primarySender,
+      primarySender: summary.primarySender,
+      nexchatLabSender: summary.nexchatLabSender,
+      resendConfigured: summary.resendConfigured,
+      server: summary.server,
+      senderName: 'NEXCHAT Sentinel & Official Gateway',
       timestamp: Date.now()
     });
   }

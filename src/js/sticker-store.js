@@ -12,8 +12,14 @@
   'use strict';
 
   const DB_NAME = 'NexChatStickerDB';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_NAME = 'user_stickers';
+  const PACKS_STORE_NAME = 'sticker_packs';
+  const META_STORE_NAME = 'sticker_meta';
+  const LS_FAVS_KEY = 'nex_sticker_favs_v1';
+  const LS_RECENTS_KEY = 'nex_sticker_recents_v1';
+  const LS_PACKS_KEY = 'nex_sticker_packs_v1';
+  const MAX_RECENTS = 36;
 
   // Preset Sticker Collections (High-Fidelity SVG / Vector Art Data)
   const PRESET_PACKS = [
@@ -399,6 +405,13 @@
               store.createIndex('pack', 'pack', { unique: false });
               store.createIndex('createdAt', 'createdAt', { unique: false });
             }
+            if (!db.objectStoreNames.contains(PACKS_STORE_NAME)) {
+              const pStore = db.createObjectStore(PACKS_STORE_NAME, { keyPath: 'id' });
+              pStore.createIndex('createdAt', 'createdAt', { unique: false });
+            }
+            if (!db.objectStoreNames.contains(META_STORE_NAME)) {
+              db.createObjectStore(META_STORE_NAME, { keyPath: 'key' });
+            }
           };
           request.onsuccess = (e) => {
             const db = e.target.result;
@@ -447,13 +460,16 @@
 
     async saveCustomSticker(sticker) {
       const db = this.db || (await this.initDB());
+      const notify = () => {
+        try { window.dispatchEvent(new CustomEvent('nex:stickers-updated')); } catch (_) {}
+      };
       if (db) {
         return new Promise((resolve, reject) => {
           try {
             const tx = db.transaction([STORE_NAME], 'readwrite');
             const store = tx.objectStore(STORE_NAME);
             store.put(sticker);
-            tx.oncomplete = () => resolve(sticker);
+            tx.oncomplete = () => { notify(); resolve(sticker); };
             tx.onerror = (err) => reject(tx.error || err);
             tx.onabort = (err) => reject(tx.error || err);
           } catch (err) {
@@ -468,6 +484,7 @@
           if (idx >= 0) list[idx] = sticker;
           else list.push(sticker);
           localStorage.setItem('nex_custom_stickers', JSON.stringify(list));
+          notify();
           return sticker;
         } catch (e) {
           console.error(e);
@@ -502,13 +519,16 @@
 
     async deleteCustomSticker(id) {
       const db = this.db || (await this.initDB());
+      const notify = () => {
+        try { window.dispatchEvent(new CustomEvent('nex:stickers-updated')); } catch (_) {}
+      };
       if (db) {
         return new Promise((resolve, reject) => {
           try {
             const tx = db.transaction([STORE_NAME], 'readwrite');
             const store = tx.objectStore(STORE_NAME);
             store.delete(id);
-            tx.oncomplete = () => resolve(true);
+            tx.oncomplete = () => { notify(); resolve(true); };
             tx.onerror = (err) => reject(tx.error || err || new Error('Failed to delete custom sticker'));
             tx.onabort = (err) => reject(tx.error || err || new Error('Delete custom sticker aborted'));
           } catch (err) {
@@ -519,12 +539,415 @@
         try {
           const list = JSON.parse(localStorage.getItem('nex_custom_stickers') || '[]').filter(s => s.id !== id);
           localStorage.setItem('nex_custom_stickers', JSON.stringify(list));
+          notify();
           return true;
         } catch (e) {
           console.error(e);
           return false;
         }
       }
+    }
+
+    // ─── Local-First Metadata, Favourites, Recents & Packs (R4 + R5) ───
+    _normalizeStickerRecord(raw = {}) {
+      const dataUrl = raw.dataUrl || raw.url || raw.downloadURL || raw.imageUrl || raw.src || '';
+      const fType = String(raw.mimeType || raw.fileType || '').toLowerCase();
+      const isVideoSticker = Boolean(
+        raw.isVideoSticker ||
+        fType.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v)([?#].*)?$/i.test(dataUrl) ||
+        /^data:video\//i.test(dataUrl)
+      );
+      const isGifSticker = Boolean(
+        raw.isGifSticker ||
+        raw.isGif ||
+        fType === 'image/gif' ||
+        /^data:image\/gif/i.test(dataUrl) ||
+        /\.gif([?#].*)?$/i.test(dataUrl)
+      );
+      const soundPreset = raw.soundPreset && raw.soundPreset !== 'none' ? raw.soundPreset : null;
+      const audioUrl = raw.audioUrl || null;
+      const hasAudio = Boolean(raw.hasAudio || audioUrl || soundPreset || isVideoSticker);
+      const id = raw.id || this._deriveStickerId(dataUrl, raw.name);
+      return {
+        id,
+        name: raw.name || raw.caption || raw.label || (isVideoSticker ? 'Video Sticker' : 'Sticker'),
+        dataUrl,
+        url: dataUrl,
+        pack: raw.pack || 'my_stickers',
+        packId: raw.packId || null,
+        packName: raw.packName || (raw.source === 'whatsapp' ? 'WhatsApp Pack' : raw.source === 'telegram' ? 'Telegram Pack' : 'NexChat'),
+        creator: raw.creator || raw.senderName || raw.author || (raw.source === 'whatsapp' ? 'WhatsApp' : raw.source === 'telegram' ? 'Telegram' : 'Custom Sticker'),
+        source: raw.source || 'local',
+        isVideoSticker,
+        isGifSticker,
+        mimeType: raw.mimeType || (isVideoSticker ? 'video/mp4' : (isGifSticker ? 'image/gif' : 'image/webp')),
+        hasAudio,
+        audioUrl,
+        soundPreset,
+        createdAt: raw.createdAt || Date.now()
+      };
+    }
+
+    _deriveStickerId(dataUrl, name) {
+      const str = String(dataUrl || name || 'stk');
+      let h = 2166136261;
+      const len = Math.min(str.length, 4096);
+      for (let i = 0; i < len; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return 'stk_h_' + (h >>> 0).toString(36) + '_' + str.length.toString(36);
+    }
+
+    _readMetaLocal(lsKey) {
+      try {
+        const raw = localStorage.getItem(lsKey);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    _writeMetaLocal(lsKey, list) {
+      try {
+        localStorage.setItem(lsKey, JSON.stringify(list));
+      } catch (_) {
+        // Fallback: store compact entries without huge dataUrls if quota exceeded
+        try {
+          const compact = list.slice(0, 20).map((item) => {
+            if (item && typeof item.dataUrl === 'string' && item.dataUrl.length > 64 * 1024) {
+              return { ...item, dataUrl: '', url: '' };
+            }
+            return item;
+          });
+          localStorage.setItem(lsKey, JSON.stringify(compact));
+        } catch (_) {}
+      }
+    }
+
+    async _getMetaValue(key, lsKey) {
+      const db = this.db || (await this.initDB());
+      if (db && db.objectStoreNames.contains(META_STORE_NAME)) {
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction([META_STORE_NAME], 'readonly');
+            const req = tx.objectStore(META_STORE_NAME).get(key);
+            req.onsuccess = () => {
+              const val = req.result && Array.isArray(req.result.value) ? req.result.value : null;
+              if (val) {
+                resolve(val);
+              } else {
+                resolve(this._readMetaLocal(lsKey));
+              }
+            };
+            req.onerror = () => resolve(this._readMetaLocal(lsKey));
+            tx.onabort = () => resolve(this._readMetaLocal(lsKey));
+          } catch (_) {
+            resolve(this._readMetaLocal(lsKey));
+          }
+        });
+      }
+      return this._readMetaLocal(lsKey);
+    }
+
+    async _setMetaValue(key, lsKey, list) {
+      this._writeMetaLocal(lsKey, list);
+      const db = this.db || (await this.initDB());
+      if (db && db.objectStoreNames.contains(META_STORE_NAME)) {
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction([META_STORE_NAME], 'readwrite');
+            tx.objectStore(META_STORE_NAME).put({ key, value: list, updatedAt: Date.now() });
+            tx.oncomplete = () => resolve(list);
+            tx.onerror = () => resolve(list);
+            tx.onabort = () => resolve(list);
+          } catch (_) {
+            resolve(list);
+          }
+        });
+      }
+      return list;
+    }
+
+    _matchesSticker(a, b) {
+      if (!a || !b) return false;
+      if (a.id && b.id && a.id === b.id) return true;
+      const urlA = a.dataUrl || a.url || a.downloadURL || a.imageUrl || '';
+      const urlB = b.dataUrl || b.url || b.downloadURL || b.imageUrl || '';
+      return Boolean(urlA && urlB && urlA === urlB);
+    }
+
+    getPresetPacks() {
+      return PRESET_PACKS.map((pack) => ({
+        id: pack.id,
+        name: pack.name,
+        icon: pack.icon,
+        isPreset: true,
+        stickers: pack.stickers.map((s) => {
+          const dataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(s.svg)}`;
+          return {
+            id: s.id,
+            name: s.name,
+            dataUrl,
+            url: dataUrl,
+            svg: s.svg,
+            pack: pack.id,
+            packId: pack.id,
+            packName: pack.name,
+            creator: 'NexChat',
+            source: 'preset',
+            isVideoSticker: false,
+            mimeType: 'image/svg+xml',
+            hasAudio: Boolean(s.soundPreset || s.audioUrl),
+            soundPreset: s.soundPreset || null,
+            audioUrl: s.audioUrl || null
+          };
+        })
+      }));
+    }
+
+    isFavouriteStickerSync(stickerOrId) {
+      const favs = this._readMetaLocal(LS_FAVS_KEY);
+      if (typeof stickerOrId === 'string') {
+        return favs.some((f) => f && (f.id === stickerOrId || f.dataUrl === stickerOrId || f.url === stickerOrId));
+      }
+      return favs.some((f) => this._matchesSticker(f, stickerOrId));
+    }
+
+    async isFavouriteSticker(stickerOrId) {
+      const favs = await this._getMetaValue('favourites', LS_FAVS_KEY);
+      if (typeof stickerOrId === 'string') {
+        return favs.some((f) => f && (f.id === stickerOrId || f.dataUrl === stickerOrId || f.url === stickerOrId));
+      }
+      return favs.some((f) => this._matchesSticker(f, stickerOrId));
+    }
+
+    async getFavouriteStickers() {
+      return await this._getMetaValue('favourites', LS_FAVS_KEY);
+    }
+
+    async toggleFavouriteSticker(stickerMeta) {
+      const normalized = this._normalizeStickerRecord(stickerMeta);
+      const favs = await this._getMetaValue('favourites', LS_FAVS_KEY);
+      const existingIdx = favs.findIndex((f) => this._matchesSticker(f, normalized));
+      let added = false;
+      if (existingIdx >= 0) {
+        favs.splice(existingIdx, 1);
+        added = false;
+      } else {
+        favs.unshift({ ...normalized, favouritedAt: Date.now() });
+        added = true;
+      }
+      await this._setMetaValue('favourites', LS_FAVS_KEY, favs);
+      try { window.dispatchEvent(new CustomEvent('nex:stickers-updated')); } catch (_) {}
+      return { added, sticker: normalized, count: favs.length };
+    }
+
+    async getRecentStickers() {
+      return await this._getMetaValue('recents', LS_RECENTS_KEY);
+    }
+
+    async recordRecentSticker(stickerMeta) {
+      if (!stickerMeta) return [];
+      const normalized = this._normalizeStickerRecord(stickerMeta);
+      if (!normalized.dataUrl) return [];
+      const recents = await this._getMetaValue('recents', LS_RECENTS_KEY);
+      const filtered = recents.filter((r) => !this._matchesSticker(r, normalized));
+      filtered.unshift({ ...normalized, usedAt: Date.now() });
+      const trimmed = filtered.slice(0, MAX_RECENTS);
+      await this._setMetaValue('recents', LS_RECENTS_KEY, trimmed);
+      try { window.dispatchEvent(new CustomEvent('nex:stickers-updated')); } catch (_) {}
+      return trimmed;
+    }
+
+    async _getStoredCustomPacks() {
+      const db = this.db || (await this.initDB());
+      if (db && db.objectStoreNames.contains(PACKS_STORE_NAME)) {
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction([PACKS_STORE_NAME], 'readonly');
+            const req = tx.objectStore(PACKS_STORE_NAME).getAll();
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+            req.onerror = () => resolve(this._readMetaLocal(LS_PACKS_KEY));
+            tx.onabort = () => resolve(this._readMetaLocal(LS_PACKS_KEY));
+          } catch (_) {
+            resolve(this._readMetaLocal(LS_PACKS_KEY));
+          }
+        });
+      }
+      return this._readMetaLocal(LS_PACKS_KEY);
+    }
+
+    async _saveStoredCustomPack(pack) {
+      const existingLocal = this._readMetaLocal(LS_PACKS_KEY).filter((p) => p.id !== pack.id);
+      existingLocal.push(pack);
+      this._writeMetaLocal(LS_PACKS_KEY, existingLocal);
+
+      const db = this.db || (await this.initDB());
+      if (db && db.objectStoreNames.contains(PACKS_STORE_NAME)) {
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction([PACKS_STORE_NAME], 'readwrite');
+            tx.objectStore(PACKS_STORE_NAME).put(pack);
+            tx.oncomplete = () => resolve(pack);
+            tx.onerror = () => resolve(pack);
+            tx.onabort = () => resolve(pack);
+          } catch (_) {
+            resolve(pack);
+          }
+        });
+      }
+      return pack;
+    }
+
+    async createPack(name, opts = {}) {
+      const cleanName = String(name || '').trim().slice(0, 40) || 'My Sticker Pack';
+      const id = opts.id || ('pack_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+      const pack = {
+        id,
+        name: cleanName,
+        creator: opts.creator || 'You',
+        createdAt: Date.now(),
+        isCustomPack: true
+      };
+      await this._saveStoredCustomPack(pack);
+      try { window.dispatchEvent(new CustomEvent('nex:stickers-updated')); } catch (_) {}
+      return pack;
+    }
+
+    async deletePack(packId) {
+      if (!packId) return false;
+      const remaining = this._readMetaLocal(LS_PACKS_KEY).filter((p) => p.id !== packId);
+      this._writeMetaLocal(LS_PACKS_KEY, remaining);
+      const db = this.db || (await this.initDB());
+      if (db && db.objectStoreNames.contains(PACKS_STORE_NAME)) {
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction([PACKS_STORE_NAME], 'readwrite');
+            tx.objectStore(PACKS_STORE_NAME).delete(packId);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+            tx.onabort = () => resolve(false);
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      }
+      const all = await this.getCustomStickers();
+      for (const s of all) {
+        if (s.packId === packId || s.pack === packId) {
+          await this.deleteCustomSticker(s.id).catch(() => {});
+        }
+      }
+      try { window.dispatchEvent(new CustomEvent('nex:stickers-updated')); } catch (_) {}
+      return true;
+    }
+
+    async getPacks() {
+      const [customStickers, storedPacks] = await Promise.all([
+        this.getCustomStickers().catch(() => []),
+        this._getStoredCustomPacks().catch(() => [])
+      ]);
+
+      const packMap = new Map();
+      storedPacks.forEach((p) => {
+        if (p && p.id) {
+          packMap.set(p.id, {
+            id: p.id,
+            name: p.name || 'Custom Pack',
+            creator: p.creator || 'You',
+            isCustomPack: true,
+            isImported: false,
+            isPreset: false,
+            stickers: [],
+            createdAt: p.createdAt || 0
+          });
+        }
+      });
+
+      const myStickers = [];
+      customStickers.forEach((s) => {
+        if (!s) return;
+        const pid = s.packId || (s.pack && s.pack !== 'my_stickers' ? s.pack : null);
+        if (pid && packMap.has(pid)) {
+          packMap.get(pid).stickers.push(s);
+        } else if (s.source === 'whatsapp' || s.source === 'telegram') {
+          const impId = 'imp_' + String(s.source) + '_' + String(s.packName || 'pack').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+          if (!packMap.has(impId)) {
+            packMap.set(impId, {
+              id: impId,
+              name: s.packName || (s.source === 'whatsapp' ? 'WhatsApp Pack' : 'Telegram Pack'),
+              creator: s.source === 'whatsapp' ? 'WhatsApp' : 'Telegram',
+              isCustomPack: true,
+              isImported: true,
+              source: s.source,
+              isPreset: false,
+              stickers: [],
+              createdAt: s.createdAt || 0
+            });
+          }
+          packMap.get(impId).stickers.push(s);
+        } else {
+          myStickers.push(s);
+        }
+      });
+
+      const result = [];
+      if (myStickers.length > 0 || packMap.size === 0) {
+        result.push({
+          id: 'my_stickers',
+          name: 'My Stickers',
+          creator: 'You',
+          isCustomPack: true,
+          isDefaultMyStickers: true,
+          isPreset: false,
+          stickers: myStickers,
+          createdAt: 0
+        });
+      }
+      packMap.forEach((p) => result.push(p));
+      this.getPresetPacks().forEach((p) => result.push(p));
+      return result;
+    }
+
+    async addStickerToPack(packId, stickerMeta) {
+      const normalized = this._normalizeStickerRecord(stickerMeta);
+      const targetPackId = packId || 'my_stickers';
+      let packName = normalized.packName || 'My Stickers';
+      if (targetPackId !== 'my_stickers') {
+        const storedPacks = await this._getStoredCustomPacks();
+        const found = storedPacks.find((p) => p.id === targetPackId);
+        if (found) packName = found.name;
+      } else {
+        packName = 'My Stickers';
+      }
+
+      const existing = await this.getCustomStickers();
+      const dup = existing.find((s) => (s.packId === targetPackId || (!s.packId && targetPackId === 'my_stickers' && s.pack === 'my_stickers')) && this._matchesSticker(s, normalized));
+      if (dup) {
+        return dup;
+      }
+
+      const record = {
+        id: 'stk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        name: normalized.name,
+        pack: targetPackId,
+        packId: targetPackId,
+        packName,
+        creator: normalized.creator || 'You',
+        source: normalized.source || 'local',
+        dataUrl: normalized.dataUrl,
+        isVideoSticker: normalized.isVideoSticker,
+        isGifSticker: normalized.isGifSticker,
+        mimeType: normalized.mimeType,
+        hasAudio: normalized.hasAudio,
+        audioUrl: normalized.audioUrl,
+        soundPreset: normalized.soundPreset,
+        createdAt: Date.now()
+      };
+      return await this.saveCustomSticker(record);
     }
 
     getCustomGifs() {
@@ -1154,17 +1577,117 @@
       }, true);
     }
 
-    openStudioModal() {
-      const modal = document.getElementById('stickerStudioModal');
-      if (modal) {
-        modal.style.display = 'flex';
-        this.drawDefaultStudioCanvas();
+    openStudioModal(opts = {}) {
+      if (typeof this.setupDOM === 'function' && !document.getElementById('stickerStudioModal')) {
+        try { this.setupDOM(); } catch (_) {}
       }
+      const modal = document.getElementById('stickerStudioModal');
+      if (!modal) return;
+
+      this._studioReturnTarget = opts?.returnTo || null;
+      this.studioImage = null;
+      this.studioVideoFile = null;
+      if (this.studioVideoPreviewUrl && String(this.studioVideoPreviewUrl).startsWith('blob:')) {
+        try { URL.revokeObjectURL(this.studioVideoPreviewUrl); } catch (_) {}
+      }
+      this.studioVideoPreviewUrl = null;
+      this.studioPreloadedDataUrl = null;
+      this.studioPreloadedIsVideo = false;
+      this.studioPreloadedMimeType = null;
+      this.studioAudioFile = null;
+      if (this.studioAudioUrl && String(this.studioAudioUrl).startsWith('blob:')) {
+        try { URL.revokeObjectURL(this.studioAudioUrl); } catch (_) {}
+      }
+      this.studioAudioUrl = null;
+      this.studioSoundPreset = 'none';
+      this.studioStyle = 'diecut';
+      this.studioBorderWidth = 6;
+      this.studioCaption = '';
+
+      const canvas = document.getElementById('stickerStudioCanvas');
+      const vidPrev = document.getElementById('stickerStudioVideoPreview');
+      const captionInput = document.getElementById('stickerCaptionInput');
+      const borderRange = document.getElementById('stickerBorderRange');
+      const strokeVal = document.getElementById('strokeVal');
+      const soundSelect = document.getElementById('stickerSoundPresetSelect');
+      const fileInput = document.getElementById('stickerImageInput');
+      const audioInput = document.getElementById('stickerAudioInput');
+      if (fileInput) fileInput.value = '';
+      if (audioInput) audioInput.value = '';
+      if (captionInput) captionInput.value = '';
+      if (borderRange) borderRange.value = '6';
+      if (strokeVal) strokeVal.textContent = '6px';
+      if (soundSelect) soundSelect.value = 'none';
+      document.querySelectorAll('.sticker-style-pill').forEach((p) => {
+        p.classList.toggle('active', p.getAttribute('data-style') === 'diecut');
+      });
+
+      if (vidPrev) {
+        vidPrev.pause();
+        vidPrev.removeAttribute('src');
+        vidPrev.style.display = 'none';
+      }
+      if (canvas) canvas.style.display = 'block';
+
+      modal.style.display = 'flex';
+
+      const sticker = opts?.mode === 'edit' ? opts.sticker : null;
+      if (sticker) {
+        const src = sticker.dataUrl || sticker.url || sticker.downloadURL || sticker.imageUrl || '';
+        const isVid = Boolean(
+          sticker.isVideoSticker ||
+          /^data:video\/|\.(mp4|webm|mov|m4v)([?#].*)?$/i.test(src)
+        );
+        if (sticker.name && !/^(Custom Sticker|Video Sticker|Sticker)$/i.test(sticker.name)) {
+          this.studioCaption = String(sticker.name).slice(0, 24).toUpperCase();
+          if (captionInput) captionInput.value = this.studioCaption;
+        }
+        if (sticker.soundPreset && sticker.soundPreset !== 'none') {
+          this.studioSoundPreset = sticker.soundPreset;
+          if (soundSelect) soundSelect.value = sticker.soundPreset;
+        }
+        if (sticker.audioUrl) {
+          this.studioAudioUrl = sticker.audioUrl;
+        }
+        if (src) {
+          this.studioPreloadedDataUrl = src;
+          if (isVid) {
+            this.studioPreloadedIsVideo = true;
+            this.studioPreloadedMimeType = sticker.mimeType || 'video/mp4';
+            if (canvas) canvas.style.display = 'none';
+            if (vidPrev) {
+              vidPrev.src = src;
+              vidPrev.muted = true;
+              vidPrev.style.display = 'block';
+              vidPrev.play().catch(() => {});
+            }
+          } else {
+            const img = new Image();
+            if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+            img.onload = () => {
+              this.studioImage = img;
+              this.redrawStudioCanvas();
+            };
+            img.onerror = () => {
+              this.drawDefaultStudioCanvas();
+            };
+            img.src = src;
+          }
+          return;
+        }
+      }
+
+      this.drawDefaultStudioCanvas();
     }
 
     closeStudioModal() {
       const modal = document.getElementById('stickerStudioModal');
       if (modal) modal.style.display = 'none';
+      const vidPrev = document.getElementById('stickerStudioVideoPreview');
+      if (vidPrev) {
+        try { vidPrev.pause(); } catch (_) {}
+        vidPrev.removeAttribute('src');
+      }
     }
 
     async renderPack(packId) {
@@ -1665,39 +2188,31 @@
         });
       });
 
-      const buildStudioStickerPayload = async ({ forSend = false } = {}) => {
-        let finalAudioUrl = null;
+      const buildStudioStickerPayload = async () => {
+        let finalAudioUrl = this.studioAudioUrl || null;
         if (this.studioAudioFile) {
-          if (forSend && this.studioAudioFile.size > 350 * 1024 && typeof window.uploadAnyMedia === 'function') {
-            try {
-              const res = await window.uploadAnyMedia(this.studioAudioFile, { folder: 'sticker-audio', uid: window.myUID, ephemeralRelay: true });
-              finalAudioUrl = res?.url || res?.downloadUrl || null;
-            } catch (_) {}
-          }
-          if (!finalAudioUrl && this.studioAudioFile.size <= 700 * 1024) {
-            finalAudioUrl = await new Promise((resolve) => {
+          try {
+            finalAudioUrl = await new Promise((resolve, reject) => {
               const r = new FileReader();
               r.onload = (ev) => resolve(ev.target.result);
+              r.onerror = () => reject(r.error);
               r.readAsDataURL(this.studioAudioFile);
             });
+          } catch (_) {
+            finalAudioUrl = this.studioAudioUrl || null;
           }
         }
 
         if (this.studioVideoFile) {
           let videoUrl = null;
-          if (forSend && this.studioVideoFile.size > 600 * 1024 && typeof window.uploadAnyMedia === 'function') {
-            try {
-              const res = await window.uploadAnyMedia(this.studioVideoFile, { folder: 'video-stickers', uid: window.myUID, ephemeralRelay: true });
-              videoUrl = res?.url || res?.downloadUrl || null;
-            } catch (_) {}
-          }
-          if (!videoUrl && this.studioVideoFile.size <= 1200 * 1024) {
-            videoUrl = await new Promise((resolve) => {
+          try {
+            videoUrl = await new Promise((resolve, reject) => {
               const r = new FileReader();
               r.onload = (ev) => resolve(ev.target.result);
+              r.onerror = () => reject(r.error);
               r.readAsDataURL(this.studioVideoFile);
             });
-          } else if (!videoUrl) {
+          } catch (_) {
             videoUrl = this.studioVideoPreviewUrl;
           }
           return {
@@ -1710,8 +2225,26 @@
           };
         }
 
+        if (this.studioPreloadedIsVideo && this.studioPreloadedDataUrl) {
+          return {
+            dataUrl: this.studioPreloadedDataUrl,
+            isVideoSticker: true,
+            mimeType: this.studioPreloadedMimeType || 'video/mp4',
+            hasAudio: Boolean(finalAudioUrl || this.studioSoundPreset !== 'none' || true),
+            audioUrl: finalAudioUrl,
+            soundPreset: this.studioSoundPreset !== 'none' ? this.studioSoundPreset : null
+          };
+        }
+
         const canvas = document.getElementById('stickerStudioCanvas');
-        const dataUrl = canvas ? canvas.toDataURL('image/webp', 0.95) : '';
+        let dataUrl = '';
+        if (canvas) {
+          try {
+            dataUrl = canvas.toDataURL('image/webp', 0.95);
+          } catch (_) {
+            dataUrl = this.studioPreloadedDataUrl || '';
+          }
+        }
         return {
           dataUrl,
           isVideoSticker: false,
@@ -1724,12 +2257,14 @@
 
       if (saveBtn) {
         saveBtn.addEventListener('click', async () => {
-          const payload = await buildStudioStickerPayload({ forSend: false });
+          const payload = await buildStudioStickerPayload();
           if (!payload.dataUrl) return;
           const newSticker = {
             id: 'stk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
             name: this.studioCaption || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker'),
             pack: 'my_stickers',
+            packName: 'My Stickers',
+            creator: 'You',
             dataUrl: payload.dataUrl,
             isVideoSticker: payload.isVideoSticker,
             mimeType: payload.mimeType,
@@ -1741,15 +2276,23 @@
           await this.saveCustomSticker(newSticker);
           if (window.showNotif) window.showNotif('Sticker saved to your device collection!', 'success');
           this.closeStudioModal();
-          this.openStoreModal();
+          if (this._studioReturnTarget === 'hub' && typeof window.openStickerHubDrawer === 'function') {
+            window.openStickerHubDrawer({ tab: 'sticker', section: 'pack:my_stickers' });
+          } else if (typeof window.openStickerHubDrawer === 'function' && !document.getElementById('stickerStoreModal')?.style?.display?.includes('flex')) {
+            window.openStickerHubDrawer({ tab: 'sticker', section: 'pack:my_stickers' });
+          } else {
+            this.openStoreModal('my_stickers');
+          }
         });
       }
 
       if (sendBtn) {
         sendBtn.addEventListener('click', async () => {
-          const payload = await buildStudioStickerPayload({ forSend: true });
+          const payload = await buildStudioStickerPayload();
           if (!payload.dataUrl) return;
-          this.sendStickerToChat(payload.dataUrl, this.studioCaption || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker'), payload);
+          const name = this.studioCaption || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker');
+          this.recordRecentSticker({ ...payload, name, creator: 'You', packName: 'My Stickers' }).catch(() => {});
+          this.sendStickerToChat(payload.dataUrl, name, payload);
           this.closeStudioModal();
         });
       }
@@ -1760,6 +2303,10 @@
       const canvas = document.getElementById('stickerStudioCanvas');
       const vidPrev = document.getElementById('stickerStudioVideoPreview');
       const isVideo = (file.type && file.type.startsWith('video/')) || /\.(mp4|webm|mov)$/i.test(file.name || '');
+
+      this.studioPreloadedIsVideo = false;
+      this.studioPreloadedDataUrl = null;
+      this.studioPreloadedMimeType = null;
 
       if (isVideo) {
         this.studioVideoFile = file;
@@ -1919,6 +2466,20 @@
 
     // ─── 4. Send Sticker into Chat ───
     sendStickerToChat(stickerUrl, stickerName, stickerMeta = {}) {
+      if (stickerUrl && !stickerMeta?.isGifSticker) {
+        this.recordRecentSticker({
+          id: stickerMeta?.id,
+          name: stickerName || 'Sticker',
+          dataUrl: stickerUrl,
+          isVideoSticker: Boolean(stickerMeta?.isVideoSticker),
+          mimeType: stickerMeta?.mimeType,
+          hasAudio: Boolean(stickerMeta?.hasAudio),
+          audioUrl: stickerMeta?.audioUrl || null,
+          soundPreset: stickerMeta?.soundPreset || null,
+          packName: stickerMeta?.packName || 'NexChat',
+          creator: stickerMeta?.creator || 'Custom Sticker'
+        }).catch(() => {});
+      }
       if (typeof window.dispatchStickerMessage === 'function') {
         window.dispatchStickerMessage(stickerUrl, stickerName, stickerMeta);
       } else if (typeof window.sendMessage === 'function') {

@@ -1,23 +1,24 @@
 /* ==========================================================================
    NEXCHAT Group Chat Stylesheet
-   Theme: Dark (#0a0e17), Accent Neon Green (#00ff66), Cards (#1a1d23)
+   Theme: Dark (#0a0f0d), Accent Emerald (#00e676), Elevated Cards (#111715)
    ========================================================================== */
 
 :root {
   /* Colors */
-  --nex-bg-main: #0a0e17;
-  --nex-bg-card: #1a1d23;
-  --nex-bg-card-hover: #22262e;
-  --nex-bg-overlay: rgba(10, 14, 23, 0.85);
+  --nex-bg-main: #0a0f0d;
+  --nex-bg-card: #111715;
+  --nex-bg-card-hover: #161e1b;
+  --nex-bg-overlay: rgba(10, 15, 13, 0.86);
+  --nex-border-hairline: rgba(255, 255, 255, 0.08);
   
-  --nex-accent: #00ff66;
-  --nex-accent-gradient-start: #00cc55;
-  --nex-accent-gradient-end: #00aa44;
-  --nex-accent-transparent: rgba(0, 255, 102, 0.15);
+  --nex-accent: #00e676;
+  --nex-accent-gradient-start: #00cc66;
+  --nex-accent-gradient-end: #00a854;
+  --nex-accent-transparent: rgba(0, 230, 118, 0.14);
   
-  --nex-text-primary: #e8e8e8;
+  --nex-text-primary: #e9edef;
   --nex-text-secondary: #9aa0a6;
-  --nex-text-inverse: #000000;
+  --nex-text-inverse: #03150b;
   
   --nex-info: #00aaff;
   --nex-creator: #ffd700;
@@ -121,7 +122,8 @@
 }
 
 .nex-msg-content-area {
-  max-width: clamp(240px, 80%, 640px);
+  max-width: clamp(220px, 80%, 640px);
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -129,7 +131,11 @@
 .nex-msg-bubble {
   padding: 6px 9px 7px 9px;
   position: relative;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   word-wrap: break-word;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -182,16 +188,28 @@
   margin-bottom: 3px;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   letter-spacing: 0.15px;
   user-select: none;
+}
+
+.nex-msg-sender-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .nex-msg-sender-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 240px;
+  max-width: min(240px, 100%);
 }
 
 .nex-msg-bubble.sent .nex-msg-sender {
@@ -202,6 +220,8 @@
   font-size: 0.9375rem;
   line-height: 1.4;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: #e9edef;
 }
 
@@ -209,6 +229,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
   font-size: 0.6875rem;
   margin-top: 3px;
@@ -385,14 +406,18 @@ body.nex-liquid-glass .nex-system-pill {
   transform: scale(1.02);
 }
 
-.nex-msg-video {
-  max-width: 280px;
+.nex-msg-video,
+.nex-attachment-video {
+  max-width: min(280px, 100%);
+  width: 100%;
   border-radius: var(--nex-radius-md);
   background: #000;
+  display: block;
 }
 
 .nex-msg-audio {
-  width: 240px;
+  width: min(240px, 100%);
+  max-width: 100%;
   height: 40px;
   border-radius: var(--nex-radius-xl);
 }
@@ -473,76 +498,96 @@ body.nex-liquid-glass .nex-system-pill {
 }
 
 /* ==========================================================================
-   3. Reactions
+   3. Reactions (WhatsApp-Style Multi-Emoji Quick Bar & Full Emoji Picker)
    ========================================================================== */
 .nex-reactions-row {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  gap: 4px !important;
-  margin-top: -6px !important;
-  margin-bottom: 4px !important;
-  margin-left: 6px !important;
-  position: relative !important;
-  z-index: 4 !important;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -5px;
+  margin-bottom: 4px;
+  margin-left: 6px;
+  position: relative;
+  z-index: 4;
 }
 
 .nex-msg-wrapper.sent .nex-reactions-row {
-  justify-content: flex-end !important;
-  margin-right: 6px !important;
-  margin-left: 0 !important;
+  justify-content: flex-end;
+  margin-right: 6px;
+  margin-left: 0;
 }
 
 .nex-reaction-pill {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 3px !important;
-  padding: 2px 7px !important;
-  background: #202c33 !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 12px !important;
-  font-size: 11px !important;
-  color: #e9edef !important;
-  cursor: pointer !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4) !important;
-  transition: transform 0.15s ease !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  min-height: 24px;
+  background: #161e1b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #e9edef;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  font-family: inherit;
 }
 
 .nex-reaction-pill:hover {
-  transform: scale(1.08) !important;
+  transform: scale(1.06);
+  background: #1d2723;
 }
 
+.nex-reaction-pill:active {
+  transform: scale(0.95);
+}
+
+.nex-reaction-pill .nex-reaction-emoji {
+  font-size: 13.5px;
+  line-height: 1;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+
+.nex-reaction-pill .reaction-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.nex-reaction-pill.user-reacted,
 .nex-reaction-pill.mine,
 .nex-reaction-pill.active {
-  background: rgba(0, 92, 75, 0.95) !important;
-  border-color: #00ff66 !important;
-  color: #ffffff !important;
+  background: rgba(0, 168, 132, 0.22);
+  border-color: rgba(0, 230, 118, 0.65);
+  color: #ffffff;
 }
 
-.nex-reaction-pill:hover {
-  background: var(--nex-bg-card-hover);
-}
-
-.nex-reaction-pill.mine {
-  background: var(--nex-accent-transparent);
-  border-color: var(--nex-accent);
-  color: var(--nex-accent);
+.nex-reaction-pill.user-reacted .reaction-count,
+.nex-reaction-pill.mine .reaction-count,
+.nex-reaction-pill.active .reaction-count {
+  color: #00e676;
 }
 
 .nex-reaction-picker {
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%) scale(0.9);
-  background: var(--nex-bg-card);
-  border-radius: var(--nex-radius-xl);
-  padding: 6px;
+  position: fixed;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   display: flex;
-  gap: 6px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-  z-index: 100;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: #111715;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  z-index: 460;
   opacity: 0;
   pointer-events: none;
-  animation: nex-scale-in 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+  transform: scale(0.88);
+  transition: transform 160ms cubic-bezier(0.22, 1.25, 0.36, 1), opacity 140ms ease;
 }
 
 .nex-reaction-picker.visible {
@@ -550,15 +595,291 @@ body.nex-liquid-glass .nex-system-pill {
   pointer-events: auto;
 }
 
-.nex-reaction-picker-emoji {
-  font-size: 1.25rem;
-  padding: 4px;
+.nex-reaction-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #e9edef;
+  font-size: 19px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: transform 0.1s;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
 
-.nex-reaction-picker-emoji:hover {
-  transform: scale(1.2);
+.nex-reaction-btn:hover,
+.nex-reaction-btn:focus-visible {
+  transform: scale(1.18);
+  background: rgba(255, 255, 255, 0.09);
+  outline: none;
+}
+
+.nex-reaction-btn.is-reacted {
+  background: rgba(0, 230, 118, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(0, 230, 118, 0.45);
+}
+
+.nex-reaction-more-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 18px;
+  font-weight: 600;
+  font-family: inherit;
+}
+
+.nex-reaction-more-btn:hover {
+  background: rgba(0, 230, 118, 0.18);
+  color: #00e676;
+}
+
+/* Full Shared Emoji Reaction Picker (Popover on Desktop / Bottom Sheet on Mobile) */
+.nex-emoji-picker-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 860;
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 140ms ease;
+  overscroll-behavior: contain;
+}
+
+.nex-emoji-picker-overlay.open {
+  opacity: 1;
+}
+
+.nex-emoji-picker-panel {
+  position: fixed;
+  width: min(352px, calc(100vw - 16px));
+  height: min(410px, calc(100dvh - 24px));
+  background: #111715;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #e9edef;
+  transform: scale(0.95);
+  transition: transform 160ms cubic-bezier(0.22, 1.2, 0.36, 1);
+  box-sizing: border-box;
+}
+
+.nex-emoji-picker-overlay.open .nex-emoji-picker-panel {
+  transform: scale(1);
+}
+
+.nex-emoji-picker-handle {
+  display: none;
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  margin: 8px auto 2px;
+  flex-shrink: 0;
+}
+
+.nex-emoji-picker-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.nex-emoji-picker-search-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: #0a0f0d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 0 8px;
+}
+
+.nex-emoji-picker-search-wrap:focus-within {
+  border-color: rgba(0, 230, 118, 0.55);
+}
+
+.nex-emoji-picker-search-icon {
+  font-size: 12px;
+  color: #9aa0a6;
+  flex-shrink: 0;
+}
+
+.nex-emoji-picker-search {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: #e9edef;
+  font-size: 13px;
+  padding: 7px 8px;
+  outline: none;
+}
+
+.nex-emoji-picker-clear,
+.nex-emoji-picker-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nex-emoji-picker-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 11px;
+}
+
+.nex-emoji-picker-close:hover,
+.nex-emoji-picker-clear:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.nex-emoji-picker-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: #0d1311;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nex-emoji-picker-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.nex-emoji-picker-tab {
+  flex: 1 0 36px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #9aa0a6;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.nex-emoji-picker-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #e9edef;
+}
+
+.nex-emoji-picker-tab.active {
+  background: rgba(0, 230, 118, 0.14);
+  color: #00e676;
+}
+
+.nex-emoji-picker-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.nex-emoji-picker-section {
+  margin-bottom: 12px;
+}
+
+.nex-emoji-picker-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #9aa0a6;
+  padding: 4px 4px 6px;
+  position: sticky;
+  top: -8px;
+  background: #111715;
+  z-index: 1;
+}
+
+.nex-emoji-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+  gap: 4px;
+}
+
+.nex-emoji-picker-item {
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.1s ease, background-color 0.12s ease;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+
+.nex-emoji-picker-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  transform: scale(1.12);
+}
+
+.nex-emoji-picker-item.is-reacted {
+  background: rgba(0, 230, 118, 0.14);
+  border-color: rgba(0, 230, 118, 0.4);
+}
+
+.nex-emoji-picker-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: #9aa0a6;
+}
+
+@media (max-width: 639px) {
+  .nex-emoji-picker-panel {
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100%;
+    height: min(62dvh, 440px);
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    transform: translate3d(0, 100%, 0);
+  }
+
+  .nex-emoji-picker-overlay.open .nex-emoji-picker-panel {
+    transform: translate3d(0, 0, 0);
+  }
+
+  .nex-emoji-picker-handle {
+    display: block;
+  }
 }
 
 /* ==========================================================================
@@ -1194,14 +1515,18 @@ body.nex-liquid-glass .nex-system-pill {
 }
 
 @keyframes nex-scale-in {
-  from { opacity: 0; transform: translateX(-50%) scale(0.8); }
-  to { opacity: 1; transform: translateX(-50%) scale(1); }
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 /* Mobile Responsiveness */
 @media (max-width: 768px) {
   .nex-msg-content-area {
     max-width: min(84%, 640px);
+  }
+
+  .nex-msg-wrapper.received .nex-msg-content-area {
+    max-width: min(84%, calc(100% - 44px));
   }
 
   .nex-msg-bubble {
@@ -2419,4 +2744,213 @@ body.nex-low-end .nex-p2p-drawer-card {
 
 .nex-poll-close-btn:hover {
   background: rgba(239, 68, 68, 0.25);
+}
+
+/* ==========================================================================
+   21. R1/R3 Surface Unification (#0a0f0d), Glow-Off Default & Mobile Polish
+   ========================================================================== */
+#chatDetailView.group-chat .messages-area,
+#chatDetailView.group-chat .nex-virtual-scroller {
+  background-color: #0a0f0d;
+  overscroll-behavior: contain;
+}
+
+#groupsContainer {
+  background-color: #0a0f0d;
+}
+
+#groupsContainer .group-item,
+#groupsContainer .groups-card {
+  background: #111715;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+#chatDetailView.group-chat .chat-detail-header {
+  background: #0a0f0d;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+#chatDetailView.group-chat .chat-header-profile,
+#chatDetailView.group-chat .header-text {
+  min-width: 0;
+}
+
+#chatDetailView.group-chat #chatName,
+#chatDetailView.group-chat #statusText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chatDetailView.group-chat #groupMetaPillsBar {
+  background: #0e1412;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 5px 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 6;
+}
+
+#chatDetailView.group-chat #groupMetaPillsBar::-webkit-scrollbar {
+  display: none;
+}
+
+#chatDetailView.group-chat .nex-group-meta-pill,
+#chatDetailView.group-chat .group-meta-pill-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  max-width: min(58vw, 240px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: #161e1b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d1d5db;
+}
+
+#chatDetailView.group-chat #groupAnnouncementBar {
+  background: #111715;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 7px 12px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 5;
+}
+
+#chatDetailView.group-chat .group-announcement-row,
+#chatDetailView.group-chat .group-announcement-copy,
+#chatDetailView.group-chat .group-announcement-body {
+  min-width: 0;
+}
+
+#chatDetailView.group-chat .group-announcement-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chatDetailView.group-chat .message-input-area,
+#chatDetailView.group-chat #message-form {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#chatDetailView.group-chat .message-input-wrapper {
+  min-width: 0;
+}
+
+/* Scroll-to-bottom FAB & Unread Counter Badge */
+.nex-scroll-to-bottom {
+  background: #161e1b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e9edef;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.nex-scroll-to-bottom:hover {
+  background: #1e2924;
+  border-color: rgba(0, 230, 118, 0.45);
+  color: #00e676;
+}
+
+.nex-scroll-unread-badge {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #00e676;
+  color: #03150b;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 2px solid #0a0f0d;
+  line-height: 1;
+}
+
+/* Glow-Off Default Enforcement (html:not(.nex-glow-enabled)) */
+html:not(.nex-glow-enabled) .nex-role-badge.creator,
+html:not(.nex-glow-enabled) .nex-role-badge.owner,
+html:not(.nex-glow-enabled) .nex-role-badge.admin,
+html:not(.nex-glow-enabled) .nex-role-badge.moderator,
+html:not(.nex-glow-enabled) .nex-role-badge.mod,
+html:not(.nex-glow-enabled) .nex-role-badge.verified {
+  box-shadow: none !important;
+}
+
+html:not(.nex-glow-enabled) .nex-vs-item-highlight > .nex-msg-wrapper > .nex-msg-content-area > .nex-msg-bubble {
+  box-shadow: 0 0 0 1.5px rgba(0, 230, 118, 0.65) !important;
+}
+
+html:not(.nex-glow-enabled) .nex-msg-bubble,
+html:not(.nex-glow-enabled) .nex-reaction-pill,
+html:not(.nex-glow-enabled) .nex-reaction-picker,
+html:not(.nex-glow-enabled) .nex-emoji-picker-panel,
+html:not(.nex-glow-enabled) .nex-scroll-to-bottom,
+html:not(.nex-glow-enabled) .nex-p2p-drawer-card {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+}
+
+html:not(.nex-glow-enabled) .nex-reaction-btn.is-reacted {
+  box-shadow: none;
+  border: 1px solid rgba(0, 230, 118, 0.45);
+}
+
+html:not(.nex-glow-enabled) .e2ee-secure-badge i,
+html:not(.nex-glow-enabled) .nex-sealed-badge i {
+  filter: none !important;
+}
+
+/* Mobile 360px-430px Zero-Overflow Safeguards */
+@media (max-width: 480px) {
+  .nex-virtual-scroller {
+    padding: 10px 8px;
+  }
+
+  .nex-msg-content-area {
+    max-width: min(86%, calc(100% - 40px));
+  }
+
+  #chatDetailView.group-chat .message-input-area {
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+
+  #chatDetailView.group-chat #message-form {
+    gap: 6px;
+  }
+
+  #chatDetailView.group-chat .input-inline-btn {
+    padding: 6px;
+    flex-shrink: 0;
+  }
+
+  #chatDetailView.group-chat #groupMetaPillsBar {
+    padding: 4px 8px;
+    gap: 5px;
+  }
+
+  #chatDetailView.group-chat #groupAnnouncementBar {
+    padding: 6px 10px;
+  }
+
+  .nex-scroll-to-bottom {
+    right: 12px;
+    bottom: 74px;
+    width: 38px;
+    height: 38px;
+  }
 }

@@ -170,7 +170,7 @@ class CreatorEscrowMarketEngine {
     modal.className = 'nextgen-modal-overlay';
     modal.style.display = 'flex';
     modal.innerHTML = `
-      <div class="nextgen-modal-card" style="max-width: 840px; width: 95vw; max-height: 88vh; overflow-y: auto;">
+      <div class="nextgen-modal-card" style="max-width: 840px; width: 95%; max-height: 88vh; overflow-y: auto;">
         <div class="nextgen-modal-header" style="border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;">
           <div style="display: flex; align-items: center; gap: 10px;">
             <i class="fa-solid fa-gem" style="color: #00f2ff; font-size: 18px;"></i>

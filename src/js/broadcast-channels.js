@@ -251,9 +251,7 @@
 
       this.bindFabListeners();
 
-      if (window.auth?.currentUser?.uid || window.myUID || localStorage.getItem('auth_uid')) {
-        this.syncFromFirestore(false).catch(() => {});
-      }
+      this.syncFromFirestore(false).catch(() => {});
 
       if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
         console.log('[ChannelsEngine] Initialized with', this.channels.length, 'channels');
@@ -274,18 +272,22 @@
       const getDocFn = fs.getDoc || window.getDoc;
       if (!db || typeof colFn !== 'function' || typeof getDocsFn !== 'function') return;
 
-      const uid = window.auth?.currentUser?.uid || window.myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '';
-      if (!uid) return;
+      const hasRealAuth = Boolean(window.auth?.currentUser);
+      const uid = window.auth?.currentUser?.uid || (hasRealAuth ? (window.myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '') : '');
 
       this._syncPromise = (async () => {
         try {
           const queries = [];
           if (typeof queryFn === 'function' && typeof whereFn === 'function') {
-            queries.push(getDocsFn(queryFn(colFn(db, 'channels'), whereFn('creatorId', '==', uid))));
-            if (typeof limitFn === 'function') {
-              queries.push(getDocsFn(queryFn(colFn(db, 'channels'), limitFn(100))));
+            if (hasRealAuth && uid) {
+              queries.push(getDocsFn(queryFn(colFn(db, 'channels'), whereFn('creatorId', '==', uid))));
             }
-          } else {
+            if (typeof limitFn === 'function') {
+              queries.push(getDocsFn(queryFn(colFn(db, 'channels'), whereFn('isPublic', '==', true), limitFn(100))));
+            } else {
+              queries.push(getDocsFn(queryFn(colFn(db, 'channels'), whereFn('isPublic', '==', true))));
+            }
+          } else if (hasRealAuth) {
             queries.push(getDocsFn(colFn(db, 'channels')));
           }
 
@@ -2086,7 +2088,8 @@
           left: 0 !important;
           right: 0 !important;
           bottom: 0 !important;
-          width: 100vw !important;
+          width: 100% !important;
+          max-width: 100% !important;
           height: 100vh !important;
           height: 100dvh !important;
           margin: 0 !important;
@@ -2776,8 +2779,10 @@
         .channel-readonly-actions {
           display: flex !important;
           align-items: center !important;
+          flex-wrap: wrap !important;
           gap: 8px !important;
-          flex-shrink: 0 !important;
+          max-width: 100% !important;
+          flex-shrink: 1 !important;
         }
         .channel-readonly-info-btn,
         .channel-readonly-follow-btn {
@@ -3618,23 +3623,19 @@
         }
       });
 
-      // Feed Modal close / back -> Returns directly to Updates list
+      // Feed Modal close / back -> Returns directly to Updates list (popstate handled centrally in chat.js)
       document.getElementById('feedBackBtn')?.addEventListener('click', () => {
-        if (window.history.state && window.history.state.channelRoute) {
-          window.history.back();
-        } else {
-          this.closeFeedModal();
-        }
+        this.closeFeedModal();
       });
 
-      if (!window._nexChannelPopstateBound) {
-        window._nexChannelPopstateBound = true;
-        window.addEventListener('popstate', () => {
-          if (this.activeFeedChannelId && !(window.history.state && window.history.state.channelRoute)) {
-            this.closeFeedModal();
-          }
-        });
-      }
+      document.getElementById('feedPostsTimeline')?.addEventListener('click', (e) => {
+        const internalLink = e.target.closest('a[data-nex-internal-url]');
+        if (!internalLink) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const url = internalLink.getAttribute('data-nex-internal-url') || internalLink.getAttribute('href') || '';
+        if (url) this.handleInAppUrl(url);
+      });
 
       // 3-dots Menu Toggle
       document.getElementById('feedMenuBtn')?.addEventListener('click', (e) => {
@@ -3705,8 +3706,12 @@
       document.getElementById('followerBarShopBtn')?.addEventListener('click', () => {
         const ch = this.channels.find(c => c.id === this.activeFeedChannelId);
         const rawUrl = ch?.storefrontUrl || 'cart.html';
-        if (/^https?:\/\//i.test(rawUrl) || /^(\/)?[a-zA-Z0-9._-]+(\.html)?$/i.test(rawUrl)) {
-          window.open(rawUrl, /^https?:\/\//i.test(rawUrl) ? '_blank' : '_self', 'noopener');
+        if (/^https?:\/\//i.test(rawUrl) || /^(\/)?[a-zA-Z0-9._/?=&-]+$/i.test(rawUrl)) {
+          if (this.isInternalNexUrl(rawUrl)) {
+            this.handleInAppUrl(rawUrl);
+          } else {
+            window.open(rawUrl, '_blank', 'noopener,noreferrer');
+          }
         }
       });
       document.getElementById('followerBarInfoBtn')?.addEventListener('click', () => {
@@ -3831,14 +3836,7 @@
         }
       });
 
-      // Browser popstate (Back button gesture / Android back)
-      window.addEventListener('popstate', () => {
-        if (this.activeFeedChannelId) {
-          this.closeFeedModal();
-        }
-      });
-
-      // Escape key to exit channel
+      // Escape key to exit channel (popstate handled centrally in chat.js)
       window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && this.activeFeedChannelId) {
           this.closeFeedModal();
@@ -4552,7 +4550,8 @@
       const channel = this.channels.find(c => c.id === channelId);
       if (!channel) return;
 
-      this._preChannelSection = document.querySelector('.nav-item.active')?.getAttribute('data-section')
+      this._preChannelSection = document.querySelector('.nav-item.active')?.getAttribute('data-nav')
+        || document.querySelector('.nav-item.active')?.getAttribute('data-section')
         || (document.getElementById('statusContainer')?.style.display !== 'none' ? 'updates' : 'chats');
       this.activeFeedChannelId = channelId;
       const modal = document.getElementById('channelFeedModal');
@@ -4705,13 +4704,141 @@
       this.syncChannelMuteUI(channelId);
     }
 
+    isInternalNexUrl(rawUrl) {
+      if (!rawUrl || typeof rawUrl !== 'string') return false;
+      const trimmed = rawUrl.trim();
+      if (trimmed.startsWith('?') || trimmed.startsWith('/') || /^(chat|share|reels|advertisement|cart|cyberhub|group-invite)\.html/i.test(trimmed)) {
+        return true;
+      }
+      try {
+        const parsed = new URL(trimmed, window.location.href);
+        if (parsed.origin === window.location.origin) return true;
+        if (/(^|\.)(nexchat|chitchat)[^.]*\.(web\.app|firebaseapp\.com|netlify\.app|vercel\.app|com|io|app|org)$/i.test(parsed.hostname)) {
+          return true;
+        }
+        if (/(chat|share|reels|advertisement|cart|group-invite)\.html$/i.test(parsed.pathname) && (
+          parsed.searchParams.has('channel') ||
+          parsed.searchParams.has('drop') ||
+          parsed.searchParams.has('post') ||
+          parsed.searchParams.has('profile') ||
+          parsed.searchParams.has('uid') ||
+          parsed.searchParams.has('chat') ||
+          parsed.searchParams.has('group') ||
+          parsed.searchParams.has('joinGroup') ||
+          (parsed.searchParams.has('t') && parsed.searchParams.has('id'))
+        )) {
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    handleInAppUrl(rawUrl) {
+      if (!rawUrl) return;
+      try {
+        const parsed = new URL(rawUrl, window.location.href);
+        const params = parsed.searchParams;
+        const typeParam = (params.get('t') || '').trim().toLowerCase();
+        const idParam = (params.get('id') || '').trim();
+
+        const channelId = params.get('channel') || (typeParam === 'channel' ? idParam : '');
+        if (channelId) {
+          this.openChannelById(channelId);
+          return;
+        }
+
+        const profileUid = params.get('profile') || params.get('uid') || params.get('user') || (typeParam === 'profile' ? idParam : '');
+        if (profileUid) {
+          this.closeFeedModal({ skipNav: true });
+          if (typeof window.openUserProfileModal === 'function') {
+            window.openUserProfileModal(profileUid);
+          } else if (window.globalDropEngine && typeof window.globalDropEngine.openUserProfile === 'function') {
+            if (typeof window.handleNavigation === 'function') window.handleNavigation('global-drop');
+            window.globalDropEngine.openUserProfile(profileUid);
+          } else if (typeof window.openChat === 'function') {
+            window.openChat(profileUid);
+          }
+          return;
+        }
+
+        const chatUid = params.get('chat');
+        if (chatUid) {
+          this.closeFeedModal({ skipNav: true });
+          if (typeof window.openChat === 'function') {
+            window.openChat(chatUid);
+          } else if (typeof window.handleNavigation === 'function') {
+            window.handleNavigation('chats');
+          }
+          return;
+        }
+
+        const groupId = params.get('group') || params.get('joinGroup') || (typeParam === 'group' ? idParam : '');
+        const joinCode = params.get('code') || '';
+        if (groupId || joinCode) {
+          this.closeFeedModal({ skipNav: true });
+          if (typeof window.handleGroupJoinLink === 'function' && groupId) {
+            window.handleGroupJoinLink(groupId, joinCode);
+          } else if (typeof window.handleNavigation === 'function') {
+            window.handleNavigation('groups');
+          }
+          return;
+        }
+
+        const dropId = params.get('drop') || params.get('post') || ((typeParam === 'drop' || typeParam === 'post') ? idParam : '');
+        if (dropId) {
+          this.closeFeedModal({ skipNav: true });
+          if (typeof window.handleNavigation === 'function') window.handleNavigation('global-drop');
+          setTimeout(async () => {
+            const engine = window.globalDropEngine;
+            if (engine && typeof engine.openRepliesDrawer === 'function' && window.db && window.nexFirestore?.getDoc && window.nexFirestore?.doc) {
+              try {
+                const snap = await window.nexFirestore.getDoc(window.nexFirestore.doc(window.db, 'global_drops', dropId));
+                if (snap.exists()) {
+                  engine.openRepliesDrawer({ id: snap.id, ...snap.data() });
+                  return;
+                }
+              } catch (_) {}
+            }
+          }, 250);
+          return;
+        }
+
+        if (/reels\.html$/i.test(parsed.pathname)) {
+          this.closeFeedModal({ skipNav: true });
+          if (typeof window.handleNavigation === 'function') window.handleNavigation('reels');
+          return;
+        }
+        if (/advertisement\.html$/i.test(parsed.pathname)) {
+          this.closeFeedModal({ skipNav: true });
+          if (typeof window.handleNavigation === 'function') window.handleNavigation('marketplace');
+          return;
+        }
+        if (/cart\.html$/i.test(parsed.pathname) && typeof window.handleNavigation === 'function') {
+          this.closeFeedModal({ skipNav: true });
+          window.handleNavigation('marketplace');
+          return;
+        }
+
+        window.open(parsed.href, '_blank', 'noopener,noreferrer');
+      } catch (err) {
+        console.warn('[Channels] In-app link fallback:', err);
+      }
+    }
+
     escapeAndFormat(text) {
       if (!text) return '';
       const div = document.createElement('div');
       div.textContent = text;
       let escaped = div.innerHTML;
-      // Auto linkify URLs
-      escaped = escaped.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" style="color: #00ff66; text-decoration: underline;">$1</a>');
+      // Auto linkify URLs: route internal NEXCHAT links in-app, external links in new tab
+      escaped = escaped.replace(/(https?:\/\/[^\s<]+)/g, (rawUrl) => {
+        const cleanUrl = rawUrl.replace(/[.,;!?)]+$/, '');
+        const trailing = rawUrl.slice(cleanUrl.length);
+        if (this.isInternalNexUrl(cleanUrl)) {
+          return `<a href="${cleanUrl}" data-nex-internal-url="${cleanUrl}" style="color: #00ff66; text-decoration: underline;">${cleanUrl}</a>${trailing}`;
+        }
+        return `<a href="${cleanUrl}" target="_blank" rel="noopener noreferrer" style="color: #00ff66; text-decoration: underline;">${cleanUrl}</a>${trailing}`;
+      });
       return escaped;
     }
 
@@ -4942,6 +5069,7 @@
           const postRef = _getChannelFsRef('channels', channel.id, 'posts', newPost.id);
           if (postRef) {
             postRef.set({
+              channelId: channel.id,
               text: newPost.text,
               image: newPost.image || null,
               authorId: user.uid,
@@ -4949,7 +5077,7 @@
               views: 1,
               likes: 0,
               createdAt: postRef.timestamp()
-            }).catch(() => { });
+            }).catch((err) => { console.warn('[Channels] Broadcast post Firestore write skipped:', err?.message || err); });
           }
         } catch (_) { }
       }
@@ -5386,7 +5514,7 @@
       if (window.showNotif) window.showNotif('Channel deleted', 'info');
     }
 
-    closeFeedModal() {
+    closeFeedModal(opts = {}) {
       this.closeChannelProfileModal();
       this.toggleChannelInfoPanel(false);
       const modal = document.getElementById('channelFeedModal');
@@ -5410,9 +5538,12 @@
       const mainHeader = document.getElementById('mainHeader') || document.querySelector('.top-header') || document.querySelector('.chat-header');
       if (mainHeader) mainHeader.style.removeProperty('display');
 
+      if (opts && opts.skipNav) {
+        return;
+      }
       if (typeof window.handleNavigation === 'function') {
         try {
-          window.handleNavigation(targetSection);
+          window.handleNavigation(targetSection, { skipPushState: true });
         } catch (navErr) {
           console.warn('[Channels] handleNavigation restore fallback:', navErr);
         }

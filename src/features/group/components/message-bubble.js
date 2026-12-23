@@ -1,17 +1,8 @@
 
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 import { db, auth } from '../../../../firebase-config.js';
-import { getReactionSummary } from './message-reactions.js';
+import { getReactionSummary, normalizeReactionEmoji } from './message-reactions.js';
 import { renderPoll } from './poll-component.js';
-
-const reactionIconMap = {
-  heart: '<i class="fa-solid fa-heart" style="color:#ef4444;font-size:11px;"></i>',
-  thumbs_up: '<i class="fa-solid fa-thumbs-up" style="color:#3b82f6;font-size:11px;"></i>',
-  fire: '<i class="fa-solid fa-fire" style="color:#f97316;font-size:11px;"></i>',
-  star: '<i class="fa-solid fa-star" style="color:#eab308;font-size:11px;"></i>',
-  check: '<i class="fa-solid fa-circle-check" style="color:#22c55e;font-size:11px;"></i>',
-  bolt: '<i class="fa-solid fa-bolt" style="color:#a855f7;font-size:11px;"></i>'
-};
 
 const _activePollSubscriptions = new Set();
 const _expiringCountdownEntries = new Set();
@@ -440,15 +431,79 @@ export function formatTimestamp(timestamp) {
 }
 
 let _activeBubbleContextMenu = null;
+let _activeMenuCleanup = null;
+let _suppressOutsideClickUntil = 0;
+
+/**
+ * Clamps a .nex-reaction-picker element inside viewport horizontal and vertical bounds (>= 8px margin).
+ * @param {HTMLElement} pickerEl
+ * @param {HTMLElement} [anchorEl]
+ */
+export function clampReactionPickerToViewport(pickerEl, anchorEl) {
+  if (!pickerEl || typeof window === 'undefined') return;
+  const margin = 8;
+  const vw = window.innerWidth || document.documentElement?.clientWidth || 360;
+  const vh = window.innerHeight || document.documentElement?.clientHeight || 640;
+
+  pickerEl.style.maxWidth = `${Math.max(180, vw - margin * 2)}px`;
+  pickerEl.style.boxSizing = 'border-box';
+  if (pickerEl.style.transform && pickerEl.style.transform.includes('translateX')) {
+    pickerEl.style.transform = 'scale(1)';
+  }
+
+  const pRect = pickerEl.getBoundingClientRect();
+  if (pRect.width <= 0) return;
+
+  let desiredLeft = pRect.left;
+  const isFixed = typeof getComputedStyle === 'function' && getComputedStyle(pickerEl).position === 'fixed';
+  if (isFixed && anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+    const aRect = anchorEl.getBoundingClientRect();
+    desiredLeft = aRect.left + (aRect.width - pRect.width) / 2;
+  }
+
+  const maxLeft = Math.max(margin, vw - pRect.width - margin);
+  const clampedLeft = Math.max(margin, Math.min(maxLeft, desiredLeft));
+  const deltaX = clampedLeft - pRect.left;
+  if (Math.abs(deltaX) > 0.5) {
+    const parsedLeft = parseFloat(pickerEl.style.left);
+    if (Number.isFinite(parsedLeft)) {
+      pickerEl.style.left = `${parsedLeft + deltaX}px`;
+    } else if (isFixed) {
+      pickerEl.style.left = `${clampedLeft}px`;
+    } else {
+      const currentShift = parseFloat(pickerEl.dataset.nexShiftX || '0') || 0;
+      const nextShift = currentShift + deltaX;
+      pickerEl.dataset.nexShiftX = String(nextShift);
+      pickerEl.style.marginLeft = `${nextShift}px`;
+    }
+  }
+
+  const updatedRect = pickerEl.getBoundingClientRect();
+  if (updatedRect.top < margin) {
+    const curTop = parseFloat(pickerEl.style.top);
+    if (Number.isFinite(curTop)) {
+      pickerEl.style.top = `${curTop + (margin - updatedRect.top)}px`;
+    }
+  } else if (updatedRect.bottom > vh - margin) {
+    const curTop = parseFloat(pickerEl.style.top);
+    if (Number.isFinite(curTop)) {
+      pickerEl.style.top = `${Math.max(margin, curTop - (updatedRect.bottom - (vh - margin)))}px`;
+    }
+  }
+}
 
 function _closeBubbleContextMenu() {
+  if (_activeMenuCleanup) {
+    try { _activeMenuCleanup(); } catch (_) {}
+    _activeMenuCleanup = null;
+  }
   if (_activeBubbleContextMenu) {
     try { _activeBubbleContextMenu.remove(); } catch (_) {}
     _activeBubbleContextMenu = null;
   }
 }
 
-function _openBubbleContextMenu(anchorEventOrEl, wrapper, message, options, openDeleteForThis) {
+function _openBubbleContextMenu(anchorEventOrEl, wrapper, message, options, openDeleteForThis, triggerMeta = {}) {
   _closeBubbleContextMenu();
   const currentMsg = wrapper._nexCurrentMsg || message;
   const menu = document.createElement('div');
@@ -457,7 +512,22 @@ function _openBubbleContextMenu(anchorEventOrEl, wrapper, message, options, open
 
   const items = [];
   if (typeof options.onReact === 'function') {
-    items.push({ icon: 'fa-solid fa-heart', label: 'React', color: '#f43f5e', action: () => options.onReact(currentMsg) });
+    items.push({
+      icon: 'fa-solid fa-heart',
+      label: 'React',
+      color: '#f43f5e',
+      action: () => {
+        options.onReact(currentMsg);
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            const anchorBubble = wrapper.querySelector('.nex-msg-bubble') || wrapper;
+            document.querySelectorAll('.nex-reaction-picker').forEach((pickerEl) => {
+              clampReactionPickerToViewport(pickerEl, anchorBubble);
+            });
+          });
+        }
+      }
+    });
   }
   if (typeof options.onReply === 'function') {
     items.push({ icon: 'fa-solid fa-reply', label: 'Reply', color: '#00ff66', action: () => options.onReply(currentMsg) });
@@ -482,15 +552,14 @@ function _openBubbleContextMenu(anchorEventOrEl, wrapper, message, options, open
       action: () => (wrapper._nexOnTickClick || options.onTickClick)(currentMsg)
     });
   }
-  if (options.isOwn || options.canDeleteAny) {
-    items.push({ divider: true });
-    items.push({
-      icon: 'fa-solid fa-trash-can',
-      label: 'Delete',
-      color: '#f87171',
-      action: () => openDeleteForThis()
-    });
-  }
+  const canDeleteEveryone = Boolean(options.isOwn || options.canDeleteAny);
+  items.push({ divider: true });
+  items.push({
+    icon: 'fa-solid fa-trash-can',
+    label: canDeleteEveryone ? 'Delete' : 'Delete for Me',
+    color: '#f87171',
+    action: () => openDeleteForThis()
+  });
 
   if (items.length === 0) {
     openDeleteForThis();
@@ -536,21 +605,56 @@ function _openBubbleContextMenu(anchorEventOrEl, wrapper, message, options, open
   menu.style.left = `${Math.max(12, Math.min(maxLeft, clientX))}px`;
   menu.style.top = `${Math.max(12, Math.min(maxTop, clientY))}px`;
 
+  if (triggerMeta.fromLongPress) {
+    _suppressOutsideClickUntil = Date.now() + 800;
+  } else {
+    _suppressOutsideClickUntil = 0;
+  }
+
+  let awaitingLongPressRelease = Boolean(triggerMeta.fromLongPress);
+  const onReleaseAfterLongPress = () => {
+    if (!awaitingLongPressRelease) return;
+    awaitingLongPressRelease = false;
+    _suppressOutsideClickUntil = Date.now() + 450;
+  };
+  const onNewPointerStart = (e) => {
+    if (!awaitingLongPressRelease && _suppressOutsideClickUntil > 0 && !menu.contains(e.target)) {
+      _suppressOutsideClickUntil = 0;
+    }
+  };
+  const cleanupListeners = () => {
+    document.removeEventListener('click', onOutside, true);
+    document.removeEventListener('keydown', onEsc, true);
+    document.removeEventListener('touchend', onReleaseAfterLongPress, true);
+    document.removeEventListener('pointerup', onReleaseAfterLongPress, true);
+    document.removeEventListener('touchstart', onNewPointerStart, true);
+    document.removeEventListener('pointerdown', onNewPointerStart, true);
+  };
+  _activeMenuCleanup = cleanupListeners;
+
   const onOutside = (e) => {
+    if (Date.now() < _suppressOutsideClickUntil) {
+      _suppressOutsideClickUntil = 0;
+      return;
+    }
     if (!menu.contains(e.target)) {
       _closeBubbleContextMenu();
-      document.removeEventListener('click', onOutside, true);
-      document.removeEventListener('keydown', onEsc, true);
     }
   };
   const onEsc = (e) => {
     if (e.key === 'Escape') {
       _closeBubbleContextMenu();
-      document.removeEventListener('click', onOutside, true);
-      document.removeEventListener('keydown', onEsc, true);
     }
   };
+
+  if (triggerMeta.fromLongPress) {
+    document.addEventListener('touchend', onReleaseAfterLongPress, true);
+    document.addEventListener('pointerup', onReleaseAfterLongPress, true);
+    document.addEventListener('touchstart', onNewPointerStart, true);
+    document.addEventListener('pointerdown', onNewPointerStart, true);
+  }
   setTimeout(() => {
+    if (_activeBubbleContextMenu !== menu) return;
     document.addEventListener('click', onOutside, true);
     document.addEventListener('keydown', onEsc, true);
   }, 0);
@@ -779,17 +883,23 @@ export function renderMessageBubble(message, container, options = {}) {
     // Context menu & Long-press handler to open Delete Modal
     const openDeleteForThis = () => {
       const currentMsg = wrapper._nexCurrentMsg || message;
+      const modalMsg = {
+        ...currentMsg,
+        isGroup: true,
+        groupId: currentMsg.groupId || options.groupId || ''
+      };
       if (window.NexChatFileManager && typeof window.NexChatFileManager.openDeleteMessageModal === 'function') {
-        window.NexChatFileManager.openDeleteMessageModal(currentMsg, options.isOwn, () => {
-          // Message modal handles delete for me or everyone; simply refresh view
-          const bubbleEl = document.getElementById('msg-' + currentMsg.id);
-          if (bubbleEl) {
+        window.NexChatFileManager.openDeleteMessageModal(modalMsg, options.isOwn, () => {
+          const bubbleEl = document.getElementById('msg-' + currentMsg.id) || document.querySelector(`[data-message-id="${currentMsg.id}"]`);
+          if (bubbleEl && bubbleEl.dataset.nexDeleting !== '1') {
             bubbleEl.style.transition = 'opacity 0.25s, transform 0.25s';
             bubbleEl.style.opacity = '0';
             bubbleEl.style.transform = 'scale(0.95)';
             setTimeout(() => bubbleEl.remove(), 260);
           }
         });
+      } else if (typeof options.onDelete === 'function') {
+        options.onDelete(modalMsg);
       }
     };
     wrapper.addEventListener('contextmenu', (e) => {
@@ -811,7 +921,7 @@ export function renderMessageBubble(message, container, options = {}) {
       touchTimer = setTimeout(() => {
         touchTimer = null;
         if (!touchMoved && wrapper.isConnected) {
-          _openBubbleContextMenu(bubble, wrapper, message, options, openDeleteForThis);
+          _openBubbleContextMenu(bubble, wrapper, message, options, openDeleteForThis, { fromLongPress: true });
         }
       }, 420);
     }, { passive: true });
@@ -1227,7 +1337,7 @@ export function renderMessageBubble(message, container, options = {}) {
           const audioSrc = (att.downloadURL || att.url || att.fileUrl || "");
           const voiceWrap = document.createElement('div');
           voiceWrap.className = 'cached-voice-attachment nex-voice-card-wrapper';
-          voiceWrap.style.cssText = 'display:flex; flex-direction:column; gap:6px; min-width:220px;';
+          voiceWrap.style.cssText = 'display:flex; flex-direction:column; gap:6px; min-width:min(220px, 100%); max-width:100%;';
 
           const nativeAudio = document.createElement('audio');
           nativeAudio.src = audioSrc;
@@ -1400,7 +1510,7 @@ export function renderMessageBubble(message, container, options = {}) {
     bubble.appendChild(metaRow);
     contentArea.appendChild(bubble);
 
-    // Reactions
+    // Reactions (XSS-safe textContent rendering + exact multi-emoji count & highlight)
     if (message.reactions) {
       try {
         const summary = getReactionSummary(message.reactions);
@@ -1410,20 +1520,43 @@ export function renderMessageBubble(message, container, options = {}) {
 
           summary.forEach(({ emoji, count, uids }) => {
             if (count > 0) {
-              const pill = document.createElement('div');
+              const displayEmoji = normalizeReactionEmoji(emoji);
+              if (!displayEmoji) return;
+
+              const pill = document.createElement('button');
+              pill.type = 'button';
               pill.className = 'nex-reaction-pill';
-              const iconHtml = reactionIconMap[emoji] || `<span style="font-size:11px;font-weight:700;">${escapeHtml(emoji)}</span>`;
-              pill.innerHTML = `${iconHtml} <span class="reaction-count" style="margin-left:3px;font-size:10px;font-weight:700;">${count}</span>`;
-              if (Array.isArray(uids) && uids.includes(options.currentUid)) {
-                pill.classList.add('active');
+
+              const reactedByMe = Boolean(options.currentUid && Array.isArray(uids) && uids.includes(options.currentUid));
+              if (reactedByMe) {
+                pill.classList.add('user-reacted', 'mine', 'active');
               }
+              pill.setAttribute('aria-pressed', reactedByMe ? 'true' : 'false');
+              pill.setAttribute('aria-label', `${displayEmoji} ${count} ${count === 1 ? 'reaction' : 'reactions'}`);
+
+              const emojiSpan = document.createElement('span');
+              emojiSpan.className = 'nex-reaction-emoji';
+              emojiSpan.textContent = displayEmoji;
+
+              const countSpan = document.createElement('span');
+              countSpan.className = 'reaction-count';
+              countSpan.textContent = String(count);
+
+              pill.appendChild(emojiSpan);
+              pill.appendChild(countSpan);
+
               if (options.onReactionClick) {
-                pill.addEventListener('click', () => options.onReactionClick(message.id, emoji));
+                pill.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  options.onReactionClick(message.id, displayEmoji);
+                });
               }
               reactionsRow.appendChild(pill);
             }
           });
-          contentArea.appendChild(reactionsRow);
+          if (reactionsRow.childElementCount > 0) {
+            contentArea.appendChild(reactionsRow);
+          }
         }
       } catch (reactionErr) {
         console.warn('[MessageBubble] Reactions render notice:', reactionErr);

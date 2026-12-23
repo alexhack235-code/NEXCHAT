@@ -382,62 +382,10 @@
     }
 
     // =========================================================================
-    // 4. INTERACTIVE IN-REEL PREDICTION POLL CARD
+    // 4. PREDICTION CARD (Removed; safe no-op stub for caller compatibility)
     // =========================================================================
-    mountPredictionCard(stage, question, optA, optB) {
-      if (!stage || stage.querySelector('.reel-prediction-card')) return;
-
-      const card = document.createElement('div');
-      card.className = 'reel-prediction-card';
-      card.innerHTML = `
-        <div class="prediction-header">
-          <i class="fa-solid fa-scale-balanced" style="color: #00f2ff;"></i>
-          <span>LIVE PREDICTOR • VOTE & EARN +10 XP</span>
-        </div>
-        <div class="prediction-question">${this.escapeHtml(question || 'Which setup takes the win?')}</div>
-        <div class="prediction-options">
-          <button type="button" class="prediction-btn opt-a" data-choice="a">
-            <span class="opt-label">${this.escapeHtml(optA || 'Option Alpha')}</span>
-            <span class="opt-pct">50%</span>
-            <div class="opt-bar" style="width: 50%;"></div>
-          </button>
-          <button type="button" class="prediction-btn opt-b" data-choice="b">
-            <span class="opt-label">${this.escapeHtml(optB || 'Option Omega')}</span>
-            <span class="opt-pct">50%</span>
-            <div class="opt-bar" style="width: 50%;"></div>
-          </button>
-        </div>
-      `;
-
-      card.querySelectorAll('.prediction-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.playChime('vote');
-          card.classList.add('voted');
-          btn.classList.add('selected');
-
-          const isA = btn.dataset.choice === 'a';
-          const pctA = isA ? 68 : 32;
-          const pctB = 100 - pctA;
-
-          const barA = card.querySelector('.opt-a .opt-bar');
-          const barB = card.querySelector('.opt-b .opt-bar');
-          const lblA = card.querySelector('.opt-a .opt-pct');
-          const lblB = card.querySelector('.opt-b .opt-pct');
-
-          if (barA) barA.style.width = `${pctA}%`;
-          if (barB) barB.style.width = `${pctB}%`;
-          if (lblA) lblA.textContent = `${pctA}%`;
-          if (lblB) lblB.textContent = `${pctB}%`;
-
-          // Award user XP
-          if (typeof window.showNotif === 'function') {
-            window.showNotif('Prediction recorded! +10 Cyber XP earned', 'success', 1800);
-          }
-        });
-      });
-
-      stage.appendChild(card);
+    mountPredictionCard() {
+      // Prediction earn cards removed per product specification
     }
 
     // =========================================================================

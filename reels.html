@@ -50,7 +50,26 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   </noscript>
-  <!-- Critical Immediate Paint Styles for Locked Screen & Chip Readability -->
+  <script src="/src/js/nex-glow-manager.js"></script>
+  <script>
+    (function() {
+      try {
+        if (!window.NexGlowManager) {
+          var raw = localStorage.getItem('nexchat_settings');
+          var parsed = raw ? JSON.parse(raw) : {};
+          var enabled = Boolean(parsed && parsed.uiGlowEnabled === true);
+          document.documentElement.classList.toggle('nex-glow-enabled', enabled);
+          window.addEventListener('message', function(ev) {
+            try {
+              if (ev.origin !== window.location.origin || !ev.data || ev.data.type !== 'nex:glow-setting') return;
+              document.documentElement.classList.toggle('nex-glow-enabled', Boolean(ev.data.enabled));
+            } catch (_) {}
+          });
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <!-- Critical Immediate Paint Styles for Embedded Mode, Dark Shell & Chip Readability -->
   <style>
     html, body.reels-body {
       margin: 0;
@@ -63,47 +82,9 @@
       overflow-x: hidden !important;
       font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
     }
-    #reelsLockedScreenOverlay {
-      box-sizing: border-box;
-      width: 100%;
-      max-width: 100vw;
-      overflow-x: hidden;
-      overflow-y: auto;
-    }
-    .reels-lock-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: stretch;
-      justify-content: center;
-      gap: 12px;
-      width: 100%;
-      max-width: 480px;
-      box-sizing: border-box;
-    }
-    .reels-lock-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      min-height: 48px;
-      max-width: 100%;
-      padding: 12px 20px;
-      border-radius: 14px;
-      font-weight: 800;
-      font-size: 14px;
-      line-height: 1.3;
-      text-align: center;
-      white-space: normal;
-      word-break: break-word;
-      overflow-wrap: anywhere;
-      box-sizing: border-box;
-      flex: 1 1 210px;
-    }
-    @media (max-width: 440px) {
-      .reels-lock-btn {
-        flex: 1 1 100%;
-        width: 100%;
-      }
+    html.nex-embedded-mode #mobileBottomDock,
+    body.nex-embedded-mode #mobileBottomDock {
+      display: none !important;
     }
     .t-stop-marker,
     .hud-metric-item,
@@ -115,6 +96,17 @@
       opacity: 1 !important;
     }
   </style>
+  <script>
+    (function() {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var isEmbedded = params.get('embedded') === '1' || window.self !== window.top;
+        if (isEmbedded) {
+          document.documentElement.classList.add('nex-embedded-mode');
+        }
+      } catch (_) {}
+    })();
+  </script>
   <!-- Tailwind removed: pure CSS design system -->
   <link rel="stylesheet" href="reels.css">
   <link rel="stylesheet" href="extension-hub.css">
@@ -122,72 +114,125 @@
   <link rel="stylesheet" href="css/layout-declutter.css">
 </head>
 <body class="reels-body">
-  <!-- PERMANENT UNDER-DEVELOPMENT LOCK SCREEN (Immediate First-Paint Blocking Overlay) -->
-  <main id="reelsLockedScreenOverlay" role="main" aria-label="CamShot Reels Coming Soon" style="position: fixed; inset: 0; z-index: 2147483647; background: radial-gradient(circle at center, #0c1527 0%, #040711 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; text-align: center; font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; pointer-events: all; user-select: none;">
-    <div style="position: relative; width: 88px; height: 88px; border-radius: 50%; background: rgba(0, 255, 136, 0.08); border: 2px solid rgba(0, 255, 136, 0.45); display: flex; align-items: center; justify-content: center; font-size: 34px; color: #00ff88; margin-bottom: 24px; box-shadow: 0 0 50px rgba(0, 255, 136, 0.3);" aria-hidden="true">
-      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-      <div style="position: absolute; inset: -8px; border-radius: 50%; border: 1px dashed rgba(0, 212, 255, 0.4);"></div>
-    </div>
-    <div style="display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #34ffa3; text-transform: uppercase; margin-bottom: 14px; background: rgba(0, 255, 136, 0.14); padding: 6px 16px; border-radius: 9999px; border: 1px solid rgba(0, 255, 136, 0.4);">
-      <span style="width: 7px; height: 7px; border-radius: 50%; background: #00ff88; box-shadow: 0 0 10px #00ff88;"></span>
-      PLATFORM NOTICE
-    </div>
-    <h1 style="font-size: clamp(24px, 5.5vw, 40px); font-weight: 800; color: #ffffff; margin: 0 0 14px 0; letter-spacing: -0.5px; line-height: 1.2;">
-      Coming Soon Under Development
-    </h1>
-    <p style="font-size: 15px; color: #cbd5e1; max-width: 460px; line-height: 1.6; margin: 0 0 28px 0;">
-      CamShot Video Reels is currently locked for scheduled infrastructure enhancements and core system development. All reel feeds and uploads are temporarily quarantined.
-    </p>
-    <div class="reels-lock-actions">
-      <a href="chat.html" id="reelsReturnBtn" class="reels-lock-btn" style="background: linear-gradient(135deg, #00ff88, #00d4ff); color: #050811; text-decoration: none; box-shadow: 0 4px 24px rgba(0, 255, 136, 0.35);">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-        <span>Return to NEXCHAT</span>
-      </a>
-      <button type="button" id="reelsNotifyMeBtn" class="reels-lock-btn" onclick="subscribeReelsLaunchNotification()" style="background: rgba(255, 255, 255, 0.08); border: 1.5px solid rgba(0, 255, 136, 0.55); color: #34ffa3; cursor: pointer; backdrop-filter: blur(10px); box-shadow: 0 4px 20px rgba(0, 255, 136, 0.15);">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-        <span id="reelsNotifyBtnText">Notify Me When Reels Launch</span>
-      </button>
-    </div>
-  </main>
   <script>
-    function subscribeReelsLaunchNotification() {
-      const btn = document.getElementById('reelsNotifyMeBtn');
-      const text = document.getElementById('reelsNotifyBtnText');
-      localStorage.setItem('nex_notify_reels_launch', 'true');
-      if (btn && text) {
-        btn.style.background = 'rgba(0, 255, 136, 0.2)';
-        btn.style.borderColor = '#00ff88';
-        btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> <span>Notification Alert Activated!</span>';
-        btn.disabled = true;
-      }
+    (function() {
       try {
-        if (window.db && window.addDoc && window.collection) {
-          const uid = (typeof window.auth !== 'undefined' && window.auth.currentUser?.uid) || localStorage.getItem('nex_user_uid') || 'guest';
-          window.addDoc(window.collection(window.db, 'reels_waitlist'), {
-            uid: uid,
-            subscribedAt: new Date().toISOString()
-          }).catch(() => {});
+        if (document.documentElement.classList.contains('nex-embedded-mode')) {
+          document.body.classList.add('nex-embedded-mode');
         }
       } catch (_) {}
-    }
-    document.addEventListener('DOMContentLoaded', () => {
-      document.querySelectorAll('video, audio').forEach(el => {
-        try { el.pause(); el.src = ''; } catch (_) {}
-      });
-      if (localStorage.getItem('nex_notify_reels_launch') === 'true') {
-        const btn = document.getElementById('reelsNotifyMeBtn');
-        if (btn) {
-          btn.style.background = 'rgba(0, 255, 136, 0.2)';
-          btn.style.borderColor = '#00ff88';
-          btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> <span>Notification Alert Activated!</span>';
-          btn.disabled = true;
-        }
-      }
-    });
+    })();
   </script>
 
-  <!-- Quarantined Hidden Background Reels UI (inert + hidden while lock screen is active) -->
-  <div id="reelsBackgroundUi" inert hidden aria-hidden="true" style="display: none !important;">
+  <!-- Default Locked View: Under Development (Server-Verified Admin Required to Mount Reels) -->
+  <section id="reelsUnderDevLock" class="reels-lock-screen" aria-labelledby="reelsLockTitle">
+    <div class="reels-lock-card">
+      <div class="reels-lock-icon-wrap" aria-hidden="true">
+        <i class="fa-solid fa-film"></i>
+        <span class="reels-lock-shield"><i class="fa-solid fa-lock"></i></span>
+      </div>
+      <button type="button" id="reelsLockBadge" class="reels-lock-badge" aria-label="CamShot Reels status">
+        <span class="reels-lock-dot" aria-hidden="true"></span>
+        <span>Under Development</span>
+      </button>
+      <h1 id="reelsLockTitle" class="reels-lock-title">CamShot Reels is Under Development</h1>
+      <p class="reels-lock-copy">
+        Short-form video streaming and Creator Studio are currently restricted while our engineering team completes security hardening and performance upgrades.
+      </p>
+      <div class="reels-lock-status-row">
+        <span class="reels-lock-chip"><i class="fa-solid fa-shield-halved"></i> Private Preview</span>
+        <span class="reels-lock-chip"><i class="fa-solid fa-server"></i> Admin Verification Required</span>
+      </div>
+
+      <!-- Priority Waitlist & Special Reserve Card -->
+      <div id="reelsWaitlistCard" class="reels-waitlist-card">
+        <div class="reels-waitlist-head">
+          <span class="reels-waitlist-tag"><i class="fa-solid fa-ticket"></i> PRIORITY LAUNCH WAITLIST</span>
+          <span id="reelsWaitlistStatePill" class="reels-waitlist-state-pill">Open for Reserves</span>
+        </div>
+        <p class="reels-waitlist-sub" id="reelsWaitlistSubtitle">
+          Reserve your Gmail spot to receive an official launch invite or Special Reserve pass from <strong>nexchatlab@gmail.com</strong>.
+        </p>
+        <div id="reelsWaitlistTicketBox" class="reels-waitlist-ticket" hidden>
+          <div class="reels-waitlist-ticket-row">
+            <span>QUEUE POSITION</span>
+            <strong id="reelsWaitlistQueueVal">#---</strong>
+          </div>
+          <div class="reels-waitlist-ticket-row">
+            <span>RESERVE PASS</span>
+            <strong id="reelsWaitlistCodeVal">REELS-VIP</strong>
+          </div>
+        </div>
+        <form id="reelsWaitlistForm" class="reels-waitlist-form" onsubmit="return false;">
+          <input type="email" id="reelsWaitlistEmailInput" class="reels-waitlist-input" placeholder="Enter your Gmail for launch & reserve alerts" autocomplete="email" required />
+          <input type="text" id="reelsWaitlistNoteInput" class="reels-waitlist-input" placeholder="Creator handle or reserve note (optional)" maxlength="80" />
+          <button type="submit" id="reelsWaitlistSubmitBtn" class="reels-waitlist-btn">
+            <i class="fa-solid fa-bell"></i>
+            <span>Reserve Early Access</span>
+          </button>
+        </form>
+        <p id="reelsWaitlistStatusMsg" class="reels-waitlist-feedback" hidden></p>
+      </div>
+
+      <div class="reels-lock-actions">
+        <a href="chat.html" id="reelsLockBackBtn" class="reels-lock-back-btn">
+          <i class="fa-solid fa-arrow-left"></i>
+          <span>Back to Chats</span>
+        </a>
+      </div>
+      <p id="reelsLockFeedback" class="reels-lock-feedback" role="status" aria-live="polite" hidden></p>
+    </div>
+
+    <!-- Discreet Server-Verified Admin Auth Modal (Hidden until 5-tap / 1.5s long-press on #reelsLockBadge or Shift+Alt+R) -->
+    <div id="reelsAdminAuthModal" class="reels-admin-auth-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="reelsAdminModalTitle">
+      <div class="reels-admin-auth-backdrop" id="reelsAdminAuthBackdrop"></div>
+      <div class="reels-admin-auth-dialog">
+        <div class="reels-admin-auth-header">
+          <div class="reels-admin-auth-heading">
+            <i class="fa-solid fa-shield-halved"></i>
+            <h2 id="reelsAdminModalTitle">Admin Verification</h2>
+          </div>
+          <button type="button" id="reelsAdminAuthCloseBtn" class="reels-admin-auth-close" aria-label="Close">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <p class="reels-admin-auth-subtitle">
+          Sign in with an authorized Firebase administrator account. Access is verified server-side before Reels mounts.
+        </p>
+        <form id="reelsAdminSignInForm" class="reels-admin-auth-form">
+          <label class="reels-admin-field">
+            <span>Admin Email</span>
+            <input type="email" id="reelsAdminEmailInput" autocomplete="email" placeholder="admin@nexchat.app" required>
+          </label>
+          <label class="reels-admin-field">
+            <span>Password</span>
+            <input type="password" id="reelsAdminPasswordInput" autocomplete="current-password" placeholder="Enter Firebase password" required>
+          </label>
+          <p id="reelsAdminAuthError" class="reels-admin-auth-error" role="alert" hidden></p>
+          <button type="submit" id="reelsAdminSubmitBtn" class="reels-admin-submit-btn">
+            <i class="fa-solid fa-key"></i>
+            <span>Verify &amp; Unlock Reels</span>
+          </button>
+        </form>
+        <div class="reels-admin-divider"><span>or</span></div>
+        <button type="button" id="reelsAdminGoogleBtn" class="reels-admin-google-btn">
+          <i class="fa-brands fa-google"></i>
+          <span>Continue with Google Admin</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Authenticated Admin Viewport (Unmounted & Hidden Until Server Returns 200 { authorized: true }) -->
+  <div id="reelsViewport" hidden aria-hidden="true" style="display: none;"></div>
+
+  <!-- Notification Toast (usable in both locked and unlocked states) -->
+  <div id="reelsNotif" class="reels-toast" style="display: none;"></div>
+
+  <!-- Inert Template for Authenticated Admin Reels Stage (parsed only after server returns 200 { authorized: true }) -->
+  <template id="reelsAdminStageTemplate">
+  <!-- Main Reels UI Container -->
+  <div id="reelsBackgroundUi">
 
   <!-- Ambient Luxury Background Grid -->
   <div class="hud-grid-overlay" aria-hidden="true"></div>
@@ -360,7 +405,7 @@
     </div>
   </div>
 
-  <!-- Mobile Floating Bottom Dock (TikTok / Instagram Reels Native Experience) -->
+      <!-- Mobile Floating Bottom Dock (rendered only after admin unlock) -->
   <nav class="mobile-bottom-dock" id="mobileBottomDock" aria-label="Mobile Navigation">
     <button type="button" class="mobile-dock-btn active" id="mobileDockHomeBtn" title="Feed">
       <i class="fa-solid fa-house"></i>
@@ -700,16 +745,6 @@
                     <input type="text" id="pollOption1Input" placeholder="Option A (e.g. Yes)" value="Yes" style="flex: 1; background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; color: #fff; font-size: 12px;">
                     <input type="text" id="pollOption2Input" placeholder="Option B (e.g. No)" value="No" style="flex: 1; background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; color: #fff; font-size: 12px;">
                   </div>
-                </div>
-              </div>
-
-              <div class="overlay-toggle-box" style="margin-top: 8px;">
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                  <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; font-weight: 700; color: #fff;">
-                    <input type="checkbox" id="enableBountyCheckbox" style="accent-color: #00ff66; width: 16px; height: 16px;">
-                    <i class="fa-solid fa-gift" style="color: #00ff66;"></i> NEX Token Bounty (10 Tokens)
-                  </label>
-                  <span style="font-size: 11px; color: #00ff66; font-weight: 600;">Reward viewer on tap</span>
                 </div>
               </div>
             </div>
@@ -1240,19 +1275,7 @@
           <i class="fa-solid fa-chevron-right text-xs text-gray-500"></i>
         </button>
 
-        <!-- 6. Tip Creator Jar -->
-        <button type="button" class="reel-more-action-item" id="moreActionTip">
-          <div class="reel-more-icon-circle" style="color: #ffd700; background: rgba(255, 215, 0, 0.12); border-color: rgba(255, 215, 0, 0.3);">
-            <i class="fa-solid fa-gift"></i>
-          </div>
-          <div class="reel-more-action-info">
-            <div class="reel-more-action-label">Tip Creator</div>
-            <div class="reel-more-action-desc">Send NEX tokens with celebration burst</div>
-          </div>
-          <i class="fa-solid fa-chevron-right text-xs text-gray-500"></i>
-        </button>
-
-        <!-- 7. Send to NEXCHAT -->
+        <!-- 6. Send to NEXCHAT -->
         <button type="button" class="reel-more-action-item" id="moreActionSendChat">
           <div class="reel-more-icon-circle" style="color: #00ff88; background: rgba(0, 255, 136, 0.12); border-color: rgba(0, 255, 136, 0.3);">
             <i class="fa-solid fa-paper-plane"></i>
@@ -1302,47 +1325,6 @@
       </div>
     </div>
   </div>
-
-  <div id="tipCreatorModal" class="reels-modal tip-creator-modal" style="display: none;">
-    <div class="reels-modal-card tip-creator-card">
-      <div class="reels-modal-header">
-        <h3 class="flex items-center gap-2"><i class="fa-solid fa-coins" style="color: var(--cs-gold)"></i> Tip Creator Tokens</h3>
-        <button id="closeTipModalBtn" class="reels-modal-close" title="Close"><i class="fa-solid fa-xmark"></i></button>
-      </div>
-
-      <div class="tip-creator-body">
-        <!-- Recipient Card -->
-        <div class="tip-recipient-row">
-          <img id="tipRecipientAvatar" src="favicon.png" alt="Creator" class="tip-recipient-avatar">
-          <div class="flex flex-col">
-            <span class="text-sm font-bold text-white" id="tipRecipientName">Alexander Game Dev</span>
-            <span class="text-xs text-gray-400" id="tipRecipientHandle">@alexandergamedeveloper74</span>
-          </div>
-        </div>
-
-        <!-- Balance Info -->
-        <div class="tip-balance-box">
-          <span class="tip-balance-label">Your Vault Balance:</span>
-          <span class="tip-balance-val"><i class="fa-solid fa-coins" style="color: var(--cs-gold)"></i> <span id="tipUserBalance">2,000</span> Tokens</span>
-        </div>
-
-        <!-- Tip Selector Pills -->
-        <div class="tip-amount-pills">
-          <button type="button" class="tip-pill active" data-amount="50">50 NEX</button>
-          <button type="button" class="tip-pill" data-amount="100">100 NEX</button>
-          <button type="button" class="tip-pill" data-amount="250">250 NEX</button>
-          <button type="button" class="tip-pill" data-amount="500">500 NEX</button>
-        </div>
-
-        <button type="button" id="confirmTipBtn" class="confirm-tip-main-btn">
-          <i class="fa-solid fa-bolt"></i> Send <span id="tipBtnAmount">50</span> Tokens
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Holographic Coin Burst Floating Animation Layer -->
-  <div id="coinBurstLayer" class="coin-burst-layer" style="display: none;"></div>
 
   <!-- Reels Settings & Creator Studio Modal -->
   <div id="reelsSettingsModal" class="reels-modal" style="display: none;">
@@ -1410,31 +1392,6 @@
                 <button type="button" class="settings-quality-pill active" data-quality="auto">Auto FHD (1080p)</button>
                 <button type="button" class="settings-quality-pill" data-quality="4k">Ultra HD (4K)</button>
                 <button type="button" class="settings-quality-pill" data-quality="data-saver">Data Saver (720p)</button>
-              </div>
-            </div>
-
-            <!-- Reel Loop Count Limiter -->
-            <div class="settings-field-block mt-3">
-              <label class="settings-label"><i class="fa-solid fa-arrows-rotate text-[var(--cs-gold)]"></i> Reel Loop Limit</label>
-              <span class="settings-hint">How many times a video loops before auto-advancing</span>
-              <div id="loopCountLimiter" class="sleep-timer-pills mt-2 flex flex-wrap gap-2">
-                <button type="button" class="settings-loop-pill active" data-loops="infinite">Infinite</button>
-                <button type="button" class="settings-loop-pill" data-loops="1">1 Loop</button>
-                <button type="button" class="settings-loop-pill" data-loops="2">2 Loops</button>
-                <button type="button" class="settings-loop-pill" data-loops="3">3 Loops</button>
-              </div>
-            </div>
-
-            <!-- Digital Wellbeing Sleep Timer -->
-            <div class="settings-field-block mt-3">
-              <label class="settings-label"><i class="fa-solid fa-moon text-[var(--cs-gold)]"></i> Screen Time / Sleep Timer</label>
-              <span class="settings-hint">Pause playback and remind you to rest after browsing</span>
-              <div class="sleep-timer-pills mt-2 flex flex-wrap gap-2">
-                <button type="button" class="settings-sleep-pill active" data-minutes="0">Off</button>
-                <button type="button" class="settings-sleep-pill" data-minutes="15">15 Min</button>
-                <button type="button" class="settings-sleep-pill" data-minutes="30">30 Min</button>
-                <button type="button" class="settings-sleep-pill" data-minutes="45">45 Min</button>
-                <button type="button" class="settings-sleep-pill" data-minutes="60">60 Min</button>
               </div>
             </div>
 
@@ -1565,18 +1522,6 @@
               </label>
             </div>
 
-            <!-- Watch History Tracker Stats -->
-            <div class="settings-toggle-row mt-2">
-              <div class="settings-label-block">
-                <span class="settings-label">Watch History Activity</span>
-                <span class="settings-hint">Total reels viewed this session</span>
-              </div>
-              <div class="flex items-center gap-2">
-                <span id="watchHistoryCountBadge" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-white/10 text-[var(--cs-gold)] border border-[var(--cs-gold)]/30">0 Reels</span>
-                <button type="button" id="clearWatchHistoryBtn" class="text-xs px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10" title="Reset Session History">Reset</button>
-              </div>
-            </div>
-
             <div class="settings-danger-zone mt-6">
               <h5 class="text-sm font-semibold text-red-400 mb-2">Storage & Cache</h5>
               <button type="button" id="clearReelsCacheBtn" class="reels-btn-secondary text-red-400 border-red-500/30 hover:bg-red-500/10">
@@ -1652,211 +1597,13 @@
     </div>
   </div>
 
-  <!-- Digital Wellbeing Sleep Reminder Modal -->
-  <div id="sleepReminderModal" class="reels-modal-overlay" style="display: none;">
-    <div class="sleep-reminder-card p-6 text-center max-w-sm rounded-2xl bg-zinc-950/95 border border-[var(--cs-border-gold)] shadow-2xl backdrop-blur-2xl">
-      <div class="w-14 h-14 mx-auto rounded-full bg-amber-500/10 flex items-center justify-center text-amber-400 text-2xl mb-3">
-        <i class="fa-solid fa-moon"></i>
-      </div>
-      <h3 class="text-lg font-bold text-white mb-1">Time for a Screen Break</h3>
-      <p class="text-xs text-gray-300 mb-5 leading-relaxed" id="sleepReminderMessage">
-        You've reached your digital wellbeing browsing limit. Take a moment to rest your eyes and stretch!
-      </p>
-      <div class="flex items-center gap-3">
-        <button type="button" id="sleepBreakDismissBtn" class="reels-btn-secondary flex-1 py-2 text-xs">
-          Take a Break
-        </button>
-        <button type="button" id="sleepBreakSnoozeBtn" class="reels-btn-primary flex-1 py-2 text-xs">
-          Snooze 10m
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Notification Toast -->
-  <div id="reelPredictionOverlayContainer" style="position:fixed; bottom:80px; left:20px; z-index:90; max-width:360px; width:calc(100% - 40px);"></div>
-  <div id="reelsNotif" class="reels-toast" style="display: none;"></div>
-  </div><!-- /#reelsBackgroundUi -->
-
-  <script type="module" src="./src/js/nexchat-auto-heal-client.js"></script>
-  <script defer src="./src/js/synthetic-media-validator.js"></script>
-  <script defer src="./src/js/reels-watermark-engine.js"></script>
-  <script type="module" src="./src/js/security-shield.js"></script>
-  <script type="module" src="./src/js/ai-security-scanner-api.js"></script>
-  <script defer src="./src/js/report-activity-monitor.js"></script>
-  <script type="module" src="reels.js"></script>
-  <script defer src="./src/js/extension-consent-hub.js"></script>
-  <script defer src="./src/js/reels-advanced-suite.js"></script>
-  <script defer src="./src/js/nextgen-eight-suite.js"></script>
-  <script defer src="./src/js/verification-badges-catalog.js"></script>
-  <script defer src="./src/js/strategic-marketing-suite.js"></script>
-  <script defer src="./src/js/reels-quantum-suite.js"></script>
-  <script defer src="./src/js/reels-viral-engagement-suite.js"></script>
-  <script defer src="./src/js/reels-audio-dsp-eq.js"></script>
-  <script defer src="./src/js/reels-streamer-tipping.js"></script>
-  <script defer src="./src/js/reels-prediction-engine.js"></script>
-  <script defer src="./src/js/reels-greenscreen.js"></script>
-
-  <!-- =========================================================================
-       CAMSHOT ACCESS CONSENT MODAL & PROMINENT TOP BANNER (quarantined while locked)
-       ========================================================================= -->
-  <div id="camshotAccessConsentModal" class="camshot-consent-modal-backdrop" style="display: none;" hidden inert aria-hidden="true">
-    <div class="camshot-consent-modal-window">
-      <div class="camshot-consent-modal-header">
-        <div class="camshot-consent-brand">
-          <i class="fa-solid fa-shield-halved" style="color: #00f2ff; font-size: 20px;"></i>
-          <div>
-            <div class="camshot-consent-title">ALLOW CAMSHOT TO ACCESS NEXCHAT</div>
-            <div class="camshot-consent-subtitle">Unified Identity &amp; Cross-Platform Media Sync</div>
-          </div>
-        </div>
-        <button type="button" class="camshot-consent-close" id="closeCamshotConsentModalBtn">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
-      </div>
-
-      <div class="camshot-consent-modal-body">
-        <p class="camshot-consent-desc">
-          CamShot Pro requires authorization to bridge with your NEXCHAT ecosystem. Granting access enables seamless cross-platform features:
-        </p>
-
-        <div class="camshot-scope-list">
-          <div class="camshot-scope-item">
-            <div class="camshot-scope-icon"><i class="fa-solid fa-user-shield" style="color: #00ff88;"></i></div>
-            <div class="camshot-scope-info">
-              <div class="camshot-scope-title">Profile &amp; Identity Attestation</div>
-              <div class="camshot-scope-sub">Sync your handle, avatar, and verified tier across CamShot Reels.</div>
-            </div>
-            <span class="camshot-scope-badge">[VERIFIED]</span>
-          </div>
-
-          <div class="camshot-scope-item">
-            <div class="camshot-scope-icon"><i class="fa-solid fa-vault" style="color: #00f2ff;"></i></div>
-            <div class="camshot-scope-info">
-              <div class="camshot-scope-title">Encrypted Media Vault</div>
-              <div class="camshot-scope-sub">Direct access to upload and publish 4K clips to your private reel repository.</div>
-            </div>
-            <span class="camshot-scope-badge">[READ/WRITE]</span>
-          </div>
-
-          <div class="camshot-scope-item">
-            <div class="camshot-scope-icon"><i class="fa-solid fa-comments" style="color: #c084fc;"></i></div>
-            <div class="camshot-scope-info">
-              <div class="camshot-scope-title">In-Chat Direct Sharing</div>
-              <div class="camshot-scope-sub">Share interactive reels with contacts and group channels with 1 click.</div>
-            </div>
-            <span class="camshot-scope-badge">[ACTIVE]</span>
-          </div>
-        </div>
-
-        <div class="camshot-security-notice">
-          <i class="fa-solid fa-lock" style="color: #00ff88; margin-right: 6px;"></i>
-          <span>Zero-Trust cryptographic authentication. Tokens can be revoked anytime in Settings.</span>
-        </div>
-      </div>
-
-      <div class="camshot-consent-modal-footer">
-        <button type="button" class="camshot-consent-btn secondary" id="btnCamshotConsentLater">
-          Browse as Guest
-        </button>
-        <button type="button" class="camshot-consent-btn primary" id="btnCamshotConsentGrant">
-          <i class="fa-solid fa-circle-check" style="margin-right: 6px;"></i> ALLOW FULL ACCESS
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    (function initCamshotAccessEngine() {
-      function checkAndInit() {
-        if (document.getElementById('reelsLockedScreenOverlay')) return;
-        const isGranted = localStorage.getItem('camshot_nexchat_access_granted') === 'true';
-        const modal = document.getElementById('camshotAccessConsentModal');
-        const banner = document.getElementById('camshotImmediateAccessBanner');
-        const pill = document.getElementById('camshotAllowAccessBtn');
-
-        function updateUiGranted() {
-          if (banner) banner.style.display = 'none';
-          if (pill) {
-            pill.classList.remove('pending');
-            pill.classList.add('granted');
-            pill.style.background = 'rgba(0, 255, 136, 0.15)';
-            pill.style.borderColor = '#00ff88';
-            pill.style.color = '#00ff88';
-            pill.innerHTML = '<i class="fa-solid fa-circle-check" style="color: #00ff88;"></i> <span>CAMSHOT CONNECTED TO NEXCHAT</span>';
-          }
-        }
-
-        function openConsentModal() {
-          if (modal) modal.style.display = 'flex';
-        }
-
-        function grantAccess() {
-          localStorage.setItem('camshot_nexchat_access_granted', 'true');
-          localStorage.setItem('camshot_granted_at', new Date().toISOString());
-          updateUiGranted();
-          if (modal) modal.style.display = 'none';
-          if (typeof window.showToast === 'function') {
-            window.showToast('CamShot granted full access to NEXCHAT ecosystem!');
-          }
-        }
-
-        // Global interface
-        window.NEX_ECOSYSTEM = {
-          openConsentModal: openConsentModal,
-          grantAccess: grantAccess,
-          isAccessGranted: () => localStorage.getItem('camshot_nexchat_access_granted') === 'true'
-        };
-
-        if (isGranted) {
-          updateUiGranted();
-        } else {
-          // Immediately show prompt on load
-          setTimeout(() => {
-            openConsentModal();
-            if (banner) banner.style.display = 'flex';
-          }, 350);
-        }
-
-        document.getElementById('btnCamshotConsentGrant')?.addEventListener('click', grantAccess);
-        document.getElementById('btnBannerAllowCamshot')?.addEventListener('click', openConsentModal);
-        document.getElementById('btnCamshotConsentLater')?.addEventListener('click', () => {
-          if (modal) modal.style.display = 'none';
-        });
-        document.getElementById('closeCamshotConsentModalBtn')?.addEventListener('click', () => {
-          if (modal) modal.style.display = 'none';
-        });
-        document.getElementById('btnBannerDismissCamshot')?.addEventListener('click', () => {
-          if (banner) banner.style.display = 'none';
-        });
-
-        if (pill) {
-          pill.addEventListener('click', () => {
-            if (localStorage.getItem('camshot_nexchat_access_granted') === 'true') {
-              if (typeof window.showToast === 'function') window.showToast('CamShot access is already ACTIVE & VERIFIED');
-            } else {
-              openConsentModal();
-            }
-          });
-        }
-      }
-
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', checkAndInit);
-      } else {
-        checkAndInit();
-      }
-    })();
-  </script>
-
-
-  <!-- REEL DETAILS & REWARDS SLIDE-UP PANEL (TIKTOK STYLE) -->
+  <!-- REEL DETAILS SLIDE-UP PANEL -->
   <div id="reelDetailsBackdrop" class="reel-details-backdrop" style="display: none;" hidden inert aria-hidden="true"></div>
   <div id="reelDetailsSlideUpPanel" class="reel-details-slideup-panel" style="display: none;" hidden inert aria-hidden="true">
     <div class="reel-slideup-header-bar">
       <div class="reel-slideup-drag-pill"></div>
       <div class="reel-slideup-top-row">
-        <span class="reel-slideup-title"><i class="fa-solid fa-sparkles" style="color: #00ff88;"></i> REEL INTEL & REWARDS</span>
+        <span class="reel-slideup-title"><i class="fa-solid fa-sparkles" style="color: #00ff88;"></i> REEL DETAILS</span>
         <button type="button" id="closeReelDetailsBtn" class="reel-slideup-close-btn" title="Close Panel">
           <i class="fa-solid fa-chevron-down"></i>
         </button>
@@ -1901,30 +1648,62 @@
         </div>
       </div>
 
-      <!-- Actions & Rewards row -->
+      <!-- Actions row -->
       <div class="reel-slideup-bottom-actions">
         <!-- CC / Transcript toggle button -->
         <button type="button" id="slideUpCcBtn" class="reel-slideup-action-btn">
           <i class="fa-solid fa-closed-captioning"></i>
           <span id="slideUpCcLabel">Toggle Live Captions (CC)</span>
         </button>
-
-        <!-- +50 NEX Reward Card -->
-        <div class="reel-slideup-bounty-card" id="slideUpBountyCard">
-          <div class="reel-slideup-bounty-left">
-            <i class="fa-solid fa-gift fa-bounce" style="color: #00ff88; font-size: 22px;"></i>
-            <div>
-              <div class="bounty-card-title">+50 NEX Reward</div>
-              <div class="bounty-card-desc">Engagement bounty for this CamShot</div>
-            </div>
-          </div>
-          <button type="button" id="slideUpClaimBountyBtn" class="reel-slideup-claim-btn">
-            <span>Claim</span>
-          </button>
-        </div>
       </div>
     </div>
   </div>
+  </div><!-- /#reelsBackgroundUi -->
+  </template>
+
+  <script>
+    // Embedded-mode safety: notify parent frame immediately when lock screen is painted (never reveal unverified feed)
+    (function() {
+      var targetOrigin = window.location.origin;
+      function postParent(payload) {
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(payload, targetOrigin);
+          }
+        } catch (_) {}
+      }
+      function markLockRouteReady() {
+        var lockEl = document.getElementById('reelsUnderDevLock');
+        if (lockEl && !lockEl.hidden) {
+          postParent({ type: 'nex:route-ready', route: 'reels', locked: true });
+        }
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', markLockRouteReady, { once: true });
+      } else {
+        markLockRouteReady();
+      }
+      window.__nexClearReelsLoaderOnError = function(reason) {
+        var loader = document.getElementById('reelsLoadingState');
+        if (loader) {
+          loader.classList.add('fade-out');
+          loader.classList.remove('active');
+          loader.style.display = 'none';
+          loader.style.pointerEvents = 'none';
+        }
+        var fb = document.getElementById('reelsLockFeedback');
+        if (fb && reason) {
+          fb.textContent = reason;
+          fb.hidden = false;
+        }
+        postParent({ type: 'nex:route-ready', route: 'reels' });
+      };
+    })();
+  </script>
+
+  <script type="module" src="./src/js/nexchat-auto-heal-client.js"></script>
+  <script type="module" src="./src/js/security-shield.js"></script>
+  <script type="module" src="reels.js"></script>
 
 </body>
 </html>

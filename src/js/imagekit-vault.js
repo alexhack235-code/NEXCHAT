@@ -63,7 +63,7 @@ export async function getImageKitAuthParameters(vaultIndex) {
   const url = resolveApiEndpoint(rel);
   const headers = await getAuthHeaders();
   const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 6000);
+  const tid = setTimeout(() => controller.abort(), 4500);
   try {
     const resp = await fetch(url, { headers, signal: controller.signal });
     if (!resp.ok) {
@@ -100,11 +100,31 @@ async function uploadToSingleVault(file, authData, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => {
+      try { xhr.abort(); } catch (_) {}
+    };
+    const cleanupSignal = () => {
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        reject(new DOMException('Upload aborted', 'AbortError'));
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
     xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload', true);
     if (typeof options.onXHRCreated === 'function') {
       try { options.onXHRCreated(xhr); } catch (_) {}
     }
-    xhr.onabort = () => reject(new DOMException('Upload aborted by user', 'AbortError'));
+    xhr.onabort = () => {
+      cleanupSignal();
+      reject(new DOMException('Upload aborted by user', 'AbortError'));
+    };
 
     if (xhr.upload && typeof options.onProgress === 'function') {
       xhr.upload.onprogress = (e) => {
@@ -118,6 +138,7 @@ async function uploadToSingleVault(file, authData, options = {}) {
     }
 
     xhr.onload = () => {
+      cleanupSignal();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const res = JSON.parse(xhr.responseText);
@@ -149,9 +170,15 @@ async function uploadToSingleVault(file, authData, options = {}) {
       }
     };
 
-    xhr.onerror = () => reject(new Error('Network connection error to ImageKit CDN'));
-    xhr.ontimeout = () => reject(new Error('ImageKit upload timed out'));
-    xhr.timeout = (file.type || '').startsWith('video/') ? 55000 : 18000;
+    xhr.onerror = () => {
+      cleanupSignal();
+      reject(new Error('Network connection error to ImageKit CDN'));
+    };
+    xhr.ontimeout = () => {
+      cleanupSignal();
+      reject(new Error('ImageKit upload timed out'));
+    };
+    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
 
     xhr.send(formData);
   });
@@ -176,7 +203,7 @@ export async function uploadToImageKit(file, options = {}) {
   const initialAuth = await getImageKitAuthParameters();
   const rawIndices = initialAuth.availableVaultIndices || [initialAuth.vaultIndex];
   const healthyFirst = rawIndices.filter((idx) => !isIkVaultDead(idx));
-  const availableIndices = (healthyFirst.length ? healthyFirst : rawIndices).slice(0, 3);
+  const availableIndices = (healthyFirst.length ? healthyFirst : rawIndices).slice(0, 2);
 
   let currentAuth = initialAuth;
   let lastError = null;

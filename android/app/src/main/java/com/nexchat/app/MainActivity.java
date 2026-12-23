@@ -5,6 +5,8 @@ import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -32,8 +34,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NexNativeCorePlugin.class);
         super.onCreate(savedInstanceState);
-        WebView webView = getBridge().getWebView();
+        Bridge bridge = getBridge();
+        WebView webView = bridge != null ? bridge.getWebView() : null;
         if (webView != null) {
             // Allow AndroidManifest hardwareAccelerated window compositing without redundant offscreen FBO layer
             webView.setLayerType(View.LAYER_TYPE_NONE, null);
@@ -50,6 +54,23 @@ public class MainActivity extends BridgeActivity {
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        }
+
+        // Note: Capacitor AppPlugin registers its own OnBackPressedCallback during super.onCreate().
+        // Do NOT shadow it when loaded so hardware/gesture back reliably routes to JS `backButton`.
+        // Register a defensive fallback only if AppPlugin is missing.
+        if (bridge != null && bridge.getPlugin("App") == null) {
+            getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    WebView activeView = bridge.getWebView();
+                    if (activeView != null && activeView.canGoBack()) {
+                        activeView.goBack();
+                    } else {
+                        moveTaskToBack(true);
+                    }
+                }
+            });
         }
     }
 }

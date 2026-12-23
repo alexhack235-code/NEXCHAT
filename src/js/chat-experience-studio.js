@@ -280,7 +280,7 @@ export const APP_LIGHT_THEMES = [
 ];
 
 export const APP_DARK_THEMES = [
-  { id: 'dark-theme-obsidian', mode: 'dark', label: 'Obsidian Emerald', bg: '#0b0d14', surface: '#121724', accent: '#10b981', swatch: 'linear-gradient(135deg, #0b0d14 0%, #1c2436 100%)' },
+  { id: 'dark-theme-obsidian', mode: 'dark', label: 'Obsidian Emerald', bg: '#0a0f0d', surface: '#111715', accent: '#00e676', swatch: 'linear-gradient(135deg, #0a0f0d 0%, #161e1b 100%)' },
   { id: 'dark-theme-midnight-navy', mode: 'dark', label: 'Midnight Navy', bg: '#081022', surface: '#0f1a33', accent: '#38bdf8', swatch: 'linear-gradient(135deg, #081022 0%, #182647 100%)' },
   { id: 'dark-theme-oled-black', mode: 'dark', label: 'True OLED Black', bg: '#000000', surface: '#09090c', accent: '#22c55e', swatch: 'linear-gradient(135deg, #000000 0%, #14141b 100%)' },
   { id: 'dark-theme-emerald-nocturne', mode: 'dark', label: 'Emerald Nocturne', bg: '#061310', surface: '#0b1e19', accent: '#34d399', swatch: 'linear-gradient(135deg, #061310 0%, #132e27 100%)' },
@@ -804,6 +804,7 @@ export function setTypingFxStyle(style) {
 function spawnKeystrokeSpark(inputEl) {
   const style = localStorage.getItem('nex_typing_fx_style') || 'kinetic';
   if (style === 'stealth' || isLowEndMode()) return;
+  if (typeof document !== 'undefined' && !document.documentElement.classList.contains('nex-glow-enabled')) return;
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const rect = inputEl.getBoundingClientRect();
   if (!rect || rect.width <= 0) return;

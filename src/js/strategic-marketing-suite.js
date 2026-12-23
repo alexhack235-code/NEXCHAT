@@ -463,6 +463,10 @@
       this.activeCampaignsKey = 'nex_promoted_reels_v2';
     }
 
+    openModal(reelId, creatorHandle) {
+      return this.openBoostModal(reelId, creatorHandle);
+    }
+
     openBoostModal(reelId, creatorHandle) {
       let modal = document.getElementById('nexReelBoostModal');
       if (!modal) {

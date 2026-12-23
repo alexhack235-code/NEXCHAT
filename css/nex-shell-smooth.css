@@ -4,10 +4,15 @@
    fade transitions + inline skeletons across all tab/route switches.
    ========================================================================== */
 
-html,
-body,
-#root,
-.app {
+html:not(.light-mode):not(.light-theme),
+:root:not(.light-mode):not(.light-theme),
+html body:not(.light-mode):not(.light-theme):not([class*="light-theme-"]):not([class*="dark-theme-"]),
+html body.dark-theme-obsidian,
+html body:not(.light-mode):not(.light-theme):not([class*="light-theme-"]):not([class*="dark-theme-"]) #root,
+html body.dark-theme-obsidian #root,
+html body:not(.light-mode):not(.light-theme):not([class*="light-theme-"]):not([class*="dark-theme-"]) .app,
+html body.dark-theme-obsidian .app {
+  background: #0a0f0d !important;
   background-color: #0a0f0d !important;
 }
 
@@ -20,7 +25,7 @@ body.light-mode .app {
 /* Smooth 150ms fade transition between tabs (no hard blackout cut) */
 @keyframes nexViewFadeIn {
   from {
-    opacity: 0.08;
+    opacity: 0.85;
     transform: translate3d(0, 4px, 0);
   }
   to {
@@ -39,7 +44,7 @@ html.nex-low-end .nex-view-fade-in {
 }
 
 @keyframes nexViewFadeInLow {
-  from { opacity: 0.35; }
+  from { opacity: 0.9; }
   to { opacity: 1; }
 }
 
@@ -126,18 +131,28 @@ html.nex-low-end .nex-view-fade-in {
 #nexEmbeddedRouteHost {
   position: relative;
   display: none;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   width: 100%;
   min-height: 0;
-  height: calc(100dvh - var(--bottom-nav-height, 66px) - var(--safe-area-bottom, 0px));
+  height: calc(100dvh - var(--header-height, 68px) - var(--bottom-nav-height, 66px) - var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  max-height: calc(100dvh - var(--header-height, 68px) - var(--bottom-nav-height, 66px) - var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
   background: #0a0f0d;
   overflow: hidden;
   z-index: 30;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
 }
 
 #nexEmbeddedRouteHost.is-active {
   display: flex;
   flex-direction: column;
+}
+
+@media (min-width: 900px) {
+  #nexEmbeddedRouteHost {
+    height: calc(100dvh - var(--header-height, 68px));
+    max-height: calc(100dvh - var(--header-height, 68px));
+  }
 }
 
 .nex-embedded-route-pane {
@@ -147,6 +162,8 @@ html.nex-low-end .nex-view-fade-in {
   height: 100%;
   background: #0a0f0d;
   display: none;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
 }
 
 .nex-embedded-route-pane.is-active {
@@ -154,11 +171,14 @@ html.nex-low-end .nex-view-fade-in {
 }
 
 .nex-embedded-route-frame {
+  display: block;
   width: 100%;
   height: 100%;
   border: 0;
   background: #0a0f0d;
   opacity: 0;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
   transition: opacity 150ms ease;
 }
 
@@ -178,18 +198,24 @@ html.nex-low-end .nex-view-fade-in {
   color: #94a3b8;
   font-size: 13px;
   pointer-events: none;
-  transition: opacity 180ms ease;
+  transition: opacity 150ms ease;
 }
 
 .nex-embedded-route-loader.is-hidden {
   opacity: 0;
 }
 
-/* Ensure bottom nav stays persistently pinned on embedded routes */
-body[data-active-section="reels"] .bottom-nav,
-body[data-active-section="marketplace"] .bottom-nav {
-  display: flex !important;
-  z-index: 90 !important;
+/* Ensure bottom nav stays persistently pinned on mobile embedded routes */
+@media (max-width: 899px) {
+  body[data-active-section="reels"] .bottom-nav,
+  body[data-active-section="marketplace"] .bottom-nav,
+  .app[data-active-section="reels"] .bottom-nav,
+  .app[data-active-section="marketplace"] .bottom-nav {
+    display: flex !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    z-index: 150 !important;
+  }
 }
 
 /* Per-message 7-day temporary relay server deletion countdown pill */
@@ -239,4 +265,192 @@ body[data-active-section="marketplace"] .bottom-nav {
   color: #7fe1af;
   background: rgba(0, 240, 118, 0.08);
   border: 1px solid rgba(0, 240, 118, 0.2);
+}
+
+/* ==========================================================================
+   R1: GLOW-OFF DEFAULT, #0a0f0d SURFACE HIERARCHY & STRICT Z-INDEX CONTRACT
+   ========================================================================== */
+html:not(.nex-glow-enabled) {
+  --neon-glow-sm: none !important;
+  --neon-glow-md: none !important;
+  --neon-glow-lg: none !important;
+  --theme-glow-sm: none !important;
+  --theme-glow-md: none !important;
+  --shadow-glow: none !important;
+  --shadow-glow-cyan: none !important;
+  --shadow-cyan-glow: none !important;
+  --accent-primary-glow: transparent !important;
+  --accent-secondary-glow: transparent !important;
+  --primary-glow: transparent !important;
+}
+
+/* Suppress decorative neon box-shadows, text-shadows & drop-shadows when glow is OFF */
+html:not(.nex-glow-enabled) .top-header,
+html:not(.nex-glow-enabled) .bottom-nav,
+html:not(.nex-glow-enabled) .nav-item.active,
+html:not(.nex-glow-enabled) .nav-item.active .nav-icon-wrapper,
+html:not(.nex-glow-enabled) .nav-status-beacon,
+html:not(.nex-glow-enabled) .nav-pill-badge,
+html:not(.nex-glow-enabled) .header-icon-btn,
+html:not(.nex-glow-enabled) .chat-item.active,
+html:not(.nex-glow-enabled) .nex-msg-bubble,
+html:not(.nex-glow-enabled) .message-bubble,
+html:not(.nex-glow-enabled) .group-msg-bubble,
+html:not(.nex-glow-enabled) .nex-online-pulse,
+html:not(.nex-glow-enabled) .chat-online-beacon,
+html:not(.nex-glow-enabled) .cyber-streak-btn,
+html:not(.nex-glow-enabled) .cyber-suite-hub-btn,
+html:not(.nex-glow-enabled) .sheet-icon-box,
+html:not(.nex-glow-enabled) .filter-tab,
+html:not(.nex-glow-enabled) .filter-tab.active,
+html:not(.nex-glow-enabled) .chronex-ai-fab,
+html:not(.nex-glow-enabled) .top-cams-hero-btn,
+html:not(.nex-glow-enabled) .nex-dev-forge-badge,
+html:not(.nex-glow-enabled) .feed-tab-btn.active,
+html:not(.nex-glow-enabled) [class*="btn-"] {
+  text-shadow: none !important;
+}
+
+html:not(.nex-glow-enabled) .top-header {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
+  border-bottom-color: var(--nex-theme-border, rgba(255, 255, 255, 0.08)) !important;
+}
+
+html:not(.nex-glow-enabled) .bottom-nav {
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35) !important;
+  border-top-color: var(--nex-theme-border, rgba(255, 255, 255, 0.08)) !important;
+}
+
+html:not(.nex-glow-enabled) .nav-item.active,
+html:not(.nex-glow-enabled) .nav-item.active .nav-icon-wrapper:not(.super-app-icon-wrapper),
+html:not(.nex-glow-enabled) .nav-status-beacon,
+html:not(.nex-glow-enabled) .nav-pill-badge,
+html:not(.nex-glow-enabled) .header-icon-btn,
+html:not(.nex-glow-enabled) .chat-item.active,
+html:not(.nex-glow-enabled) .nex-online-pulse,
+html:not(.nex-glow-enabled) .chat-online-beacon,
+html:not(.nex-glow-enabled) .cyber-streak-btn,
+html:not(.nex-glow-enabled) .cyber-suite-hub-btn,
+html:not(.nex-glow-enabled) .filter-tab,
+html:not(.nex-glow-enabled) .filter-tab.active,
+html:not(.nex-glow-enabled) .top-cams-hero-btn,
+html:not(.nex-glow-enabled) .nex-dev-forge-badge,
+html:not(.nex-glow-enabled) .announcements-live-beacon .beacon-dot,
+html:not(.nex-glow-enabled) .status-dot::before,
+html:not(.nex-glow-enabled) .status-online-dot,
+html:not(.nex-glow-enabled) .search-status-dot.status-online,
+html:not(.nex-glow-enabled) .header-avatar-online-dot,
+html:not(.nex-glow-enabled) .live-vc-dot,
+html:not(.nex-glow-enabled) .live-vc-active-beacon,
+html:not(.nex-glow-enabled) .neural-live-dot,
+html:not(.nex-glow-enabled) .radar-blip.peer,
+html:not(.nex-glow-enabled) .radar-center-origin,
+html:not(.nex-glow-enabled) .live-dot-pulse,
+html:not(.nex-glow-enabled) .podium-speaker.active-speaking .speaker-avatar,
+html:not(.nex-glow-enabled) .waveform-bar.active,
+html:not(.nex-glow-enabled) .settings-nav-tab.active,
+html:not(.nex-glow-enabled) .settings-input-group:focus-within,
+html:not(.nex-glow-enabled) .settings-avatar-edit-overlay,
+html:not(.nex-glow-enabled) .search-current-match,
+html:not(.nex-glow-enabled) .predictive-chip.is-correction,
+html:not(.nex-glow-enabled) .chronex-gc-toggle-btn,
+html:not(.nex-glow-enabled) .chronex-gc-brief-btn,
+html:not(.nex-glow-enabled) .chronex-slice-btn.active,
+html:not(.nex-glow-enabled) .chronex-hud-action-pill.highlight,
+html:not(.nex-glow-enabled) .ghost-header-toggle-btn,
+html:not(.nex-glow-enabled) .stegano-cover-card.active,
+html:not(.nex-glow-enabled) .escrow-step-dot.active,
+html:not(.nex-glow-enabled) .chronex-neural-dot,
+html:not(.nex-glow-enabled) #profileModalImg,
+html:not(.nex-glow-enabled) #nexOffGridMeshBanner .nex-mesh-dot,
+html:not(.nex-glow-enabled) #themeCardDark,
+html:not(.nex-glow-enabled) #themeCardLight,
+html:not(.nex-glow-enabled) #ghostVaultAuthSection,
+html:not(.nex-glow-enabled) #chatListNTemplatesBtn.active,
+html:not(.nex-glow-enabled) [class*="btn-"]:not(.mobile-fab):not(.whatsapp-chat-fab):not(.calls-fab):not(.send-btn):not(.fab-circle-btn):not(#translateActionBtn):not(#capsuleSealBtn):not(.chronex-voice-play-btn) {
+  box-shadow: none !important;
+}
+
+html:not(.nex-glow-enabled) .nex-msg-bubble,
+html:not(.nex-glow-enabled) .message-bubble,
+html:not(.nex-glow-enabled) .group-msg-bubble {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28) !important;
+}
+
+html:not(.nex-glow-enabled) .sheet-icon-box,
+html:not(.nex-glow-enabled) .mobile-fab,
+html:not(.nex-glow-enabled) .whatsapp-chat-fab,
+html:not(.nex-glow-enabled) .calls-fab,
+html:not(.nex-glow-enabled) .chronex-ai-fab,
+html:not(.nex-glow-enabled) .send-btn,
+html:not(.nex-glow-enabled) .fab-circle-btn,
+html:not(.nex-glow-enabled) .bottom-nav .super-app-icon-wrapper,
+html:not(.nex-glow-enabled) .chronex-voice-play-btn,
+html:not(.nex-glow-enabled) #translateActionBtn,
+html:not(.nex-glow-enabled) #capsuleSealBtn {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+}
+
+html:not(.nex-glow-enabled) .mobile-dropdown-menu,
+html:not(.nex-glow-enabled) .luxury-settings-suite,
+html:not(.nex-glow-enabled) .lightbox-stage img,
+html:not(.nex-glow-enabled) .nex-modal-card,
+html:not(.nex-glow-enabled) .upload-progress-content,
+html:not(.nex-glow-enabled) .peeker-shield-banner,
+html:not(.nex-glow-enabled) .spaces-modal-container,
+html:not(.nex-glow-enabled) .escrow-deal-card,
+html:not(.nex-glow-enabled) .live-vc-radar-stage,
+html:not(.nex-glow-enabled) #e2eeInspectorModal,
+html:not(.nex-glow-enabled) #e2eeInspectorModal > div,
+html:not(.nex-glow-enabled) #translationHubModal,
+html:not(.nex-glow-enabled) #translationHubModal .modal-content,
+html:not(.nex-glow-enabled) #timeCapsuleModal,
+html:not(.nex-glow-enabled) #timeCapsuleModal .modal-content {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5) !important;
+}
+
+html:not(.nex-glow-enabled) .header-icon-btn,
+html:not(.nex-glow-enabled) .cyber-streak-btn,
+html:not(.nex-glow-enabled) .cyber-suite-hub-btn {
+  border: 1px solid var(--nex-theme-border, rgba(255, 255, 255, 0.08)) !important;
+}
+
+html:not(.nex-glow-enabled) .nex-brand-title,
+html:not(.nex-glow-enabled) .nex-text,
+html:not(.nex-glow-enabled) .announcements-icon-accent,
+html:not(.nex-glow-enabled) .nex-email-verified-green i,
+html:not(.nex-glow-enabled) .tg-verified-badge,
+html:not(.nex-glow-enabled) .nex-verified-badge,
+html:not(.nex-glow-enabled) .tg-verified-badge.is-email-green i,
+html:not(.nex-glow-enabled) .msg-translate-btn,
+html:not(.nex-glow-enabled) .nex-msg-translate-btn,
+html:not(.nex-glow-enabled) .nex-dev-forge-badge .nex-dev-crest-svg {
+  filter: none !important;
+}
+
+/* Preserve Sticker Die-Cut Contrast Outline regardless of UI glow setting */
+body:not(.disable-sticker-diecut) .message-sticker-wrap:not(.is-spoiler-blurred) .message-sticker-img,
+body:not(.disable-sticker-diecut) .sticker-die-cut,
+body:not(.disable-sticker-diecut) .die-cut-enabled .message-sticker-img,
+body:not(.disable-sticker-diecut) .cyber-sticker-wrap.die-cut-enabled img,
+body:not(.disable-sticker-diecut) .cyber-sticker-wrap.die-cut-enabled video {
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.45)) !important;
+}
+
+/* Strict Z-Index Layering Hierarchy (SPEC §2.3) */
+.top-header {
+  z-index: 100 !important;
+}
+.bottom-nav {
+  z-index: 150 !important;
+}
+#nexEmbeddedRouteHost {
+  z-index: 35 !important;
+}
+@media (max-width: 899px) {
+  .chat-detail-view,
+  #chatDetailView,
+  .group-chat-container {
+    z-index: 250 !important;
+  }
 }

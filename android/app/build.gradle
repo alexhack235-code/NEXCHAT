@@ -3,16 +3,20 @@ apply plugin: 'com.android.application'
 android {
     namespace = "com.nexchat.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    ndkVersion = "28.2.13676358"
     buildFeatures {
         buildConfig = true
     }
     defaultConfig {
-        applicationId "com.nexchat.app"
+        applicationId "nexotech.nexapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.0.0-rc.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters "arm64-v8a"
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -31,7 +35,6 @@ android {
         }
         ultra {
             dimension "edition"
-            applicationIdSuffix ".ultra"
             versionNameSuffix "-ultra"
             buildConfigField "String", "NEXCHAT_EDITION", "\"ULTRA\""
             buildConfigField "int", "NEXCHAT_EDITION_LEVEL", "2"
@@ -40,7 +43,6 @@ android {
         }
         superEdition {
             dimension "edition"
-            applicationIdSuffix ".super"
             versionNameSuffix "-super"
             buildConfigField "String", "NEXCHAT_EDITION", "\"SUPER\""
             buildConfigField "int", "NEXCHAT_EDITION_LEVEL", "3"
@@ -48,10 +50,33 @@ android {
             buildConfigField "boolean", "NEXCHAT_SUPER_PRIVILEGES", "true"
         }
     }
+    signingConfigs {
+        release {
+            def propsFile = rootProject.file('keystore.properties')
+            if (propsFile.exists()) {
+                def props = new Properties()
+                propsFile.withInputStream { props.load(it) }
+                storeFile file(props['storeFile'])
+                storePassword props['storePassword']
+                keyAlias props['keyAlias']
+                keyPassword props['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
+            def propsFile = rootProject.file('keystore.properties')
+            if (propsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
         }
     }
 }

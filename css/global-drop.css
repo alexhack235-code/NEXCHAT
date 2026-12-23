@@ -4014,9 +4014,10 @@ body[data-active-section="global-drop"] .top-header.header-hidden {
     left: 0 !important;
     right: 0 !important;
     bottom: 0 !important;
-    width: 100vw !important;
+    width: 100% !important;
     height: 100vh !important;
     height: 100dvh !important;
+    box-sizing: border-box !important;
     z-index: 9500 !important;
     background: #000000 !important;
     padding: env(safe-area-inset-top, 14px) 16px env(safe-area-inset-bottom, 16px) 16px !important;

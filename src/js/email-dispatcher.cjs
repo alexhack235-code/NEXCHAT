@@ -10,15 +10,22 @@ const fs = require('fs');
 const path = require('path');
 
 // Configuration from environment variables or local fallback config
+// Supports two dedicated named Gmail accounts (NOT a failover pool):
+//   1. primary ('oyewoletodoroki@gmail.com') -> auth/reset, device alerts, offline digests
+//   2. nexchatlab ('nexchatlab@gmail.com')    -> badges, ban/suspension/spam warnings, Reels waitlist & launch
 const CONFIG = {
   GMAIL_USER: process.env.GMAIL_USER || '',
   GMAIL_APP_PASS: process.env.GMAIL_APP_PASSWORD || process.env.GMAIL_APP_PASS || '',
+  NEXCHAT_LAB_USER: process.env.NEXCHAT_LAB_GMAIL_USER || process.env.GMAIL_USER_LAB || process.env.GMAIL_USER_2 || '',
+  NEXCHAT_LAB_APP_PASS: process.env.NEXCHAT_LAB_APP_PASSWORD || process.env.GMAIL_APP_PASSWORD_LAB || process.env.GMAIL_APP_PASSWORD_2 || '',
   RESEND_API_KEY: process.env.RESEND_API_KEY || '',
+  RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev',
   FROM_NAME: 'NEXCHAT Sentinel',
+  LAB_FROM_NAME: 'NEXCHAT Official',
   APP_BASE_URL: process.env.APP_BASE_URL || 'https://nexchat-drab.vercel.app',
 };
 
-// Check for local email-config.json across standard paths, with reliable fallback credentials
+// Check for local email-config.json across standard paths
 const candidateConfigPaths = [
   path.join(__dirname, '..', '..', 'email-config.json'),
   path.join(process.cwd(), 'email-config.json'),
@@ -31,7 +38,10 @@ for (const cp of candidateConfigPaths) {
       const raw = JSON.parse(fs.readFileSync(cp, 'utf8'));
       if (raw.gmailUser) CONFIG.GMAIL_USER = raw.gmailUser;
       if (raw.gmailAppPassword) CONFIG.GMAIL_APP_PASS = raw.gmailAppPassword;
+      if (raw.nexchatLabUser) CONFIG.NEXCHAT_LAB_USER = raw.nexchatLabUser;
+      if (raw.nexchatLabAppPassword) CONFIG.NEXCHAT_LAB_APP_PASS = raw.nexchatLabAppPassword;
       if (raw.resendApiKey) CONFIG.RESEND_API_KEY = raw.resendApiKey;
+      if (raw.resendFromEmail) CONFIG.RESEND_FROM_EMAIL = raw.resendFromEmail;
       if (raw.appBaseUrl) CONFIG.APP_BASE_URL = raw.appBaseUrl;
       break;
     } catch (e) {
@@ -40,9 +50,49 @@ for (const cp of candidateConfigPaths) {
   }
 }
 
-// Guaranteed credentials fallback for production runtime (strictly from environment)
-if (!CONFIG.GMAIL_USER) CONFIG.GMAIL_USER = process.env.GMAIL_USER || '';
-if (!CONFIG.GMAIL_APP_PASS) CONFIG.GMAIL_APP_PASS = (process.env.GMAIL_APP_PASSWORD || process.env.GMAIL_APP_PASS || '').replace(/\s+/g, '');
+// Clean environment fallbacks & whitespace stripping
+CONFIG.GMAIL_USER = String(CONFIG.GMAIL_USER || process.env.GMAIL_USER || '').replace(/[\r\n\x00]/g, '').trim();
+CONFIG.GMAIL_APP_PASS = String(CONFIG.GMAIL_APP_PASS || process.env.GMAIL_APP_PASSWORD || process.env.GMAIL_APP_PASS || '').replace(/\s+/g, '');
+CONFIG.NEXCHAT_LAB_USER = String(CONFIG.NEXCHAT_LAB_USER || '').replace(/[\r\n\x00]/g, '').trim();
+CONFIG.NEXCHAT_LAB_APP_PASS = String(CONFIG.NEXCHAT_LAB_APP_PASS || '').replace(/\s+/g, '');
+
+/**
+ * Resolves explicit credentials for a named sender profile ('primary' or 'nexchatlab').
+ */
+function resolveSenderAccount(senderProfile = 'primary') {
+  const normalized = String(senderProfile || 'primary').toLowerCase().trim();
+  if (normalized === 'nexchatlab' || normalized === 'lab' || normalized === 'official') {
+    return {
+      profile: 'nexchatlab',
+      user: CONFIG.NEXCHAT_LAB_USER,
+      pass: CONFIG.NEXCHAT_LAB_APP_PASS,
+      fromName: CONFIG.LAB_FROM_NAME || 'NEXCHAT Official',
+    };
+  }
+  return {
+    profile: 'primary',
+    user: CONFIG.GMAIL_USER,
+    pass: CONFIG.GMAIL_APP_PASS,
+    fromName: CONFIG.FROM_NAME || 'NEXCHAT Sentinel',
+  };
+}
+
+/**
+ * Returns non-secret status metadata for health endpoints & admin diagnostics.
+ */
+function getEmailerHealthSummary() {
+  const primaryConfigured = Boolean(CONFIG.GMAIL_USER && CONFIG.GMAIL_APP_PASS);
+  const labConfigured = Boolean(CONFIG.NEXCHAT_LAB_USER && CONFIG.NEXCHAT_LAB_APP_PASS);
+  const resendConfigured = Boolean(CONFIG.RESEND_API_KEY);
+  return {
+    configured: primaryConfigured || labConfigured || resendConfigured,
+    dualSendersReady: primaryConfigured && labConfigured,
+    primarySender: primaryConfigured ? CONFIG.GMAIL_USER : null,
+    nexchatLabSender: labConfigured ? CONFIG.NEXCHAT_LAB_USER : null,
+    resendConfigured,
+    server: 'smtp.gmail.com:465',
+  };
+}
 
 /**
  * Resolves any relative or localhost URL into a globally reachable HTTPS URL (e.g. Vercel production)
@@ -136,50 +186,76 @@ if (fs.existsSync(localLogoPath)) {
 }
 
 /**
- * Formats a safe MIME payload with CRLF normalization and SMTP dot-stuffing.
+ * Generates clean plain-text fallback from HTML for multipart/alternative deliverability.
+ */
+function htmlToPlainText(html) {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<\/(p|div|tr|h[1-6]|li|br\s*\/?)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&bull;/gi, '•')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function wrapBase64(str) {
+  return Buffer.from(String(str || ''), 'utf8')
+    .toString('base64')
+    .replace(/(.{76})/g, '$1\r\n');
+}
+
+/**
+ * Formats an RFC-5322 compliant MIME payload (Date, Message-ID, multipart/alternative, dot-stuffing).
  */
 function buildMimePayload({ fromName, fromEmail, toEmail, subject, htmlContent, textContent }) {
   const safeFromName = String(fromName || 'NEXCHAT Sentinel').replace(/[\r\n\x00"]/g, '').trim();
-  const normalizeAndDotStuff = (raw) =>
-    String(raw || '')
-      .replace(/\r?\n/g, '\r\n')
-      .replace(/^\./gm, '..');
+  const safeSubject = String(subject || '').replace(/[\r\n\x00]/g, ' ').trim();
+  const rawHtml = String(htmlContent || '');
+  const rawText = textContent ? String(textContent) : htmlToPlainText(rawHtml);
 
-  const safeHtml = normalizeAndDotStuff(htmlContent);
-  const safeText = textContent ? normalizeAndDotStuff(textContent) : '';
   const altBoundary = `----=_Alt_NexChat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const relBoundary = `----=_Part_NexChat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const msgDomain = (String(fromEmail || '').split('@')[1] || 'gmail.com').replace(/[^a-zA-Z0-9.-]/g, '') || 'gmail.com';
+  const messageId = `<nex_${Date.now()}_${Math.random().toString(36).slice(2, 10)}@${msgDomain}>`;
+  const rfcDate = new Date().toUTCString();
 
-  const bodyPartLines = safeText
-    ? [
-        `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
-        '',
-        `--${altBoundary}`,
-        'Content-Type: text/plain; charset=UTF-8',
-        'Content-Transfer-Encoding: 8bit',
-        '',
-        safeText,
-        '',
-        `--${altBoundary}`,
-        'Content-Type: text/html; charset=UTF-8',
-        'Content-Transfer-Encoding: 8bit',
-        '',
-        safeHtml,
-        '',
-        `--${altBoundary}--`,
-      ]
-    : [
-        'Content-Type: text/html; charset=UTF-8',
-        'Content-Transfer-Encoding: 8bit',
-        '',
-        safeHtml,
-      ];
+  const bodyPartLines = [
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    '',
+    `--${altBoundary}`,
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(rawText),
+    '',
+    `--${altBoundary}`,
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapBase64(rawHtml),
+    '',
+    `--${altBoundary}--`,
+  ];
 
-  if (LOGO_BASE64) {
+  const usesInlineLogo = Boolean(LOGO_BASE64 && rawHtml.includes('cid:nexchat-logo'));
+
+  if (usesInlineLogo) {
     return [
+      `Date: ${rfcDate}`,
+      `Message-ID: ${messageId}`,
       `From: "${safeFromName}" <${fromEmail}>`,
+      `Reply-To: <${fromEmail}>`,
       `To: <${toEmail}>`,
-      `Subject: ${subject}`,
+      `Subject: ${safeSubject}`,
       'MIME-Version: 1.0',
       `Content-Type: multipart/related; boundary="${relBoundary}"`,
       '',
@@ -200,9 +276,12 @@ function buildMimePayload({ fromName, fromEmail, toEmail, subject, htmlContent, 
   }
 
   return [
+    `Date: ${rfcDate}`,
+    `Message-ID: ${messageId}`,
     `From: "${safeFromName}" <${fromEmail}>`,
+    `Reply-To: <${fromEmail}>`,
     `To: <${toEmail}>`,
-    `Subject: ${subject}`,
+    `Subject: ${safeSubject}`,
     'MIME-Version: 1.0',
     ...bodyPartLines,
     '\r\n.\r\n',
@@ -244,12 +323,14 @@ function attachSmtpReplyReader(socket, onReply) {
  * Outbound-only SMTP client supporting direct TLS (465) and STARTTLS (587).
  * Never opens listening sockets or binds local ports.
  */
-function sendSmtpSession({ mode, to, subject, htmlContent, textContent = '', timeoutMs = 12000 }) {
+function sendSmtpSession({ mode, to, subject, htmlContent, textContent = '', timeoutMs = 12000, senderProfile = 'primary' }) {
   return new Promise((resolve, reject) => {
-    const cleanUser = String(CONFIG.GMAIL_USER || '').replace(/[\r\n\x00]/g, '').trim();
-    const cleanPass = String(CONFIG.GMAIL_APP_PASS || '').replace(/\s+/g, '');
+    const resolvedSender = resolveSenderAccount(senderProfile);
+    const cleanUser = String(resolvedSender.user || '').replace(/[\r\n\x00]/g, '').trim();
+    const cleanPass = String(resolvedSender.pass || '').replace(/\s+/g, '');
+    const senderFromName = resolvedSender.fromName || CONFIG.FROM_NAME;
     if (!cleanUser || !cleanPass) {
-      return reject(new Error('GMAIL_USER or GMAIL_APP_PASSWORD is not configured.'));
+      return reject(new Error(`Sender profile "${resolvedSender.profile}" Gmail credentials are not configured.`));
     }
 
     const cleanTo = String(to || '').replace(/[\r\n\x00]/g, '').trim();
@@ -322,7 +403,7 @@ function sendSmtpSession({ mode, to, subject, htmlContent, textContent = '', tim
           step = 7;
         } else if (step === 7 && code === 354) {
           const emailData = buildMimePayload({
-            fromName: CONFIG.FROM_NAME,
+            fromName: senderFromName,
             fromEmail: cleanUser,
             toEmail: cleanTo,
             subject: cleanSubject,
@@ -336,7 +417,7 @@ function sendSmtpSession({ mode, to, subject, htmlContent, textContent = '', tim
             tlsSock.write('QUIT\r\n');
             tlsSock.end();
           } catch (_) {}
-          finishSuccess({ success: true, messageId: replyText.trim(), transport: mode });
+          finishSuccess({ success: true, messageId: replyText.trim(), transport: mode, fromEmail: cleanUser, senderProfile: resolvedSender.profile });
         }
       });
 
@@ -409,9 +490,10 @@ function sendSmtpSession({ mode, to, subject, htmlContent, textContent = '', tim
 }
 
 /**
- * Sends an email via pure native TLS SMTP (smtp.gmail.com:465) with automatic 587 STARTTLS fallback.
+ * Sends an email via pure native TLS SMTP (smtp.gmail.com:465) with automatic 587 STARTTLS fallback
+ * using the explicitly requested sender profile ('primary' or 'nexchatlab').
  */
-async function sendViaGmailSMTP(to, subject, htmlContent, textContent = '') {
+async function sendViaGmailSMTP(to, subject, htmlContent, textContent = '', senderProfile = 'primary') {
   try {
     return await sendSmtpSession({
       mode: 'tls465',
@@ -420,6 +502,7 @@ async function sendViaGmailSMTP(to, subject, htmlContent, textContent = '') {
       htmlContent,
       textContent,
       timeoutMs: 10000,
+      senderProfile,
     });
   } catch (err465) {
     // Do not retry bad credentials over 587
@@ -434,33 +517,35 @@ async function sendViaGmailSMTP(to, subject, htmlContent, textContent = '') {
       htmlContent,
       textContent,
       timeoutMs: 12000,
+      senderProfile,
     });
   }
 }
 
 /**
- * High-level email dispatcher with automatic fallback to local sandbox log
+ * High-level email dispatcher with explicit sender profile routing ('primary' or 'nexchatlab').
  */
-async function sendNotificationEmail({ to, subject, htmlContent, html, text }) {
+async function sendNotificationEmail({ to, subject, htmlContent, html, text, senderProfile = 'primary' }) {
   const cleanTo = String(to || '').replace(/[\r\n\x00]/g, '').trim();
   const cleanSubject = String(subject || '').replace(/[\r\n\x00]/g, '').trim();
   const resolvedHtml = String(htmlContent || html || '');
   const resolvedText = typeof text === 'string' ? text : '';
+  const sender = resolveSenderAccount(senderProfile);
 
   if (!cleanTo || !/^[^\s<>()[\]\\,;:"@]+@[^\s<>()[\]\\,;:"@]+\.[^\s<>()[\]\\,;:"@]+$/.test(cleanTo)) {
     throw new Error('Invalid recipient email address');
   }
-  console.log(`[EMAIL DISPATCHER] Dispatching alert to: ${cleanTo} | Subject: "${cleanSubject}"`);
+  console.log(`[EMAIL DISPATCHER] Dispatching alert via [${sender.profile}:${sender.user || 'unconfigured'}] to: ${cleanTo} | Subject: "${cleanSubject}"`);
 
-  // 1. Try Gmail SMTP if configured (465 TLS -> 587 STARTTLS fallback)
-  if (CONFIG.GMAIL_USER && CONFIG.GMAIL_APP_PASS) {
+  // 1. Send via assigned Gmail SMTP account (465 TLS -> 587 STARTTLS on same host)
+  if (sender.user && sender.pass) {
     try {
-      const res = await sendViaGmailSMTP(cleanTo, cleanSubject, resolvedHtml, resolvedText);
+      const res = await sendViaGmailSMTP(cleanTo, cleanSubject, resolvedHtml, resolvedText, sender.profile);
       const provider = res.transport === 'starttls587' ? 'gmail_smtp_starttls' : 'gmail_smtp';
-      console.log(`[EMAIL DISPATCHER] Successfully sent via ${provider} to: ${cleanTo}`);
-      return { success: true, provider, details: res };
+      console.log(`[EMAIL DISPATCHER] Successfully sent via ${provider} (${sender.user}) to: ${cleanTo}`);
+      return { success: true, provider, senderEmail: sender.user, senderProfile: sender.profile, details: res };
     } catch (err) {
-      console.error(`[EMAIL DISPATCHER] Gmail SMTP attempt failed:`, err.message);
+      console.error(`[EMAIL DISPATCHER] Gmail SMTP (${sender.user}) attempt failed:`, err.message);
     }
   }
 
@@ -468,7 +553,7 @@ async function sendNotificationEmail({ to, subject, htmlContent, html, text }) {
   if (CONFIG.RESEND_API_KEY && typeof fetch !== 'undefined') {
     try {
       const resendBody = {
-        from: `${CONFIG.FROM_NAME} <onboarding@resend.dev>`,
+        from: `${sender.fromName} <${CONFIG.RESEND_FROM_EMAIL || 'onboarding@resend.dev'}>`,
         to: [cleanTo],
         subject: cleanSubject,
         html: resolvedHtml,
@@ -486,7 +571,7 @@ async function sendNotificationEmail({ to, subject, htmlContent, html, text }) {
       const data = await resp.json();
       if (resp.ok) {
         console.log(`[EMAIL DISPATCHER] Successfully sent via Resend API to: ${cleanTo}`);
-        return { success: true, provider: 'resend', details: data };
+        return { success: true, provider: 'resend', senderProfile: sender.profile, details: data };
       }
       console.error(`[EMAIL DISPATCHER] Resend API returned HTTP ${resp.status}`);
     } catch (err) {
@@ -496,654 +581,530 @@ async function sendNotificationEmail({ to, subject, htmlContent, html, text }) {
 
   // 3. Fallback: Local Sandbox Dev Logger (guarantees zero app crash and instant visibility)
   console.log(`========================================================================`);
-  console.log(`[SANDBOX EMAIL SIMULATOR] Email queued for: ${cleanTo}`);
+  console.log(`[SANDBOX EMAIL SIMULATOR] (${sender.profile}) Email queued for: ${cleanTo}`);
   console.log(`SUBJECT: ${cleanSubject}`);
   console.log(`------------------------------------------------------------------------`);
   console.log(`HTML BODY PREVIEW:\n${resolvedHtml.substring(0, 300)}...`);
-  console.log(`NOTE: To send REAL emails to Gmail inboxes, add your Gmail App Password to email-config.json`);
   console.log(`========================================================================`);
 
-  return { success: true, provider: 'sandbox_simulator', simulated: true };
+  return { success: true, provider: 'sandbox_simulator', senderProfile: sender.profile, simulated: true };
 }
 
-// 
-// HIGH-FIDELITY CYBERPUNK HTML EMAIL TEMPLATES
-// 
+//
+// CLEAN ENTERPRISE HTML EMAIL TEMPLATES (ZERO GLOWS, VERTICAL BAR SEPARATOR, INLINE SINGLE-LINE)
+//
 
 /**
- * Enterprise-Grade Password Reset & Cryptographic Key Recovery Email
+ * Shared clean dark-slate layout builder used across all NEXCHAT emails.
+ */
+function renderNexchatEmail({
+  title = 'NEXCHAT Notification',
+  eyebrow = 'NEXCHAT Official | Notification',
+  heading = '',
+  subtitle = '',
+  greetingName = '',
+  introHtml = '',
+  highlightLabel = '',
+  highlightValue = '',
+  highlightSub = '',
+  rows = [],
+  calloutHtml = '',
+  calloutTone = 'neutral',
+  ctaText = '',
+  ctaUrl = '',
+  accentColor = '#16a34a',
+  footerText = 'NEXCHAT Official | nexchatlab@gmail.com',
+}) {
+  const safeTitle = escapeHtml(String(title));
+  const safeEyebrow = escapeHtml(String(eyebrow));
+  const safeHeading = escapeHtml(String(heading || title));
+  const safeSubtitle = subtitle ? escapeHtml(String(subtitle)) : '';
+  const safeGreeting = greetingName ? escapeHtml(String(greetingName)) : '';
+
+  const rowsHtml = Array.isArray(rows) && rows.length
+    ? `
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width: 100%; background-color: #0d1117; border: 1px solid #262c36; border-radius: 8px; margin: 18px 0; border-collapse: separate;">
+        ${rows.map((row, idx) => {
+          const borderStyle = idx < rows.length - 1 ? 'border-bottom: 1px solid #21262d;' : '';
+          const valColor = row.color || '#f0f6fc';
+          return `
+            <tr>
+              <td style="padding: 11px 16px; font-size: 12.5px; color: #8b949e; text-align: left; vertical-align: middle; ${borderStyle}">${escapeHtml(String(row.label || ''))}</td>
+              <td style="padding: 11px 16px; font-size: 12.5px; color: ${valColor}; font-weight: 600; text-align: right; vertical-align: middle; word-break: break-word; ${borderStyle}">${escapeHtml(String(row.value || ''))}</td>
+            </tr>
+          `;
+        }).join('')}
+      </table>
+    `
+    : '';
+
+  const highlightHtml = highlightValue
+    ? `
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width: 100%; background-color: #0d1117; border: 1px solid #262c36; border-radius: 8px; margin: 18px 0;">
+        <tr>
+          <td style="padding: 18px 16px; text-align: center;">
+            ${highlightLabel ? `<div style="font-size: 11px; font-weight: 600; letter-spacing: 0.6px; color: #8b949e; text-transform: uppercase; margin-bottom: 6px;">${escapeHtml(String(highlightLabel))}</div>` : ''}
+            <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 24px; font-weight: 700; letter-spacing: 2px; color: #f0f6fc;">${escapeHtml(String(highlightValue))}</div>
+            ${highlightSub ? `<div style="font-size: 12px; color: #8b949e; margin-top: 6px;">${escapeHtml(String(highlightSub))}</div>` : ''}
+          </td>
+        </tr>
+      </table>
+    `
+    : '';
+
+  const calloutBorder = calloutTone === 'danger' ? '#dc2626' : (calloutTone === 'warning' ? '#d97706' : accentColor);
+  const calloutBg = calloutTone === 'danger' ? '#1c1216' : (calloutTone === 'warning' ? '#1c1912' : '#111821');
+  const calloutBlock = calloutHtml
+    ? `
+      <div style="width: 100%; box-sizing: border-box; background-color: ${calloutBg}; border-left: 3px solid ${calloutBorder}; border-radius: 6px; padding: 13px 16px; margin: 18px 0; font-size: 13px; color: #c9d1d9; line-height: 1.55;">
+        ${calloutHtml}
+      </div>
+    `
+    : '';
+
+  const ctaBlock = (ctaText && ctaUrl)
+    ? `
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width: 100%; margin: 22px 0 6px;">
+        <tr>
+          <td align="left">
+            <a href="${ctaUrl}" target="_blank" style="display: inline-block; background-color: ${accentColor}; color: #ffffff; text-decoration: none; font-size: 13.5px; font-weight: 600; padding: 12px 26px; border-radius: 8px;">
+              ${escapeHtml(String(ctaText))}
+            </a>
+          </td>
+        </tr>
+      </table>
+    `
+    : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${safeTitle}</title>
+</head>
+<body style="margin: 0; padding: 0; width: 100%; background-color: #0d1117; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif; color: #c9d1d9; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="width: 100%; margin: 0; padding: 0; background-color: #0d1117; border-collapse: collapse;">
+    <tr>
+      <td align="left" valign="top" style="padding: 8px 4px; width: 100%;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="width: 100%; margin: 0; background-color: #161b22; border: 1px solid #2b313b; border-top: 3px solid ${accentColor}; border-radius: 10px; border-collapse: separate; overflow: hidden;">
+          <tr>
+            <td style="padding: 20px 22px 16px; border-bottom: 1px solid #262c36; text-align: left;">
+              <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.2px; color: ${accentColor}; margin-bottom: 6px;">
+                ${safeEyebrow}
+              </div>
+              <h1 style="margin: 0; font-size: 19px; font-weight: 700; color: #f0f6fc; line-height: 1.3;">
+                ${safeHeading}
+              </h1>
+              ${safeSubtitle ? `<p style="margin: 5px 0 0; font-size: 13px; color: #8b949e; line-height: 1.45;">${safeSubtitle}</p>` : ''}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 22px; text-align: left;">
+              <div style="font-size: 14px; color: #d1d5db; line-height: 1.65;">
+                ${safeGreeting ? `<strong style="color: #f0f6fc;">Hello ${safeGreeting},</strong> ` : ''}${introHtml}
+              </div>
+              ${highlightHtml}
+              ${rowsHtml}
+              ${calloutBlock}
+              ${ctaBlock}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color: #11161c; padding: 14px 22px; border-top: 1px solid #262c36; text-align: left;">
+              <p style="margin: 0; font-size: 11.5px; color: #8b949e;">${escapeHtml(String(footerText))} &bull; 2027</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Password Reset Email
  */
 function createPasswordResetEmail({ username, resetUrl, token, ipAddress, expiresMinutes = 15 }) {
   const safeUsername = escapeHtml(String(username || 'User'));
-  const safeIp = escapeHtml(String(ipAddress || 'Verified Primary IP'));
-  const safeMinutes = Number.isFinite(Number(expiresMinutes)) ? Math.max(1, Math.min(120, Math.floor(Number(expiresMinutes)))) : 15;
   const rawPin = String(token || require('crypto').randomInt(100000, 1000000));
-  const pin = escapeHtml(rawPin);
+  const safeMinutes = Number.isFinite(Number(expiresMinutes)) ? Math.max(1, Math.min(120, Math.floor(Number(expiresMinutes)))) : 15;
   let directLink = '#';
-  if (resetUrl) {
-    if (isAllowedAppUrl(resetUrl)) {
-      const sep = resetUrl.includes('?') ? '&' : '?';
-      const candidate = resetUrl.includes('token=') ? resetUrl : `${resetUrl}${sep}token=${encodeURIComponent(rawPin)}`;
-      directLink = sanitizeUrl(resolvePublicUrl(candidate, `reset.html?token=${encodeURIComponent(rawPin)}`), true);
-    }
+  if (resetUrl && isAllowedAppUrl(resetUrl)) {
+    const sep = resetUrl.includes('?') ? '&' : '?';
+    const candidate = resetUrl.includes('token=') ? resetUrl : `${resetUrl}${sep}token=${encodeURIComponent(rawPin)}`;
+    directLink = sanitizeUrl(resolvePublicUrl(candidate, `reset.html?token=${encodeURIComponent(rawPin)}`), true);
   } else {
     directLink = sanitizeUrl(resolvePublicUrl(`reset.html?token=${encodeURIComponent(rawPin)}`, `reset.html?token=${encodeURIComponent(rawPin)}`), true);
   }
 
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>NEXCHAT Security Key Recovery</title>
-    </head>
-    <body style="margin: 0; padding: 24px 12px; background-color: #03060d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; margin: 0 auto; background-color: #070c18; border-radius: 18px; border: 1px solid rgba(0, 240, 118, 0.35); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.8), 0 0 24px rgba(0, 240, 118, 0.15); overflow: hidden;">
-        
-        <!-- Header Banner with Neon Glow -->
-        <tr>
-          <td style="background: linear-gradient(135deg, rgba(6, 14, 28, 0.98), rgba(10, 22, 45, 0.95)); padding: 28px 32px; border-bottom: 1px solid rgba(0, 240, 118, 0.25);">
-            <table width="100%" border="0" cellpadding="0" cellspacing="0">
-              <tr>
-                <td>
-                  <span style="display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #00f076; text-transform: uppercase; background: rgba(0, 240, 118, 0.1); border: 1px solid rgba(0, 240, 118, 0.35); padding: 4px 12px; border-radius: 9999px; margin-bottom: 10px;">
-                    CONFIDENTIAL &bull; SINGLE-USE RECOVERY
-                  </span>
-                  <h1 style="margin: 6px 0 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;">
-                    NEXCHAT <span style="color: #00d4ff;">//</span> KEY VAULT
-                  </h1>
-                  <p style="margin: 6px 0 0; color: #94a3b8; font-size: 13px;">
-                    Encrypted Master Password &amp; Session Reset Authorization
-                  </p>
-                </td>
-                <td align="right" valign="top">
-                  <img src="cid:nexchat-logo" alt="NEXCHAT Logo" width="48" height="48" style="border-radius: 12px; border: 1.5px solid #00f076; box-shadow: 0 0 14px rgba(0, 240, 118, 0.4); display: block;" onerror="this.src='https://raw.githubusercontent.com/alexhack235-code/NEXCHAT/main/logo.jpg'" />
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Main Content Area -->
-        <tr>
-          <td style="padding: 32px 32px 24px;">
-            <p style="margin: 0 0 16px; font-size: 16px; color: #f8fafc; font-weight: 600;">
-              Hello <span style="color: #00f076;">${safeUsername}</span>,
-            </p>
-            <p style="margin: 0 0 20px; font-size: 14px; color: #cbd5e1; line-height: 1.65;">
-              A formal request has been received to reset the master access credentials for your NEXCHAT cryptographic account. If you initiated this request, please use the secure authorization details below.
-            </p>
-
-            <!-- 6-Digit One-Time PIN Container -->
-            <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 24px 0;">
-              <tr>
-                <td align="center" style="background: rgba(12, 19, 38, 0.9); border: 1.5px dashed rgba(0, 212, 255, 0.5); border-radius: 14px; padding: 22px 16px;">
-                  <span style="font-size: 11px; font-weight: 700; color: #94a3b8; letter-spacing: 1.5px; text-transform: uppercase;">
-                    ONE-TIME VERIFICATION PIN
-                  </span>
-                  <div style="font-family: 'Courier New', Courier, monospace; font-size: 34px; font-weight: 800; letter-spacing: 10px; color: #00f076; margin: 10px 0 6px; text-shadow: 0 0 14px rgba(0, 240, 118, 0.5);">
-                    ${pin}
-                  </div>
-                  <span style="font-size: 12px; color: #64748b;">
-                    Expires in <strong style="color: #e2e8f0;">${safeMinutes} minutes</strong> &bull; Single-use only
-                  </span>
-                </td>
-              </tr>
-            </table>
-
-            <!-- Primary 1-Click Action Button Routing Directly to reset.html -->
-            <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 24px 0;">
-              <tr>
-                <td align="center">
-                  <a href="${directLink}" target="_blank" style="display: inline-block; background: linear-gradient(135deg, #00f076 0%, #00d4ff 100%); color: #050811; text-decoration: none; font-size: 14px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; padding: 15px 36px; border-radius: 9999px; box-shadow: 0 6px 20px rgba(0, 240, 118, 0.4);">
-                    RESET ENCRYPTED CREDENTIALS &rarr;
-                  </a>
-                </td>
-              </tr>
-            </table>
-
-            <!-- Security Audit & Telemetry Card -->
-            <div style="background: rgba(8, 14, 28, 0.75); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 18px 20px; margin: 26px 0 20px;">
-              <span style="font-size: 10px; font-weight: 800; color: #00d4ff; letter-spacing: 1.5px; text-transform: uppercase; display: block; margin-bottom: 10px;">
-                SECURITY AUDIT TELEMETRY
-              </span>
-              <table width="100%" border="0" cellpadding="0" cellspacing="0" style="font-size: 12.5px; color: #cbd5e1;">
-                <tr>
-                  <td style="padding: 4px 0; color: #64748b;">Request Source:</td>
-                  <td style="padding: 4px 0; color: #f8fafc; font-weight: 600; text-align: right;">NEXCHAT Recovery Gateway</td>
-                </tr>
-                <tr>
-                  <td style="padding: 4px 0; color: #64748b;">Client IP Address:</td>
-                  <td style="padding: 4px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${safeIp}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 4px 0; color: #64748b;">Timestamp (UTC):</td>
-                  <td style="padding: 4px 0; color: #f8fafc; text-align: right;">${new Date().toUTCString()}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 4px 0; color: #64748b;">Cryptographic Enclave:</td>
-                  <td style="padding: 4px 0; color: #00d4ff; text-align: right;">AES-256-GCM / SHA-256</td>
-                </tr>
-              </table>
-            </div>
-
-            <!-- Direct URL Fallback -->
-            <p style="margin: 20px 0 6px; font-size: 12px; color: #64748b; line-height: 1.5;">
-              Button not working? Copy and paste this secure link directly into your browser:
-            </p>
-            <div style="background: rgba(4, 7, 16, 0.8); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 10px 14px; word-break: break-all; font-family: monospace; font-size: 11px; color: #00d4ff;">
-              ${directLink}
-            </div>
-
-            <!-- Security Warning Advisory -->
-            <div style="border-left: 3px solid #fe2c55; background: rgba(254, 44, 85, 0.08); border-radius: 4px; padding: 12px 16px; margin-top: 24px;">
-              <p style="margin: 0; font-size: 12.5px; color: #fda4af; line-height: 1.5;">
-                <strong>Did not request this password reset?</strong> Your account is completely safe. No changes can occur without this email token. If you suspect unauthorized activity, please review your active sessions in Settings &rarr; Linked Devices immediately.
-              </p>
-            </div>
-          </td>
-        </tr>
-
-        <!-- Footer -->
-        <tr>
-          <td style="background-color: #040710; padding: 22px 32px; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center;">
-            <p style="margin: 0 0 6px; font-size: 11.5px; color: #64748b;">
-              This is an automated cryptographic security transmission from <strong>NEXCHAT Sentinel</strong>.
-            </p>
-            <p style="margin: 0; font-size: 10.5px; color: #475569;">
-              NEXO-TECH Security Enclave &bull; Zero-Trust Architecture &bull; All Rights Reserved 2026
-            </p>
-          </td>
-        </tr>
-      </table>
-    </body>
-    </html>
-  `;
+  return renderNexchatEmail({
+    title: 'NEXCHAT Password Recovery',
+    eyebrow: 'NEXCHAT Security | Account Recovery',
+    heading: 'Reset Your Password',
+    subtitle: 'Use the one-time code below to regain access to your account',
+    greetingName: username || 'User',
+    introHtml: `we received a request to reset the password for your NEXCHAT account (<strong>${safeUsername}</strong>). Enter the 6-digit code below on the reset screen, or click Reset Password to continue right away.`,
+    highlightLabel: 'One-Time Verification Code',
+    highlightValue: rawPin,
+    highlightSub: `This code expires in ${safeMinutes} minutes and can only be used once`,
+    rows: [
+      { label: 'Service', value: 'NEXCHAT Account Recovery' },
+      { label: 'Request IP', value: String(ipAddress || 'Verified Session') },
+      { label: 'Requested At', value: new Date().toUTCString() },
+    ],
+    calloutHtml: 'If you did not ask to reset your password, no further action is needed. Your account remains safe and nobody can change your login without this code.',
+    ctaText: 'Reset Password',
+    ctaUrl: directLink,
+    accentColor: '#2563eb',
+    footerText: 'NEXCHAT Security | oyewoletodoroki@gmail.com',
+  });
 }
 
 /**
- * Enterprise-Grade Device Link Security Alert Email
+ * Device Link Security Alert Email
  */
 function createDeviceLinkEmail({ username, deviceType, browser, os, ipAddress, revokeUrl }) {
-  const safeUsername = escapeHtml(String(username || 'User'));
-  const safeDeviceType = escapeHtml(String(deviceType || 'Desktop Client'));
-  const safeBrowser = escapeHtml(String(browser || 'Web Browser'));
-  const safeOs = escapeHtml(String(os || 'Operating System'));
-  const safeIp = escapeHtml(String(ipAddress || 'Verified IP'));
   const killUrl = sanitizeUrl(resolvePublicUrl(revokeUrl, 'chat.html?action=manage_devices'), Boolean(revokeUrl));
-
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>NEXCHAT Security Alert: New Device Linked</title>
-    </head>
-    <body style="margin: 0; padding: 24px 12px; background-color: #03060d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; margin: 0 auto; background-color: #070c18; border-radius: 18px; border: 1px solid rgba(254, 44, 85, 0.4); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.8), 0 0 24px rgba(254, 44, 85, 0.15); overflow: hidden;">
-        
-        <!-- Red Alert Header -->
-        <tr>
-          <td style="background: linear-gradient(135deg, rgba(30, 8, 16, 0.98), rgba(12, 19, 35, 0.95)); padding: 28px 32px; border-bottom: 1px solid rgba(254, 44, 85, 0.3);">
-            <table width="100%" border="0" cellpadding="0" cellspacing="0">
-              <tr>
-                <td>
-                  <span style="display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #fe2c55; text-transform: uppercase; background: rgba(254, 44, 85, 0.12); border: 1px solid rgba(254, 44, 85, 0.4); padding: 4px 12px; border-radius: 9999px; margin-bottom: 10px;">
-                    SECURITY ALERT &bull; NEW DEVICE PAIRED
-                  </span>
-                  <h1 style="margin: 6px 0 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;">
-                    NEXCHAT <span style="color: #fe2c55;">//</span> DEVICE SENTINEL
-                  </h1>
-                  <p style="margin: 6px 0 0; color: #94a3b8; font-size: 13px;">
-                    A secondary client has been authorized to access your encrypted chats
-                  </p>
-                </td>
-                <td align="right" valign="top">
-                  <table border="0" cellpadding="0" cellspacing="0">
-                    <tr>
-                      <td style="padding-right: 10px;" valign="middle">
-                        <img src="cid:nexchat-logo" alt="NEXCHAT Logo" width="44" height="44" style="border-radius: 12px; border: 1.5px solid #fe2c55; box-shadow: 0 0 14px rgba(254, 44, 85, 0.4); display: block;" onerror="this.src='https://raw.githubusercontent.com/alexhack235-code/NEXCHAT/main/logo.jpg'" />
-                      </td>
-                      <td valign="middle">
-                        <div style="width: 44px; height: 44px; border-radius: 12px; background: rgba(254, 44, 85, 0.15); border: 1px solid #fe2c55; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 44px; font-family: monospace; font-size: 11px; font-weight: 800; color: #fe2c55;">
-                          [SEC]
-                        </div>
-                      </td>
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Content -->
-        <tr>
-          <td style="padding: 32px 32px 24px;">
-            <p style="margin: 0 0 16px; font-size: 16px; color: #f8fafc; font-weight: 600;">
-              Hello <strong style="color: #00d4ff;">${safeUsername}</strong>,
-            </p>
-            <p style="margin: 0 0 20px; font-size: 14px; color: #cbd5e1; line-height: 1.65;">
-              A new device was successfully paired via the QR Code pairing protocol and granted access to your active conversations.
-            </p>
-
-            <!-- Device Specifications Card -->
-            <div style="background: rgba(12, 19, 38, 0.85); border: 1px solid rgba(0, 212, 255, 0.3); border-radius: 14px; padding: 20px; margin: 22px 0;">
-              <span style="font-size: 10px; font-weight: 800; color: #00d4ff; letter-spacing: 1.5px; text-transform: uppercase; display: block; margin-bottom: 12px;">
-                CONNECTED DEVICE TELEMETRY
-              </span>
-              <table width="100%" border="0" cellpadding="0" cellspacing="0" style="font-size: 13px; color: #cbd5e1;">
-                <tr>
-                  <td style="padding: 6px 0; color: #64748b;">Device Category:</td>
-                  <td style="padding: 6px 0; color: #00d4ff; font-weight: 700; text-align: right;">${safeDeviceType}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #64748b;">Browser &amp; OS:</td>
-                  <td style="padding: 6px 0; color: #f8fafc; font-weight: 600; text-align: right;">${safeBrowser} on ${safeOs}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #64748b;">Network IP Address:</td>
-                  <td style="padding: 6px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${safeIp}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #64748b;">Pairing Timestamp:</td>
-                  <td style="padding: 6px 0; color: #f8fafc; text-align: right;">${new Date().toUTCString()}</td>
-                </tr>
-              </table>
-            </div>
-
-            <!-- Emergency Kill Switch Button -->
-            <p style="margin: 0 0 16px; font-size: 13.5px; color: #fda4af; line-height: 1.5;">
-              If you did not pair this device, someone else may have scanned your QR code. Terminate this session immediately:
-            </p>
-            <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 20px 0 28px;">
-              <tr>
-                <td align="center">
-                  <a href="${killUrl}" target="_blank" style="display: inline-block; background: #fe2c55; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; padding: 15px 36px; border-radius: 9999px; box-shadow: 0 6px 20px rgba(254, 44, 85, 0.4);">
-                    TERMINATE THIS SESSION NOW &rarr;
-                  </a>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Footer -->
-        <tr>
-          <td style="background-color: #040710; padding: 22px 32px; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center;">
-            <p style="margin: 0; font-size: 11px; color: #64748b;">
-              NEXCHAT End-to-End Cryptographic Enclave &bull; Automated Hardware Sentinel
-            </p>
-          </td>
-        </tr>
-      </table>
-    </body>
-    </html>
-  `;
+  return renderNexchatEmail({
+    title: 'New Device Paired',
+    eyebrow: 'NEXCHAT Security | Device Alert',
+    heading: 'New Linked Device Detected',
+    subtitle: 'A new phone, tablet, or browser signed into your account',
+    greetingName: username || 'User',
+    introHtml: 'a new device was recently linked to your NEXCHAT account. If this was you, you do not need to do anything. If something looks unfamiliar, review your linked devices right away and remove unknown sessions.',
+    rows: [
+      { label: 'Device', value: String(deviceType || 'Desktop Client') },
+      { label: 'Browser & OS', value: `${browser || 'Web Browser'} on ${os || 'OS'}` },
+      { label: 'IP Address', value: String(ipAddress || 'Verified IP') },
+      { label: 'Linked Time', value: new Date().toUTCString() },
+    ],
+    calloutHtml: 'Not you? Open Settings in NEXCHAT, go to Linked Devices, and remove this device immediately to protect your chats.',
+    calloutTone: 'danger',
+    ctaText: 'Review Linked Devices',
+    ctaUrl: killUrl,
+    accentColor: '#dc2626',
+    footerText: 'NEXCHAT Security | oyewoletodoroki@gmail.com',
+  });
 }
 
 /**
- * Enterprise-Grade Offline Message Digest Email
+ * Offline Message Alert Email
  */
 function createOfflineMessageEmail({ recipientName, senderName, messageSnippet, chatUrl }) {
-  const safeRecipientName = escapeHtml(String(recipientName || 'there'));
-  const safeSenderName = escapeHtml(String(senderName || 'A contact'));
-  const safeMessageSnippet = escapeHtml(String(messageSnippet || '[Encrypted Secure Attachment]'));
+  const safeSender = escapeHtml(String(senderName || 'A contact'));
+  const safeSnippet = escapeHtml(String(messageSnippet || 'You have an unread message waiting in NEXCHAT.'));
   const directChat = sanitizeUrl(resolvePublicUrl(chatUrl, 'chat.html'), Boolean(chatUrl));
 
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>NEXCHAT New Message</title>
-    </head>
-    <body style="margin: 0; padding: 24px 12px; background-color: #03060d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; margin: 0 auto; background-color: #070c18; border-radius: 18px; border: 1px solid rgba(0, 240, 118, 0.35); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.8), 0 0 24px rgba(0, 240, 118, 0.15); overflow: hidden;">
-        
-        <!-- Header -->
-        <tr>
-          <td style="background: linear-gradient(135deg, rgba(6, 14, 28, 0.98), rgba(10, 22, 45, 0.95)); padding: 28px 32px; border-bottom: 1px solid rgba(0, 240, 118, 0.25);">
-            <table width="100%" border="0" cellpadding="0" cellspacing="0">
-              <tr>
-                <td>
-                  <span style="display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #00f076; text-transform: uppercase; background: rgba(0, 240, 118, 0.1); border: 1px solid rgba(0, 240, 118, 0.35); padding: 4px 12px; border-radius: 9999px; margin-bottom: 10px;">
-                    ENCRYPTED DISPATCH &bull; UNREAD ACTIVITY
-                  </span>
-                  <h1 style="margin: 6px 0 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;">
-                    NEXCHAT <span style="color: #00d4ff;">//</span> CHAT RELAY
-                  </h1>
-                </td>
-                <td align="right" valign="top">
-                  <img src="cid:nexchat-logo" alt="NEXCHAT Logo" width="48" height="48" style="border-radius: 12px; border: 1.5px solid #00f076; box-shadow: 0 0 14px rgba(0, 240, 118, 0.4); display: block;" onerror="this.src='https://raw.githubusercontent.com/alexhack235-code/NEXCHAT/main/logo.jpg'" />
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Content -->
-        <tr>
-          <td style="padding: 32px 32px 24px;">
-            <p style="margin: 0 0 16px; font-size: 16px; color: #f8fafc; font-weight: 600;">
-              Hello <span style="color: #00f076;">${safeRecipientName}</span>,
-            </p>
-            <p style="margin: 0 0 20px; font-size: 14px; color: #cbd5e1; line-height: 1.65;">
-              <strong>${safeSenderName}</strong> sent you an encrypted message while your client was offline:
-            </p>
-
-            <div style="background: rgba(12, 19, 38, 0.9); border-left: 4px solid #00f076; border-radius: 6px; padding: 16px 20px; margin: 20px 0;">
-              <p style="margin: 0; font-size: 14.5px; color: #f1f5f9; font-style: italic; line-height: 1.6;">
-                "${safeMessageSnippet}"
-              </p>
-            </div>
-
-            <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 26px 0;">
-              <tr>
-                <td align="center">
-                  <a href="${directChat}" target="_blank" style="display: inline-block; background: linear-gradient(135deg, #00f076 0%, #00d4ff 100%); color: #050811; text-decoration: none; font-size: 14px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; padding: 15px 36px; border-radius: 9999px; box-shadow: 0 6px 20px rgba(0, 240, 118, 0.4);">
-                    OPEN ENCRYPTED CHAT &rarr;
-                  </a>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Footer -->
-        <tr>
-          <td style="background-color: #040710; padding: 22px 32px; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center;">
-            <p style="margin: 0; font-size: 11px; color: #64748b;">
-              NEXCHAT Cryptographic Vault &bull; Zero-Trust Notification Service
-            </p>
-          </td>
-        </tr>
-      </table>
-    </body>
-    </html>
-  `;
+  return renderNexchatEmail({
+    title: 'New Message on NEXCHAT',
+    eyebrow: 'NEXCHAT Messaging | Unread Message',
+    heading: 'You Have a New Message',
+    subtitle: 'Sent while you were away from the app',
+    greetingName: recipientName || 'there',
+    introHtml: `<strong>${safeSender}</strong> sent you a new message while your NEXCHAT app was offline. Open NEXCHAT on your device to read and reply securely.`,
+    calloutHtml: safeSnippet,
+    ctaText: 'Open NEXCHAT',
+    ctaUrl: directChat,
+    accentColor: '#16a34a',
+    footerText: 'NEXCHAT Messaging | oyewoletodoroki@gmail.com',
+  });
 }
 
 /**
- * Enterprise-Grade Extension Preview & Permission Consent Security Email
+ * Extension Consent Email
  */
-function createExtensionConsentEmail({ username, extensionName, extensionId, status, scopes, ipAddress, clientTime, revokeUrl }) {
-  const safeUsername = escapeHtml(String(username || 'User'));
+function createExtensionConsentEmail({ username, extensionName, status, scopes, ipAddress, clientTime, revokeUrl }) {
   const isApproved = (status === 'approved' || status === 'granted' || status === 'yes');
   const directUrl = sanitizeUrl(resolvePublicUrl(revokeUrl, 'chat.html?action=manage_extensions'), Boolean(revokeUrl));
-  const name = escapeHtml(String(extensionName || 'NEX-REELS (CamShot)'));
-  const safeIp = escapeHtml(String(ipAddress || 'Verified Primary IP'));
-  const safeTime = escapeHtml(String(clientTime || new Date().toUTCString()));
-  const defaultScopes = scopes && scopes.length ? scopes : [
-    'read:profile',
-    'write:media_vault',
-    'sync:chat_feed',
-    'security:telemetry'
-  ];
+  const cleanName = String(extensionName || 'NEXCHAT Module');
+  const scopeList = Array.isArray(scopes) && scopes.length ? scopes.join(', ') : 'read:profile, write:media_vault';
 
-  const primaryColor = isApproved ? '#00f076' : '#fe2c55';
-  const secondaryColor = isApproved ? '#00d4ff' : '#ff758c';
-  const statusBadge = isApproved ? 'ACCESS AUTHORIZED &bull; ACTIVE' : 'ACCESS DENIED &bull; BLOCKED';
-  const statusText = isApproved ? 'AUTHORIZED // ACTIVE' : 'BLOCKED // FORBIDDEN';
-  const statusIcon = isApproved ? '[APPROVED]' : '[BLOCKED]';
-  const headerGradient = isApproved 
-    ? 'linear-gradient(135deg, rgba(6, 24, 18, 0.98), rgba(8, 22, 45, 0.95))'
-    : 'linear-gradient(135deg, rgba(34, 8, 16, 0.98), rgba(20, 10, 28, 0.95))';
-  const borderColor = isApproved ? 'rgba(0, 240, 118, 0.35)' : 'rgba(254, 44, 85, 0.4)';
-  const glowColor = isApproved ? 'rgba(0, 240, 118, 0.15)' : 'rgba(254, 44, 85, 0.15)';
-
-  const scopesHtml = defaultScopes.map(scope => {
-    let scopeDesc = '';
-    if (scope === 'read:profile') scopeDesc = 'Read user identity, avatar, and verification badges';
-    else if (scope === 'write:media_vault') scopeDesc = 'Upload & save recorded clips to shared media storage';
-    else if (scope === 'sync:chat_feed') scopeDesc = 'Cross-post reels into active chat groups and contacts';
-    else if (scope === 'security:telemetry') scopeDesc = 'End-to-end cryptographic session telemetry';
-    else scopeDesc = 'Module ecosystem integration';
-
-    const checkIcon = isApproved ? '[OK]' : '[NO]';
-    const checkColor = isApproved ? '#00f076' : '#fe2c55';
-
-    const safeScope = escapeHtml(String(scope));
-    const safeScopeDesc = escapeHtml(scopeDesc);
-    return `
-      <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05);">
-        <td style="padding: 8px 0; vertical-align: top; width: 36px; color: ${checkColor}; font-family: monospace; font-weight: bold; font-size: 11px;">
-          ${checkIcon}
-        </td>
-        <td style="padding: 8px 0; vertical-align: top;">
-          <code style="background: rgba(255, 255, 255, 0.06); padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 11.5px; color: ${secondaryColor}; font-weight: 600;">${safeScope}</code>
-          <div style="font-size: 12px; color: #94a3b8; margin-top: 3px;">${safeScopeDesc}</div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>NEXCHAT Security: Extension Permission ${isApproved ? 'Granted' : 'Blocked'}</title>
-    </head>
-    <body style="margin: 0; padding: 24px 12px; background-color: #03060d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; margin: 0 auto; background-color: #070c18; border-radius: 18px; border: 1px solid ${borderColor}; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.8), 0 0 24px ${glowColor}; overflow: hidden;">
-        
-        <!-- Header Banner with Neon Glow -->
-        <tr>
-          <td style="background: ${headerGradient}; padding: 28px 32px; border-bottom: 1px solid ${borderColor};">
-            <table width="100%" border="0" cellpadding="0" cellspacing="0">
-              <tr>
-                <td>
-                  <span style="display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 2px; color: ${primaryColor}; text-transform: uppercase; background: rgba(255, 255, 255, 0.08); border: 1px solid ${primaryColor}; padding: 4px 12px; border-radius: 9999px; margin-bottom: 10px;">
-                    ${statusBadge}
-                  </span>
-                  <h1 style="margin: 6px 0 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;">
-                    NEX-ECOSYSTEM <span style="color: ${secondaryColor};">//</span> PERMISSION HUB
-                  </h1>
-                  <p style="margin: 6px 0 0; color: #94a3b8; font-size: 13px;">
-                    Vercel-Style OAuth Extension Authorization Record
-                  </p>
-                </td>
-                <td align="right" valign="top">
-                  <table border="0" cellpadding="0" cellspacing="0">
-                    <tr>
-                      <td style="padding-right: 12px;" valign="middle">
-                        <img src="cid:nexchat-logo" alt="NEXCHAT Logo" width="46" height="46" style="border-radius: 12px; border: 1.5px solid ${primaryColor}; box-shadow: 0 0 14px ${glowColor}; display: block;" onerror="this.src='https://raw.githubusercontent.com/alexhack235-code/NEXCHAT/main/logo.jpg'" />
-                      </td>
-                      <td valign="middle">
-                        <div style="width: 46px; height: 46px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); border: 1.5px solid ${primaryColor}; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 46px; font-size: 22px;">
-                          ${statusIcon}
-                        </div>
-                      </td>
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- Main Content Area -->
-        <tr>
-          <td style="padding: 32px 32px 24px;">
-            <p style="margin: 0 0 16px; font-size: 16px; color: #f8fafc; font-weight: 600;">
-              Hello <span style="color: ${secondaryColor};">${safeUsername}</span>,
-            </p>
-            <p style="margin: 0 0 20px; font-size: 14px; color: #cbd5e1; line-height: 1.65;">
-              ${isApproved 
-                ? `You have explicitly <strong>AUTHORIZED</strong> the module <strong style="color: #ffffff;">${name}</strong> to access your NEXCHAT ecosystem account. The requested scopes have been bound to your secure session.`
-                : `You have explicitly <strong>DENIED &amp; BLOCKED</strong> the module <strong style="color: #ffffff;">${name}</strong> from accessing your NEXCHAT account. Zero user data, tokens, or media were exchanged.`}
-            </p>
-
-            <!-- Extension Details Card -->
-            <div style="background: rgba(12, 19, 38, 0.85); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; padding: 20px; margin: 22px 0;">
-              <span style="font-size: 10px; font-weight: 800; color: ${secondaryColor}; letter-spacing: 1.5px; text-transform: uppercase; display: block; margin-bottom: 12px;">
-                EXTENSION TELEMETRY &amp; PERMISSION AUDIT
-              </span>
-              <table width="100%" border="0" cellpadding="0" cellspacing="0" style="font-size: 13px; color: #cbd5e1;">
-                <tr>
-                  <td style="padding: 5px 0; color: #64748b;">Target Module:</td>
-                  <td style="padding: 5px 0; color: #f8fafc; font-weight: 700; text-align: right;">${name}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 5px 0; color: #64748b;">Provider / Vendor:</td>
-                  <td style="padding: 5px 0; color: #94a3b8; text-align: right;">NEXO-TECH Verified Enclave</td>
-                </tr>
-                <tr>
-                  <td style="padding: 5px 0; color: #64748b;">Consent Status:</td>
-                  <td style="padding: 5px 0; color: ${primaryColor}; font-weight: 800; text-align: right;">${statusText}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 5px 0; color: #64748b;">Client IP Address:</td>
-                  <td style="padding: 5px 0; color: #00f076; font-family: monospace; font-weight: 600; text-align: right;">${safeIp}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 5px 0; color: #64748b;">Authorization Timestamp:</td>
-                  <td style="padding: 5px 0; color: #f8fafc; text-align: right;">${safeTime}</td>
-                </tr>
-              </table>
-            </div>
-
-            <!-- Scopes Requested / Evaluated -->
-            <div style="background: rgba(8, 14, 28, 0.9); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 18px 20px; margin: 20px 0;">
-              <span style="font-size: 10.5px; font-weight: 800; color: #94a3b8; letter-spacing: 1.5px; text-transform: uppercase; display: block; margin-bottom: 10px;">
-                ${isApproved ? 'GRANTED ACCESS SCOPES' : 'BLOCKED / DENIED SCOPES'}
-              </span>
-              <table width="100%" border="0" cellpadding="0" cellspacing="0">
-                ${scopesHtml}
-              </table>
-            </div>
-
-            <!-- Direct 1-Click Management Action -->
-            <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 28px 0 20px;">
-              <tr>
-                <td align="center">
-                  <a href="${directUrl}" target="_blank" style="display: inline-block; background: ${isApproved ? 'linear-gradient(135deg, #00f076 0%, #00d4ff 100%)' : '#fe2c55'}; color: ${isApproved ? '#050811' : '#ffffff'}; text-decoration: none; font-size: 13.5px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; padding: 15px 36px; border-radius: 9999px; box-shadow: 0 6px 20px ${isApproved ? 'rgba(0, 240, 118, 0.4)' : 'rgba(254, 44, 85, 0.4)'};">
-                    ${isApproved ? 'MANAGE OR REVOKE ACCESS &rarr;' : 'REVIEW SECURITY SETTINGS &rarr;'}
-                  </a>
-                </td>
-              </tr>
-            </table>
-
-            <!-- Security Assurance Note -->
-            <p style="margin: 18px 0 0; font-size: 12px; color: #64748b; line-height: 1.5; text-align: center;">
-              You can modify or revoke extension access at any time from your NEXCHAT Settings &rarr; Ecosystem Hub.
-            </p>
-          </td>
-        </tr>
-
-        <!-- Footer -->
-        <tr>
-          <td style="background-color: #040710; padding: 22px 32px; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center;">
-            <p style="margin: 0 0 6px; font-size: 11px; color: #64748b;">
-              This is an automated cryptographic security transmission from <strong>NEX-ECOSYSTEM Sentinel</strong>.
-            </p>
-            <p style="margin: 0; font-size: 10px; color: #475569;">
-              NEXO-TECH OAuth Enclave &bull; Zero-Trust Authorization &bull; All Rights Reserved 2026
-            </p>
-          </td>
-        </tr>
-      </table>
-    </body>
-    </html>
-  `;
+  return renderNexchatEmail({
+    title: `Extension Access ${isApproved ? 'Approved' : 'Blocked'}`,
+    eyebrow: 'NEXCHAT Security | Permissions',
+    heading: isApproved ? 'Extension Access Approved' : 'Extension Access Blocked',
+    subtitle: `${cleanName}`,
+    greetingName: username || 'User',
+    introHtml: isApproved
+      ? `you allowed <strong>${escapeHtml(cleanName)}</strong> to connect to your NEXCHAT account. You can change or remove this permission anytime from Settings.`
+      : `an access request from <strong>${escapeHtml(cleanName)}</strong> was blocked. None of your account data or media was shared.`,
+    rows: [
+      { label: 'Extension', value: cleanName },
+      { label: 'Status', value: isApproved ? 'Approved' : 'Blocked', color: isApproved ? '#22c55e' : '#ef4444' },
+      { label: 'Permissions', value: scopeList },
+      { label: 'IP Address', value: String(ipAddress || 'Verified IP') },
+      { label: 'Time', value: String(clientTime || new Date().toUTCString()) },
+    ],
+    ctaText: isApproved ? 'Manage Permissions' : 'Review Security Settings',
+    ctaUrl: directUrl,
+    accentColor: isApproved ? '#16a34a' : '#dc2626',
+    footerText: 'NEXCHAT Security | oyewoletodoroki@gmail.com',
+  });
 }
 
 /**
- * AstroShift: Beyond Earth Early Access Whitelist Confirmation Email
+ * Early Access Reservation Email
  */
-function createEarlyAccessEmail({ email, queueNumber, gameTitle, registeredAt }) {
+function createEarlyAccessEmail({ email, queueNumber, gameTitle }) {
   const publicBase = (CONFIG.APP_BASE_URL || 'https://nexchat-drab.vercel.app').replace(/\/+$/, '');
-  const hubUrl = `${publicBase}/gaminghub.html`;
-  const safeEmail = escapeHtml(String(email || 'operative@nexchat.app'));
-  const safeHandle = escapeHtml(String(email || 'operative').split('@')[0]);
-  const safeQueueNumber = escapeHtml(String(queueNumber || '14,893'));
-  const safeGameTitle = escapeHtml(String(gameTitle || 'AstroShift: Beyond Earth'));
+  const safeEmail = escapeHtml(String(email || ''));
+  const safeGame = escapeHtml(String(gameTitle || 'AstroShift: Beyond Earth'));
+  return renderNexchatEmail({
+    title: 'Early Access Reservation Confirmed',
+    eyebrow: 'NEXCHAT | Early Access',
+    heading: 'Your Spot Is Reserved',
+    subtitle: String(gameTitle || 'AstroShift: Beyond Earth'),
+    greetingName: String(email || 'Member').split('@')[0],
+    introHtml: `your email <strong>${safeEmail}</strong> is confirmed on the early access list for <strong>${safeGame}</strong>. We will send another update as soon as your access wave opens.`,
+    highlightLabel: 'Queue Position',
+    highlightValue: `#${String(queueNumber || '001')}`,
+    highlightSub: 'Reserved for launch access',
+    ctaText: 'Open Gaming Hub',
+    ctaUrl: `${publicBase}/gaminghub.html`,
+    accentColor: '#2563eb',
+    footerText: 'NEXCHAT | oyewoletodoroki@gmail.com',
+  });
+}
 
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <title>AstroShift Early Access Reservation Confirmed</title>
-    </head>
-    <body style="margin: 0; padding: 24px 12px; background-color: #03060d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; margin: 0 auto; background-color: #070c18; border-radius: 18px; border: 1px solid rgba(0, 242, 255, 0.4); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.8), 0 0 24px rgba(0, 242, 255, 0.15); overflow: hidden;">
-        
-        <!-- Header -->
-        <tr>
-          <td style="background: linear-gradient(135deg, rgba(6, 20, 38, 0.98), rgba(12, 19, 35, 0.95)); padding: 28px 32px; border-bottom: 1px solid rgba(0, 242, 255, 0.3);">
-            <div style="font-family: monospace; font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #00f2ff; text-transform: uppercase; background: rgba(0, 242, 255, 0.12); border: 1px solid rgba(0, 242, 255, 0.4); padding: 4px 12px; border-radius: 9999px; margin-bottom: 10px; display: inline-block;">
-              EARLY ACCESS WHITELIST RESERVATION &bull; BATCH 1
-            </div>
-            <h1 style="margin: 6px 0 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;">
-              ASTROSHIFT <span style="color: #00f2ff;">//</span> BEYOND EARTH
-            </h1>
-            <p style="margin: 6px 0 0; color: #94a3b8; font-size: 13px;">
-              Your operative reservation has been registered in the priority launch queue.
-            </p>
-          </td>
-        </tr>
+/**
+ * New User Welcome / Registration Email (Routed via nexchatlab@gmail.com)
+ */
+function createWelcomeAccountEmail({ username, email, authMethod = 'Email', appUrl }) {
+  const safeEmail = escapeHtml(String(email || ''));
+  const safeUrl = sanitizeUrl(resolvePublicUrl(appUrl, 'chat.html'), Boolean(appUrl));
 
-        <!-- Body -->
-        <tr>
-          <td style="padding: 32px;">
-            <p style="margin: 0 0 16px; font-size: 14.5px; color: #f1f5f9; line-height: 1.6;">
-              Greetings Operative <strong>${safeHandle}</strong>,
-            </p>
-            <p style="margin: 0 0 20px; font-size: 14px; color: #94a3b8; line-height: 1.6;">
-              Your email <strong>${safeEmail}</strong> has been confirmed on the <strong>${safeGameTitle}</strong> closed development whitelist. You will receive an encrypted dispatch with server access keys the moment public access unlocks.
-            </p>
+  return renderNexchatEmail({
+    title: 'Welcome to NEXCHAT',
+    eyebrow: 'NEXCHAT Official | Welcome',
+    heading: 'Welcome to NEXCHAT',
+    subtitle: 'Fast, private messaging and calls built around your device',
+    greetingName: username || String(email || 'Member').split('@')[0],
+    introHtml: `your new NEXCHAT account for <strong>${safeEmail}</strong> is ready to use. You can now chat one-on-one or in groups, share status updates and voice notes, and verify your profile badge right from Settings.`,
+    rows: [
+      { label: 'Username', value: String(username || 'Member') },
+      { label: 'Email', value: String(email || '') },
+      { label: 'Sign-In Method', value: String(authMethod || 'Email') },
+      { label: 'Account Status', value: 'Active', color: '#22c55e' },
+    ],
+    calloutHtml: 'Privacy tip: your chats, voice notes, stickers, and call history live locally on your device so your personal data stays yours.',
+    ctaText: 'Open NEXCHAT',
+    ctaUrl: safeUrl,
+    accentColor: '#16a34a',
+    footerText: 'NEXCHAT Official | nexchatlab@gmail.com',
+  });
+}
 
-            <!-- Priority Ticket -->
-            <table width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #0b1526; border: 1px solid rgba(0, 242, 255, 0.35); border-radius: 12px; margin-bottom: 24px;">
-              <tr>
-                <td style="padding: 20px; text-align: center;">
-                  <div style="font-family: monospace; font-size: 11px; color: #00f2ff; letter-spacing: 1.5px; margin-bottom: 6px;">PRIORITY QUEUE POSITION</div>
-                  <div style="font-family: monospace; font-size: 28px; font-weight: 800; color: #ffffff; letter-spacing: 2px;">
-                    #${safeQueueNumber}
-                  </div>
-                  <div style="margin-top: 10px; font-size: 11.5px; color: #00ff88; font-family: monospace;">
-                    [STATUS: WHITELIST VERIFIED &bull; CLOSED DEVELOPMENT]
-                  </div>
-                </td>
-              </tr>
-            </table>
+/**
+ * Verification Badge Awarded Email
+ */
+function createBadgeAwardedEmail({ username, badgeName, badgeKey, certHash, issuedBy, dashboardUrl }) {
+  const safeBadgeName = escapeHtml(String(badgeName || badgeKey || 'Verified Badge'));
+  const safeUrl = sanitizeUrl(resolvePublicUrl(dashboardUrl, 'chat.html'), Boolean(dashboardUrl));
 
-            <div style="text-align: center; margin-top: 24px;">
-              <a href="${hubUrl}" style="display: inline-block; padding: 12px 28px; background: linear-gradient(135deg, #00f2ff 0%, #0099ff 100%); color: #03070d; text-decoration: none; font-weight: 800; font-size: 13px; letter-spacing: 1px; border-radius: 8px; font-family: monospace;">
-                VISIT NEX GAMING HUB
-              </a>
-            </div>
-          </td>
-        </tr>
+  return renderNexchatEmail({
+    title: 'Verification Badge Awarded',
+    eyebrow: 'NEXCHAT Official | Recognition',
+    heading: 'Verification Badge Awarded',
+    subtitle: `Your profile now carries the ${String(badgeName || badgeKey || 'Verified')} badge`,
+    greetingName: username || 'User',
+    introHtml: `great news — your NEXCHAT account has been awarded the <strong>${safeBadgeName}</strong> badge. This badge now appears next to your name in chats, groups, and your public profile so people know your account is verified.`,
+    rows: [
+      { label: 'Badge Name', value: String(badgeName || badgeKey || 'Verified Badge'), color: '#22c55e' },
+      { label: 'Badge Tier', value: String(badgeKey || 'VERIFIED') },
+      { label: 'Issued By', value: String(issuedBy || 'NEXCHAT Verification Team') },
+      { label: 'Certificate ID', value: String(certHash || 'verified') },
+    ],
+    calloutHtml: 'No extra steps are needed on your part. Your badge updates automatically the next time you open NEXCHAT.',
+    ctaText: 'View Profile',
+    ctaUrl: safeUrl,
+    accentColor: '#16a34a',
+    footerText: 'NEXCHAT Official | nexchatlab@gmail.com',
+  });
+}
 
-        <!-- Footer -->
-        <tr>
-          <td style="background-color: #040710; padding: 20px 32px; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center;">
-            <p style="margin: 0; font-size: 11.5px; color: #64748b;">
-              NEXCHAT Sentinel &bull; AstroShift Closed Development &bull; All Rights Reserved 2026
-            </p>
-          </td>
-        </tr>
-      </table>
-    </body>
-    </html>
-  `;
+/**
+ * Email Ownership Verification Confirmation Email
+ */
+function createEmailVerificationConfirmEmail({ username, email, badgeName, appUrl }) {
+  const safeEmail = escapeHtml(String(email || ''));
+  const safeBadge = escapeHtml(String(badgeName || 'Green Verified Email Badge'));
+  const safeUrl = sanitizeUrl(resolvePublicUrl(appUrl, 'chat.html'), Boolean(appUrl));
+
+  return renderNexchatEmail({
+    title: 'Email Verified on NEXCHAT',
+    eyebrow: 'NEXCHAT Official | Verification',
+    heading: 'Your Email Is Verified',
+    subtitle: 'Your account email check is complete and your green badge is active',
+    greetingName: username || 'User',
+    introHtml: `your email address <strong>${safeEmail}</strong> has been confirmed, and your <strong>${safeBadge}</strong> is now live on your profile. Verified accounts also make it easier to recover access or unlock new features.`,
+    rows: [
+      { label: 'Verified Email', value: String(email || '') },
+      { label: 'Active Badge', value: String(badgeName || 'Green Verified Email Badge'), color: '#22c55e' },
+    ],
+    ctaText: 'Open NEXCHAT',
+    ctaUrl: safeUrl,
+    accentColor: '#16a34a',
+    footerText: 'NEXCHAT Official | nexchatlab@gmail.com',
+  });
+}
+
+/**
+ * Reels Waiting List Confirmation & Launch / Special Reserve Unlocked Email
+ */
+function createReelsWaitlistEmail({ email, username, queueNumber, reserveCode, unlocked = false, isSpecialReserve = false, appUrl }) {
+  const publicBase = (CONFIG.APP_BASE_URL || 'https://nexchat-drab.vercel.app').replace(/\/+$/, '');
+  const reelsLink = sanitizeUrl(resolvePublicUrl(appUrl, 'reels.html'), Boolean(appUrl)) || `${publicBase}/reels.html`;
+  const safeEmail = escapeHtml(String(email || ''));
+  const isUnlock = Boolean(unlocked);
+  const accent = isUnlock ? '#16a34a' : '#d97706';
+
+  return renderNexchatEmail({
+    title: isUnlock ? 'Reels Access Unlocked' : 'Reels Waitlist Confirmed',
+    eyebrow: 'NEXCHAT Official | CamShot Reels',
+    heading: isUnlock
+      ? (isSpecialReserve ? 'Special Reserve Unlocked' : 'CamShot Reels Is Now Live')
+      : 'You Are on the Reels Waitlist',
+    subtitle: isUnlock ? 'Your priority invite to CamShot Reels is ready' : 'We saved your spot for launch day',
+    greetingName: username || String(email || 'Member').split('@')[0],
+    introHtml: isUnlock
+      ? `CamShot Reels has launched, and your Special Reserve pass for <strong>${safeEmail}</strong> is now active. Tap Open Reels below using your signed-in account to step inside.`
+      : `your priority spot for <strong>${safeEmail}</strong> is saved on the CamShot Reels waiting list. As soon as our Reels space opens to members, we will email you right away with your pass.`,
+    highlightLabel: isUnlock ? 'Special Reserve Code' : 'Waitlist Queue Position',
+    highlightValue: isUnlock ? String(reserveCode || 'REELS-VIP') : `#${String(queueNumber || '001')}`,
+    highlightSub: isUnlock ? 'Status: Launch access active' : `Reserve code: ${String(reserveCode || 'REELS-VIP')}`,
+    ctaText: isUnlock ? 'Open Reels' : 'View Waitlist Status',
+    ctaUrl: reelsLink,
+    accentColor: accent,
+    footerText: 'NEXCHAT Official | nexchatlab@gmail.com',
+  });
+}
+
+/**
+ * Admin Spam / Policy Warning Email
+ */
+function createSpamWarningEmail({ username, reason, strikeCount = 1, maxStrikes = 3, details, appealUrl }) {
+  const safeStrikes = `${Number(strikeCount) || 1} of ${Number(maxStrikes) || 3}`;
+  const safeUrl = sanitizeUrl(resolvePublicUrl(appealUrl, 'chat.html'), Boolean(appealUrl));
+
+  return renderNexchatEmail({
+    title: 'Account Policy Warning',
+    eyebrow: 'NEXCHAT Moderation | Policy Warning',
+    heading: 'Spam & Conduct Warning',
+    subtitle: 'Please review this notice to keep your account in good standing',
+    greetingName: username || 'User',
+    introHtml: 'our moderation team noticed messaging activity on your NEXCHAT account that goes against our community guidelines. This is an early warning so you can adjust before any suspension or account block is applied.',
+    rows: [
+      { label: 'Notice Type', value: 'Formal Warning', color: '#f59e0b' },
+      { label: 'Warning Count', value: safeStrikes },
+      { label: 'Reason', value: String(reason || 'Repetitive or spam activity') },
+      { label: 'What to Do', value: String(details || 'Please avoid sending repeated messages or unsolicited links.') },
+    ],
+    calloutTone: 'warning',
+    calloutHtml: 'If this behavior continues after repeated warnings, your account may be temporarily suspended or permanently blocked.',
+    ctaText: 'Open Account Settings',
+    ctaUrl: safeUrl,
+    accentColor: '#d97706',
+    footerText: 'NEXCHAT Moderation | nexchatlab@gmail.com',
+  });
+}
+
+/**
+ * Admin Account Sanction (Suspension / Ban / Block) Email
+ */
+function createAccountSanctionEmail({ username, status, reason, duration, suspendedUntil, appealUrl }) {
+  const safeUrl = sanitizeUrl(resolvePublicUrl(appealUrl, 'chat.html'), Boolean(appealUrl));
+  return renderNexchatEmail({
+    title: `Account Notice: ${String(status || 'SANCTIONED')}`,
+    eyebrow: 'NEXCHAT Moderation | Account Notice',
+    heading: 'Account Status Update',
+    subtitle: 'An enforcement action has been placed on your account',
+    greetingName: username || 'User',
+    introHtml: 'following a moderation review, your NEXCHAT account status has been updated as shown below. While this restriction is active, access to affected features is paused.',
+    rows: [
+      { label: 'Account Status', value: String(status || 'SANCTIONED'), color: '#ef4444' },
+      { label: 'Reason', value: String(reason || 'Violation of community standards') },
+      { label: 'Duration', value: String(duration || '24h') },
+      { label: 'Review / End Time', value: String(suspendedUntil || 'Pending Review') },
+    ],
+    calloutTone: 'danger',
+    calloutHtml: 'Think this was a mistake? Reach out to NEXCHAT Support with your username and email so our team can take another look.',
+    ctaText: 'Visit NEXCHAT',
+    ctaUrl: safeUrl,
+    accentColor: '#dc2626',
+    footerText: 'NEXCHAT Moderation | nexchatlab@gmail.com',
+  });
+}
+
+/**
+ * Verification Pass Email (Extension / Auth PIN)
+ */
+function createVerificationPassEmail({ username, extensionName, status, passId, verificationPin, ipAddress, clientTime }) {
+  const isApproved = status === 'approved';
+  return renderNexchatEmail({
+    title: isApproved ? 'Verification Pass Issued' : 'Extension Access Blocked',
+    eyebrow: 'NEXCHAT Security | Verification Pass',
+    heading: isApproved ? 'Verification Pass Issued' : 'Extension Request Denied',
+    subtitle: String(extensionName || 'NEXCHAT Extension'),
+    greetingName: username || 'User',
+    introHtml: isApproved
+      ? `your request to connect <strong>${escapeHtml(String(extensionName || 'Extension'))}</strong> was approved. Use the 6-digit PIN below if prompted inside NEXCHAT.`
+      : `an access request for <strong>${escapeHtml(String(extensionName || 'Extension'))}</strong> was denied, so no account permissions were granted.`,
+    highlightLabel: isApproved ? 'Verification PIN' : '',
+    highlightValue: isApproved ? String(verificationPin || '') : '',
+    highlightSub: isApproved ? `Pass ID: ${String(passId || '')}` : '',
+    rows: [
+      { label: 'Extension', value: String(extensionName || 'NEXCHAT Extension') },
+      { label: 'Status', value: String(status || '').toUpperCase(), color: isApproved ? '#22c55e' : '#ef4444' },
+      { label: 'IP Address', value: String(ipAddress || 'Verified IP') },
+      { label: 'Time', value: String(clientTime || new Date().toUTCString()) },
+    ],
+    accentColor: isApproved ? '#16a34a' : '#dc2626',
+    footerText: 'NEXCHAT Security | oyewoletodoroki@gmail.com',
+  });
+}
+
+/**
+ * Diagnostic Test Email
+ */
+function createTestDiagnosticEmail({ toEmail, senderEmail, timestamp }) {
+  return renderNexchatEmail({
+    title: 'NEXCHAT Email Delivery Confirmed',
+    eyebrow: 'NEXCHAT System | Delivery Test',
+    heading: 'Email Delivery Test Successful',
+    subtitle: 'Your email sender is connected and working properly',
+    introHtml: 'this quick test confirms that NEXCHAT is able to connect cleanly and deliver messages to this inbox without errors.',
+    rows: [
+      { label: 'Sender', value: String(senderEmail || 'NEXCHAT Mailer') },
+      { label: 'Recipient', value: String(toEmail || '') },
+      { label: 'Sent Time', value: String(timestamp || new Date().toUTCString()) },
+      { label: 'Delivery Status', value: 'Delivered', color: '#22c55e' },
+    ],
+    accentColor: '#16a34a',
+    footerText: `NEXCHAT System | ${String(senderEmail || 'nexchatlab@gmail.com')}`,
+  });
 }
 
 module.exports = {
   sendNotificationEmail,
   sendViaGmailSMTP,
+  resolveSenderAccount,
+  getEmailerHealthSummary,
+  renderNexchatEmail,
   createPasswordResetEmail,
   createDeviceLinkEmail,
   createOfflineMessageEmail,
   createExtensionConsentEmail,
   createEarlyAccessEmail,
+  createWelcomeAccountEmail,
+  createBadgeAwardedEmail,
+  createEmailVerificationConfirmEmail,
+  createReelsWaitlistEmail,
+  createSpamWarningEmail,
+  createAccountSanctionEmail,
+  createVerificationPassEmail,
+  createTestDiagnosticEmail,
   resolvePublicUrl,
   isAllowedAppUrl,
   escapeHtml,

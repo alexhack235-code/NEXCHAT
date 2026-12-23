@@ -1,11 +1,9 @@
 /**
  * Authentic Chat & Group Wallpaper System for NEXCHAT
- * Provides iconic encrypted doodle patterns, cyber themes, high-res Vercel Blob genre themes,
- * custom multi-vault uploads, and scope management (Per-Chat vs Global Default).
+ * Provides encrypted doodle patterns, cyber themes, catalog presets,
+ * local-first custom compressed uploads, and scope management (Per-Chat vs Global Default).
  */
 
-import { doc, setDoc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
-import { uploadAnyMedia } from './media-upload.js';
 import { VERCEL_BLOB_WALLPAPERS } from './wallpapers-catalog.js';
 
 /**
@@ -220,14 +218,14 @@ export function applyActiveWallpaper(wallpaperUrl, solidColor = null) {
       chatDetail.style.setProperty('--chat-wallpaper-repeat', bgRepeat);
       chatDetail.style.removeProperty('background-image');
       chatDetail.style.removeProperty('background');
-      chatDetail.style.backgroundColor = '#0b0f19';
+      chatDetail.style.backgroundColor = '#0a0f0d';
       if (isSvg) chatDetail.setAttribute('data-wallpaper-type', 'svg');
       else chatDetail.removeAttribute('data-wallpaper-type');
     }
     if (messagesArea) {
       messagesArea.classList.add('has-custom-wallpaper', 'chat-background');
       messagesArea.style.setProperty('background-image', 'none', 'important');
-      messagesArea.style.setProperty('background-color', 'rgba(6, 10, 20, 0.36)', 'important');
+      messagesArea.style.setProperty('background-color', 'rgba(10, 15, 13, 0.36)', 'important');
     }
     if (app) {
       app.setAttribute('data-custom-bg', 'true');
@@ -294,9 +292,9 @@ export function applyActiveWallpaper(wallpaperUrl, solidColor = null) {
 }
 
 /**
- * Saves and applies a wallpaper across Firestore and localStorage.
+ * Saves and applies a wallpaper strictly locally in localStorage (R5 local-first).
  */
-export async function setWallpaper(wallpaperUrl, scope = 'chat', chatId = null, chatType = 'direct', myUID = null, db = null) {
+export async function setWallpaper(wallpaperUrl, scope = 'chat', chatId = null, _chatType = 'direct', _myUID = null, _db = null) {
   if (scope === 'chatlist') {
     if (window.NexChatExperienceStudio && typeof window.NexChatExperienceStudio.applyChatListWallpaper === 'function') {
       await window.NexChatExperienceStudio.applyChatListWallpaper(wallpaperUrl);
@@ -314,7 +312,7 @@ export async function setWallpaper(wallpaperUrl, scope = 'chat', chatId = null, 
 
   applyActiveWallpaper(wallpaperUrl);
 
-  // Always persist as global fallback so all chats & reload have it
+  // Always persist locally in localStorage so all chats & reload retain it without server writes
   try { localStorage.setItem('nexchat_background', wallpaperUrl); } catch (_) {}
 
   if (chatId) {
@@ -323,41 +321,15 @@ export async function setWallpaper(wallpaperUrl, scope = 'chat', chatId = null, 
       const cleanId = String(chatId).replace(/^@/, '').toLowerCase();
       localStorage.setItem(`chat_bg_${cleanId}`, wallpaperUrl);
     } catch (_) {}
-    if (db && myUID) {
-      try {
-        const coll = chatType === 'group' ? 'groupBackgrounds' : 'directMessageBackgrounds';
-        const docId = chatType === 'group' ? chatId : `${myUID}_${chatId}`;
-        await setDoc(doc(db, coll, docId), {
-          backgroundUrl: wallpaperUrl,
-          uploadedAt: serverTimestamp(),
-          chatId: chatId,
-          chatType: chatType,
-          owner: myUID
-        }, { merge: true });
-      } catch (err) {
-        console.warn('[Wallpaper] Firestore sync fallback to local cache:', err);
-      }
-    }
   } else {
-    // Global Default for all chats
-    localStorage.setItem('nexchat_background', wallpaperUrl);
-    if (db && myUID) {
-      try {
-        await setDoc(doc(db, 'userBackgrounds', myUID), {
-          backgroundUrl: wallpaperUrl,
-          uploadedAt: serverTimestamp()
-        }, { merge: true });
-      } catch (err) {
-        console.warn('[Wallpaper] Global Firestore sync fallback:', err);
-      }
-    }
+    try { localStorage.setItem('nexchat_background', wallpaperUrl); } catch (_) {}
   }
 }
 
 /**
- * Removes custom wallpaper and restores system default.
+ * Removes custom wallpaper locally and restores system default (R5 local-first).
  */
-export async function removeWallpaper(scope = 'chat', chatId = null, chatType = 'direct', myUID = null, db = null) {
+export async function removeWallpaper(scope = 'chat', chatId = null, _chatType = 'direct', _myUID = null, _db = null) {
   if (scope === 'chatlist') {
     if (window.NexChatExperienceStudio && typeof window.NexChatExperienceStudio.applyChatListWallpaper === 'function') {
       await window.NexChatExperienceStudio.applyChatListWallpaper(null);
@@ -371,19 +343,11 @@ export async function removeWallpaper(scope = 'chat', chatId = null, chatType = 
   }
 
   if (scope === 'chat' && chatId) {
-    localStorage.removeItem(`chat_bg_${chatId}`);
-    if (db && myUID) {
-      try {
-        const coll = chatType === 'group' ? 'groupBackgrounds' : 'directMessageBackgrounds';
-        const docId = chatType === 'group' ? chatId : `${myUID}_${chatId}`;
-        await updateDoc(doc(db, coll, docId), {
-          backgroundUrl: null,
-          removedAt: serverTimestamp()
-        });
-      } catch (err) {
-        console.warn('[Wallpaper] Remove fallback:', err);
-      }
-    }
+    try {
+      localStorage.removeItem(`chat_bg_${chatId}`);
+      const cleanId = String(chatId).replace(/^@/, '').toLowerCase();
+      localStorage.removeItem(`chat_bg_${cleanId}`);
+    } catch (_) {}
     const globalBg = localStorage.getItem('nexchat_background');
     if (globalBg) {
       applyActiveWallpaper(globalBg);
@@ -391,17 +355,7 @@ export async function removeWallpaper(scope = 'chat', chatId = null, chatType = 
       applyActiveWallpaper(null);
     }
   } else {
-    localStorage.removeItem('nexchat_background');
-    if (db && myUID) {
-      try {
-        await updateDoc(doc(db, 'userBackgrounds', myUID), {
-          backgroundUrl: null,
-          removedAt: serverTimestamp()
-        });
-      } catch (err) {
-        console.warn('[Wallpaper] Global remove fallback:', err);
-      }
-    }
+    try { localStorage.removeItem('nexchat_background'); } catch (_) {}
     applyActiveWallpaper(null);
   }
 }
@@ -467,8 +421,8 @@ export function openWallpaperModal(options = {}) {
     <style>
       @keyframes wpFadeIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
       .wallpaper-card {
-        background: #0b111e;
-        border: 1px solid rgba(0, 255, 136, 0.25);
+        background: #0a0f0d;
+        border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 22px;
         width: 100%;
         max-width: 680px;
@@ -476,9 +430,13 @@ export function openWallpaperModal(options = {}) {
         overflow-y: auto;
         display: flex;
         flex-direction: column;
-        box-shadow: 0 24px 60px rgba(0,0,0,0.85), 0 0 40px rgba(0,255,136,0.18);
+        box-shadow: 0 24px 60px rgba(0,0,0,0.85);
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
         color: #f8fafc;
+      }
+      html.nex-glow-enabled .wallpaper-card {
+        border-color: rgba(0, 255, 136, 0.25);
+        box-shadow: 0 24px 60px rgba(0,0,0,0.85), 0 0 40px rgba(0,255,136,0.18);
       }
       .wp-header {
         padding: 18px 24px;
@@ -486,7 +444,7 @@ export function openWallpaperModal(options = {}) {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        background: rgba(11, 17, 30, 0.95);
+        background: rgba(17, 23, 21, 0.96);
         position: sticky;
         top: 0;
         z-index: 20;
@@ -500,7 +458,8 @@ export function openWallpaperModal(options = {}) {
         gap: 10px;
         color: #fff;
       }
-      .wp-header h3 span { color: #00ff88; text-shadow: 0 0 10px rgba(0,255,136,0.5); }
+      .wp-header h3 span { color: #00e676; }
+      html.nex-glow-enabled .wp-header h3 span { text-shadow: 0 0 10px rgba(0,255,136,0.5); }
       .wp-close-btn {
         background: rgba(255,255,255,0.06);
         border: none;
@@ -596,9 +555,12 @@ export function openWallpaperModal(options = {}) {
       }
       .wp-genre-pill:hover { background: rgba(255,255,255,0.1); color: #fff; }
       .wp-genre-pill.active {
-        background: rgba(0, 255, 136, 0.18);
-        border-color: #00ff88;
-        color: #00ff88;
+        background: rgba(0, 255, 136, 0.14);
+        border-color: #00e676;
+        color: #00e676;
+        box-shadow: none;
+      }
+      html.nex-glow-enabled .wp-genre-pill.active {
         box-shadow: 0 0 12px rgba(0,255,136,0.25);
       }
       .wp-genre-pill span.badge {
@@ -642,7 +604,8 @@ export function openWallpaperModal(options = {}) {
         background-repeat: repeat !important;
       }
       .wp-preset-tile:hover { transform: translateY(-2px); border-color: rgba(0,255,136,0.6); }
-      .wp-preset-tile.active { border-color: #00ff88; box-shadow: 0 0 16px rgba(0,255,136,0.45); }
+      .wp-preset-tile.active { border-color: #00e676; box-shadow: none; }
+      html.nex-glow-enabled .wp-preset-tile.active { box-shadow: 0 0 16px rgba(0,255,136,0.45); }
       .wp-preset-tile.active::after {
         content: '\\f058';
         font-family: 'Font Awesome 6 Free';
@@ -776,8 +739,8 @@ export function openWallpaperModal(options = {}) {
         <!-- Wallpaper Selection Grid -->
         <div>
           <div class="wp-grid" id="wpPresetGrid">
-            <!-- Upload Custom Card -->
-            <label class="wp-upload-tile" for="wpCustomUploadInput" title="Upload custom wallpaper image to Vercel Blob">
+            <!-- Upload Custom Card (Local-Only) -->
+            <label class="wp-upload-tile" for="wpCustomUploadInput" title="Choose a local custom wallpaper image">
               <i class="fa-solid fa-cloud-arrow-up" style="font-size: 20px;"></i>
               <span>Upload Custom</span>
               <input type="file" id="wpCustomUploadInput" accept="image/*" style="display: none;">
@@ -881,17 +844,15 @@ export function openWallpaperModal(options = {}) {
   scopeGlobalBtn?.addEventListener('click', () => setScopeUi('global'));
   scopeChatListBtn?.addEventListener('click', () => setScopeUi('chatlist'));
 
-  // Custom Upload Handler (0ms instant local decode + background cloud persistence)
+  // Custom Upload Handler (0ms instant local compressed DataURL — strictly local-first per R5)
   const customInput = document.getElementById('wpCustomUploadInput');
   customInput?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     try {
-      // 1. Instant 0ms local compressed preview & decode so switching chats never lazy-loads
-      let instantDataUrl = null;
-      try {
-        instantDataUrl = await compressWallpaperFast(file, 1440, 0.84);
+      const instantDataUrl = await compressWallpaperFast(file, 1440, 0.84);
+      if (instantDataUrl) {
         selectedUrl = instantDataUrl;
         refreshPreview();
         if (selectedScope === 'chatlist') {
@@ -899,44 +860,11 @@ export function openWallpaperModal(options = {}) {
         } else {
           applyActiveWallpaper(instantDataUrl);
         }
-      } catch (_) {}
-
-      let uploadedUrl = instantDataUrl;
-
-      // 2. Upload high-res in cloud in background so multi-device sync persists
-      if (typeof onUploadCustom === 'function') {
-        try {
-          const remote = await onUploadCustom(file);
-          if (remote) {
-            await decodeWallpaperEager(remote);
-            uploadedUrl = remote;
-          }
-        } catch (bErr) {
-          console.warn('[WALLPAPER] Remote upload notice:', bErr?.message || bErr);
-        }
-      }
-
-      if (!uploadedUrl) {
-        try {
-          const wRes = await uploadAnyMedia(file, { folder: 'nexchat-wallpapers', uid: myUID });
-          const resolved = wRes && (wRes.url || wRes.downloadUrl);
-          if (resolved) {
-            uploadedUrl = resolved;
-            await decodeWallpaperEager(uploadedUrl);
-          }
-        } catch (cErr) {
-          console.warn('[WALLPAPER] Cloud fallback notice:', cErr?.message || cErr);
-        }
-      }
-
-      if (uploadedUrl) {
-        selectedUrl = uploadedUrl;
-        refreshPreview();
-        showNotif('Wallpaper ready! Tap "Set Wallpaper" to lock it in.', 'success');
+        showNotif('Wallpaper ready locally! Tap "Set Wallpaper" to save.', 'success');
       }
     } catch (err) {
-      console.error('Wallpaper upload failed:', err);
-      showNotif('Failed to upload wallpaper: ' + (err.message || 'Upload error'), 'error');
+      console.error('Local wallpaper processing failed:', err);
+      showNotif('Failed to process wallpaper: ' + (err.message || 'Image error'), 'error');
     }
   });
 

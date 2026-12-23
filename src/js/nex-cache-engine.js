@@ -11,11 +11,27 @@
  * =============================================================================
  */
 
+import {
+  journalAppend as _nativeJournalAppend,
+  journalReadWindow as _nativeJournalReadWindow,
+  journalDeleteMessage as _nativeJournalDeleteMessage,
+  journalWipeAll as _nativeJournalWipeAll
+} from './nex-native-core.js';
+
 const CACHE_DB_NAME = 'NEXCHATCacheEngineDB';
 const CACHE_DB_VERSION = 2;
 const MEDIA_CACHE_STORAGE = 'nexchat-media-cache-v1';
 const EPHEMERAL_GATEWAY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 let _backupEnabled = false;
+const _journalMirroredIds = new Map();
+
+function _isNativeAndroid() {
+  try {
+    return typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+  } catch (_) {
+    return false;
+  }
+}
 
 let _cacheDbPromise = null;
 const _memoryMediaUrlMap = new Map();
@@ -282,6 +298,15 @@ export async function loadMessagesFromCache(chatId) {
       return idbMsgs;
     }
   }
+  if (local.length > 0) {
+    return local;
+  }
+  if (_isNativeAndroid()) {
+    const nativeRows = await _nativeJournalReadWindow(String(chatId), 200);
+    if (Array.isArray(nativeRows) && nativeRows.length > 0) {
+      return nativeRows;
+    }
+  }
   return local;
 }
 
@@ -325,6 +350,31 @@ export async function saveMessagesToCache(chatId, messages, maxIdbCount = 10000)
         resolve();
       }
     });
+  }
+  if (_isNativeAndroid() && compact.length > 0) {
+    const cid = String(chatId);
+    let seen = _journalMirroredIds.get(cid);
+    if (!seen) {
+      seen = new Set();
+      _journalMirroredIds.set(cid, seen);
+    }
+    const pending = [];
+    const recent = compact.slice(-60);
+    for (let i = 0; i < recent.length; i++) {
+      const msg = recent[i];
+      if (!msg || typeof msg !== 'object') continue;
+      const mid = String(msg.docId || msg.id || msg.clientMsgId || '');
+      if (!mid || seen.has(mid)) continue;
+      seen.add(mid);
+      pending.push({ mid, msg });
+    }
+    if (pending.length > 0) {
+      Promise.resolve().then(async () => {
+        for (const item of pending) {
+          await _nativeJournalAppend(cid, item.mid, item.msg, EPHEMERAL_GATEWAY_TTL_MS);
+        }
+      }).catch(() => {});
+    }
   }
   return sanitized;
 }
@@ -555,6 +605,10 @@ export async function clearAllDataAndCaches() {
   }
   if (typeof caches !== 'undefined') {
     try { await caches.delete(MEDIA_CACHE_STORAGE); } catch (_) {}
+  }
+  _journalMirroredIds.clear();
+  if (_isNativeAndroid()) {
+    await _nativeJournalWipeAll();
   }
 }
 
@@ -803,6 +857,11 @@ export async function purgeMessageAndMediaFromCache(chatId, docId, mediaHints = 
     }
     for (const h of hints) {
       await deleteMediaFromCache(h, /^https?:\/\//i.test(String(h)) ? String(h) : '');
+    }
+    if (_isNativeAndroid()) {
+      const seen = _journalMirroredIds.get(cid);
+      if (seen) seen.delete(targetId);
+      await _nativeJournalDeleteMessage(cid, targetId);
     }
   }
 }
