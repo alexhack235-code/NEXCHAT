@@ -170,30 +170,26 @@
         /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(file.name || '')
       );
       const tierConfig = this.getUserUploadTierConfig();
-      // Video uploads are validated primarily by duration in seconds rather than small MB byte caps
-      const maxBytes = isVideoFile
-        ? Math.max(tierConfig.maxMB * 1024 * 1024, 250 * 1024 * 1024)
-        : tierConfig.maxMB * 1024 * 1024;
-      const effectiveMaxMB = isVideoFile ? Math.round(maxBytes / (1024 * 1024)) : tierConfig.maxMB;
       const fileBytes = file.size || 0;
       const fileSizeMB = (fileBytes / (1024 * 1024)).toFixed(1);
 
-      // Check file size against plan tier / video safety ceiling
-      if (fileBytes > maxBytes) {
-        return {
-          ok: false,
-          isSizeLimit: !isVideoFile,
-          fileSizeMB: parseFloat(fileSizeMB),
-          maxMB: effectiveMaxMB,
-          tierConfig,
-          reason: isVideoFile
-            ? `Video file (${fileSizeMB} MB) exceeds the ${effectiveMaxMB} MB safety ceiling.`
-            : `File size (${fileSizeMB} MB) exceeds your ${tierConfig.name} limit of ${tierConfig.maxMB} MB.`
-        };
+      // Videos are bounded by duration in seconds rather than MB plan tier caps.
+      if (!isVideoFile) {
+        const maxBytes = tierConfig.maxMB * 1024 * 1024;
+        if (fileBytes > maxBytes) {
+          return {
+            ok: false,
+            isSizeLimit: true,
+            fileSizeMB: parseFloat(fileSizeMB),
+            maxMB: tierConfig.maxMB,
+            tierConfig,
+            reason: `File size (${fileSizeMB} MB) exceeds your ${tierConfig.name} limit of ${tierConfig.maxMB} MB.`
+          };
+        }
       }
 
       // Check dangerous extensions
-      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const ext = ((file.name || '').split('.').pop() || '').toLowerCase();
       const dangerousExts = ['exe', 'bat', 'cmd', 'sh', 'vbs', 'msi', 'com', 'scr', 'ps1', 'jar', 'apk', 'pif', 'hta', 'vbe', 'wsf'];
       if (dangerousExts.includes(ext)) {
         return {

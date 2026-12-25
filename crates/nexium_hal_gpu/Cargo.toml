@@ -1,0 +1,12 @@
+[package]
+name = "nexium_hal_gpu"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 2 Nexium VSync Frame Pacer, Triple-Thread Mailbox, Pipeline Cache, and Multi-Backend GPU HAL"
+
+[lib]
+name = "nexium_hal_gpu"
+crate-type = ["rlib"]
+
+[dependencies]
+nexium_abi = { path = "../nexium_abi" }

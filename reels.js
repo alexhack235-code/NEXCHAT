@@ -4670,23 +4670,17 @@ async function handleLiveRecordStop() {
 
 // Source Mode Switcher Listeners
 
-// BUG FIX: File validation (max size 250MB, valid video type)
-const MAX_VIDEO_SIZE_BYTES = 250 * 1024 * 1024; // 250MB
-const VALID_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v', 'video/avi'];
+const VALID_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v', 'video/avi', 'video/x-matroska', 'video/3gpp', 'video/ogg'];
 
 function validateVideoFile(file) {
   if (!file) return false;
 
-  // Type check
-  if (!file.type.startsWith('video/') && !VALID_VIDEO_TYPES.includes(file.type)) {
+  // Type check (duration in seconds is enforced separately; never reject videos by byte size)
+  const mime = String(file.type || '').toLowerCase();
+  const name = String(file.name || '').toLowerCase();
+  const isVideo = mime.startsWith('video/') || VALID_VIDEO_TYPES.includes(mime) || /\.(mp4|webm|mov|m4v|mkv|avi|3gp|ogv)$/i.test(name);
+  if (!isVideo) {
     showToast('Invalid file type. Please select MP4, WebM, or MOV.');
-    return false;
-  }
-
-  // Size check
-  if (file.size > MAX_VIDEO_SIZE_BYTES) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    showToast(`File too large (${sizeMb} MB). Maximum is 250 MB.`);
     return false;
   }
 
@@ -4824,6 +4818,10 @@ function resetUploadForm() {
   if (progressLabel) progressLabel.textContent = 'Uploading your reel...';
 
   // BUG FIX: Abort any in-progress upload
+  if (uploadAbortController) {
+    try { uploadAbortController.abort(); } catch (_) {}
+    uploadAbortController = null;
+  }
   if (currentUploadXHR) {
     currentUploadXHR.abort();
     currentUploadXHR = null;
@@ -6275,9 +6273,18 @@ function initReelsStageBindings() {
   if (closeUploadModalBtn) closeUploadModalBtn.addEventListener('click', closeCreatorStudio);
   if (cancelUploadBtn) cancelUploadBtn.addEventListener('click', () => {
     // BUG FIX: Actually abort in-progress upload before closing
+    let didAbort = false;
+    if (uploadAbortController) {
+      try { uploadAbortController.abort(); } catch (_) {}
+      uploadAbortController = null;
+      didAbort = true;
+    }
     if (currentUploadXHR) {
       currentUploadXHR.abort();
       currentUploadXHR = null;
+      didAbort = true;
+    }
+    if (didAbort) {
       showToast('Upload cancelled');
     }
     closeCreatorStudio();
@@ -6558,7 +6565,7 @@ function initReelsStageBindings() {
       console.warn('Thumbnail generation error:', err);
     }
   
-    if (duration > 90) {
+    if (duration > 90.5) {
       showToast(`Reel length (${minutes}:${seconds < 10 ? '0' : ''}${seconds}) exceeds the 90s limit. Please select a video up to 90s.`);
       resetVideoPicker();
       return;
@@ -6628,12 +6635,14 @@ function initReelsStageBindings() {
     try {
       // Phase 1: Upload with true upload progress
       const effectiveUID = auth.currentUser?.uid || myUID || 'anon';
+      uploadAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const uploadResult = await uploadReelVideo(selectedReelFile, {
         uid: effectiveUID,
         quality: 'auto:best',
         fetchFormat: 'auto',
         videoCodec: 'h264',
         bitRate: bitRate,
+        signal: uploadAbortController?.signal,
         onXHRCreated: (xhr) => { currentUploadXHR = xhr; },
         onProgress: (percent, msg, vaultName) => {
           reelProgressBarFill.style.width = `${percent}%`;
@@ -6830,6 +6839,7 @@ function initReelsStageBindings() {
       if (etaLabel) etaLabel.textContent = '';
       if (phaseText) phaseText.textContent = 'Upload failed';
       if (phaseDot) phaseDot.className = 'phase-dot';
+      uploadAbortController = null;
       currentUploadXHR = null;
     }
   });

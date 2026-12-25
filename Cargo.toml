@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/nexium_abi",
+  "crates/nexium_hal_gpu",
+  "crates/nexium_pixel",
+  "crates/nexium_layout",
+  "crates/nexium_text",
+  "crates/nexium_input",
+  "crates/nexium_cli",
+  "crates/nexium_engine",
+]
+exclude = [
+  "crates/nexium_desktop_win",
+  "crates/nexium_desktop_linux",
+  "backend/rust_core",
+  "backend/rust_android_core",
+  "backend/rust_physics_wasm",
+]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

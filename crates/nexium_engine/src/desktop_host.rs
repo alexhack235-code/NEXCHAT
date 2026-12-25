@@ -7,7 +7,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::{crypto, journal, power, sticker_trie};
+use crate::{abi, crypto, hal_gpu, journal, power, sticker_trie};
 
 fn ct_eq(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
@@ -22,25 +22,15 @@ fn ct_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-fn is_allowed_origin(origin: &str, port: u16) -> bool {
-    let o = origin.trim();
-    if o.is_empty() {
-        return false;
+fn load_active_manifest() -> abi::EngineManifestConfig {
+    if let Ok(raw) = fs::read_to_string("nexium.toml") {
+        return abi::EngineManifestConfig::parse_toml_subset(&raw);
     }
-    let local1 = format!("http://127.0.0.1:{}", port);
-    let local2 = format!("http://localhost:{}", port);
-    if o.eq_ignore_ascii_case(&local1)
-        || o.eq_ignore_ascii_case(&local2)
-        || o.eq_ignore_ascii_case("http://127.0.0.1")
-        || o.eq_ignore_ascii_case("http://localhost")
-        || o.eq_ignore_ascii_case("capacitor://localhost")
-        || o.eq_ignore_ascii_case("https://nexchat-drab.vercel.app")
-        || o.eq_ignore_ascii_case("https://nexchat-47326.web.app")
-        || o.eq_ignore_ascii_case("https://nexchat-47326.firebaseapp.com")
-    {
-        return true;
-    }
-    false
+    abi::EngineManifestConfig::nexchat_default()
+}
+
+fn is_allowed_origin(manifest: &abi::EngineManifestConfig, origin: &str, port: u16) -> bool {
+    manifest.allows_origin(origin, port)
 }
 
 fn inject_token_meta(html_bytes: &[u8], token: &str) -> Vec<u8> {
@@ -531,6 +521,29 @@ pub fn handle_native_api(
             });
             ("200 OK", format!("{{\"ids\":{}}}", ids_json))
         }
+        "/__nex_native/pixel/info" => {
+            let manifest = load_active_manifest();
+            let reg = abi::CapabilityRegistry::from_manifest(&manifest);
+            let caps_json: Vec<String> = reg
+                .enabled_names()
+                .into_iter()
+                .map(|c| format!("\"{}\"", c))
+                .collect();
+            let backend = hal_gpu::GpuBackendKind::default_for_host().name();
+            let vsync = hal_gpu::VSyncSignalKind::default_for_host().name();
+            (
+                "200 OK",
+                format!(
+                    "{{\"abiVersion\":{},\"appName\":\"{}\",\"appId\":\"{}\",\"gpuBackend\":\"{}\",\"vsyncSignal\":\"{}\",\"capabilities\":[{}]}}",
+                    abi::NEXIUM_ABI_VERSION,
+                    json_escape(&manifest.app_name),
+                    json_escape(&manifest.app_id),
+                    backend,
+                    vsync,
+                    caps_json.join(",")
+                ),
+            )
+        }
         _ => ("404 Not Found", "{\"error\":\"Unknown native endpoint\"}".to_string()),
     }
 }
@@ -538,6 +551,7 @@ pub fn handle_native_api(
 fn handle_client(
     mut stream: TcpStream,
     bridge: &dyn HostBridge,
+    manifest: &abi::EngineManifestConfig,
     dist_dir: &Path,
     vault_dir: &str,
     native_token: &str,
@@ -592,7 +606,7 @@ fn handle_client(
 
     let allowed_origin = req_origin
         .as_deref()
-        .filter(|o| is_allowed_origin(o, bound_port));
+        .filter(|o| is_allowed_origin(manifest, o, bound_port));
 
     if method == "OPTIONS" {
         if req_origin.is_some() && allowed_origin.is_none() {
@@ -783,6 +797,7 @@ pub fn run_cli_host<B: HostBridge>(bridge: Arc<B>, default_port: u16) -> ! {
         bridge.launch_app_window(&url, &vault_dir);
     }
 
+    let manifest_arc = Arc::new(load_active_manifest());
     let dist_arc = Arc::new(dist_dir);
     let vault_arc = Arc::new(vault_dir);
     let token_arc = Arc::new(native_token);
@@ -791,6 +806,7 @@ pub fn run_cli_host<B: HostBridge>(bridge: Arc<B>, default_port: u16) -> ! {
 
     for _ in 0..6 {
         let b = Arc::clone(&bridge);
+        let m = Arc::clone(&manifest_arc);
         let d = Arc::clone(&dist_arc);
         let v = Arc::clone(&vault_arc);
         let t = Arc::clone(&token_arc);
@@ -806,6 +822,7 @@ pub fn run_cli_host<B: HostBridge>(bridge: Arc<B>, default_port: u16) -> ! {
             handle_client(
                 stream,
                 b.as_ref(),
+                &m,
                 &d,
                 &v,
                 &t,

@@ -34,10 +34,70 @@
   <link rel="dns-prefetch" href="https://awsqgcfsvnweffhfqacr.supabase.co">
   <link rel="dns-prefetch" href="https://firestore.googleapis.com">
   <link rel="dns-prefetch" href="https://nexchat-drab.vercel.app">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&family=Noto+Color+Emoji&display=swap" rel="stylesheet" media="print" onload="this.media='all'" fetchpriority="low">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'" fetchpriority="low">
   <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
-  <link rel="stylesheet" href="css/nex-sticker-suggest.css">
+  <style id="nexCriticalGeometryStyle">
+    .top-header {
+      height: 68px;
+      min-height: 68px;
+      box-sizing: border-box;
+    }
+    @media (max-width: 899px) {
+      .top-header {
+        height: 58px;
+        min-height: 58px;
+      }
+    }
+    .bottom-nav {
+      height: var(--bottom-nav-height, 66px);
+      min-height: var(--bottom-nav-height, 66px);
+      box-sizing: border-box;
+    }
+    .chat-search-pill-wrapper {
+      display: flex;
+      align-items: center;
+      min-height: 42px;
+      box-sizing: border-box;
+    }
+    .chat-filter-tabs {
+      display: flex;
+      align-items: center;
+      min-height: 52px;
+      box-sizing: border-box;
+    }
+    .top-header i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+    .bottom-nav .nav-icon-wrapper i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+    .chat-search-pill-wrapper i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+    .chat-filter-tabs i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+    #contactList i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]) {
+      width: 1em;
+      min-width: 1em;
+      height: 1em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .bottom-nav .nav-icon-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 28px;
+      min-width: 40px;
+      touch-action: manipulation;
+    }
+    .bottom-nav .nav-icon-wrapper i {
+      font-size: 20px;
+    }
+    .chat-search-pill-wrapper i.chat-search-pill-icon {
+      font-size: 15px;
+      margin-right: 12px;
+    }
+  </style>
+  <link rel="preload" as="image" href="/assets/images/chatlist-futuristic-bg.webp" fetchpriority="high">
+  <link rel="stylesheet" href="css/nex-sticker-suggest.css" media="print" onload="this.media='all'">
   <script>
     // NEXCHAT STABLE BUILD GUARD (AUTO-REFRESH ON NEW DEPLOYMENT)
     (function() {
@@ -95,16 +155,130 @@
   </script>
   <link rel="stylesheet" href="styles/theme.css?v=12.0">
   <link rel="stylesheet" href="chat.css?v=12.0">
-  <link rel="stylesheet" href="chat2.css?v=12.0">
-  <link rel="stylesheet" href="src/features/group/group-chat.css?v=12.0">
-  <link rel="stylesheet" href="extension-hub.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/cyber-suite.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/nextgen-suite.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/chat-professional-suite.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/layout-declutter.css?v=12.0">
-  <link rel="stylesheet" href="css/status-elite-suite.css?v=13.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/chat-experience-studio.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/my-status-details.css?v=1.0">
+  <script>
+    (function() {
+      var _primaryDeferredDone = false;
+      var _allDeferredDone = false;
+      var _coreSecondary = [
+        './chat2.css?v=12.0',
+        'css/chat-experience-studio.css?v=12.0',
+        'css/app-themes-studio.css?v=1.0',
+        'src/features/group/group-chat.css?v=12.0',
+        'css/status-elite-suite.css?v=13.0',
+        'css/my-status-details.css?v=1.0',
+        'css/chat-professional-suite.css?v=12.0'
+      ];
+      var _secondaryStyles = [
+        'extension-hub.css?v=12.0',
+        'css/telegram-settings-theme.css?v=12.0',
+        'css/photo-composer.css?v=1.0',
+        'css/leapfrog-features.css?v=1.0',
+        'css/cyber-suite.css?v=12.0',
+        'css/nextgen-suite.css?v=12.0',
+        'css/stealth-forensics-suite.css?v=12.0',
+        'css/tactical-war-room.css?v=12.0',
+        'css/quorum-milestone.css?v=12.0',
+        'css/shredder-core.css?v=12.0',
+        'css/p2p-airdrop.css',
+        'css/tactile-audio-equalizer.css',
+        'css/thread-side-rail.css',
+        'css/quantum-airgap.css',
+        'css/decoy-vault.css',
+        'css/tactical-pinboard.css',
+        'css/aegis-omni-cloak.css',
+        'css/chat-passcode-gate.css',
+        'css/chat-vanish.css',
+        'css/stealth-sensors.css',
+        'css/nex-status-audio.css?v=1.1'
+      ];
+      function injectListAtomic(list, onDone) {
+        if (typeof document === 'undefined' || !document.head) { if (onDone) onDone(); return; }
+        var frag = document.createDocumentFragment();
+        var pendingLinks = [];
+        for (var i = 0; i < list.length; i++) {
+          var href = list[i];
+          var base = href.split('?')[0].replace(/^\.\//, '');
+          if (document.querySelector('link[rel="stylesheet"][href*="' + base + '"]')) continue;
+          var l = document.createElement('link');
+          l.rel = 'stylesheet';
+          l.href = href;
+          l.media = 'print';
+          pendingLinks.push(l);
+          frag.appendChild(l);
+        }
+        if (!pendingLinks.length) { if (onDone) onDone(); return; }
+        var remaining = pendingLinks.length;
+        var flipped = false;
+        var flipAll = function() {
+          if (flipped) return;
+          var now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          var lastTap = window.__nexLastTapAt || 0;
+          if (lastTap && (now - lastTap) < 400) {
+            setTimeout(flipAll, 400 - Math.max(0, now - lastTap) + 40);
+            return;
+          }
+          flipped = true;
+          var apply = function() {
+            for (var j = 0; j < pendingLinks.length; j++) {
+              if (pendingLinks[j].media !== 'all') pendingLinks[j].media = 'all';
+            }
+            if (onDone) onDone();
+          };
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+          else apply();
+        };
+        var fallbackTimer = setTimeout(flipAll, 1800);
+        var markDone = function() {
+          if (--remaining <= 0) {
+            clearTimeout(fallbackTimer);
+            flipAll();
+          }
+        };
+        for (var k = 0; k < pendingLinks.length; k++) {
+          pendingLinks[k].onload = markDone;
+          pendingLinks[k].onerror = markDone;
+        }
+        document.head.appendChild(frag);
+      }
+      window.__nexEnsureSecondaryStyles = function(immediate) {
+        if (!_primaryDeferredDone) {
+          _primaryDeferredDone = true;
+          injectListAtomic(_coreSecondary, function() {
+            if (!_allDeferredDone) {
+              if (immediate) {
+                _allDeferredDone = true;
+                injectListAtomic(_secondaryStyles);
+              } else {
+                setTimeout(function() {
+                  if (_allDeferredDone) return;
+                  _allDeferredDone = true;
+                  injectListAtomic(_secondaryStyles);
+                }, 40);
+              }
+            }
+          });
+          return;
+        }
+        if (immediate && !_allDeferredDone) {
+          _allDeferredDone = true;
+          injectListAtomic(_secondaryStyles);
+        }
+      };
+      var _schedule = function() {
+        var kick = function() {
+          window.__nexEnsureSecondaryStyles && window.__nexEnsureSecondaryStyles(false);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(function() { setTimeout(kick, 0); });
+        } else {
+          setTimeout(kick, 16);
+        }
+      };
+      if (document.readyState !== 'loading') _schedule();
+      else document.addEventListener('DOMContentLoaded', _schedule, { once: true });
+    })();
+  </script>
   <style id="globalDropMobileStyles">
     @media (max-width: 899px) {
       .x-composer {
@@ -162,22 +336,6 @@
       margin-bottom: 12px;
     }
   </style>
-  <link rel="stylesheet" href="css/stealth-forensics-suite.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/tactical-war-room.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/quorum-milestone.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/shredder-core.css?v=12.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/p2p-airdrop.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/tactile-audio-equalizer.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/thread-side-rail.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/quantum-airgap.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/decoy-vault.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/tactical-pinboard.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/aegis-omni-cloak.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/chat-passcode-gate.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/chat-vanish.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/stealth-sensors.css" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/nex-status-audio.css?v=1.1" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/telegram-settings-theme.css?v=12.0" media="print" onload="this.media='all'">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/x-icon" href="/favicons/favicon.ico">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicons/favicon-32.png">
@@ -313,10 +471,22 @@
       animation: none !important;
     }
   </style>
-  <link rel="stylesheet" href="css/app-themes-studio.css?v=1.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/chat-list-templates.css?v=1.0" media="print" onload="this.media='all'">
+  <!-- app-themes-studio.css loaded non-blockingly via __nexEnsureSecondaryStyles unless light/custom theme active -->
+  <link rel="stylesheet" href="css/chat-list-templates.css?v=1.0">
   <link rel="stylesheet" href="css/mobile-ux-audit-fixes.css?v=1.0">
   <link rel="stylesheet" href="css/nex-shell-smooth.css?v=1.0">
+  <script>
+    try {
+      if (document.documentElement) document.documentElement.dataset.nexChatlistTemplatesLoaded = '1';
+      var _t = localStorage.getItem('nex_app_theme') || localStorage.getItem('nexchat_theme') || '';
+      if (_t && (_t === 'light' || _t.indexOf('light-') === 0 || _t.indexOf('dark-theme-') === 0)) {
+        var _tl = document.createElement('link');
+        _tl.rel = 'stylesheet';
+        _tl.href = 'css/app-themes-studio.css?v=1.0';
+        document.head.appendChild(_tl);
+      }
+    } catch (_) {}
+  </script>
   <style id="nexCriticalBaseBg">html,body,#root,.app{background-color:#0a0f0d;}body.light-mode,body.light-mode #root,body.light-mode .app{background-color:var(--bg-app,#f3f6f9);}</style>
   <style id="nexInlineGlowGateStyle">
     html:not(.nex-glow-enabled) .nex-sheet-glow-green,
@@ -366,8 +536,6 @@
     html.nex-glow-enabled .nex-capsule-btn-glow { box-shadow: 0 4px 18px rgba(255, 215, 0, 0.4); }
     html.nex-glow-enabled .nex-ghost-fingerprint-glow { filter: drop-shadow(0 0 14px rgba(192, 132, 252, 0.6)); }
   </style>
-  <link rel="stylesheet" href="css/leapfrog-features.css?v=1.0" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="css/photo-composer.css?v=1.0" media="print" onload="this.media='all'">
   <style id="nexPrepaintLockStyle">
     html.nex-prepaint-lock *,
     html.nex-prepaint-lock *::before,
@@ -434,9 +602,12 @@
 
         var savedBg = get('nex_chatlist_bg');
         var cleared = get('nex_chatlist_bg_cleared') === 'true';
-        var rawBg = savedBg ? savedBg : (!cleared ? '/assets/images/chatlist-futuristic-bg.jpg' : '');
+        var rawBg = savedBg ? savedBg : (!cleared ? '/assets/images/chatlist-futuristic-bg.webp' : '');
         var bgUrl = String(rawBg || '').replace(/[\n\r\t]/g, '').trim();
         if (bgUrl.indexOf('./') === 0) bgUrl = '/' + bgUrl.slice(2);
+        if (bgUrl === '/assets/images/chatlist-futuristic-bg.jpg' || bgUrl === 'assets/images/chatlist-futuristic-bg.jpg') {
+          bgUrl = '/assets/images/chatlist-futuristic-bg.webp';
+        }
 
         root.dataset.chatlistTemplate = tpl;
         root.dataset.appTheme = appTheme;
@@ -449,6 +620,15 @@
           root.style.setProperty('--nex-chatlist-wallpaper', 'url("' + bgUrl.replace(/"/g, '\\"') + '")');
           root.style.setProperty('--nex-chatlist-wallpaper-size', 'cover');
           root.style.setProperty('--nex-chatlist-wallpaper-repeat', 'no-repeat');
+          if (!/^(?:data:|blob:)/i.test(bgUrl) && document.head) {
+            var preloadLink = document.createElement('link');
+            preloadLink.rel = 'preload';
+            preloadLink.as = 'image';
+            preloadLink.href = bgUrl;
+            preloadLink.setAttribute('fetchpriority', 'high');
+            try { preloadLink.fetchPriority = 'high'; } catch (_) {}
+            document.head.appendChild(preloadLink);
+          }
         }
         window.__NEX_PREPAINT_STATE__ = {
           template: tpl,
@@ -517,21 +697,17 @@
         var el = document.getElementById('nexAppLaunchSplash');
         if (!el) return;
         el.classList.add('is-fading-out');
-        setTimeout(function () {
-          try { el.style.display = 'none'; } catch (_) {}
-        }, 320);
+        el.setAttribute('aria-hidden', 'true');
+        el.style.display = 'none';
       }
       window.dismissNexLaunchSplash = dismissSplash;
       window.addEventListener('nex:first-view-ready', dismissSplash, { once: true });
-      if (document.readyState === 'complete') {
-        requestAnimationFrame(function () { setTimeout(dismissSplash, 120); });
+      if (document.readyState !== 'loading') {
+        dismissSplash();
       } else {
-        window.addEventListener('DOMContentLoaded', function () {
-          requestAnimationFrame(function () { setTimeout(dismissSplash, 260); });
-        }, { once: true });
+        window.addEventListener('DOMContentLoaded', dismissSplash, { once: true });
       }
-      // Hard safety ceiling so splash can never hang
-      setTimeout(dismissSplash, 2200);
+      setTimeout(dismissSplash, 80);
     })();
   </script>
   <div class="app" data-active-section="chats">
@@ -1140,6 +1316,8 @@
           <!-- CONTINUOUS TIMELINE FEED (Flat continuous stream with 1px hairline borders) -->
           <div id="globalDropStreamList" class="x-stream-list"></div>
         </main>
+      <script src="src/js/nex-offline-bootstrap.js"></script>
+      <script src="src/js/nex-local-scheduler.js"></script>
 
         <!-- 3. RIGHT SIDEBAR (Desktop >= 1024px, 350px width) -->
         <aside class="x-sidebar-col">
@@ -1634,7 +1812,7 @@
     <main class="chat-main" data-layout="list">
       <!-- CHAT LIST VIEW -->
       <div id="chatListView" class="chat-list-view">
-        <script>if (window.__NEX_PREPAINT_STATE__ && window.__NEX_PREPAINT_STATE__.bgUrl) { var clv = document.getElementById('chatListView'); if (clv) clv.classList.add('has-chatlist-wallpaper'); }</script>
+        <script>if (window.__NEX_PREPAINT_STATE__ && window.__NEX_PREPAINT_STATE__.bgUrl) { var clv = document.getElementById('chatListView'); if (clv) clv.classList.add('has-chatlist-wallpaper'); } if (window.dismissNexLaunchSplash) window.dismissNexLaunchSplash();</script>
         <div id="error-console" class="error-console-banner" role="alert" aria-live="assertive" style="display:none; margin:8px 12px 4px; padding:9px 12px; border-radius:10px; font-size:12.5px; align-items:center; gap:8px; border:1px solid rgba(255,255,255,0.15); background:#12161f; color:#f1f5f9;"></div>
         <!-- WhatsApp-Style Full-Width Rounded Search Pill Container -->
         <div id="chatSearchContainer" class="chat-search-container search-container">
@@ -1694,7 +1872,7 @@
             <!-- 1. ChronEX AI Pre-seeded Instant Chat -->
             <li class="chat-list-item chat-item chronex-ai-item" data-chat-id="chronex-ai" data-chat-type="ai" data-name="Chronex AI">
               <div class="chat-avatar-container" style="position: relative;">
-                <img src="chronex-ai.jpg" class="chat-avatar nex-chronex-avatar-glow" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366;">
+                <img src="chronex-ai-avatar.webp" decoding="async" class="chat-avatar nex-chronex-avatar-glow" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366;">
                 <span class="chat-online-beacon" style="display: block;"></span>
                 <span class="avatar-achievement-badge nex-chronex-badge-glow" style="background: linear-gradient(135deg, #00ff66, #00d4ff); color: #041019;"><i class="fa-solid fa-bolt"></i><span>AI</span></span>
               </div>
@@ -3417,6 +3595,8 @@
         </div>
       </div>
       </main>
+      <script src="src/js/nex-offline-bootstrap.js"></script>
+      <script src="src/js/nex-local-scheduler.js"></script>
 
       <!-- LUXURY CONTROL CENTER & SETTINGS SUITE -->
       <div id="settingsModal" class="modal settings-modal" style="display: none;">
@@ -3858,9 +4038,9 @@
                       </button>
                     </div>
                   </div>
-                  <div id="chatListLivePreview" class="nex-chatlist-preview-stage" style="background-image:url('./assets/images/chatlist-futuristic-bg.jpg');">
+                  <div id="chatListLivePreview" class="nex-chatlist-preview-stage" style="background-image:url('/assets/images/chatlist-futuristic-bg.webp');">
                     <div class="nex-chatlist-preview-row">
-                      <img src="chronex-ai.jpg" class="nex-chatlist-preview-avatar" onerror="this.style.display='none'" alt="" />
+                      <img src="chronex-ai-avatar.webp" loading="lazy" decoding="async" class="nex-chatlist-preview-avatar" onerror="this.style.display='none'" alt="" />
                       <div style="flex:1;min-width:0;">
                         <div style="font-size:13px;font-weight:700;color:#fff;">Chronex AI</div>
                         <div style="font-size:11px;color:#cbd5e1;opacity:0.85;">Frosted liquid glass row card preview</div>
@@ -9050,7 +9230,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           </div>
           <div class="podium-speaker">
             <div class="speaker-avatar-wrap">
-              <img src="chronex-ai.jpg" alt="AI Co-Host" class="speaker-avatar">
+              <img src="chronex-ai-avatar.webp" loading="lazy" decoding="async" alt="AI Co-Host" class="speaker-avatar">
               <span class="speaker-role-badge ai"><i class="fa-solid fa-robot"></i></span>
             </div>
             <span class="speaker-name">ChronEX AI</span>
@@ -9058,7 +9238,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
           </div>
           <div class="podium-speaker">
             <div class="speaker-avatar-wrap">
-              <img src="favicon.png" alt="Guest" class="speaker-avatar">
+              <img src="favicon.png" loading="lazy" decoding="async" alt="Guest" class="speaker-avatar">
               <span class="speaker-role-badge speaker"><i class="fa-solid fa-microphone"></i></span>
             </div>
             <span class="speaker-name">Guest Node</span>
@@ -9070,9 +9250,9 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         <div class="stage-listener-gallery">
           <span class="gallery-label">LISTENERS:</span>
           <div class="gallery-avatars" id="galleryAvatars">
-            <img src="favicon.png" class="gallery-avatar" title="Listener 1">
+            <img src="favicon.png" loading="lazy" decoding="async" class="gallery-avatar" title="Listener 1">
             <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" class="gallery-avatar" title="Listener 2">
-            <img src="chronex-ai.jpg" class="gallery-avatar" title="Listener 3">
+            <img src="chronex-ai-avatar.webp" loading="lazy" decoding="async" class="gallery-avatar" title="Listener 3">
             <span class="gallery-more-badge">+145</span>
           </div>
         </div>
@@ -9928,12 +10108,12 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <script defer src="./src/js/chat-passcode-gate.js"></script>
   <script defer src="./src/js/nex-crashlytics.js"></script>
   <input type="file" id="inputP2PSwarmFile" style="display:none;" onchange="if(this.files[0]) window.NexP2PFileSwarm?.sendFile(this.files[0], 'peer');" />
-  <script type="module" src="./src/js/i18n.js"></script>
-  <script type="module" src="pwa-install.js?v=10.0"></script>
-  <script type="module" src="messaging-features.js"></script>
-  <script type="module" src="chat-navigation.js"></script>
-  <script type="module" src="button-setup.js"></script>
-  <script type="module" src="./src/js/fast-translator-core.js"></script>
+  <script type="module" fetchpriority="low" src="./src/js/i18n.js"></script>
+  <script type="module" fetchpriority="low" src="pwa-install.js?v=10.0"></script>
+  <script type="module" fetchpriority="low" src="messaging-features.js"></script>
+  <script type="module" fetchpriority="low" src="chat-navigation.js"></script>
+  <script type="module" fetchpriority="low" src="button-setup.js"></script>
+  <script type="module" fetchpriority="low" src="./src/js/fast-translator-core.js"></script>
 
   <script>
     /* NEXCHAT ON-DEMAND FEATURE LOADER & OPT-IN HEAVY SUITE CONTROLLER */
@@ -10416,7 +10596,7 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
         { selector: '#sticker-btn, [onclick*="nexStickerStore"], [onclick*="openStickerPicker"]', features: ['nexStickerStore'] },
         { selector: '#audio-record-btn, #hubActionVoice, #hubActionVoiceToText, #voiceDictateBtn, #btnToggleViewOnceAudio, #audioTranscribeToInputBtn', features: ['voiceRecorderController'] },
         { selector: '#callBtn, #videoCallBtn', features: ['webrtcCall'] },
-        { selector: '#nav-status, #status-btn-header, [data-nav="updates"], [data-nav="status"], #myStatusCircleItem, #myStatusAddBadge, #statusFabText, #statusFabCamera', features: ['statusSuite'] },
+        { selector: '#myStatusCircleItem, #myStatusAddBadge, #statusFabText, #statusFabCamera', features: ['statusSuite'] },
         { selector: '#mobileAlertsBtn, [data-nav="announcements"]', features: ['NexTranslator'] },
         { selector: '[onclick*="NexWarRoomEngine"]', features: ['warRoom'] },
         { selector: '[onclick*="NexMeshSync"], [onclick*="NexAirDropMesh"], #hubActionAirDrop, #btnAirDropBeam', features: ['airDrop'] },
@@ -13086,19 +13266,17 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
   <i class="fa-solid fa-feather-pointed"></i>
 </button>
 
-<script src="src/js/nex-offline-bootstrap.js"></script>
-<script src="src/js/nex-local-scheduler.js"></script>
-<script src="src/js/nex-group-achievements.js"></script>
-<script src="src/js/my-status-details.js"></script>
-<script src="src/js/nex-group-history-onboarding.js"></script>
-<script src="src/js/nex-group-prank-fx.js"></script>
-<script src="src/js/elite-slash-commands.js"></script>
-<script type="module" src="src/js/nex-group-farming.js"></script>
-<script type="module" src="src/js/nex-sticker-matrix.js"></script>
-<script type="module" src="src/js/nex-sticker-suggest.js"></script>
-<script type="module" src="chat.js"></script>
-<script type="module" src="chat2.js"></script>
-<script type="module" src="src/js/nex-mobile-audit-runtime.js?v=1.0"></script>
+<script defer src="src/js/nex-group-achievements.js"></script>
+<script defer src="src/js/my-status-details.js"></script>
+<script defer src="src/js/nex-group-history-onboarding.js"></script>
+<script defer src="src/js/nex-group-prank-fx.js"></script>
+<script defer src="src/js/elite-slash-commands.js"></script>
+<script type="module" fetchpriority="low" src="src/js/nex-group-farming.js"></script>
+<script type="module" fetchpriority="low" src="src/js/nex-sticker-matrix.js"></script>
+<script type="module" fetchpriority="low" src="src/js/nex-sticker-suggest.js"></script>
+<script type="module" fetchpriority="low" src="chat.js"></script>
+<script type="module" fetchpriority="low" src="chat2.js"></script>
+<script type="module" fetchpriority="low" src="src/js/nex-mobile-audit-runtime.js?v=1.0"></script>
 <script>
   if (new URLSearchParams(window.location.search).has('settings')) {
     window.addEventListener('load', () => {

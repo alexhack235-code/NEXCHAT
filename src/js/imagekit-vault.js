@@ -20,6 +20,8 @@ const __isNexDebug = () =>
 
 const _deadIkVaults = new Map();
 const DEAD_IK_TTL_MS = 10 * 60 * 1000;
+let _ikPoolUnavailableUntil = 0;
+const IK_UNAVAILABLE_COOLDOWN_MS = 15 * 60 * 1000;
 
 function isIkVaultDead(idx) {
   const exp = _deadIkVaults.get(idx);
@@ -50,6 +52,9 @@ async function getAuthHeaders(baseHeaders = {}) {
 }
 
 export async function getImageKitAuthParameters(vaultIndex) {
+  if (Date.now() < _ikPoolUnavailableUntil) {
+    throw new Error('ImageKit pool disabled (cooldown)');
+  }
   const rel = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
   const url = resolveNexApiEndpoint(rel);
   const headers = await getAuthHeaders();
@@ -57,11 +62,20 @@ export async function getImageKitAuthParameters(vaultIndex) {
   const tid = setTimeout(() => controller.abort(), 4500);
   try {
     const resp = await fetch(url, { headers, signal: controller.signal });
+    if (resp.status === 503 || resp.status === 404) {
+      _ikPoolUnavailableUntil = Date.now() + IK_UNAVAILABLE_COOLDOWN_MS;
+      throw new Error(`ImageKit pool unavailable (${resp.status})`);
+    }
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.error || `ImageKit Auth failed with status ${resp.status}`);
     }
-    return await resp.json();
+    const data = await resp.json();
+    if (!data || data.configured === false || !data.token || !data.signature) {
+      _ikPoolUnavailableUntil = Date.now() + IK_UNAVAILABLE_COOLDOWN_MS;
+      throw new Error(data?.error || 'ImageKit pool not configured');
+    }
+    return data;
   } finally {
     clearTimeout(tid);
   }

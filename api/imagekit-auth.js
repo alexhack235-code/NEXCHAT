@@ -78,8 +78,11 @@ export default async function handler(req, res) {
   const vaults = getActiveImageKitVaults();
 
   if (!vaults.length) {
-    return res.status(503).json({
-      error: 'No active ImageKit vaults configured. Set IMAGEKIT_PUBLIC_KEY_1..30 in environment.'
+    return res.status(200).json({
+      configured: false,
+      totalActiveVaults: 0,
+      availableVaultIndices: [],
+      error: 'No active ImageKit vaults configured.'
     });
   }
 

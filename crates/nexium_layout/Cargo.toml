@@ -1,0 +1,12 @@
+[package]
+name = "nexium_layout"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 4 Nexium Incremental Flexbox/Constraint Layout Arena and Virtualized Scroll Windowing"
+
+[lib]
+name = "nexium_layout"
+crate-type = ["rlib"]
+
+[dependencies]
+nexium_abi = { path = "../nexium_abi" }

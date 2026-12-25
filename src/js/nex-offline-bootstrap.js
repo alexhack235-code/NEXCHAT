@@ -256,14 +256,27 @@
     showChatCacheBanner('', 'warning', null);
   }
 
+  function isRealAuthUid(uid) {
+    if (!uid || typeof uid !== 'string') return false;
+    var trimmed = uid.trim();
+    return Boolean(trimmed && trimmed !== 'cached_user' && trimmed !== 'null' && trimmed !== 'undefined' && trimmed !== 'guest' && trimmed !== 'local_device');
+  }
+
   function getStoredSession() {
     try {
       var raw = localStorage.getItem('nexchat_session');
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (parsed && parsed.uid) return parsed;
+        if (parsed && isRealAuthUid(parsed.uid)) return parsed;
       }
-      var uid = localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || localStorage.getItem('last_active_chat_uid') || '';
+      var uidCandidates = [localStorage.getItem('auth_uid'), localStorage.getItem('myUID'), localStorage.getItem('last_active_chat_uid')];
+      var uid = '';
+      for (var i = 0; i < uidCandidates.length; i++) {
+        if (isRealAuthUid(uidCandidates[i])) {
+          uid = uidCandidates[i].trim();
+          break;
+        }
+      }
       if (uid) {
         return {
           uid: uid,
@@ -307,25 +320,34 @@
     return val;
   }
 
-  function readChatsFromLocalCacheSync() {
+  function readChatsFromLocalCacheSync(expectedUid) {
     try {
+      var sess = getStoredSession();
+      var sessionUid = isRealAuthUid(expectedUid) ? expectedUid.trim() : (sess && isRealAuthUid(sess.uid) ? sess.uid.trim() : '');
       var raw = localStorage.getItem('nexchat_chats_cache');
       var parsed = safeJsonParse(raw, null);
-      if (parsed && Array.isArray(parsed.contacts) && parsed.contacts.length > 0) {
-        return parsed;
+      if (parsed && Array.isArray(parsed.contacts)) {
+        var cacheUid = typeof parsed.uid === 'string' ? parsed.uid.trim() : '';
+        var uidMatches = !isRealAuthUid(sessionUid) || !isRealAuthUid(cacheUid) || cacheUid === sessionUid;
+        var hasGroups = Array.isArray(parsed.groups) && parsed.groups.length > 0;
+        if (uidMatches && (parsed.contacts.length > 0 || hasGroups)) {
+          return {
+            uid: isRealAuthUid(cacheUid) ? cacheUid : sessionUid,
+            contacts: parsed.contacts,
+            groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+            updatedAt: parsed.updatedAt || Date.now()
+          };
+        }
       }
       if (Array.isArray(parsed) && parsed.length > 0) {
-        var sess = getStoredSession();
-        return { uid: sess ? sess.uid : '', contacts: parsed, groups: [], updatedAt: Date.now() };
+        return { uid: sessionUid, contacts: parsed, groups: [], updatedAt: Date.now() };
       }
-      var sess2 = getStoredSession();
-      var uid2 = sess2 ? sess2.uid : '';
-      if (uid2) {
-        var legacyContacts = safeJsonParse(localStorage.getItem('nex_cached_contacts_' + uid2), []);
-        var legacyGroups = safeJsonParse(localStorage.getItem('nex_cached_groups_' + uid2), []);
+      if (isRealAuthUid(sessionUid)) {
+        var legacyContacts = safeJsonParse(localStorage.getItem('nex_cached_contacts_' + sessionUid), []);
+        var legacyGroups = safeJsonParse(localStorage.getItem('nex_cached_groups_' + sessionUid), []);
         if ((Array.isArray(legacyContacts) && legacyContacts.length > 0) || (Array.isArray(legacyGroups) && legacyGroups.length > 0)) {
           return {
-            uid: uid2,
+            uid: sessionUid,
             contacts: Array.isArray(legacyContacts) ? legacyContacts : [],
             groups: Array.isArray(legacyGroups) ? legacyGroups : [],
             updatedAt: Date.now()
@@ -336,8 +358,10 @@
     return { uid: '', contacts: [], groups: [], updatedAt: 0 };
   }
 
-  function loadChatsFromCacheStorage() {
-    var syncData = readChatsFromLocalCacheSync();
+  function loadChatsFromCacheStorage(expectedUid) {
+    var sess = getStoredSession();
+    var sessionUid = isRealAuthUid(expectedUid) ? expectedUid.trim() : (sess && isRealAuthUid(sess.uid) ? sess.uid.trim() : '');
+    var syncData = readChatsFromLocalCacheSync(sessionUid);
     if (syncData.contacts.length > 0 || syncData.groups.length > 0) {
       return Promise.resolve(syncData);
     }
@@ -349,9 +373,11 @@
           var req = tx.objectStore('chatsCache').get('nexchat_chats_cache');
           req.onsuccess = function () {
             var res = req.result;
-            if (res && (Array.isArray(res.contacts) || Array.isArray(res.groups))) {
+            var resUid = res && typeof res.uid === 'string' ? res.uid.trim() : '';
+            var uidMatches = !isRealAuthUid(sessionUid) || !isRealAuthUid(resUid) || resUid === sessionUid;
+            if (res && uidMatches && (Array.isArray(res.contacts) || Array.isArray(res.groups))) {
               resolve({
-                uid: res.uid || '',
+                uid: isRealAuthUid(resUid) ? resUid : '',
                 contacts: Array.isArray(res.contacts) ? res.contacts : [],
                 groups: Array.isArray(res.groups) ? res.groups : [],
                 updatedAt: res.updatedAt || 0
@@ -369,12 +395,14 @@
   }
 
   function saveChatsToCacheStorage(uid, contacts, groups) {
-    var prev = readChatsFromLocalCacheSync();
+    var cleanUid = isRealAuthUid(uid) ? uid.trim() : '';
+    var prev = readChatsFromLocalCacheSync(cleanUid);
+    var sameOwner = !isRealAuthUid(cleanUid) || !isRealAuthUid(prev.uid) || prev.uid === cleanUid;
     var payload = {
       key: 'nexchat_chats_cache',
-      uid: uid || prev.uid || '',
-      contacts: Array.isArray(contacts) ? sanitizeSerializable(contacts.slice(0, 60)) : (prev.contacts || []),
-      groups: Array.isArray(groups) ? sanitizeSerializable(groups.slice(0, 40)) : (prev.groups || []),
+      uid: cleanUid || prev.uid || '',
+      contacts: Array.isArray(contacts) ? sanitizeSerializable(contacts.slice(0, 60)) : (sameOwner ? (prev.contacts || []) : []),
+      groups: Array.isArray(groups) ? sanitizeSerializable(groups.slice(0, 40)) : (sameOwner ? (prev.groups || []) : []),
       updatedAt: Date.now()
     };
     try {
@@ -708,13 +736,14 @@
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
-  function fallbackRenderChatsFromCache() {
-    if (typeof document === 'undefined') return false;
+  var _offlineIdbHydratePromise = null;
+
+  function _applyChatsBundleToDOM(bundle) {
+    if (typeof document === 'undefined' || !bundle) return false;
     var contactList = document.getElementById('contactList');
     if (!contactList) return false;
-    var bundle = readChatsFromLocalCacheSync();
-    var contacts = bundle.contacts || [];
-    var groups = bundle.groups || [];
+    var contacts = Array.isArray(bundle.contacts) ? bundle.contacts : [];
+    var groups = Array.isArray(bundle.groups) ? bundle.groups : [];
     if (contacts.length === 0 && groups.length === 0) return false;
 
     var listView = document.getElementById('chatListView');
@@ -722,29 +751,36 @@
       listView.style.display = 'flex';
     }
 
+    var emptyState = document.getElementById('emptyChatState');
+    if (emptyState) emptyState.remove();
+
     var chronexEl = contactList.querySelector('li[data-chat-id="chronex-ai"]');
+    var nexVaultEl = contactList.querySelector('li[data-chat-id="nexvault"]');
     var frag = document.createDocumentFragment();
     if (chronexEl) frag.appendChild(chronexEl);
+    if (nexVaultEl) frag.appendChild(nexVaultEl);
 
     contacts.forEach(function (c) {
-      if (!c || !c.uid || c.uid === 'chronex-ai') return;
-      if (contactList.querySelector('li[data-chat-id="' + c.uid + '"]')) {
-        frag.appendChild(contactList.querySelector('li[data-chat-id="' + c.uid + '"]'));
+      if (!c || !c.uid || c.uid === 'chronex-ai' || c.uid === 'nexvault') return;
+      var existingDirect = contactList.querySelector('li[data-chat-id="' + c.uid + '"]');
+      if (existingDirect) {
+        frag.appendChild(existingDirect);
         return;
       }
+      var picUrl = c.pic || c.profilePic || 'logo.jpg';
       var li = document.createElement('li');
       li.className = 'chat-list-item chat-item';
       li.setAttribute('data-chat-id', c.uid);
       li.setAttribute('data-chat-type', 'direct');
       li.setAttribute('data-name', c.name || c.username || 'User');
-      li.setAttribute('data-pic', c.profilePic || 'logo.jpg');
+      li.setAttribute('data-pic', picUrl);
       var name = c.name || c.username || 'User';
-      var preview = c.latestMsgText || c.lastMessage || 'Tap to view messages';
+      var preview = (c.latestMsg && c.latestMsg.text) || c.latestMsgText || c.lastMessage || 'Tap to view messages';
       var tStr = formatShortTime(c.latestTime);
       var unread = Number(c.unreadCount || 0);
       li.innerHTML =
         '<div class="chat-avatar-container" style="position:relative;">' +
-          '<img class="chat-avatar" src="' + escapeHtml(c.profilePic || 'logo.jpg') + '" alt="">' +
+          '<img class="chat-avatar" src="' + escapeHtml(picUrl) + '" alt="">' +
         '</div>' +
         '<div class="chat-item-content' + (unread > 0 ? ' unread' : '') + '">' +
           '<div class="chat-item-header"><span class="chat-name">' + escapeHtml(name) + '</span></div>' +
@@ -778,8 +814,51 @@
       frag.appendChild(li);
     });
 
+    contactList.querySelectorAll('li[data-local-chat="true"]').forEach(function (localLi) {
+      var lid = localLi.getAttribute('data-chat-id');
+      if (lid && !frag.querySelector('li[data-chat-id="' + lid + '"]')) {
+        frag.appendChild(localLi);
+      }
+    });
+
+    if (isRealAuthUid(bundle.uid) && !contactList.dataset.ownerUid) {
+      contactList.dataset.ownerUid = bundle.uid;
+    }
     contactList.replaceChildren(frag);
     return true;
+  }
+
+  function fallbackRenderChatsFromCache() {
+    if (typeof document === 'undefined') return false;
+    var contactList = document.getElementById('contactList');
+    if (!contactList) return false;
+    var bundle = readChatsFromLocalCacheSync();
+    var contacts = bundle.contacts || [];
+    var groups = bundle.groups || [];
+    if (contacts.length === 0 && groups.length === 0) {
+      if (!_offlineIdbHydratePromise) {
+        _offlineIdbHydratePromise = loadChatsFromCacheStorage().then(function (idbBundle) {
+          var hasIdbData = Boolean(idbBundle && ((idbBundle.contacts && idbBundle.contacts.length > 0) || (idbBundle.groups && idbBundle.groups.length > 0)));
+          if (!hasIdbData) return false;
+          try {
+            if (!localStorage.getItem('nexchat_chats_cache')) {
+              localStorage.setItem('nexchat_chats_cache', JSON.stringify(idbBundle));
+            }
+          } catch (_) {}
+          var listNow = document.getElementById('contactList');
+          if (listNow && !listNow.querySelector('li[data-bound-direct="true"]')) {
+            return _applyChatsBundleToDOM(idbBundle);
+          }
+          return true;
+        }).catch(function () {
+          return false;
+        }).finally(function () {
+          _offlineIdbHydratePromise = null;
+        });
+      }
+      return false;
+    }
+    return _applyChatsBundleToDOM(bundle);
   }
 
   function fallbackOpenCachedChat(chatId, chatName, chatPic, chatType) {
@@ -1066,7 +1145,9 @@
   }
 
   if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
+    if (document.getElementById('contactList')) {
+      runOfflineBootHydration();
+    } else if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', runOfflineBootHydration);
     } else {
       runOfflineBootHydration();

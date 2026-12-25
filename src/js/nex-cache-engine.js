@@ -152,17 +152,23 @@ export function hideChatCacheBanner() {
   showChatCacheBanner('', 'warning', null);
 }
 
+function isRealAuthUid(uid) {
+  if (!uid || typeof uid !== 'string') return false;
+  const trimmed = uid.trim();
+  return Boolean(trimmed && trimmed !== 'cached_user' && trimmed !== 'null' && trimmed !== 'undefined' && trimmed !== 'guest' && trimmed !== 'local_device');
+}
+
 export function getStoredSession() {
   try {
     const raw = localStorage.getItem('nexchat_session');
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.uid) return parsed;
+      if (parsed && isRealAuthUid(parsed.uid)) return parsed;
     }
-    const uid = localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || localStorage.getItem('last_active_chat_uid') || '';
+    const uid = [localStorage.getItem('auth_uid'), localStorage.getItem('myUID'), localStorage.getItem('last_active_chat_uid')].find(isRealAuthUid) || '';
     if (uid) {
       return {
-        uid,
+        uid: uid.trim(),
         email: localStorage.getItem('auth_email') || '',
         name: localStorage.getItem('auth_name') || localStorage.getItem('myUsername') || '',
         username: localStorage.getItem('auth_username') || localStorage.getItem('myUsername') || '',
@@ -192,22 +198,46 @@ export function setLastSyncTime(chatId, ts = Date.now()) {
   return val;
 }
 
-export function readChatsFromLocalCacheSync() {
+export function readChatsFromLocalCacheSync(expectedUid = '') {
   try {
+    const sessionUid = isRealAuthUid(expectedUid) ? expectedUid.trim() : (getStoredSession()?.uid || '');
     const raw = localStorage.getItem('nexchat_chats_cache');
     const parsed = safeJsonParse(raw, null);
     if (parsed && Array.isArray(parsed.contacts)) {
-      return parsed;
+      const cacheUid = typeof parsed.uid === 'string' ? parsed.uid.trim() : '';
+      const uidMatches = !isRealAuthUid(sessionUid) || !isRealAuthUid(cacheUid) || cacheUid === sessionUid;
+      const hasGroups = Array.isArray(parsed.groups) && parsed.groups.length > 0;
+      if (uidMatches && (parsed.contacts.length > 0 || hasGroups)) {
+        return {
+          uid: isRealAuthUid(cacheUid) ? cacheUid : sessionUid,
+          contacts: parsed.contacts,
+          groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+          updatedAt: parsed.updatedAt || Date.now()
+        };
+      }
     }
-    if (Array.isArray(parsed)) {
-      return { uid: getStoredSession()?.uid || '', contacts: parsed, groups: [], updatedAt: Date.now() };
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return { uid: sessionUid, contacts: parsed, groups: [], updatedAt: Date.now() };
+    }
+    if (isRealAuthUid(sessionUid)) {
+      const legacyContacts = safeJsonParse(localStorage.getItem(`nex_cached_contacts_${sessionUid}`), []);
+      const legacyGroups = safeJsonParse(localStorage.getItem(`nex_cached_groups_${sessionUid}`), []);
+      if ((Array.isArray(legacyContacts) && legacyContacts.length > 0) || (Array.isArray(legacyGroups) && legacyGroups.length > 0)) {
+        return {
+          uid: sessionUid,
+          contacts: Array.isArray(legacyContacts) ? legacyContacts : [],
+          groups: Array.isArray(legacyGroups) ? legacyGroups : [],
+          updatedAt: Date.now()
+        };
+      }
     }
   } catch (_) {}
   return { uid: '', contacts: [], groups: [], updatedAt: 0 };
 }
 
-export async function loadChatsFromCacheStorage() {
-  const syncData = readChatsFromLocalCacheSync();
+export async function loadChatsFromCacheStorage(expectedUid = '') {
+  const sessionUid = isRealAuthUid(expectedUid) ? expectedUid.trim() : (getStoredSession()?.uid || '');
+  const syncData = readChatsFromLocalCacheSync(sessionUid);
   if (syncData.contacts.length > 0 || syncData.groups.length > 0) {
     return syncData;
   }
@@ -219,9 +249,11 @@ export async function loadChatsFromCacheStorage() {
       const req = tx.objectStore('chatsCache').get('nexchat_chats_cache');
       req.onsuccess = () => {
         const res = req.result;
-        if (res && (Array.isArray(res.contacts) || Array.isArray(res.groups))) {
+        const resUid = res && typeof res.uid === 'string' ? res.uid.trim() : '';
+        const uidMatches = !isRealAuthUid(sessionUid) || !isRealAuthUid(resUid) || resUid === sessionUid;
+        if (res && uidMatches && (Array.isArray(res.contacts) || Array.isArray(res.groups))) {
           resolve({
-            uid: res.uid || '',
+            uid: isRealAuthUid(resUid) ? resUid : '',
             contacts: Array.isArray(res.contacts) ? res.contacts : [],
             groups: Array.isArray(res.groups) ? res.groups : [],
             updatedAt: res.updatedAt || 0
@@ -238,12 +270,14 @@ export async function loadChatsFromCacheStorage() {
 }
 
 export async function saveChatsToCacheStorage(uid, contacts = [], groups = null) {
-  const prev = readChatsFromLocalCacheSync();
+  const cleanUid = isRealAuthUid(uid) ? uid.trim() : '';
+  const prev = readChatsFromLocalCacheSync(cleanUid);
+  const sameOwner = !isRealAuthUid(cleanUid) || !isRealAuthUid(prev.uid) || prev.uid === cleanUid;
   const payload = {
     key: 'nexchat_chats_cache',
-    uid: uid || prev.uid || '',
-    contacts: Array.isArray(contacts) ? sanitizeSerializable(contacts.slice(0, 60)) : (prev.contacts || []),
-    groups: Array.isArray(groups) ? sanitizeSerializable(groups.slice(0, 40)) : (prev.groups || []),
+    uid: cleanUid || prev.uid || '',
+    contacts: Array.isArray(contacts) ? sanitizeSerializable(contacts.slice(0, 60)) : (sameOwner ? (prev.contacts || []) : []),
+    groups: Array.isArray(groups) ? sanitizeSerializable(groups.slice(0, 40)) : (sameOwner ? (prev.groups || []) : []),
     updatedAt: Date.now()
   };
   try {
@@ -915,6 +949,8 @@ export function installNexCacheEngineGlobals() {
     clearSessionOnlyStorage,
     clearAllDataAndCaches
   };
+  window.loadChatsFromCacheStorage = loadChatsFromCacheStorage;
+  window.saveChatsToCacheStorage = saveChatsToCacheStorage;
   window.loadMessagesFromCacheSync = loadMessagesFromCacheSync;
   window.loadMessagesFromCacheStorage = loadMessagesFromCache;
   window.loadMessagesFromCache = loadMessagesFromCache;

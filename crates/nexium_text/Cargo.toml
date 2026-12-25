@@ -1,0 +1,9 @@
+[package]
+name = "nexium_text"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 4 Nexium Unicode Grapheme/Line-Break Segmenter, BiDi Resolver, Shaper & LRU Glyph Atlas"
+
+[lib]
+name = "nexium_text"
+crate-type = ["rlib"]

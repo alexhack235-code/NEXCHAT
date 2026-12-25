@@ -2,15 +2,16 @@
 name = "nexium_engine"
 version = "1.0.0"
 edition = "2021"
-description = "Shared cross-platform NEXCHAT Rust core (ChaCha20-Poly1305 AEAD, SHA-256, Ephemeral TTL Journal, Prefix Sticker Index, Physics, C ABI)"
+description = "Shared cross-platform NEXCHAT & Nexium Pixel Rust core (ABI, GPU HAL, SDF Pixel Compositor, Layout, Text, Crypto, TTL Journal, Prefix Trie, Physics, Power, C ABI)"
 
 [lib]
 name = "nexium_engine"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
+[dependencies]
+nexium_abi = { path = "../nexium_abi" }
+nexium_hal_gpu = { path = "../nexium_hal_gpu" }
+nexium_pixel = { path = "../nexium_pixel" }
+nexium_layout = { path = "../nexium_layout" }
+nexium_text = { path = "../nexium_text" }
+nexium_input = { path = "../nexium_input" }

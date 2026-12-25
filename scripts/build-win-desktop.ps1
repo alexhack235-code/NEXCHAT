@@ -20,7 +20,8 @@ cargo build --manifest-path (Join-Path $repoRoot "crates\nexium_desktop_win\Carg
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $exeSrc = Join-Path $repoRoot "crates\nexium_desktop_win\target\release\nexium_desktop_win.exe"
-$dllSrc = Join-Path $repoRoot "crates\nexium_engine\target\release\nexium_engine.dll"
+$dllSrc = Join-Path $repoRoot "target\release\nexium_engine.dll"
+if (-not (Test-Path $dllSrc)) { $dllSrc = Join-Path $repoRoot "crates\nexium_engine\target\release\nexium_engine.dll" }
 $outDir = Join-Path $repoRoot "dist-desktop"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 

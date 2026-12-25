@@ -74,34 +74,19 @@ export function inspectVideoMetadata(file) {
 }
 
 /**
- * Validates a video primarily by duration in seconds, with an upper safety byte guard
- * so huge multi-hundred-MB raw recordings do not crash browser memory.
+ * Validates a video strictly by duration in seconds (`maxSeconds`), never by byte size.
  *
  * @param {File|Blob} file
  * @param {object} [options]
  * @param {number} [options.maxSeconds=180]
- * @param {number} [options.hardMaxBytes=262144000] - 250 MB safety ceiling
  * @param {string} [options.label='Video']
  */
 export async function validateVideoDuration(file, options = {}) {
   const maxSeconds = Math.max(1, Number(options.maxSeconds) || 180);
-  const hardMaxBytes = Math.max(10 * 1024 * 1024, Number(options.hardMaxBytes) || 250 * 1024 * 1024);
   const label = options.label || 'Video';
 
   if (!file) {
     return { ok: false, reason: 'No video file selected.', duration: 0, width: 0, height: 0 };
-  }
-
-  if (file.size > hardMaxBytes) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    const maxMb = Math.round(hardMaxBytes / (1024 * 1024));
-    return {
-      ok: false,
-      reason: `${label} file (${sizeMb} MB) exceeds the ${maxMb} MB safety ceiling. Please trim or compress first.`,
-      duration: 0,
-      width: 0,
-      height: 0,
-    };
   }
 
   const meta = await inspectVideoMetadata(file);

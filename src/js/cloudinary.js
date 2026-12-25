@@ -115,7 +115,8 @@ export async function uploadMediaToCloudinary(file, options = {}) {
   let resourceType = options.resourceType;
   if (!resourceType) {
     const mime = (file.type || '').toLowerCase();
-    if (mime.startsWith('video/')) {
+    const name = String(file.name || '').toLowerCase();
+    if (mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogv)$/i.test(name)) {
       resourceType = 'video';
     } else if (mime.startsWith('audio/')) {
       resourceType = 'auto';
@@ -166,6 +167,11 @@ export async function uploadMediaToCloudinary(file, options = {}) {
           result = await uploadChunkedToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
         } catch (chunkErr) {
           if (chunkErr && chunkErr.name === 'AbortError') throw chunkErr;
+          const msg = String(chunkErr?.message || '');
+          const isSizeOrPayloadError = file.size > 95 * 1024 * 1024 || /413|too large|file size|maximum/i.test(msg);
+          if (isSizeOrPayloadError) {
+            throw chunkErr;
+          }
           if (__isNexDebug()) console.warn(`[COLD-VAULT] Chunked upload fallback to single POST (${target.vaultName}):`, chunkErr?.message);
           result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
         }
@@ -215,14 +221,15 @@ async function uploadChunkedToSingleCloudinaryVault(file, vault, resourceType, f
 
     finalResponse = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      const stallMs = 35000;
+      const stallMs = 45000;
+      const serverFinalizeMs = 90000;
       let stallTimer = null;
-      const resetStall = () => {
+      const resetStall = (ms = stallMs) => {
         if (stallTimer) clearTimeout(stallTimer);
         stallTimer = setTimeout(() => {
           try { xhr.abort(); } catch (_) {}
-          reject(new Error(`Cloudinary chunk upload stalled after ${Math.round(stallMs / 1000)}s`));
-        }, stallMs);
+          reject(new Error(`Cloudinary chunk upload stalled after ${Math.round(ms / 1000)}s`));
+        }, ms);
       };
 
       const externalSignal = options.signal;
@@ -247,7 +254,7 @@ async function uploadChunkedToSingleCloudinaryVault(file, vault, resourceType, f
       }
 
       xhr.open('POST', endpoint, true);
-      xhr.timeout = 90000;
+      xhr.timeout = 180000;
       xhr.setRequestHeader('X-Unique-Upload-Id', uploadId);
       xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${totalSize}`);
       resetStall();
@@ -262,13 +269,17 @@ async function uploadChunkedToSingleCloudinaryVault(file, vault, resourceType, f
       };
       if (xhr.upload) {
         xhr.upload.onprogress = (e) => {
-          resetStall();
+          resetStall(stallMs);
           if (onProgress && e.lengthComputable) {
             const overallLoaded = Math.min(totalSize, start + e.loaded);
             const percent = Math.min(94, Math.round((overallLoaded / totalSize) * 94));
             const uploadedMb = (overallLoaded / (1024 * 1024)).toFixed(2);
             onProgress(percent, `${uploadedMb} / ${fileSizeMb} MB`, vault.vaultName || vault.name);
           }
+        };
+        xhr.upload.onload = () => {
+          // Allow Cloudinary server time to finalize/assemble the uploaded chunk
+          resetStall(serverFinalizeMs);
         };
       }
       xhr.onload = () => {
@@ -325,15 +336,17 @@ async function uploadChunkedToSingleCloudinaryVault(file, vault, resourceType, f
 function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSizeMb, onProgress, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.timeout = resolveCloudinaryTimeoutMs(resourceType, file.size, options);
-    const stallMs = resourceType === 'video' ? 35000 : 25000;
+    // For video uploads, rely on activity-resetting stallTimer instead of a flat XHR timeout that aborts active large transfers
+    xhr.timeout = resourceType === 'video' ? 0 : resolveCloudinaryTimeoutMs(resourceType, file.size, options);
+    const stallMs = resourceType === 'video' ? 45000 : 25000;
+    const serverFinalizeMs = resourceType === 'video' ? 90000 : 25000;
     let stallTimer = null;
-    const resetStall = () => {
+    const resetStall = (ms = stallMs) => {
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
         try { xhr.abort(); } catch (_) {}
-        reject(new Error(`Cloudinary upload stalled after ${Math.round(stallMs / 1000)}s`));
-      }, stallMs);
+        reject(new Error(`Cloudinary upload stalled after ${Math.round(ms / 1000)}s`));
+      }, ms);
     };
     const externalSignal = options.signal;
     const onExternalAbort = () => {
@@ -384,12 +397,15 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
 
     if (xhr.upload) {
       xhr.upload.onprogress = (e) => {
-        resetStall();
+        resetStall(stallMs);
         if (onProgress && e.lengthComputable && e.total > 0) {
           const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const uploadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           onProgress(percent, `${uploadedMb} / ${fileSizeMb} MB`, vault.vaultName || vault.name);
         }
+      };
+      xhr.upload.onload = () => {
+        resetStall(serverFinalizeMs);
       };
     }
 

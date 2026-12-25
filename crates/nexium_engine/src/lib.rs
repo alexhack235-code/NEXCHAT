@@ -1,3 +1,10 @@
+pub use nexium_abi as abi;
+pub use nexium_hal_gpu as hal_gpu;
+pub use nexium_input as input;
+pub use nexium_layout as layout;
+pub use nexium_pixel as pixel;
+pub use nexium_text as text;
+
 pub mod crypto;
 pub mod desktop_host;
 pub mod ffi;
@@ -111,6 +118,12 @@ mod tests {
         assert_eq!(st5, "200 OK");
         assert!(pwr.contains("\"allowMaintenance\":true"));
         assert!(pwr.contains("\"coolChargeMode\":false"));
+
+        let (st6, px) = desktop_host::handle_native_api(&host, "/__nex_native/pixel/info", "{}", ".", true, false);
+        assert_eq!(st6, "200 OK");
+        assert!(px.contains("\"abiVersion\":"));
+        assert!(px.contains("\"gpuBackend\":"));
+        assert_eq!(ffi::nexium_abi_version(), abi::NEXIUM_ABI_VERSION);
     }
 
     #[test]

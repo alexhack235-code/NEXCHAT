@@ -170,7 +170,7 @@ export default async function handler(req, res) {
   if (type === 'status') {
     const vIdx = parseInt(vaultParam || '1', 10);
     token = STATUS_VAULT_TOKENS[vIdx] || '';
-    candidateTokens = [token, ...Object.values(STATUS_VAULT_TOKENS)].filter(Boolean);
+    candidateTokens = [token, ...Object.values(STATUS_VAULT_TOKENS), TOKENS.default, TOKENS.media].filter(Boolean);
   } else if (type === 'reels') {
     if (vaultStr === '0') {
       // Strictly isolate public Reels vault 0 from private vaults 1..5
@@ -225,7 +225,7 @@ export default async function handler(req, res) {
   for (const t of candidateTokens) {
     try {
       result = await get(pathname, {
-        access: isPrivateBlob ? 'private' : undefined,
+        access: isPrivateBlob ? 'private' : 'public',
         token: t,
       });
       if (result) break;

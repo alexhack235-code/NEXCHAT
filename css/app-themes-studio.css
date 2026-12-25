@@ -958,13 +958,13 @@ html body[class*="dark-theme-"] .chat-detail-view:not(.has-custom-wallpaper):not
 html body.light-mode #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before,
 html body.light-theme #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before,
 html body[class*="light-theme-"] #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before {
-  background-image: var(--nex-default-doodle-light, url("../assets/wallpapers/nexchat-doodles-light.svg"));
+  background-image: var(--nex-default-doodle-light, url("/assets/wallpapers/nexchat-doodles-light.webp"));
   background-size: 360px 360px;
   background-repeat: repeat;
 }
 
 html body[class*="dark-theme-"] #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before {
-  background-image: var(--nex-default-doodle-dark, url("../assets/wallpapers/nexchat-doodles-dark.svg"));
+  background-image: var(--nex-default-doodle-dark, url("/assets/wallpapers/nexchat-doodles-dark.webp"));
   background-size: 360px 360px;
   background-repeat: repeat;
 }

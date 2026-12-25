@@ -1,0 +1,13 @@
+[package]
+name = "nexium_pixel"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 3 Nexium GPU Pixel Compositor: Retained layer tree, damage-rect diffing, analytic SDF rasterizer, Kawase blur, external video surfaces"
+
+[lib]
+name = "nexium_pixel"
+crate-type = ["rlib"]
+
+[dependencies]
+nexium_abi = { path = "../nexium_abi" }
+nexium_hal_gpu = { path = "../nexium_hal_gpu" }

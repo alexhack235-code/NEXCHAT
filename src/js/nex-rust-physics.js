@@ -316,6 +316,13 @@ function _jsPackKey(prefixLower) {
   return prefixLower.slice(0, 8);
 }
 
+function _encodeStickerSlotToWasm(ex, mem, slot, item) {
+  const tags = String(item?.tags || '');
+  if (tags.length < 2) return;
+  const { written } = _utf8Encoder.encodeInto(tags, mem);
+  ex.sticker_index_add(slot, item?.isFav ? 1 : 0, Math.max(0, item?.recentScore | 0), written);
+}
+
 export function syncStickerPrefixIndex(items) {
   const list = Array.isArray(items) ? items : [];
   const ex = _wasmExports;
@@ -324,11 +331,7 @@ export function syncStickerPrefixIndex(items) {
     const ptr = ex.wasm_scratch_ptr();
     const mem = new Uint8Array(ex.memory.buffer, ptr, 16384);
     for (let slot = 0; slot < list.length && slot < 65000; slot++) {
-      const item = list[slot];
-      const tags = String(item?.tags || '');
-      if (tags.length < 2) continue;
-      const { written } = _utf8Encoder.encodeInto(tags, mem);
-      ex.sticker_index_add(slot, item?.isFav ? 1 : 0, Math.max(0, item?.recentScore | 0), written);
+      _encodeStickerSlotToWasm(ex, mem, slot, list[slot]);
     }
     return ex.sticker_index_commit() >>> 0;
   }
@@ -362,6 +365,34 @@ export function syncStickerPrefixIndex(items) {
     bucket.sort((a, b) => b.rank - a.rank || a.slot - b.slot);
   });
   return list.length;
+}
+
+export async function syncStickerPrefixIndexAsync(items, { chunkSize = 250 } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const ex = _wasmExports;
+  if (ex?.memory && ex?.wasm_scratch_ptr && ex?.sticker_index_reset && ex?.sticker_index_add && ex?.sticker_index_commit && _utf8Encoder) {
+    ex.sticker_index_reset();
+    const ptr = ex.wasm_scratch_ptr();
+    const limit = Math.min(list.length, 65000);
+    for (let start = 0; start < limit; start += chunkSize) {
+      const mem = new Uint8Array(ex.memory.buffer, ptr, 16384);
+      const end = Math.min(limit, start + chunkSize);
+      for (let slot = start; slot < end; slot++) {
+        _encodeStickerSlotToWasm(ex, mem, slot, list[slot]);
+      }
+      if (end < limit) {
+        await new Promise((r) => setTimeout(r, 0));
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const lastTap = (typeof window !== 'undefined' && window.__nexLastTapAt) ? window.__nexLastTapAt : 0;
+        if (lastTap && (now - lastTap) < 650) {
+          await new Promise((r) => setTimeout(r, 650 - Math.max(0, now - lastTap) + 40));
+        }
+      }
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    return ex.sticker_index_commit() >>> 0;
+  }
+  return syncStickerPrefixIndex(list);
 }
 
 export function queryStickerPrefixSlots(prefixRaw, offset = 0, limit = 20) {
@@ -399,6 +430,7 @@ export const nexRustPhysics = {
   scoreQueryMatch,
   downsamplePeaks,
   syncStickerPrefixIndex,
+  syncStickerPrefixIndexAsync,
   queryStickerPrefixSlots,
   runSpringAnimation,
   cancelSpring
@@ -407,5 +439,23 @@ export const nexRustPhysics = {
 if (typeof window !== 'undefined') {
   window.NexRustPhysics = nexRustPhysics;
   window.__NEX_RUST_PHYSICS_ENGINE = _engineMode;
-  ensureRustPhysicsReady();
+  // Defer WASM download & compilation until first touch/typing interaction or idle
+  const _scheduleWasmWarmup = () => {
+    const start = () => {
+      if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(() => { ensureRustPhysicsReady(); }, { timeout: 2500 });
+      } else {
+        ensureRustPhysicsReady();
+      }
+    };
+    const onceOpts = { passive: true, once: true };
+    window.addEventListener('pointerdown', start, onceOpts);
+    window.addEventListener('keydown', start, onceOpts);
+    setTimeout(start, 4500);
+  };
+  if (document.readyState === 'complete') {
+    _scheduleWasmWarmup();
+  } else {
+    window.addEventListener('load', _scheduleWasmWarmup, { once: true });
+  }
 }

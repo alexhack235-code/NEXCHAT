@@ -24,6 +24,11 @@ void nexium_sticker_trie_insert(const char *id, const char *tags_csv, int is_fav
 char *nexium_sticker_trie_query_json(const char *prefix, int offset, int limit);
 char *nexium_eval_power_policy_json(int ac_online, int battery_pct, int temp_deci_c, const char *vault_dir);
 
+unsigned int nexium_abi_version(void);
+char *nexium_gpu_step_vsync_json(unsigned long long vsync_ns, int hardware_hz, int ac_online, int battery_pct, int temp_deci_c);
+char *nexium_text_shape_paragraph_json(const char *text, float max_width_px, float font_size_px, int rtl_base);
+char *nexium_layout_virtual_slice_json(int item_count, float item_height_px, float scroll_y, float viewport_h, float overscan_px);
+
 #ifdef __cplusplus
 }
 #endif

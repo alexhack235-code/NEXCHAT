@@ -1735,7 +1735,8 @@ body.light-mode .app[data-custom-bg="true"] .messages-area {
   padding: 0 10px;
   border-radius: 14px;
   color: #8696a0;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  touch-action: manipulation;
+  transition: transform 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
 .nav-item .nav-icon-wrapper i,
@@ -4884,13 +4885,12 @@ body:not(.dark-mode) .status-story-card {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: brightness(0.72);
 }
 
 .status-card-gradient-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.05) 45%, rgba(0, 0, 0, 0.85) 100%);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.24) 45%, rgba(0, 0, 0, 0.88) 100%);
   pointer-events: none;
 }
 
@@ -12205,13 +12205,17 @@ html.nex-glow-enabled .search-current-match {
   isolation: isolate !important;
 }
 
-/* Contact and Conversation List virtualization */
-#contactList li,
+/* Contact and Conversation List virtualization (below-the-fold rows only) */
 .chat-item,
 .chat-list-item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 74px;
   contain: layout style;
+}
+
+#contactList > li:nth-child(n+12),
+#statusViewedList > .status-row-item,
+#statusRecentList > .status-row-item:nth-child(n+8) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 
 /* Call history row virtualization */
@@ -13388,14 +13392,11 @@ body:not(.group-active) #tacticalMeshBanner {
     background-color: rgba(10, 15, 26, 0.96) !important;
   }
 
-  /* GPU Compositing layer promotion */
-  .chat-list-view,
-  .chat-detail-view,
-  .messages-area,
-  .settings-pane-container {
-    transform: translateZ(0);
-    -webkit-transform: translateZ(0);
-    will-change: transform;
+  /* GPU compositing only while actively animating/dragging (avoid resting VRAM/GPU upload stalls) */
+  .chat-list-view.nex-tab-dragging,
+  .chat-detail-view.nex-conv-slide-in,
+  .chat-detail-view.nex-interactive-drag {
+    will-change: transform, opacity;
   }
 
   /* Universal Contact & Message Visibility Guarantees */
@@ -13407,11 +13408,14 @@ body:not(.group-active) #tacticalMeshBanner {
   #contactList li,
   .chat-list-item,
   .chat-item {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 74px;
     contain: layout style;
     opacity: 1 !important;
     visibility: visible !important;
+  }
+
+  #contactList > li:nth-child(n+12) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 76px;
   }
 
   .chat-avatar-container {
@@ -20133,7 +20137,7 @@ body,
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background-image: var(--nex-default-doodle-dark, url("./assets/wallpapers/nexchat-doodles-dark.svg"));
+  background-image: var(--nex-default-doodle-dark, url("/assets/wallpapers/nexchat-doodles-dark.webp"));
   background-size: 360px 360px;
   background-position: center center;
   background-repeat: repeat;
@@ -20221,8 +20225,10 @@ body,
 }
 
 .bottom-nav .nav-item .nav-icon-wrapper {
-  transition: transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1), background-color 0.2s ease, color 0.2s ease;
-  will-change: transform;
+  transition: transform 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  touch-action: manipulation;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .bottom-nav.is-swiping .nav-item.active .nav-icon-wrapper {
@@ -20450,8 +20456,6 @@ body,
 .chat-row,
 .chat-item,
 .chat-list-item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 74px;
   contain: layout style paint !important;
   transform: translate3d(0, 0, 0) !important;
   backface-visibility: hidden !important;
@@ -21336,14 +21340,23 @@ body:not(.nex-liquid-glass) .status-row-item {
 html.nex-low-end .nex-msg-wrapper,
 body.nex-low-end .nex-msg-wrapper,
 html.nex-low-end .message-wrapper,
-body.nex-low-end .message-wrapper,
+body.nex-low-end .message-wrapper {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
+}
+
 html.nex-low-end .chat-list-item,
 body.nex-low-end .chat-list-item,
 html.nex-low-end #contactList li,
 body.nex-low-end #contactList li {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 74px;
   contain: layout style;
+}
+
+html.nex-low-end #contactList > li:nth-child(n+12),
+body.nex-low-end #contactList > li:nth-child(n+12) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 
 /* Disable ambient/decorative infinite animations while preserving #nexLaunchSplash spinner, active recording/call indicators & modal transitions */
@@ -21644,10 +21657,14 @@ body.nex-liquid-glass[data-glass-preset="obsidian"]:not(.nex-low-end) .whatsapp-
 }
 
 /* Crisp Zero-Delay Tactile Micro-Press Across Cards & Action Controls */
+.bottom-nav .nav-item {
+  touch-action: manipulation;
+  transition: transform 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
 .chat-list-item,
 .status-story-card,
 .status-row-item,
-.bottom-nav .nav-item,
 .send-btn,
 .composer-action-btn,
 .chat-scroll-down-btn,

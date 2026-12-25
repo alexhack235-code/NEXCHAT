@@ -6,6 +6,7 @@ import { uploadVideoToCloudinary } from './cloudinary.js';
 import { uploadToImageKit } from './imagekit-vault.js';
 import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
 import { formatDurationSeconds } from './video-pipeline.js';
+import { uploadDirectToVercelBlob, buildOwnedBlobPathname } from './storage-api-client.js';
 
 export const REELS_VAULTS = [
   { index: 0, name: 'NEX-REELS VAULT 0', access: 'public', configured: true },
@@ -56,7 +57,7 @@ export function getVideoDuration(file) {
  */
 async function uploadToSingleVault(file, vaultIndex, options = {}) {
   if (file.size > 4 * 1024 * 1024) {
-    throw new Error('Reel file exceeds Vercel Serverless 4MB direct upload limit');
+    throw new Error('Reel file exceeds Vercel Serverless 4MB binary upload limit');
   }
   const vault = REELS_VAULTS.find(v => v.index === vaultIndex) || REELS_VAULTS[vaultIndex] || { name: `Vault ${vaultIndex}`, access: 'public', configured: false };
   if (vault.configured === false) {
@@ -64,7 +65,7 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
   }
   const cleanName = (file.name || 'reel.mp4').replace(/[^a-zA-Z0-9._-]/g, '_');
   const uid = options.uid || 'anon';
-  const filename = `reels/${uid}/${Date.now()}_${cleanName}`;
+  const filename = buildOwnedBlobPathname('reels', uid, cleanName);
   const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
   let authHeaders = { Authorization: '' };
   try {
@@ -195,7 +196,7 @@ export async function uploadReelVideo(file, options = {}) {
     throw new Error(`Reel length (${formatDurationSeconds(duration)}) exceeds the ${maxDuration}s limit. Please trim shorter before uploading.`);
   }
 
-  const reelTimeoutMs = Math.max(150000, Number(options.timeoutMs) || 150000);
+  const reelTimeoutMs = Math.max(600000, Number(options.timeoutMs) || 600000);
 
   // 1. Primary Strategy: Multi-Vault Cloudinary Pipeline (Direct CDN chunked video streaming)
   try {
@@ -228,6 +229,7 @@ export async function uploadReelVideo(file, options = {}) {
       };
     }
   } catch (cldErr) {
+    if (cldErr && cldErr.name === 'AbortError') throw cldErr;
     console.warn('[NEX-REELS] Cloudinary pool warning, trying ImageKit pool:', cldErr.message);
   }
 
@@ -258,11 +260,36 @@ export async function uploadReelVideo(file, options = {}) {
       };
     }
   } catch (ikErr) {
-    console.warn('[NEX-REELS] ImageKit pool warning, trying Blob vaults fallback:', ikErr.message);
+    if (ikErr && ikErr.name === 'AbortError') throw ikErr;
+    console.warn('[NEX-REELS] ImageKit pool warning, trying Vercel Blob Direct Multipart:', ikErr.message);
   }
 
-  // 2. Secondary Strategy: Sequential Vercel Blob Vaults (only for <= 4MB serverless ceiling)
+  // 2. Direct Client-Side Vercel Blob Multipart (bypasses 4.5MB serverless limit for ANY video size)
   let lastError = null;
+  try {
+    const directRes = await uploadDirectToVercelBlob(file, {
+      folder: 'reels',
+      uid: options.uid || 'anon',
+      uploadType: 'reels',
+      vaultIndex: 0,
+      vaultName: 'NEX-REELS VAULT (Direct)',
+      signal: options.signal,
+      onProgress: options.onProgress,
+    });
+    if (directRes && directRes.url) {
+      console.log('[NEX-REELS] Successfully saved via Vercel Blob Direct:', directRes.url);
+      return {
+        ...directRes,
+        duration,
+      };
+    }
+  } catch (directErr) {
+    if (directErr && directErr.name === 'AbortError') throw directErr;
+    console.warn('[NEX-REELS] Vercel Blob Direct warning:', directErr?.message || directErr);
+    lastError = directErr;
+  }
+
+  // 3. Secondary Fallback: Sequential Vercel Blob Legacy Binary Vaults (only for <= 4MB)
   if (file.size <= 4 * 1024 * 1024) {
     const configuredVaults = REELS_VAULTS.filter(v => v.configured !== false);
     const startVaultIdx = options.startVault !== undefined ? options.startVault : 0;
@@ -294,5 +321,5 @@ export async function uploadReelVideo(file, options = {}) {
     }
   }
 
-  throw new Error(lastError?.message || 'All video cloud vaults failed or timed out. Please check your connection and try again.');
+  throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
 }

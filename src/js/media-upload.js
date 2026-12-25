@@ -8,7 +8,7 @@ import {
 } from './cloudinary.js';
 import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
 import { uploadToImageKit } from './imagekit-vault.js';
-import { storageApiClient } from './storage-api-client.js';
+import { storageApiClient, uploadDirectToVercelBlob, buildOwnedBlobPathname } from './storage-api-client.js';
 
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
@@ -26,7 +26,7 @@ export {
 };
 export { uploadReelVideo, REELS_VAULTS } from './reels-vault.js';
 export { uploadStatusMedia, STATUS_VAULTS } from './status-vault.js';
-export { uploadToImageKit, storageApiClient };
+export { uploadToImageKit, storageApiClient, uploadDirectToVercelBlob };
 
 /**
  * Uploads a media file (voice note, audio, document, image) to Vercel Blob.
@@ -170,18 +170,18 @@ export async function precompressImageForUpload(file, options = {}) {
   });
 }
 
-export async function uploadMediaBlob(file, options = {}) {
+async function uploadMediaBlobBinary(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
   if (file.size > 4 * 1024 * 1024) {
-    throw new Error('File exceeds Vercel Serverless 4MB direct upload limit');
+    throw new Error('File exceeds Vercel Serverless 4MB binary upload limit');
   }
 
   const folder = options.folder || 'attachments';
-  const resolvedUid = (typeof window !== 'undefined' && (window.myUID || window.auth?.currentUser?.uid)) || options.uid || 'anon';
+  const resolvedUid = (typeof window !== 'undefined' && (window.auth?.currentUser?.uid || window.myUID)) || options.uid || 'anon';
   const uid = resolvedUid;
   const access = options.access || 'public';
   const cleanName = (file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const filename = `${folder}/${uid}/${Date.now()}_${cleanName}`;
+  const filename = buildOwnedBlobPathname(folder, uid, cleanName);
   let authHeaders = { Authorization: '' };
   try {
     authHeaders = await getFirebaseAuthorizationHeaders();
@@ -280,6 +280,29 @@ export async function uploadMediaBlob(file, options = {}) {
 }
 
 /**
+ * Uploads a media file (video, voice note, audio, document, image) to Vercel Blob.
+ * Uses direct client-to-Blob upload (`@vercel/blob/client`, multipart for > 4MB) for all sizes,
+ * falling back to legacy binary `/api/upload` only for small files <= 4MB.
+ */
+export async function uploadMediaBlob(file, options = {}) {
+  if (!file) throw new Error('No file provided for upload');
+  try {
+    return await uploadDirectToVercelBlob(file, {
+      ...options,
+      uploadType: options.uploadType || 'media',
+      vaultName: options.vaultName || 'Vercel Blob Direct',
+    });
+  } catch (directErr) {
+    if (directErr && directErr.name === 'AbortError') throw directErr;
+    if (file.size <= 4 * 1024 * 1024) {
+      if (__isNexDebug()) console.warn('[MEDIA UPLOAD] Direct client Blob failed, trying binary fallback:', directErr?.message || directErr);
+      return await uploadMediaBlobBinary(file, options);
+    }
+    throw directErr;
+  }
+}
+
+/**
  * Universal media uploader for NEXCHAT.
  * Makes Cloudinary Multi-Vault PRIMARY for all media uploads (images, audio, voice notes,
  * documents, videos) with automatic sequential rotation across all 5 vaults.
@@ -356,8 +379,8 @@ export async function uploadAnyMedia(file, options = {}) {
 
   // Pre-compress raster images BEFORE hitting cloud upload providers
   const uploadFile = await precompressImageForUpload(file, options);
-  const isVideoFile = Boolean(uploadFile?.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(uploadFile?.name || ''));
-  const resolvedTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 150000 : 35000);
+  const isVideoFile = Boolean(uploadFile?.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogv)$/i.test(uploadFile?.name || ''));
+  const resolvedTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 600000 : 35000);
   const providerTimeoutMs = isVideoFile ? resolvedTimeoutMs : Math.min(14000, resolvedTimeoutMs);
 
   let maxReportedPct = 0;
@@ -383,8 +406,9 @@ export async function uploadAnyMedia(file, options = {}) {
           ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
           ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
         ]),
+    ['Vercel Blob Direct', () => uploadDirectToVercelBlob(uploadFile, { ...monotonicOpts, folder: options.folder || 'attachments', uploadType: 'media' })],
     ...(uploadFile.size <= 3.1 * 1024 * 1024 ? [['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)]] : []),
-    ...(uploadFile.size <= 4 * 1024 * 1024 ? [['Vercel Blob', () => uploadMediaBlob(uploadFile, monotonicOpts)]] : []),
+    ...(uploadFile.size <= 4 * 1024 * 1024 ? [['Vercel Blob Legacy', () => uploadMediaBlobBinary(uploadFile, monotonicOpts)]] : []),
   ];
 
   const providers = [
@@ -410,9 +434,12 @@ export async function uploadAnyMedia(file, options = {}) {
     }
   }
 
-  // 3. Last Resort Fallback: Compressed Base64 (images) or small non-image (<700KB); never inline huge video/audio
+  // 3. Last Resort Fallback: Compressed Base64 for images or genuinely small non-video assets; never inline videos
+  if (isVideoFile) {
+    throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
+  }
   if (!uploadFile?.type?.startsWith('image/') && uploadFile?.size > 700000) {
-    throw new Error('Cloud media vaults are unavailable and this file exceeds the 700KB inline fallback limit.');
+    throw new Error('All cloud media vaults failed or are currently unreachable. Please check your connection and retry.');
   }
   return new Promise((resolve, reject) => {
     if (uploadFile && uploadFile.type && uploadFile.type.startsWith('image/')) {

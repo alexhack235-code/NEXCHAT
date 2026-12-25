@@ -14,7 +14,23 @@ import {
 // ============================================================================
 // RUNTIME HELPERS & BRIDGE FOR MIGRATED SUBSYSTEMS
 // ============================================================================
-const getMyUID = () => window.myUID || (auth?.currentUser?.uid) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
+const isRealChat2Uid = (val) => {
+  if (!val || typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  return Boolean(trimmed && trimmed !== 'cached_user' && trimmed !== 'null' && trimmed !== 'undefined' && trimmed !== 'guest' && trimmed !== 'local_device');
+};
+const getMyUID = () => {
+  const candidates = [
+    window.myUID,
+    auth?.currentUser?.uid,
+    window.getStoredSession?.()?.uid,
+    localStorage.getItem('myUID'),
+    localStorage.getItem('auth_uid'),
+    localStorage.getItem('last_active_chat_uid')
+  ];
+  const found = candidates.find(isRealChat2Uid);
+  return found ? found.trim() : '';
+};
 const getMyUsername = () => window.myUsername || (auth?.currentUser?.displayName) || localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || 'NEX_User';
 
 function getAudioContext() {
@@ -324,10 +340,10 @@ export function syncLocalChatsToDOM() {
     contactList.querySelector('li[data-bound-direct="true"], li.group-item')
   );
 
-  // Remove any DOM local-chat rows belonging to a previous account
+  // Remove DOM local-chat rows ONLY when a verified active UID differs from the row owner
   contactList.querySelectorAll('li[data-local-chat="true"]').forEach((el) => {
     const owner = el.dataset.ownerUid || '';
-    if (!currentUid || (owner && owner !== currentUid)) {
+    if (isRealChat2Uid(currentUid) && isRealChat2Uid(owner) && owner !== currentUid) {
       el.remove();
     }
   });
@@ -338,13 +354,13 @@ export function syncLocalChatsToDOM() {
   // Filter out auto-seeded legacy demo rows and any records from another UID
   const validLocalChats = stored.filter(chat => {
     if (!chat || !chat.uid || chat.uid === 'nex-support') return false;
-    if (chat.ownerUid && currentUid && chat.ownerUid !== currentUid) return false;
+    if (isRealChat2Uid(chat.ownerUid) && isRealChat2Uid(currentUid) && chat.ownerUid !== currentUid) return false;
     if (LEGACY_DEMO_CHAT_IDS.has(chat.uid) && !chat.userCreated) return false;
-    if (hasRealUserContext && chat.uid !== 'chronex-ai' && !chat.userCreated) return false;
+    if (hasRealUserContext && chat.uid !== 'chronex-ai' && chat.uid !== 'nexvault' && !chat.userCreated && !isRealChat2Uid(chat.ownerUid)) return false;
     return true;
   });
 
-  if (validLocalChats.length !== stored.length) {
+  if (isRealChat2Uid(currentUid) && validLocalChats.length !== stored.length) {
     try {
       const key = getLocalChatsStorageKey();
       if (key) localStorage.setItem(key, JSON.stringify(validLocalChats));
@@ -360,7 +376,7 @@ export function syncLocalChatsToDOM() {
 
   const frag = document.createDocumentFragment();
   validLocalChats.forEach(chat => {
-    if (hasRealUserContext && chat.uid === 'chronex-ai' && contactList.querySelector('li[data-chat-id="chronex-ai"]')) {
+    if ((chat.uid === 'chronex-ai' || chat.uid === 'nexvault') && contactList.querySelector(`li[data-chat-id="${CSS.escape(chat.uid)}"]`)) {
       return;
     }
     const existingLi = contactList.querySelector(`li[data-chat-id="${CSS.escape(chat.uid)}"]`);
@@ -1342,30 +1358,10 @@ function setupGlobalDropNavigation() {
   const globalDropContainer = document.getElementById('globalDropContainer');
   const fab = document.getElementById('globalDropMobileFab');
 
+  let _globalDropShowGen = 0;
   const showGlobalDrop = () => {
-    const globalDropInitPromise = ensureGlobalDropInitialized();
-    // Cleanly tear down any active DM / Group listeners, composers & presence before switching to Global Drop
-    if (typeof window.cleanupActiveConversationListeners === 'function') {
-      try { window.cleanupActiveConversationListeners({ clearSelectedChat: true }); } catch (_) {}
-    } else {
-      try { window.GroupChat?.close?.(); } catch (_) {}
-      try { window.NexPhotoComposer?.close?.({ restoreFocus: false }); } catch (_) {}
-      try { window.clearGroupChatRestrictions?.(); } catch (_) {}
-      try { window.unsubscribeChatPresence?.(); } catch (_) {}
-      const gifDrawer = document.getElementById('chatGifDrawer');
-      if (gifDrawer) gifDrawer.style.display = 'none';
-    }
-    if (window.globalDropEngine?.photoStudio?.isOpen && !window.NexPhotoComposer?.isOpen?.()) {
-      try { window.globalDropEngine.photoStudio.close(); } catch (_) {}
-    }
-
-    // Hide embedded route host (Reels/Market) and other views
-    if (typeof window.hideEmbeddedRouteHost === 'function') {
-      try { window.hideEmbeddedRouteHost(); } catch (_) {}
-    } else {
-      const embeddedHost = document.getElementById('nexEmbeddedRouteHost');
-      if (embeddedHost) embeddedHost.classList.remove('is-active');
-    }
+    const showGen = ++_globalDropShowGen;
+    // Fast synchronous phase: hide sibling views & reveal Global Drop immediately so paint occurs <32ms
     const chatListView = document.getElementById('chatListView');
     const statusContainer = document.getElementById('statusContainer');
     const groupsContainer = document.getElementById('groupsContainer');
@@ -1414,7 +1410,7 @@ function setupGlobalDropNavigation() {
       globalDropContainer.style.setProperty('display', 'flex', 'important');
     }
     const settingsModal = document.getElementById('settingsModal');
-    const isSettingsOpen = document.body.classList.contains('settings-open') || 
+    const isSettingsOpen = document.body.classList.contains('settings-open') ||
                            (settingsModal && (settingsModal.style.display === 'flex' || settingsModal.classList.contains('open')));
     if (fab && !isSettingsOpen) {
       fab.classList.remove('hidden');
@@ -1443,18 +1439,50 @@ function setupGlobalDropNavigation() {
     }
     if (document.body) document.body.dataset.activeSection = 'global-drop';
     window._lastActiveNavSection = 'global-drop';
-    if (window.globalDropEngine?.syncTheme) {
-      window.globalDropEngine.syncTheme();
-    } else if (globalDropInitPromise && typeof globalDropInitPromise.then === 'function') {
-      globalDropInitPromise.then((engine) => {
-        try { engine?.syncTheme?.(); } catch (_) {}
-      }).catch(() => {});
-    }
+
+    // Deferred post-paint phase: heavy engine init, listener teardown, and theme sync
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        if (showGen !== _globalDropShowGen) return;
+        const appNow = document.querySelector('.app');
+        if (appNow && appNow.dataset.activeSection !== 'global-drop') return;
+        const globalDropInitPromise = ensureGlobalDropInitialized();
+        if (typeof window.cleanupActiveConversationListeners === 'function') {
+          try { window.cleanupActiveConversationListeners({ clearSelectedChat: true }); } catch (_) {}
+        } else {
+          try { window.GroupChat?.close?.(); } catch (_) {}
+          try { window.NexPhotoComposer?.close?.({ restoreFocus: false }); } catch (_) {}
+          try { window.clearGroupChatRestrictions?.(); } catch (_) {}
+          try { window.unsubscribeChatPresence?.(); } catch (_) {}
+          const gifDrawer = document.getElementById('chatGifDrawer');
+          if (gifDrawer) gifDrawer.style.display = 'none';
+        }
+        if (window.globalDropEngine?.photoStudio?.isOpen && !window.NexPhotoComposer?.isOpen?.()) {
+          try { window.globalDropEngine.photoStudio.close(); } catch (_) {}
+        }
+        if (typeof window.hideEmbeddedRouteHost === 'function') {
+          try { window.hideEmbeddedRouteHost(); } catch (_) {}
+        } else {
+          const embeddedHost = document.getElementById('nexEmbeddedRouteHost');
+          if (embeddedHost) embeddedHost.classList.remove('is-active');
+        }
+        if (window.globalDropEngine?.syncTheme) {
+          window.globalDropEngine.syncTheme();
+        } else if (globalDropInitPromise && typeof globalDropInitPromise.then === 'function') {
+          globalDropInitPromise.then((engine) => {
+            try { engine?.syncTheme?.(); } catch (_) {}
+          }).catch(() => {});
+        }
+      }, 0);
+    });
   };
 
   window.showGlobalDropView = showGlobalDrop;
 
   const hideGlobalDrop = () => {
+    const alreadyHidden = (!globalDropContainer || (globalDropContainer.classList.contains('hidden') && globalDropContainer.style.display === 'none'))
+      && (!fab || (fab.classList.contains('hidden') && fab.style.display === 'none'));
+    if (alreadyHidden) return;
     if (globalDropContainer) {
       globalDropContainer.classList.add('hidden');
       globalDropContainer.style.removeProperty('display');
@@ -1488,6 +1516,7 @@ function setupGlobalDropNavigation() {
   }
 
   navBtn?.addEventListener('click', () => {
+    if (navBtn.dataset.navBound === 'true') return;
     showGlobalDrop();
   });
 
@@ -4494,38 +4523,40 @@ if (timeoutSelect && !timeoutSelect.dataset.bound) {
 
   }
 
-// Inspect WebGL Hardware GPU
-
-  try {
-
-    const canvas = document.createElement('canvas');
-
-    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-
-    if (gl) {
-
-      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-
-      const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-
-      if (gpuDisplay) {
-
-        const cleanRenderer = (renderer || 'Hardware GPU').replace(/ANGLE \(|Direct3D11.*|\)/g, '').trim();
-
-        gpuDisplay.textContent = cleanRenderer.slice(0, 32);
-
+// Defer WebGL hardware inspection until Settings modal opens (avoid boot/click GPU stalls)
+  const probeHardwareGpuOnce = () => {
+    if (window.__nexHardwareGpuProbed) return;
+    window.__nexHardwareGpuProbed = true;
+    const targetDisplay = document.getElementById('hardwareGpuDisplay');
+    try {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+      if (gl) {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+        if (targetDisplay) {
+          const cleanRenderer = (renderer || 'Hardware GPU').replace(/ANGLE \(|Direct3D11.*|\)/g, '').trim();
+          targetDisplay.textContent = cleanRenderer.slice(0, 32);
+        }
+      } else if (targetDisplay) {
+        targetDisplay.textContent = 'Protected Rasterizer';
       }
-
-    } else if (gpuDisplay) {
-
-      gpuDisplay.textContent = 'Protected Rasterizer';
-
+    } catch (e) {
+      if (targetDisplay) targetDisplay.textContent = 'Standard GPU Node';
     }
-
-  } catch (e) {
-
-    if (gpuDisplay) gpuDisplay.textContent = 'Standard GPU Node';
-
+  };
+  if (typeof window !== 'undefined') window.__nexProbeHardwareGpu = probeHardwareGpuOnce;
+  const settingsModalEl = document.getElementById('settingsModal');
+  const settingsVisible = settingsModalEl && (
+    settingsModalEl.classList.contains('open') ||
+    settingsModalEl.classList.contains('active') ||
+    settingsModalEl.classList.contains('is-open') ||
+    (settingsModalEl.style && settingsModalEl.style.display && settingsModalEl.style.display !== 'none')
+  );
+  if (settingsVisible) {
+    probeHardwareGpuOnce();
+  } else if (gpuDisplay && !gpuDisplay.textContent) {
+    gpuDisplay.textContent = 'Hardware GPU Ready';
   }
 
 if (coresDisplay) {
@@ -4764,12 +4795,20 @@ if (typeof window !== 'undefined') {
   if (typeof setupSentinelMailerSettings === 'function') window.setupSentinelMailerSettings = setupSentinelMailerSettings;
   if (typeof setupAiDefenseListeners === 'function') window.setupAiDefenseListeners = setupAiDefenseListeners;
   if (typeof setupGlobalDropNavigation === 'function') window.setupGlobalDropNavigation = setupGlobalDropNavigation;
-  window.hideGlobalDrop = () => {
-    const gd = document.getElementById('globalDropContainer');
-    if (gd) gd.style.setProperty('display', 'none', 'important');
-    const gdf = document.getElementById('globalDropMobileFab');
-    if (gdf) { gdf.style.setProperty('display', 'none', 'important'); gdf.classList.add('hidden'); }
-  };
+  if (typeof window.hideGlobalDrop !== 'function') {
+    window.hideGlobalDrop = () => {
+      const gd = document.getElementById('globalDropContainer');
+      if (gd && (!gd.classList.contains('hidden') || gd.style.display !== 'none')) {
+        gd.classList.add('hidden');
+        gd.style.setProperty('display', 'none', 'important');
+      }
+      const gdf = document.getElementById('globalDropMobileFab');
+      if (gdf && (!gdf.classList.contains('hidden') || gdf.style.display !== 'none')) {
+        gdf.style.setProperty('display', 'none', 'important');
+        gdf.classList.add('hidden');
+      }
+    };
+  }
   window.ensureGlobalDropInitialized = ensureGlobalDropInitialized;
   if (typeof window.initGlobalDropEngine !== 'function') {
     window.initGlobalDropEngine = ensureGlobalDropInitialized;

@@ -272,7 +272,10 @@
       }
 
       state.catalog = items;
-      if (window.NexRustPhysics?.syncStickerPrefixIndex) {
+      if (window.NexRustPhysics?.syncStickerPrefixIndexAsync) {
+        await window.NexRustPhysics.ensureReady?.();
+        await window.NexRustPhysics.syncStickerPrefixIndexAsync(items, { chunkSize: 250 });
+      } else if (window.NexRustPhysics?.syncStickerPrefixIndex) {
         await window.NexRustPhysics.ensureReady?.();
         window.NexRustPhysics.syncStickerPrefixIndex(items);
       }
@@ -658,14 +661,43 @@
       rebuildStickerIndex().catch(() => {});
     });
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => {
-        bindSettingsUI();
-        setTimeout(() => rebuildStickerIndex().catch(() => {}), 250);
-      }, { once: true });
-    } else {
+    const scheduleLazyStickerIndex = () => {
+      if (state.indexed || state.syncing) return;
+      const runIfQuiet = () => {
+        if (state.indexed || state.syncing) return;
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const lastTap = (typeof window !== 'undefined' && window.__nexLastTapAt) ? window.__nexLastTapAt : 0;
+        if (lastTap && (now - lastTap) < 750) {
+          setTimeout(runIfQuiet, 750);
+          return;
+        }
+        rebuildStickerIndex().catch(() => {});
+      };
+      if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(runIfQuiet, { timeout: 3000 });
+      } else {
+        runIfQuiet();
+      }
+    };
+
+    document.addEventListener('focusin', (e) => {
+      if (detectSurfaceForInput(e.target) && !state.indexed && !state.syncing) {
+        rebuildStickerIndex().catch(() => {});
+      }
+    }, true);
+
+    const onReady = () => {
       bindSettingsUI();
-      setTimeout(() => rebuildStickerIndex().catch(() => {}), 250);
+      // Never block initial render, LCP, or early taps with 5,000-sticker WASM indexing; focusin indexes immediately on demand
+      const armWarmup = () => setTimeout(scheduleLazyStickerIndex, 9500);
+      if (document.readyState === 'complete') armWarmup();
+      else window.addEventListener('load', armWarmup, { once: true });
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', onReady, { once: true });
+    } else {
+      onReady();
     }
 
     window.NexStickerSuggest = {

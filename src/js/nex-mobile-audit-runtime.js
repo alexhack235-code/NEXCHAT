@@ -724,12 +724,23 @@ class NexMobileAuditRuntimeController {
       window.NexLowEndPerf?.isLowEndMode?.() ||
       document.documentElement?.classList.contains('nex-low-end')
     );
+    const runSweepIfQuiet = () => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const lastTap = (typeof window !== 'undefined' && window.__nexLastTapAt) ? window.__nexLastTapAt : 0;
+      if (lastTap && (now - lastTap) < 900) {
+        setTimeout(runSweepIfQuiet, 650);
+        return;
+      }
+      this.sweepAllModals();
+    };
     if (isLowEnd()) {
       if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(() => this.sweepAllModals(), { timeout: 1200 });
+        window.requestIdleCallback(runSweepIfQuiet, { timeout: 1200 });
       } else {
-        setTimeout(() => this.sweepAllModals(), 180);
+        setTimeout(runSweepIfQuiet, 180);
       }
+    } else if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(runSweepIfQuiet, { timeout: 1200 });
     } else {
       this.sweepAllModals();
     }

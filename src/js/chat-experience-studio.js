@@ -12,12 +12,17 @@ import { isLowEndMode, rafThrottle } from './low-end-perf.js';
 function ensureChatListTemplatesStylesheet() {
   if (typeof document === 'undefined' || !document.head) return;
   try {
-    if (document.querySelector('link[href*="chat-list-templates.css"]')) return;
+    if (document.documentElement?.dataset?.nexChatlistTemplatesLoaded === '1') return;
+    if (document.querySelector('link[href*="chat-list-templates.css"]')) {
+      if (document.documentElement) document.documentElement.dataset.nexChatlistTemplatesLoaded = '1';
+      return;
+    }
     const link = document.createElement('link');
     link.id = 'nexChatListTemplatesStylesheet';
     link.rel = 'stylesheet';
     link.href = 'css/chat-list-templates.css?v=1.0';
     document.head.appendChild(link);
+    if (document.documentElement) document.documentElement.dataset.nexChatlistTemplatesLoaded = '1';
   } catch (_) {}
 }
 
@@ -243,7 +248,19 @@ const CHATLIST_GLASS_THEMES = [
   { id: 'pearl-ivory-glass', label: 'Pearl Ivory Glass', swatch: 'linear-gradient(135deg, rgba(248,250,252,0.48), rgba(148,163,184,0.6))', glass: true }
 ];
 
-const DEFAULT_FUTURISTIC_CHATLIST_BG = '/assets/images/chatlist-futuristic-bg.jpg';
+const DEFAULT_FUTURISTIC_CHATLIST_BG = '/assets/images/chatlist-futuristic-bg.webp';
+
+function normalizeChatlistBgUrl(rawUrl) {
+  const clean = String(rawUrl || '').replace(/[\n\r\t]/g, '').trim();
+  if (
+    clean === '/assets/images/chatlist-futuristic-bg.jpg' ||
+    clean === './assets/images/chatlist-futuristic-bg.jpg' ||
+    clean === 'assets/images/chatlist-futuristic-bg.jpg'
+  ) {
+    return DEFAULT_FUTURISTIC_CHATLIST_BG;
+  }
+  return clean;
+}
 
 function resolveWallpaperCssUrl(rawUrl) {
   const clean = String(rawUrl || '').replace(/[\n\r\t]/g, '').trim();
@@ -461,13 +478,52 @@ export function applyAppThemeVariant(variantId, opts = {}) {
 }
 
 const _fastDecodedImages = new Map();
+const _preloadedWallpaperUrls = new Set();
+
+function extractCssUrlValue(cssVal) {
+  const raw = String(cssVal || '').trim();
+  const match = raw.match(/^url\(\s*(['"]?)(.*?)\1\s*\)$/i);
+  return match ? match[2] : raw;
+}
+
+function isWallpaperAlreadyPreloaded(resolvedUrl) {
+  if (!resolvedUrl) return false;
+  if (_preloadedWallpaperUrls.has(resolvedUrl)) return true;
+  let targetPath = '';
+  try {
+    if (typeof window !== 'undefined' && window.location && window.location.href) {
+      targetPath = new URL(resolvedUrl, window.location.href).pathname;
+    }
+  } catch (_) {}
+  if (typeof document !== 'undefined' && document.head) {
+    const links = document.head.querySelectorAll('link[rel="preload"][as="image"]');
+    for (const link of links) {
+      const href = link.getAttribute('href');
+      if (!href) continue;
+      if (resolveWallpaperCssUrl(href) === resolvedUrl) {
+        _preloadedWallpaperUrls.add(resolvedUrl);
+        return true;
+      }
+      if (targetPath) {
+        try {
+          if (new URL(href, window.location.href).pathname === targetPath) {
+            _preloadedWallpaperUrls.add(resolvedUrl);
+            return true;
+          }
+        } catch (_) {}
+      }
+    }
+  }
+  return false;
+}
 
 export function preloadImageEager(url) {
   if (!url || typeof url !== 'string' || typeof Image === 'undefined') return Promise.resolve(false);
-  // Skip eager offscreen bitmap decoding on low-end / default fast web mode to keep RAM tiny
-  if (isLowEndMode()) return Promise.resolve(true);
   const clean = url.trim();
   if (!clean) return Promise.resolve(false);
+  _preloadedWallpaperUrls.add(clean);
+  // Skip eager offscreen bitmap decoding on low-end / default fast web mode to keep RAM tiny
+  if (isLowEndMode()) return Promise.resolve(true);
   if (clean.startsWith('data:image/svg')) return Promise.resolve(true);
   if (_fastDecodedImages.has(clean)) return _fastDecodedImages.get(clean);
   if (_fastDecodedImages.size >= 8) {
@@ -584,12 +640,16 @@ export async function applyChatListWallpaper(wallpaperUrl) {
   const root = document.documentElement;
 
   if (wallpaperUrl) {
-    const rawClean = String(wallpaperUrl).replace(/[\n\r\t]/g, '').trim();
+    const rawClean = normalizeChatlistBgUrl(wallpaperUrl);
     const cleanUrl = resolveWallpaperCssUrl(rawClean);
     const isSvg = cleanUrl.startsWith('data:image/svg');
     const nextCssUrl = `url("${cleanUrl}")`;
 
-    if (root.style.getPropertyValue('--nex-chatlist-wallpaper') !== nextCssUrl) {
+    const currentCssVal = root.style.getPropertyValue('--nex-chatlist-wallpaper');
+    const currentResolved = resolveWallpaperCssUrl(extractCssUrlValue(currentCssVal));
+    const matchesPrepaint = Boolean(currentResolved && currentResolved === cleanUrl);
+
+    if (!matchesPrepaint && currentCssVal !== nextCssUrl) {
       root.style.setProperty('--nex-chatlist-wallpaper', nextCssUrl);
     }
     if (root.style.getPropertyValue('--nex-chatlist-wallpaper-size') !== 'cover') {
@@ -603,7 +663,7 @@ export async function applyChatListWallpaper(wallpaperUrl) {
     }
     if (previewStage && previewStage.style.backgroundImage !== nextCssUrl) previewStage.style.backgroundImage = nextCssUrl;
     if (modalPreview && modalPreview.style.backgroundImage !== nextCssUrl) modalPreview.style.backgroundImage = nextCssUrl;
-    if (!isSvg) void preloadImageEager(cleanUrl);
+    if (!isSvg && !isWallpaperAlreadyPreloaded(cleanUrl)) void preloadImageEager(cleanUrl);
     try {
       const storedUrl = rawClean.startsWith('./') ? `/${rawClean.slice(2)}` : rawClean;
       if (localStorage.getItem('nex_chatlist_bg') !== storedUrl) {
@@ -712,7 +772,7 @@ export function setChatListTemplate(templateName, opts = {}) {
     const savedTheme = safeGetStorage('nex_chatlist_saved_theme') || safeGetStorage('nex_chatlist_theme');
     const restoreTheme = (savedTheme && savedTheme !== 'none') ? savedTheme : 'telegram-glass';
     applyChatListTheme(restoreTheme, { fromTemplateSwitch: true });
-    const savedBg = safeGetStorage('nex_chatlist_bg');
+    const savedBg = normalizeChatlistBgUrl(safeGetStorage('nex_chatlist_bg'));
     const cleared = safeGetStorage('nex_chatlist_bg_cleared') === 'true';
     if (savedBg) applyChatListWallpaper(savedBg);
     else if (!cleared) applyChatListWallpaper(DEFAULT_FUTURISTIC_CHATLIST_BG);
@@ -1332,9 +1392,9 @@ export function openChatListStudioModal() {
           <button type="button" id="closeChatListStudioBtn" class="wp-close-btn" style="background:var(--nex-theme-surface-2,rgba(255,255,255,0.08));border:1px solid var(--nex-theme-border,transparent);color:var(--nex-theme-text,#cbd5e1);width:44px;height:44px;min-width:44px;min-height:44px;border-radius:50%;cursor:pointer;" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
         </div>
 
-        <div id="modalChatListLivePreview" class="nex-chatlist-preview-stage" style="background-image:url('/assets/images/chatlist-futuristic-bg.jpg');">
+        <div id="modalChatListLivePreview" class="nex-chatlist-preview-stage" style="background-image:url('/assets/images/chatlist-futuristic-bg.webp');">
           <div class="nex-chatlist-preview-row">
-            <img src="chronex-ai.jpg" class="nex-chatlist-preview-avatar" onerror="this.style.display='none'" alt="" />
+            <img src="chronex-ai-avatar.webp" loading="lazy" decoding="async" class="nex-chatlist-preview-avatar" onerror="this.style.display='none'" alt="" />
             <div style="flex:1;min-width:0;">
               <div style="font-size:13px;font-weight:700;">Chronex AI</div>
               <div style="font-size:12px;opacity:0.85;">Live chat list template &amp; glass preview</div>
@@ -1475,7 +1535,7 @@ export function openChatListStudioModal() {
     });
   }
 
-  const savedBg = safeGetStorage('nex_chatlist_bg');
+  const savedBg = normalizeChatlistBgUrl(safeGetStorage('nex_chatlist_bg'));
   const cleared = safeGetStorage('nex_chatlist_bg_cleared') === 'true';
   const effectiveBg = savedBg ? resolveWallpaperCssUrl(savedBg) : (!cleared ? resolveWallpaperCssUrl(DEFAULT_FUTURISTIC_CHATLIST_BG) : '');
   const prev = modal.querySelector('#modalChatListLivePreview');
@@ -1526,7 +1586,7 @@ export function initChatExperienceStudio() {
   ensureChatListTemplatesStylesheet();
   const savedTemplate = safeGetStorage('nex_chatlist_template') || 'glass-studio';
   applyChatListTheme(safeGetStorage('nex_chatlist_theme') || 'telegram-glass', { preserveTemplate: true });
-  const savedBg = safeGetStorage('nex_chatlist_bg');
+  const savedBg = normalizeChatlistBgUrl(safeGetStorage('nex_chatlist_bg'));
   const cleared = safeGetStorage('nex_chatlist_bg_cleared') === 'true';
   if (savedBg) void applyChatListWallpaper(savedBg);
   else if (!cleared) void applyChatListWallpaper(DEFAULT_FUTURISTIC_CHATLIST_BG);
@@ -1540,8 +1600,38 @@ export function initChatExperienceStudio() {
   bindEdgeSwipeBackAndScrollPhysics();
   bindComposerKeystrokeEffects();
   bindStudioSettingsControls();
-  renderAppThemeGalleries();
-  renderChatListSwatches('glassChatListSwatches', safeGetStorage('nex_chatlist_theme') || safeGetStorage('nex_chatlist_saved_theme') || 'telegram-glass');
+  let _studioSettingsRendered = false;
+  const ensureStudioSettingsDomRendered = () => {
+    if (_studioSettingsRendered) return;
+    _studioSettingsRendered = true;
+    renderAppThemeGalleries();
+    renderChatListSwatches('glassChatListSwatches', safeGetStorage('nex_chatlist_theme') || safeGetStorage('nex_chatlist_saved_theme') || 'telegram-glass');
+  };
+  document.addEventListener('click', (e) => {
+    if (e.target?.closest?.('#settingsBtn, #settingsBtnMobile, [data-settings-tab], .settings-nav-tab')) {
+      ensureStudioSettingsDomRendered();
+    }
+  }, { capture: true, passive: true });
+  const _armSettingsGalleryWarmup = () => {
+    setTimeout(() => {
+      const runIfQuiet = () => {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const lastTap = window.__nexLastTapAt || 0;
+        if (lastTap && (now - lastTap) < 700) {
+          setTimeout(runIfQuiet, 700);
+          return;
+        }
+        ensureStudioSettingsDomRendered();
+      };
+      if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(runIfQuiet, { timeout: 5500 });
+      } else {
+        runIfQuiet();
+      }
+    }, 5000);
+  };
+  if (document.readyState === 'complete') _armSettingsGalleryWarmup();
+  else window.addEventListener('load', _armSettingsGalleryWarmup, { once: true });
   exposeStudioGlobals();
   if (typeof window !== 'undefined' && !window._nexStudioLowEndBound) {
     window._nexStudioLowEndBound = true;

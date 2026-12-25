@@ -8,13 +8,11 @@ import { VERCEL_BLOB_WALLPAPERS } from './wallpapers-catalog.js';
 import {
   NEXCHAT_DOODLES_DARK_URI,
   NEXCHAT_DOODLES_LIGHT_URI,
-  NEXCHAT_DOODLES_DARK_OVERLAY_URI,
-  NEXCHAT_DOODLES_LIGHT_OVERLAY_URI,
 } from './nexchat-doodles.js';
 
 if (typeof document !== 'undefined' && document.documentElement) {
-  document.documentElement.style.setProperty('--nex-default-doodle-dark', `url("${NEXCHAT_DOODLES_DARK_OVERLAY_URI}")`);
-  document.documentElement.style.setProperty('--nex-default-doodle-light', `url("${NEXCHAT_DOODLES_LIGHT_OVERLAY_URI}")`);
+  document.documentElement.style.setProperty('--nex-default-doodle-dark', 'url("/assets/wallpapers/nexchat-doodles-dark.webp")');
+  document.documentElement.style.setProperty('--nex-default-doodle-light', 'url("/assets/wallpapers/nexchat-doodles-light.webp")');
 }
 
 /**
@@ -49,8 +47,8 @@ export const CLASSIC_PRESETS = [
     genre: 'abstract',
     category: 'Abstract',
     type: 'image',
-    url: './assets/images/chatlist-futuristic-bg.jpg',
-    thumbnailUrl: './assets/images/chatlist-futuristic-bg.jpg',
+    url: '/assets/images/chatlist-futuristic-bg.webp',
+    thumbnailUrl: '/assets/images/chatlist-futuristic-bg.webp',
     previewBg: '#060c14',
     accentColor: '#00ff88',
     description: 'Mature dark carbon & volumetric liquid-glass architectural backdrop.'
@@ -177,11 +175,23 @@ async function decodeWallpaperEager(url) {
   if (url.startsWith('data:image/svg') || url.startsWith('data:image/') || _wallpaperDecodedCache.has(url)) {
     return true;
   }
+  if (typeof document !== 'undefined' && document.head) {
+    try {
+      const targetPath = new URL(url, window.location.href).pathname;
+      const preloads = document.head.querySelectorAll('link[rel="preload"][as="image"]');
+      for (const link of preloads) {
+        const href = link.getAttribute('href');
+        if (href && new URL(href, window.location.href).pathname === targetPath) {
+          _wallpaperDecodedCache.add(url);
+          return true;
+        }
+      }
+    } catch (_) {}
+  }
   if (typeof Image === 'undefined') return true;
   return new Promise((resolve) => {
     const img = new Image();
-    try { img.fetchPriority = 'high'; } catch (_) {}
-    img.decoding = 'sync';
+    img.decoding = 'async';
     img.onload = async () => {
       try { if (typeof img.decode === 'function') await img.decode(); } catch (_) {}
       _wallpaperDecodedCache.add(url);
@@ -916,32 +926,40 @@ export function openWallpaperModal(options = {}) {
   });
 }
 
-// Auto-apply & warm-decode persisted wallpapers on startup (eliminates lazy loading when switching chats)
+// Auto-apply persisted global wallpaper and warm user custom chat backgrounds gently post-load
 document.addEventListener('DOMContentLoaded', () => {
   try {
     const saved = localStorage.getItem('nexchat_background');
     if (saved) applyActiveWallpaper(saved);
 
-    // Warm-decode per-chat custom wallpapers and top presets during idle time
-    const warmQueue = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith('chat_bg_')) {
-        const val = localStorage.getItem(k);
-        if (val) warmQueue.push(val);
+    const scheduleUserWallpaperWarmup = () => {
+      const warmQueue = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('chat_bg_')) {
+          const val = localStorage.getItem(k);
+          if (val) warmQueue.push(val);
+        }
       }
-    }
-    SAFE_WALLPAPER_PRESETS.slice(0, 8).forEach((p) => {
-      if (p.thumbnailUrl) warmQueue.push(p.thumbnailUrl);
-      if (p.url) warmQueue.push(p.url);
-    });
-    const runWarm = () => {
-      warmQueue.forEach((u) => { decodeWallpaperEager(u); });
+      if (!warmQueue.length) return;
+      const runWarm = () => {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const lastTap = (typeof window !== 'undefined' && window.__nexLastTapAt) ? window.__nexLastTapAt : 0;
+        if (lastTap && (now - lastTap) < 700) {
+          setTimeout(runWarm, 700);
+          return;
+        }
+        warmQueue.forEach((u) => { decodeWallpaperEager(u); });
+      };
+      setTimeout(() => {
+        if (typeof requestIdleCallback === 'function') {
+          requestIdleCallback(runWarm, { timeout: 3000 });
+        } else {
+          runWarm();
+        }
+      }, 6500);
     };
-    if (typeof requestIdleCallback === 'function') {
-      requestIdleCallback(runWarm, { timeout: 1500 });
-    } else {
-      setTimeout(runWarm, 250);
-    }
+    if (document.readyState === 'complete') scheduleUserWallpaperWarmup();
+    else window.addEventListener('load', scheduleUserWallpaperWarmup, { once: true });
   } catch (_) {}
 });

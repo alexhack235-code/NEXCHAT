@@ -1,0 +1,9 @@
+[package]
+name = "nexium_abi"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 1 Nexium Pixel ABI: binary command rings, bump frame arena, manifest config, and capability registry"
+
+[lib]
+name = "nexium_abi"
+crate-type = ["rlib"]

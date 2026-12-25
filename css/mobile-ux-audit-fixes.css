@@ -1678,13 +1678,22 @@ body.nex-low-end [aria-modal="true"] {
   justify-content: center !important;
   height: 28px !important;
   min-width: 40px !important;
+  touch-action: manipulation;
+  transition: transform 0.14s ease, color 0.14s ease, background-color 0.14s ease !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .bottom-nav .nav-icon-wrapper i,
 .bottom-nav .nav-icon-wrapper svg {
   font-size: 20px !important;
-  width: 20px;
-  height: 20px;
+  width: 1em;
+  min-width: 1em;
+  height: 1em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1 !important;
 }
 
@@ -1733,4 +1742,36 @@ body.nex-low-end [aria-modal="true"] {
 .top-header .mobile-action-btn {
   min-width: 38px !important;
   min-height: 38px !important;
+}
+
+/* Reserve icon geometry & below-the-fold list virtualization (zero CLS) */
+.top-header i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+.chat-search-pill-wrapper i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+.chat-filter-tabs i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+#contactList i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]) {
+  width: 1em;
+  min-width: 1em;
+  height: 1em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+html #contactList > li:nth-child(-n+11),
+body #contactList > li:nth-child(-n+11),
+html.nex-low-end #contactList > li:nth-child(-n+11),
+body.nex-low-end #contactList > li:nth-child(-n+11),
+#statusRecentList > .status-row-item:nth-child(-n+7) {
+  content-visibility: visible;
+}
+
+#contactList > li:nth-child(n+12),
+html.nex-low-end #contactList > li:nth-child(n+12),
+body.nex-low-end #contactList > li:nth-child(n+12),
+#statusViewedList > .status-row-item,
+#statusRecentList > .status-row-item:nth-child(n+8) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }

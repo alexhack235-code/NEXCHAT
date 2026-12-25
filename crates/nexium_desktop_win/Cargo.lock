@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "nexium_abi"
+version = "2.0.0-alpha.1"
+
+[[package]]
 name = "nexium_desktop_win"
 version = "1.0.0"
 dependencies = [
@@ -12,3 +16,44 @@ dependencies = [
 [[package]]
 name = "nexium_engine"
 version = "1.0.0"
+dependencies = [
+ "nexium_abi",
+ "nexium_hal_gpu",
+ "nexium_input",
+ "nexium_layout",
+ "nexium_pixel",
+ "nexium_text",
+]
+
+[[package]]
+name = "nexium_hal_gpu"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "nexium_abi",
+]
+
+[[package]]
+name = "nexium_input"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "nexium_abi",
+]
+
+[[package]]
+name = "nexium_layout"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "nexium_abi",
+]
+
+[[package]]
+name = "nexium_pixel"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "nexium_abi",
+ "nexium_hal_gpu",
+]
+
+[[package]]
+name = "nexium_text"
+version = "2.0.0-alpha.1"

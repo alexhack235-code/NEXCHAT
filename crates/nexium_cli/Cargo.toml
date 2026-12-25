@@ -1,0 +1,13 @@
+[package]
+name = "nexium_cli"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 6 Flutter-style CLI toolchain for Nexium Engine (doctor, create, run, build)"
+
+[[bin]]
+name = "nexium"
+path = "src/main.rs"
+
+[dependencies]
+nexium_abi = { path = "../nexium_abi" }
+nexium_hal_gpu = { path = "../nexium_hal_gpu" }

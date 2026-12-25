@@ -5,7 +5,7 @@
  */
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadAudioToCloudinary } from './cloudinary.js';
 import { uploadToImageKit } from './imagekit-vault.js';
-import { storageApiClient } from './storage-api-client.js';
+import { storageApiClient, uploadDirectToVercelBlob, buildOwnedBlobPathname } from './storage-api-client.js';
 import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
 
 const __isNexDebug = () =>
@@ -147,14 +147,14 @@ async function precompressStatusImage(file, options = {}) {
  */
 async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
   if (file.size > 4 * 1024 * 1024) {
-    throw new Error('Status file exceeds Vercel Serverless 4MB direct upload limit');
+    throw new Error('Status file exceeds Vercel Serverless 4MB binary upload limit');
   }
   const vault = STATUS_VAULTS.find(v => v.index === vaultIndex) || { name: `NEX-STATUS VAULT ${vaultIndex}` };
   const cleanName = (file.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || cleanName));
+  const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogg|ogv)$/i.test(file.name || cleanName));
   const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || cleanName));
   const uid = options.uid || 'anon';
-  const filename = `status/${uid}/${Date.now()}_${cleanName}`;
+  const filename = buildOwnedBlobPathname('status', uid, cleanName);
   const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
   let authHeaders = { Authorization: '' };
   try {
@@ -280,7 +280,7 @@ export async function uploadStatusMedia(file, options = {}) {
 
   const uploadFile = await precompressStatusImage(file, options);
   const cleanName = (uploadFile.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const isVideoFile = Boolean(uploadFile.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(uploadFile.name || ''));
+  const isVideoFile = Boolean(uploadFile.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogg|ogv)$/i.test(uploadFile.name || ''));
   const isAudioFile = Boolean(uploadFile.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(uploadFile.name || ''));
   const resolvedCategory = isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image');
   const fileSizeMb = (uploadFile.size / (1024 * 1024)).toFixed(2);
@@ -288,7 +288,7 @@ export async function uploadStatusMedia(file, options = {}) {
 
   progress.reportStage(2, `Preparing upload (${fileSizeMb} MB)...`, 'Status Pipeline');
 
-  const statusTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 120000 : 35000);
+  const statusTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 600000 : 35000);
   const providerTimeoutMs = isVideoFile ? statusTimeoutMs : Math.min(14000, statusTimeoutMs);
 
   const tryCloudinary = async () => {
@@ -376,19 +376,38 @@ export async function uploadStatusMedia(file, options = {}) {
 
   const tryBlob = async () => {
     const startIndex = options.startVault !== undefined ? Math.max(1, Math.min(5, options.startVault)) : 1;
-    const res = await uploadToSingleStatusVault(uploadFile, startIndex, {
-      ...options,
-      onProgress: (pct, msg, vName) => progress.reportWire(pct, msg, vName),
-    });
-    progress.reportStage(97, 'Verified on Status Vault', res.vault);
-    return res;
+    try {
+      const directRes = await uploadDirectToVercelBlob(uploadFile, {
+        ...options,
+        folder: 'status',
+        uploadType: 'status',
+        vaultIndex: startIndex,
+        vaultName: 'NEX-STATUS VAULT (Direct)',
+        onProgress: (pct, msg, vName) => progress.reportWire(pct, msg, vName),
+      });
+      progress.reportStage(97, 'Verified on Status Vault CDN', directRes.vault);
+      return {
+        ...directRes,
+        mediaType: resolvedCategory,
+      };
+    } catch (directErr) {
+      if (directErr && directErr.name === 'AbortError') throw directErr;
+      if (uploadFile.size > 4 * 1024 * 1024) throw directErr;
+      if (__isNexDebug()) console.warn('[NEX-STATUS] Direct client Blob failed, trying binary fallback:', directErr?.message || directErr);
+      const res = await uploadToSingleStatusVault(uploadFile, startIndex, {
+        ...options,
+        onProgress: (pct, msg, vName) => progress.reportWire(pct, msg, vName),
+      });
+      progress.reportStage(97, 'Verified on Status Vault', res.vault);
+      return res;
+    }
   };
 
-  // Use ImageKit first for status images while keeping Cloudinary (Cold Vault) first for video/audio, skipping small serverless caps when > 3/4MB
+  // Use ImageKit first for status images while keeping Cloudinary (Cold Vault) first for video/audio, then ImageKit/Vercel Blob Direct (any size)
   const primaryProvider = resolvedCategory === 'image' ? ['imagekit', tryImageKit] : ['cloudinary', tryCloudinary];
   const fallbackPool = [
     ...(resolvedCategory === 'image' ? [['cloudinary', tryCloudinary]] : [['imagekit', tryImageKit]]),
-    ...(uploadFile.size <= 4 * 1024 * 1024 ? [['blob', tryBlob]] : []),
+    ['blob', tryBlob],
     ...(uploadFile.size <= 3.1 * 1024 * 1024 ? [['gateway', tryGateway]] : []),
   ];
   const ordered = [
@@ -411,9 +430,12 @@ export async function uploadStatusMedia(file, options = {}) {
     }
   }
 
-  // Reject oversized non-image media instead of sending >1MB base64 to Firestore (which triggers permission/size errors)
+  // Reject inline Base64 fallback for videos and large audio (cloud storage is required)
+  if (isVideoFile) {
+    throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
+  }
   if (!file?.type?.startsWith('image/') && file?.size > 700000) {
-    throw new Error('Status video/audio upload vaults are unavailable and the clip exceeds the 700KB inline fallback limit. Please trim the clip shorter or retry.');
+    throw new Error('All cloud audio/media vaults failed or are currently unreachable. Please check your connection and retry.');
   }
 
   // Fallback 2: Compressed Base64 (strictly capped to stay safely under Firestore 1MB limit)

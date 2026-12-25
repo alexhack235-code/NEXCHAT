@@ -29,6 +29,10 @@
    0. SHARED TEMPLATE LAYOUT, TAP TARGET & 394PX RESPONSIVE GUARDS
    -------------------------------------------------------------------------- */
 /* Guard against generic [data-chatlist-template] button rules hitting html/body */
+:root {
+  --nex-chatlist-templates-loaded: 1;
+}
+
 html[data-chatlist-template],
 body[data-chatlist-template] {
   padding: 0 !important;

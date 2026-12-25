@@ -640,10 +640,7 @@ class GlobalDropEngine {
       const isVideo = this._isVideoFile(f);
       const isGif = !isVideo && this._isGifFile(f);
       if (isVideo) {
-        if (f.size > 250 * 1024 * 1024) {
-          if (window.showNotif) window.showNotif(`Video ${f.name} exceeds 250MB safety ceiling. Please trim shorter.`, 'error');
-          return;
-        }
+        // Videos are validated strictly by duration in seconds, never byte size
       } else if (f.size > 25 * 1024 * 1024) {
         if (window.showNotif) window.showNotif(`File ${f.name} exceeds 25MB limit`, 'error');
         return;
@@ -1480,42 +1477,72 @@ class GlobalDropEngine {
               throw new Error(durCheck.reason);
             }
           }
-          const timeoutDuration = isVideo ? 150000 : 35000;
           const uploadController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          let timeoutId = null;
-          const uploadPromise = uploadAnyMedia(uploadSourceFile, {
-            folder: 'global_drops',
-            uid,
-            preferImageKit: !isVideo,
-            preferCloudinary: isVideo,
-            timeoutMs: timeoutDuration,
-            signal: uploadController ? uploadController.signal : null
-          });
-          const timeoutPromise = new Promise((_, reject) => {
-            timeoutId = setTimeout(() => {
-              try { uploadController?.abort(); } catch (_) {}
-              reject(new Error('Media upload timed out'));
-            }, timeoutDuration);
-          });
           let res;
-          try {
-            res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
-              if (isVideo) {
-                throw err;
-              }
-              console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
-              const fb = await encodeLocalFallback();
-              if (fb) return fb;
-              throw err;
+          if (isVideo) {
+            // Activity/stall-aware watchdog for videos of any size (resets whenever progress advances)
+            const stallWatchMs = 120000;
+            let stallTimer = null;
+            let rejectStall = null;
+            const resetVideoWatchdog = () => {
+              if (stallTimer) clearTimeout(stallTimer);
+              stallTimer = setTimeout(() => {
+                try { uploadController?.abort(); } catch (_) {}
+                if (rejectStall) rejectStall(new Error('Video upload stalled with no network progress. Please check your connection and retry.'));
+              }, stallWatchMs);
+            };
+            const stallPromise = new Promise((_, reject) => {
+              rejectStall = reject;
             });
-          } finally {
-            if (timeoutId) clearTimeout(timeoutId);
+            resetVideoWatchdog();
+            const uploadPromise = uploadAnyMedia(uploadSourceFile, {
+              folder: 'global_drops',
+              uid,
+              preferImageKit: false,
+              preferCloudinary: true,
+              signal: uploadController ? uploadController.signal : null,
+              onProgress: () => {
+                resetVideoWatchdog();
+              }
+            });
+            try {
+              res = await Promise.race([uploadPromise, stallPromise]);
+            } finally {
+              if (stallTimer) clearTimeout(stallTimer);
+            }
+          } else {
+            const timeoutDuration = 35000;
+            let timeoutId = null;
+            const uploadPromise = uploadAnyMedia(uploadSourceFile, {
+              folder: 'global_drops',
+              uid,
+              preferImageKit: true,
+              preferCloudinary: false,
+              timeoutMs: timeoutDuration,
+              signal: uploadController ? uploadController.signal : null
+            });
+            const timeoutPromise = new Promise((_, reject) => {
+              timeoutId = setTimeout(() => {
+                try { uploadController?.abort(); } catch (_) {}
+                reject(new Error('Media upload timed out'));
+              }, timeoutDuration);
+            });
+            try {
+              res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
+                console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
+                const fb = await encodeLocalFallback();
+                if (fb) return fb;
+                throw err;
+              });
+            } finally {
+              if (timeoutId) clearTimeout(timeoutId);
+            }
           }
 
           const url = res?.url || res?.downloadUrl;
-          if (!url || url.startsWith('blob:') || (isVideo && url.startsWith('data:') && url.length > 750000)) {
+          if (!url || url.startsWith('blob:') || (isVideo && url.startsWith('data:'))) {
             throw new Error(isVideo
-              ? 'Video upload failed across cloud vaults or exceeded inline fallback size. Please check connection and retry.'
+              ? 'All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.'
               : 'Media upload returned an invalid temporary URL.');
           }
           uploadedSlots[index] = {
@@ -1526,7 +1553,7 @@ class GlobalDropEngine {
           };
         } catch (mErr) {
           console.error('[GLOBAL DROP] Media vault error:', mErr);
-          const fb = await encodeLocalFallback().catch(() => null);
+          const fb = !isVideo ? await encodeLocalFallback().catch(() => null) : null;
           if (fb?.url) {
             uploadedSlots[index] = {
               url: fb.url,

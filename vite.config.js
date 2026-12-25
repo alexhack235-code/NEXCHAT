@@ -210,16 +210,50 @@ export default defineConfig({
   root: '.',
   base: './',
   plugins: [
-    vercelApiDevPlugin()
+    vercelApiDevPlugin(),
+    {
+      name: 'nex-prioritize-lcp-assets',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html, ctx) {
+          if (!ctx || !String(ctx.path || '').endsWith('chat.html')) return html;
+          let out = html.replace(
+            /(<link\s+rel=["']preload["'][^>]*\bhref=["'])\.\/chatlist-futuristic-bg\.webp(["'])/i,
+            '$1/assets/images/chatlist-futuristic-bg.webp$2'
+          );
+          const modTagMatch = out.match(/<script type="module"[^>]*src=["']\.\/chat\.js["'][^>]*><\/script>\s*/i);
+          if (modTagMatch) {
+            let tag = modTagMatch[0].trim();
+            if (!/\bfetchpriority=/i.test(tag)) {
+              tag = tag.replace('<script type="module"', '<script type="module" fetchpriority="low"');
+            }
+            out = out.replace(modTagMatch[0], '');
+            out = out.replace('</head>', `  ${tag}\n</head>`);
+          }
+          return out;
+        }
+      },
+      async closeBundle() {
+        try {
+          const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
+          const { join } = await import('node:path');
+          const htmlPath = join(process.cwd(), 'dist', 'chat.html');
+          if (existsSync(htmlPath)) {
+            const raw = readFileSync(htmlPath, 'utf8');
+            const fixed = raw.replace(
+              /(<link\s+rel=["']preload["'][^>]*\bhref=["'])\.\/chatlist-futuristic-bg\.webp(["'])/i,
+              '$1/assets/images/chatlist-futuristic-bg.webp$2'
+            );
+            if (fixed !== raw) writeFileSync(htmlPath, fixed, 'utf8');
+          }
+        } catch (_) {}
+      }
+    }
   ],
   build: {
     outDir: 'dist',
     emptyOutDir: false,
-    modulePreload: {
-      resolveDependencies: (_filename, deps) => deps.filter(
-        (dep) => !dep.includes('global-drop') && !dep.includes('multilingual-dictionary')
-      )
-    },
+    modulePreload: false,
     // Prevent Vite from base64-inlining CSS (e.g. css/shredder-core.css) as data: URIs blocked by style-src CSP
     assetsInlineLimit: 0,
     sourcemap: false,

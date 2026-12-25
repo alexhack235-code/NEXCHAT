@@ -26,13 +26,22 @@ export default async function handleVaultRequest(req, res) {
     });
   }
 
+  const parseUpstreamJson = async (resp) => {
+    const raw = await resp.text();
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      return { error: raw ? raw.slice(0, 300) : `Upstream HTTP ${resp.status}` };
+    }
+  };
+
   if (req.method === 'GET') {
     try {
       const resp = await fetch(COLD_VAULT_API_URL, {
         headers: { 'x-nexchat-secret': NEXCHAT_SECRET },
         signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
       });
-      const data = await resp.json();
+      const data = await parseUpstreamJson(resp);
       return res.status(resp.status).json(data);
     } catch (err) {
       return res.status(502).json({ error: 'Cold Vault unreachable', details: err.message });
@@ -40,16 +49,17 @@ export default async function handleVaultRequest(req, res) {
   }
 
   try {
+    const forwardBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
     const resp = await fetch(COLD_VAULT_API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-nexchat-secret': NEXCHAT_SECRET
       },
-      body: JSON.stringify(req.body || {}),
+      body: forwardBody,
       signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
     });
-    const data = await resp.json();
+    const data = await parseUpstreamJson(resp);
     return res.status(resp.status).json(data);
   } catch (err) {
     return res.status(500).json({ error: 'Vault dispatch error', details: err.message });

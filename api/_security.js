@@ -1304,6 +1304,7 @@ const SINGLE_OWNER_BLOB_ROOTS = new Set([
   "avatars",
   "attachments",
   "voice-notes",
+  "voice_notes",
   "media",
   "private",
   "vault",
@@ -1319,6 +1320,14 @@ const SINGLE_OWNER_BLOB_ROOTS = new Set([
   "nexchat-wallpapers",
   "chat-attachments",
   "files",
+  "advertisements",
+  "nexchat-reels-posters",
+  "nexchat-avatars",
+  "nexchat-statuses",
+  "nexchat-reels",
+  "status_moods",
+  "status_mood_replies",
+  "chats",
 ]);
 
 export function isOwnedBlobPath(rawPath, uid, { allowGroupAttachments = false, superAdminUid = "ZhvqSK7NNtQUP1sqszYfo1kzXSb2" } = {}) {
@@ -1332,7 +1341,7 @@ export function isOwnedBlobPath(rawPath, uid, { allowGroupAttachments = false, s
   if (SINGLE_OWNER_BLOB_ROOTS.has(root) && segments[1] === uid && segments.length >= 3) {
     return true;
   }
-  if (allowGroupAttachments && root === "group-attachments" && segments.length === 4 && segments[2] === uid) {
+  if (allowGroupAttachments && root === "group-attachments" && segments.length >= 4 && segments[2] === uid) {
     return true;
   }
   return false;

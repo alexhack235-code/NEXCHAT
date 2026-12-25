@@ -1,0 +1,12 @@
+[package]
+name = "nexium_input"
+version = "2.0.0-alpha.1"
+edition = "2021"
+description = "Phase 5 Nexium Input: Multi-touch gesture arena, velocity estimator, IME text state, back stack, and accessibility semantics tree"
+
+[lib]
+name = "nexium_input"
+crate-type = ["rlib"]
+
+[dependencies]
+nexium_abi = { path = "../nexium_abi" }

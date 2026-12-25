@@ -62,7 +62,7 @@ html.nex-low-end .nex-view-fade-in {
   color: #f8fafc;
   opacity: 1;
   visibility: visible;
-  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 280ms ease;
+  transition: opacity 120ms ease, visibility 120ms ease;
   pointer-events: auto;
 }
 
@@ -453,4 +453,243 @@ body:not(.disable-sticker-diecut) .cyber-sticker-wrap.die-cut-enabled video {
   .group-chat-container {
     z-index: 250 !important;
   }
+}
+
+/* ==========================================================================
+   CWV ICON GEOMETRY RESERVATION & LOW-OVERHEAD NAV INTERACTION
+   ========================================================================== */
+.top-header i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+.bottom-nav .nav-icon-wrapper i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+.chat-search-pill-wrapper i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+.chat-filter-tabs i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]),
+#contactList i:not([style*="display: none"]):not([style*="display:none"]):not(.hidden):not([hidden]) {
+  width: 1em;
+  min-width: 1em;
+  height: 1em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.bottom-nav .nav-item,
+.bottom-nav .nav-icon-wrapper {
+  touch-action: manipulation;
+}
+
+.bottom-nav .nav-icon-wrapper,
+.bottom-nav .nav-item .nav-icon-wrapper {
+  transition: transform 0.14s ease, color 0.14s ease, background-color 0.14s ease !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.nex-glow-enabled .bottom-nav .nav-item.active .nav-icon-wrapper:not(.super-app-icon-wrapper) {
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Critical chat list zero-gap rules preserved before deferred chat2.css arrives */
+.chat-detail-view,
+.chat-main,
+.chat-list-view {
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+}
+
+#chatListView,
+.chat-list-view {
+  padding-top: 0 !important;
+}
+
+#chatSearchContainer,
+.chat-search-container,
+.search-container {
+  padding: 6px 14px 2px 14px !important;
+  margin: 0 !important;
+}
+
+#chatFilterTabs,
+.chat-filter-tabs,
+.filter-tabs {
+  padding: 2px 14px 4px 14px !important;
+  margin: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+#chatListView > #chatListTemplateBar:not(#chatFilterTabs *),
+.chat-main > #chatListTemplateBar:not(#chatFilterTabs *),
+.chat-list-view > #chatListTemplateBar:not(#chatFilterTabs *) {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+}
+
+.chats-section,
+#contactList {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+#chatSystemRows:not(.revealed) {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+}
+
+/* Isolate layout & style recalc across heavy tab/detail sections (preserve sticky/fixed descendants; no paint containment) */
+#statusContainer,
+#groupsContainer,
+#announcementsContainer,
+#callHistoryContainer,
+#globalDropContainer,
+#chatDetailView {
+  contain: layout style;
+}
+
+/* Prevent resting GPU layer promotion bloat when idle */
+#chatDetailView:not(.nex-conv-slide-in):not(.nex-interactive-drag),
+.messages-area,
+.message-wrapper:not(.optimistic),
+.settings-pane-container {
+  will-change: auto !important;
+}
+
+/* Base dark theme token fallbacks (allows app-themes-studio.css to load off critical render path on default dark launch) */
+:root {
+  --nex-theme-bg-app: #0a0f0d;
+  --nex-theme-surface: #111715;
+  --nex-theme-surface-2: #161e1b;
+  --nex-theme-card: #111715;
+  --nex-theme-header: #0d1311;
+  --nex-theme-nav: #0d1311;
+  --nex-theme-input: #161e1b;
+  --nex-theme-border: rgba(255, 255, 255, 0.08);
+  --nex-theme-text: #f1f5f9;
+  --nex-theme-text-muted: #94a3b8;
+  --nex-theme-accent: #00e676;
+  --nex-theme-accent-fg: #052e22;
+  --nex-theme-bubble-recv: #161e1b;
+  --nex-theme-bubble-sent: #065f46;
+  --nex-theme-bubble-sent-text: #ffffff;
+  --nex-theme-hover: rgba(255, 255, 255, 0.06);
+  --nex-theme-active: rgba(0, 255, 136, 0.12);
+  --nex-theme-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --theme-glow-sm: none;
+  --theme-glow-md: none;
+  --nex-chatlist-blur: 16px;
+  --nex-chatlist-alpha: 0.56;
+  --nex-chatlist-rim: 0.22;
+  --nex-chatlist-bg-dim: 0.42;
+  --nex-chatlist-bg-blur: 0px;
+}
+
+/* Critical Chat List Wallpaper layers (extracted so chat-experience-studio.css is non-blocking, zero idle filter overhead) */
+#chatListView {
+  position: relative;
+  isolation: isolate;
+  contain: layout style;
+}
+
+#chatWelcomePanel {
+  contain: layout style;
+}
+
+#chatListView.has-chatlist-wallpaper {
+  background-color: var(--nex-theme-surface, #060b14) !important;
+}
+
+#chatListView.has-chatlist-wallpaper::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--nex-chatlist-wallpaper, none);
+  background-size: var(--nex-chatlist-wallpaper-size, cover);
+  background-position: center center;
+  background-repeat: var(--nex-chatlist-wallpaper-repeat, no-repeat);
+  opacity: 1;
+}
+
+#chatListView.has-chatlist-wallpaper::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 10, 18, calc(var(--nex-chatlist-bg-dim, 0.42) * 0.92)) 0%,
+    rgba(6, 10, 18, var(--nex-chatlist-bg-dim, 0.42)) 55%,
+    rgba(6, 10, 18, calc(var(--nex-chatlist-bg-dim, 0.42) + 0.14)) 100%
+  );
+}
+
+/* Eliminate expensive GPU Gaussian blur FBO passes (100-300ms CrGpuMain stalls on mobile & first view transitions) */
+html:not(.nex-glow-enabled) *,
+html:not(.nex-glow-enabled) *::before,
+html:not(.nex-glow-enabled) *::after,
+html:not(.nex-glow-enabled) body[class*="chatlist-theme-"]:not(.nex-low-end) #chatSearchContainer .chat-search-pill-wrapper,
+html:not(.nex-glow-enabled) body[class*="chatlist-theme-"]:not(.nex-low-end) .nex-chatlist-preview-row,
+html:not(.nex-glow-enabled) body.nex-liquid-glass:not(.nex-low-end) .chat-detail-header,
+html:not(.nex-glow-enabled) body.nex-liquid-glass:not(.nex-low-end) .active-chat-header,
+html:not(.nex-glow-enabled) body.nex-liquid-glass:not(.nex-low-end) .top-header,
+html:not(.nex-glow-enabled) body.nex-liquid-glass:not(.nex-low-end) .message-form,
+html:not(.nex-glow-enabled) body.nex-liquid-glass:not(.nex-low-end) .bottom-nav,
+html:not(.nex-glow-enabled) body.nex-liquid-glass:not(.nex-low-end) .message-bubble.received,
+html:not(.nex-glow-enabled) #createStatusModal,
+html:not(.nex-glow-enabled) #createStatusModal.status-studio-modal,
+html:not(.nex-glow-enabled) #chatOptionsBackdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html:not(.nex-glow-enabled) .chat-detail-header,
+html:not(.nex-glow-enabled) .message-input-area,
+html:not(.nex-glow-enabled) .calls-top-bar,
+html:not(.nex-glow-enabled) .announcements-top-bar {
+  background-color: var(--nex-theme-header, rgba(13, 19, 17, 0.96)) !important;
+}
+
+html:not(.nex-glow-enabled) .chat-options-dropdown,
+html:not(.nex-glow-enabled) .mobile-dropdown-menu,
+html:not(.nex-glow-enabled) .nex-header-hub-menu,
+html:not(.nex-glow-enabled) .chronex-model-dropdown-menu {
+  background-color: var(--nex-theme-surface, rgba(17, 23, 21, 0.98)) !important;
+}
+
+html:not(.nex-glow-enabled) .more-sheet-backdrop,
+html:not(.nex-glow-enabled) .status-viewers-drawer-scrim,
+html:not(.nex-glow-enabled) .lightbox-backdrop,
+html:not(.nex-glow-enabled) #chatOptionsBackdrop {
+  background-color: rgba(4, 8, 14, 0.72) !important;
+}
+
+/* Even with glow enabled, never trigger backdrop-filter pass when wallpaper blur is 0px */
+.messages-area::before {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Isolate style/layout propagation away from dormant modal subtrees */
+.modal,
+#settingsModal,
+#createStatusModal,
+#statusViewerModal,
+#mobileMoreSheet {
+  contain: layout style;
 }

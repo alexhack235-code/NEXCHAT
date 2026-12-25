@@ -1,4 +1,5 @@
 import { marketGeoCdn, SUPPORTED_COUNTRIES } from './src/js/market-geo-cdn.js';
+import { validateVideoDuration, isVideoCandidate } from './src/js/video-pipeline.js';
 
 let auth = null;
 let db = null;
@@ -700,14 +701,14 @@ function initMarketDOM() {
 
   function handleFileSelection(file) {
     if (!file) return;
-    if (file.size > 50 * 1024 * 1024) {
+    const isVideo = isVideoCandidate(file);
+    if (!isVideo && file.size > 50 * 1024 * 1024) {
       showNotification('File size exceeds 50MB limit.', 'error');
       if (fileInput) fileInput.value = '';
       return;
     }
 
     const objectUrl = URL.createObjectURL(file);
-    const isVideo = file.type.startsWith('video/');
 
     if (previewContainer) {
       if (isVideo) {
@@ -731,6 +732,18 @@ function initMarketDOM() {
         ev.stopPropagation();
         resetImageUpload();
       });
+    }
+
+    if (isVideo) {
+      validateVideoDuration(file, { maxSeconds: 180, label: 'Advertisement video' })
+        .then((check) => {
+          if (fileInput?.files?.[0] !== file) return;
+          if (!check.ok) {
+            resetImageUpload();
+            showNotification(check.reason, 'error');
+          }
+        })
+        .catch(() => {});
     }
   }
 
@@ -1296,6 +1309,9 @@ async function compressImageToBoundedDataUrl(file, maxChars = MAX_INLINE_DATAURL
 
 async function encodeBoundedDataUrlFallback(file) {
   if (!file) throw new Error('No file provided.');
+  if (isVideoCandidate(file)) {
+    throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
+  }
   if (file.type && file.type.startsWith('image/')) {
     if (file.size <= 250 * 1024) {
       try {
@@ -1305,7 +1321,7 @@ async function encodeBoundedDataUrlFallback(file) {
     return compressImageToBoundedDataUrl(file, MAX_INLINE_DATAURL_CHARS);
   }
   if (file.size > 300 * 1024) {
-    throw new Error('Cloud upload failed and video exceeds safe inline fallback size limit.');
+    throw new Error('All cloud media vaults failed or are currently unreachable. Please check your connection and retry.');
   }
   return readFileAsDataUrlBounded(file, MAX_INLINE_DATAURL_CHARS);
 }
@@ -1340,6 +1356,15 @@ async function handleAdSubmit(e) {
   if (!imageFile) {
     showNotification('Please select a product image or video.', 'error');
     return;
+  }
+
+  const isVideoAd = isVideoCandidate(imageFile);
+  if (isVideoAd) {
+    const durCheck = await validateVideoDuration(imageFile, { maxSeconds: 180, label: 'Advertisement video' });
+    if (!durCheck.ok) {
+      showNotification(durCheck.reason, 'error');
+      return;
+    }
   }
 
   if (!productName || productName.length < 3) {
@@ -1402,6 +1427,9 @@ async function handleAdSubmit(e) {
       });
       url = uploadRes.url || uploadRes.downloadUrl;
     } catch (upErr) {
+      if (isVideoAd) {
+        throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
+      }
       console.warn('Cloud Storage API upload failed, encoding bounded DataURL fallback:', upErr);
       url = await encodeBoundedDataUrlFallback(imageFile);
     }
@@ -1424,7 +1452,7 @@ async function handleAdSubmit(e) {
       currency: countryInfo.currency || 'USD',
       currencySymbol: countryInfo.symbol || '$',
       imageURL: url,
-      mediaType: imageFile.type.startsWith('video/') ? 'video' : 'image',
+      mediaType: isVideoAd ? 'video' : 'image',
       sellerUID: userUID,
       sellerUsername: userUsername,
       sellerEmail: userEmail,
