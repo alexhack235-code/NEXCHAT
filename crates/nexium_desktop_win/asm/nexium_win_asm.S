@@ -107,3 +107,43 @@ nex_x64_sse2_peak_abs_f32:
 
 .Lsse_done:
     ret
+
+/* uint32_t nex_x64_classify_thermal_mask(int32_t ac_online, int32_t battery_pct, int32_t temp_deci_c)
+ * MS x64 ABI: ECX = ac_online, EDX = battery_pct, R8D = temp_deci_c -> EAX bitmask:
+ *   bit 0 (1): AC charging active
+ *   bit 1 (2): thermal warm/hot (temp_deci_c >= 380)
+ *   bit 2 (4): low unplugged battery (<= 20)
+ *   bit 3 (8): maintenance safe (ac_online != 0 && (pct == 255 || pct >= 25) && (temp < 0 || temp < 395))
+ */
+.globl nex_x64_classify_thermal_mask
+nex_x64_classify_thermal_mask:
+    xorl %eax, %eax
+    testl %ecx, %ecx
+    jz .Lwin_not_ac
+    orl $1, %eax
+.Lwin_not_ac:
+    cmpl $380, %r8d
+    jl .Lwin_not_warm
+    orl $2, %eax
+.Lwin_not_warm:
+    testl %ecx, %ecx
+    jnz .Lwin_chk_maint
+    cmpl $20, %edx
+    jg .Lwin_chk_maint
+    orl $4, %eax
+.Lwin_chk_maint:
+    testl %ecx, %ecx
+    jz .Lwin_pwr_done
+    cmpl $255, %edx
+    je .Lwin_chk_temp_maint
+    cmpl $25, %edx
+    jl .Lwin_pwr_done
+.Lwin_chk_temp_maint:
+    testl %r8d, %r8d
+    js .Lwin_maint_ok
+    cmpl $395, %r8d
+    jge .Lwin_pwr_done
+.Lwin_maint_ok:
+    orl $8, %eax
+.Lwin_pwr_done:
+    ret

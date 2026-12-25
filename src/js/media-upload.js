@@ -6,7 +6,7 @@ import {
   uploadDocumentToCloudinary,
   getActiveCloudinaryVaults
 } from './cloudinary.js';
-import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
+import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
 import { uploadToImageKit } from './imagekit-vault.js';
 import { storageApiClient } from './storage-api-client.js';
 
@@ -172,6 +172,9 @@ export async function precompressImageForUpload(file, options = {}) {
 
 export async function uploadMediaBlob(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
+  if (file.size > 4 * 1024 * 1024) {
+    throw new Error('File exceeds Vercel Serverless 4MB direct upload limit');
+  }
 
   const folder = options.folder || 'attachments';
   const resolvedUid = (typeof window !== 'undefined' && (window.myUID || window.auth?.currentUser?.uid)) || options.uid || 'anon';
@@ -206,10 +209,7 @@ export async function uploadMediaBlob(file, options = {}) {
     }
 
     const relUrl = `/api/upload?type=media&access=${encodeURIComponent(access)}&filename=${encodeURIComponent(filename)}`;
-    const portNum = typeof window !== 'undefined' ? Number(window.location?.port || 0) : 0;
-    const isDesktopLocalHost = typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
-    const isNativeCap = isDesktopLocalHost || (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:'));
-    const url = isNativeCap ? `https://nexchat-drab.vercel.app${relUrl}` : relUrl;
+    const url = resolveNexApiEndpoint(relUrl);
 
     if (typeof options.onXHRCreated === 'function') {
       try { options.onXHRCreated(xhr); } catch (_) {}
@@ -264,7 +264,8 @@ export async function uploadMediaBlob(file, options = {}) {
       }
     };
 
-    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    const isVideo = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(cleanName));
+    xhr.timeout = isVideo ? Math.max(45000, Number(options.timeoutMs) || 60000) : Math.max(20000, Number(options.timeoutMs) || 25000);
     xhr.ontimeout = () => {
       cleanupSignal();
       reject(new Error(`File upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
@@ -355,32 +356,36 @@ export async function uploadAnyMedia(file, options = {}) {
 
   // Pre-compress raster images BEFORE hitting cloud upload providers
   const uploadFile = await precompressImageForUpload(file, options);
+  const isVideoFile = Boolean(uploadFile?.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(uploadFile?.name || ''));
+  const resolvedTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 150000 : 35000);
+  const providerTimeoutMs = isVideoFile ? resolvedTimeoutMs : Math.min(14000, resolvedTimeoutMs);
 
   let maxReportedPct = 0;
   const monotonicOpts = typeof options.onProgress === 'function'
     ? {
         ...options,
+        timeoutMs: providerTimeoutMs,
         onProgress: (pct, msg, vaultName) => {
           const clamped = Math.max(maxReportedPct, Math.min(94, Math.round(Number(pct) || 0)));
           maxReportedPct = clamped;
           options.onProgress(clamped, msg, vaultName);
         },
       }
-    : options;
+    : { ...options, timeoutMs: providerTimeoutMs };
 
-  const baseProviders = options.preferImageKit
-    ? [
-        ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
-        ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
-        ['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)],
-        ['Vercel Blob', () => uploadMediaBlob(uploadFile, monotonicOpts)],
-      ]
-    : [
-        ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
-        ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
-        ['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)],
-        ['Vercel Blob', () => uploadMediaBlob(uploadFile, monotonicOpts)],
-      ];
+  const baseProviders = [
+    ...(options.preferImageKit && !isVideoFile
+      ? [
+          ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
+          ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
+        ]
+      : [
+          ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
+          ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
+        ]),
+    ...(uploadFile.size <= 3.1 * 1024 * 1024 ? [['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)]] : []),
+    ...(uploadFile.size <= 4 * 1024 * 1024 ? [['Vercel Blob', () => uploadMediaBlob(uploadFile, monotonicOpts)]] : []),
+  ];
 
   const providers = [
     ...baseProviders.filter(([label]) => !isMediaProviderCoolingDown(label)),

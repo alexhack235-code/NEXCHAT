@@ -926,7 +926,7 @@ async function loadAllAds(forceReload = false) {
         return;
       }
 
-      const fetchTimeoutMs = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 3000 : 7000;
+      const fetchTimeoutMs = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 3000 : 10000;
       const snap = await withTimeout(
         getDocsFn(queryFn(collectionFn(db, 'advertisements'), whereFn('status', '==', 'active'))),
         fetchTimeoutMs,

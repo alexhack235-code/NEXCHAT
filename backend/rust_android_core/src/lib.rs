@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_long, c_void};
 
-use nexium_engine::{crypto, journal};
+use nexium_engine::{crypto, journal, power};
 
 // ============================================================================
 // Minimal Zero-Dependency Android JNI FFI Layer (matches NDK jni.h vtable)
@@ -185,6 +185,21 @@ pub unsafe extern "C" fn Java_com_nexchat_app_NexNativeCorePlugin_nativeJournalW
 ) -> JInt {
     let dir = jstring_to_string(env, j_vault_dir).unwrap_or_default();
     journal::wipe_all(&dir)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_nexchat_app_NexNativeCorePlugin_nativeEvaluatePowerAndMaintain(
+    env: JNIEnv,
+    _clazz: JClass,
+    j_vault_dir: JString,
+    j_ac_online: JInt,
+    j_battery_pct: JInt,
+    j_temp_deci_c: JInt,
+) -> JString {
+    let dir = jstring_to_string(env, j_vault_dir).unwrap_or_default();
+    let pct = j_battery_pct.clamp(0, 255) as u8;
+    let d = power::evaluate_and_maintain(&dir, j_ac_online != 0, pct, j_temp_deci_c);
+    string_to_jstring(env, &power::policy_to_json(&d, "android-rust-arm64"))
 }
 
 const _: Option<c_int> = None;

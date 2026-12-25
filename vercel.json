@@ -240,10 +240,6 @@
       "destination": "/terms.html"
     },
     {
-      "source": "/src/(.*)",
-      "destination": "/src/$1"
-    },
-    {
       "source": "/api/auto-heal",
       "destination": "/api/heal"
     },

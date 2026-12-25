@@ -10,6 +10,8 @@
  * @param {number} [vaultIndex] - Optional explicit vault index (1..30)
  * @returns {Promise<{vaultIndex: number, vaultName: string, totalActiveVaults: number, availableVaultIndices: number[], token: string, expire: number, signature: string, publicKey: string, urlEndpoint: string}>}
  */
+import { resolveNexApiEndpoint } from './firebase-auth-header.js';
+
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
   (window.__NEX_DEBUG === true ||
@@ -47,20 +49,9 @@ async function getAuthHeaders(baseHeaders = {}) {
   return headers;
 }
 
-const resolveApiEndpoint = (path) => {
-  if (typeof window !== 'undefined') {
-    const portNum = Number(window.location?.port || 0);
-    const isDesktopLocalHost = window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
-    if (isDesktopLocalHost || window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:') {
-      return `https://nexchat-drab.vercel.app${path}`;
-    }
-  }
-  return path;
-};
-
 export async function getImageKitAuthParameters(vaultIndex) {
   const rel = vaultIndex ? `/api/imagekit-auth?vault=${vaultIndex}` : '/api/imagekit-auth';
-  const url = resolveApiEndpoint(rel);
+  const url = resolveNexApiEndpoint(rel);
   const headers = await getAuthHeaders();
   const controller = new AbortController();
   const tid = setTimeout(() => controller.abort(), 4500);
@@ -100,11 +91,22 @@ async function uploadToSingleVault(file, authData, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const isVideo = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(cleanName));
+    const stallMs = isVideo ? 35000 : 25000;
+    let stallTimer = null;
+    const resetStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        try { xhr.abort(); } catch (_) {}
+        reject(new Error(`ImageKit upload stalled after ${Math.round(stallMs / 1000)}s`));
+      }, stallMs);
+    };
     const externalSignal = options.signal;
     const onExternalAbort = () => {
       try { xhr.abort(); } catch (_) {}
     };
     const cleanupSignal = () => {
+      if (stallTimer) clearTimeout(stallTimer);
       if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
         externalSignal.removeEventListener('abort', onExternalAbort);
       }
@@ -118,6 +120,7 @@ async function uploadToSingleVault(file, authData, options = {}) {
     }
 
     xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload', true);
+    resetStall();
     if (typeof options.onXHRCreated === 'function') {
       try { options.onXHRCreated(xhr); } catch (_) {}
     }
@@ -126,9 +129,10 @@ async function uploadToSingleVault(file, authData, options = {}) {
       reject(new DOMException('Upload aborted by user', 'AbortError'));
     };
 
-    if (xhr.upload && typeof options.onProgress === 'function') {
+    if (xhr.upload) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable && e.total > 0) {
+        resetStall();
+        if (typeof options.onProgress === 'function' && e.lengthComputable && e.total > 0) {
           const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const loadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           const totalMb = (e.total / (1024 * 1024)).toFixed(2);
@@ -178,7 +182,7 @@ async function uploadToSingleVault(file, authData, options = {}) {
       cleanupSignal();
       reject(new Error('ImageKit upload timed out'));
     };
-    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    xhr.timeout = isVideo ? Math.max(120000, Number(options.timeoutMs) || 120000) : Math.max(25000, Number(options.timeoutMs) || 35000);
 
     xhr.send(formData);
   });

@@ -93,11 +93,14 @@
       var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
       var resolvedInput = input;
       try {
+        var host = (global.location && global.location.hostname ? String(global.location.hostname) : '').toLowerCase();
         var portNum = Number(global.location && global.location.port ? global.location.port : 0);
+        var isFirebaseHosting = host.slice(-8) === '.web.app' || host.slice(-16) === '.firebaseapp.com';
         var isCapOrLocal = Boolean(
           (global.Capacitor && typeof global.Capacitor.isNativePlatform === 'function' && global.Capacitor.isNativePlatform()) ||
           (global.location && (global.location.protocol === 'capacitor:' || global.location.protocol === 'ionic:' || global.location.protocol === 'file:')) ||
-          (global.location && global.location.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549)
+          (host === '127.0.0.1' && portNum >= 18492 && portNum <= 18549) ||
+          isFirebaseHosting
         );
         if (isCapOrLocal && typeof input === 'string' && input.indexOf('/api/') === 0) {
           reqUrl = 'https://nexchat-drab.vercel.app' + input;

@@ -1338,6 +1338,54 @@ export function isOwnedBlobPath(rawPath, uid, { allowGroupAttachments = false, s
   return false;
 }
 
+function getBlobUrlSigningSecret() {
+  const envSeed =
+    process.env.NEXCHAT_SECRET ||
+    process.env.FORTRESS_API_KEY ||
+    process.env.VAULT_MASTER_KEY ||
+    process.env.BLOB_READ_WRITE_TOKEN_PRIVATE_1 ||
+    process.env.BLOB_READ_WRITE_TOKEN ||
+    MASTER_SECRET;
+  return deriveDomainSecret(envSeed, "nexchat-blob-url-v1");
+}
+
+export function createSignedBlobParams(rawPath, uid, ttlSeconds = 604800) {
+  const cleanPath = String(rawPath || "").replace(/^\/+/, "");
+  const safeUid = String(uid || "").trim();
+  const safeTtl = Math.max(60, Math.min(30 * 86400, Number(ttlSeconds) || 604800));
+  const exp = Math.floor(Date.now() / 1000) + safeTtl;
+  const sig = crypto
+    .createHmac("sha256", getBlobUrlSigningSecret())
+    .update(`${cleanPath}|${safeUid}|${exp}`)
+    .digest("hex");
+  return { uid: safeUid, exp: String(exp), sig };
+}
+
+export function verifySignedBlobRequest(req, rawPath) {
+  const q = req?.query || {};
+  const uid = typeof q.uid === "string" ? q.uid.trim() : "";
+  const exp = parseInt(q.exp, 10);
+  const sig = typeof q.sig === "string" ? q.sig.trim() : "";
+  if (!uid || !Number.isFinite(exp) || !/^[a-f0-9]{64}$/i.test(sig)) {
+    return null;
+  }
+  if (Math.floor(Date.now() / 1000) > exp) {
+    return null;
+  }
+  const cleanPath = String(rawPath || "").replace(/^\/+/, "");
+  if (!isOwnedBlobPath(cleanPath, uid, { allowGroupAttachments: true })) {
+    return null;
+  }
+  const expectedSig = crypto
+    .createHmac("sha256", getBlobUrlSigningSecret())
+    .update(`${cleanPath}|${uid}|${exp}`)
+    .digest("hex");
+  if (!constantTimeEqual(sig.toLowerCase(), expectedSig.toLowerCase())) {
+    return null;
+  }
+  return { uid, exp };
+}
+
 export function validatePathname(pathname) {
   if (!pathname || typeof pathname !== "string") {
     return { valid: false, error: "Pathname is required and must be a string." };

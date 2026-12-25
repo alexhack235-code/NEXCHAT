@@ -1,7 +1,12 @@
 package com.nexchat.app;
 
+import android.content.BroadcastReceiver;
 import android.content.ComponentCallbacks2;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
+import android.os.BatteryManager;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -39,6 +44,8 @@ public class NexNativeCorePlugin extends Plugin {
     }
 
     private ComponentCallbacks2 trimCallbacks;
+    private BroadcastReceiver powerReceiver;
+    private volatile String lastPowerPolicyJson = "{\"charging\":false,\"coolChargeMode\":false,\"allowMaintenance\":false,\"source\":\"init\"}";
 
     // C NDK + ARM64 NEON/ASM native exports (libnexium_c_core.so)
     private static native String nativeGetCCoreVersion();
@@ -47,6 +54,7 @@ public class NexNativeCorePlugin extends Plugin {
     private static native String nativeGetCpuProfileJson();
     private static native String nativeGetKernelTelemetryJson();
     private static native int[] nativeComputeWaveformPeaksNeon(float[] samples, int barCount);
+    private static native int nativeEvaluatePowerPolicyArm64(int acOnline, int batteryPct, int tempDeciC);
 
     // Rust NDK native exports (libnexium_rust_android.so)
     private static native String nativeGetRustCoreVersion();
@@ -59,9 +67,38 @@ public class NexNativeCorePlugin extends Plugin {
     private static native int nativeJournalDeleteMessage(String vaultDir, String chatId, String msgId);
     private static native int nativeJournalPurgeExpired(String vaultDir);
     private static native int nativeJournalWipeAll(String vaultDir);
+    private static native String nativeEvaluatePowerAndMaintain(String vaultDir, int acOnline, int batteryPct, int tempDeciC);
 
     private String getVaultBaseDir() {
         return getContext().getFilesDir().getAbsolutePath();
+    }
+
+    private JSObject dispatchNativePowerEvaluation(Intent batteryIntent) {
+        if (batteryIntent == null) {
+            try {
+                batteryIntent = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            } catch (Throwable ignored) {}
+        }
+        int plugged = batteryIntent != null ? batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) : 0;
+        int status = batteryIntent != null ? batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
+        int acOnline = (plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL) ? 1 : 0;
+        int level = batteryIntent != null ? batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
+        int scale = batteryIntent != null ? batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100) : 100;
+        int pct = (level >= 0 && scale > 0) ? Math.min(100, (level * 100) / scale) : 255;
+        int tempDeciC = batteryIntent != null ? batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) : -1;
+
+        int asmFlags = C_CORE_LOADED ? nativeEvaluatePowerPolicyArm64(acOnline, pct, tempDeciC) : 0;
+        String policyJson = RUST_CORE_LOADED
+            ? nativeEvaluatePowerAndMaintain(getVaultBaseDir(), acOnline, pct, tempDeciC)
+            : "{\"charging\":" + (acOnline != 0) + ",\"batteryPct\":" + pct + ",\"tempDeciC\":" + tempDeciC + ",\"coolChargeMode\":" + (((asmFlags & 6) != 0)) + ",\"allowMaintenance\":" + (((asmFlags & 8) != 0)) + ",\"source\":\"android-arm64-asm\"}";
+        lastPowerPolicyJson = policyJson;
+        try {
+            JSObject obj = new JSObject(policyJson);
+            obj.put("arm64AsmMask", asmFlags);
+            return obj;
+        } catch (JSONException ignored) {
+            return new JSObject();
+        }
     }
 
     @Override
@@ -73,6 +110,22 @@ public class NexNativeCorePlugin extends Plugin {
                 nativeJournalPurgeExpired(getVaultBaseDir());
             } catch (Throwable ignored) {}
         }
+
+        powerReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                JSObject payload = dispatchNativePowerEvaluation(intent);
+                notifyListeners("powerPolicyChange", payload, false);
+            }
+        };
+        try {
+            IntentFilter pFilter = new IntentFilter();
+            pFilter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            pFilter.addAction(Intent.ACTION_POWER_CONNECTED);
+            pFilter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            Intent sticky = getContext().registerReceiver(powerReceiver, pFilter);
+            dispatchNativePowerEvaluation(sticky);
+        } catch (Throwable ignored) {}
 
         trimCallbacks = new ComponentCallbacks2() {
             @Override
@@ -108,6 +161,12 @@ public class NexNativeCorePlugin extends Plugin {
                 getContext().unregisterComponentCallbacks(trimCallbacks);
             } catch (Throwable ignored) {}
             trimCallbacks = null;
+        }
+        if (powerReceiver != null) {
+            try {
+                getContext().unregisterReceiver(powerReceiver);
+            } catch (Throwable ignored) {}
+            powerReceiver = null;
         }
         super.handleOnDestroy();
     }
@@ -295,6 +354,11 @@ public class NexNativeCorePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("wiped", wiped == 1);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getPowerPolicy(PluginCall call) {
+        call.resolve(dispatchNativePowerEvaluation(null));
     }
 
     @PluginMethod

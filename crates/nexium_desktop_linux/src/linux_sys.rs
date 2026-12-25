@@ -2,6 +2,7 @@ use std::env;
 use std::os::raw::c_int;
 use std::path::PathBuf;
 use nexium_engine::desktop_host::{classify_tier, CpuHardwareSnapshot};
+use nexium_engine::power::PowerStatusSnapshot;
 
 extern "C" {
     fn nex_linux_rdtsc() -> u64;
@@ -17,6 +18,20 @@ extern "C" {
     );
     fn nex_linux_set_priority(active: i32) -> i32;
     fn nex_linux_trim_memory() -> i32;
+    fn nex_linux_query_power(out_ac: *mut i32, out_pct: *mut i32, out_temp: *mut i32);
+}
+
+pub fn query_power_status() -> PowerStatusSnapshot {
+    let mut ac: i32 = 0;
+    let mut pct: i32 = 255;
+    let mut temp: i32 = -1;
+    unsafe { nex_linux_query_power(&mut ac, &mut pct, &mut temp); }
+    PowerStatusSnapshot {
+        charging: ac != 0,
+        battery_pct: pct.clamp(0, 255) as u8,
+        temp_deci_c: temp,
+        source: "linux-sysfs-c",
+    }
 }
 
 pub fn query_cpu_profile() -> CpuHardwareSnapshot {

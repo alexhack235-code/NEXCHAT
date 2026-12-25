@@ -283,6 +283,10 @@
       if (nc && typeof nc.stickerTrieClear === 'function' && window.__NEX_DESKTOP_HOST__) {
         nc.stickerTrieClear().then(async (ok) => {
           if (!ok) return;
+          if (typeof nc.stickerTrieInsertBatch === 'function') {
+            await nc.stickerTrieInsertBatch(items.slice(0, 200));
+            return;
+          }
           for (let i = 0; i < items.length && i < 200; i++) {
             const it = items[i];
             await nc.stickerTrieInsert(it.id, it.tags, it.isFav, it.recentScore);

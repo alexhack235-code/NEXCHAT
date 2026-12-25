@@ -6,7 +6,7 @@
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadAudioToCloudinary } from './cloudinary.js';
 import { uploadToImageKit } from './imagekit-vault.js';
 import { storageApiClient } from './storage-api-client.js';
-import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
+import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
 
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
@@ -146,8 +146,13 @@ async function precompressStatusImage(file, options = {}) {
  * @private
  */
 async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
+  if (file.size > 4 * 1024 * 1024) {
+    throw new Error('Status file exceeds Vercel Serverless 4MB direct upload limit');
+  }
   const vault = STATUS_VAULTS.find(v => v.index === vaultIndex) || { name: `NEX-STATUS VAULT ${vaultIndex}` };
   const cleanName = (file.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || cleanName));
+  const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || cleanName));
   const uid = options.uid || 'anon';
   const filename = `status/${uid}/${Date.now()}_${cleanName}`;
   const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
@@ -178,10 +183,7 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
     }
 
     const relEndpoint = `/api/upload?type=status&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`;
-    const portNum = typeof window !== 'undefined' ? Number(window.location?.port || 0) : 0;
-    const isDesktopLocalHost = typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
-    const isNativeCap = isDesktopLocalHost || (typeof window !== 'undefined' && (window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:'));
-    const endpoint = isNativeCap ? `https://nexchat-drab.vercel.app${relEndpoint}` : relEndpoint;
+    const endpoint = resolveNexApiEndpoint(relEndpoint);
 
     if (typeof options.onXHRCreated === 'function') {
       try { options.onXHRCreated(xhr); } catch (_) {}
@@ -208,7 +210,7 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
       };
     }
 
-    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    xhr.timeout = isVideoFile ? Math.max(45000, Number(options.timeoutMs) || 60000) : Math.max(20000, Number(options.timeoutMs) || 25000);
     xhr.ontimeout = () => {
       cleanupSignal();
       reject(new Error(`${vault.name} upload timed out`));
@@ -223,8 +225,6 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const res = JSON.parse(xhr.responseText);
-          const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || filename));
-          const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || filename));
           const resolvedMediaType = isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image');
           resolve({
             url: res.url,
@@ -288,12 +288,15 @@ export async function uploadStatusMedia(file, options = {}) {
 
   progress.reportStage(2, `Preparing upload (${fileSizeMb} MB)...`, 'Status Pipeline');
 
+  const statusTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 120000 : 35000);
+  const providerTimeoutMs = isVideoFile ? statusTimeoutMs : Math.min(14000, statusTimeoutMs);
+
   const tryCloudinary = async () => {
     const cldOpts = {
       folder: 'nexchat-statuses',
       onXHRCreated: options.onXHRCreated,
       signal: options.signal,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: providerTimeoutMs,
       onProgress: (percent, msg) => {
         progress.reportWire(percent, msg, 'Cloudinary Vault');
       },
@@ -323,7 +326,7 @@ export async function uploadStatusMedia(file, options = {}) {
       folder: '/nexchat-statuses',
       uid: options.uid,
       signal: options.signal,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: providerTimeoutMs,
       onProgress: (percent, msg, vName) => progress.reportWire(percent, msg, vName || 'ImageKit Vault'),
       onXHRCreated: options.onXHRCreated,
       onVaultSwitch: options.onVaultSwitch,
@@ -381,11 +384,13 @@ export async function uploadStatusMedia(file, options = {}) {
     return res;
   };
 
-  // Use ImageKit first for status images (matching working group chat image routing) while keeping Cloudinary (Cold Vault) first for video/audio
+  // Use ImageKit first for status images while keeping Cloudinary (Cold Vault) first for video/audio, skipping small serverless caps when > 3/4MB
   const primaryProvider = resolvedCategory === 'image' ? ['imagekit', tryImageKit] : ['cloudinary', tryCloudinary];
-  const fallbackPool = (resolvedCategory === 'image'
-    ? [['cloudinary', tryCloudinary], ['blob', tryBlob], ['gateway', tryGateway]]
-    : [['imagekit', tryImageKit], ['blob', tryBlob], ['gateway', tryGateway]]);
+  const fallbackPool = [
+    ...(resolvedCategory === 'image' ? [['cloudinary', tryCloudinary]] : [['imagekit', tryImageKit]]),
+    ...(uploadFile.size <= 4 * 1024 * 1024 ? [['blob', tryBlob]] : []),
+    ...(uploadFile.size <= 3.1 * 1024 * 1024 ? [['gateway', tryGateway]] : []),
+  ];
   const ordered = [
     primaryProvider,
     ...fallbackPool.filter(([k]) => k === _lastFastStatusProvider),

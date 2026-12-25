@@ -108,8 +108,18 @@ async function getChat2ApiHeaders() {
   return headers;
 }
 
-// Verified AI Assistant entry (all hardcoded demo contacts removed)
+// Verified AI Assistant & NexVault Personal Notes entries (all hardcoded demo contacts removed)
 const PRELOADED_CONTACTS = [
+  {
+    uid: 'nexvault',
+    name: 'NexVault (You)',
+    pic: 'logo.jpg',
+    type: 'vault',
+    badge: 'YOU',
+    isVerified: true,
+    status: 'Message yourself • Personal notes & files',
+    sub: 'Save notes, links, voice memos & media privately on-device'
+  },
   {
     uid: 'chronex-ai',
     name: 'Chronex AI',
@@ -163,13 +173,14 @@ export function saveStoredChat(chat) {
  * Creates and renders a contact item in #contactList
  */
 export function createContactListItem(chat) {
+  const isVault = chat.uid === 'nexvault' || chat.type === 'vault';
   const li = document.createElement('li');
-  li.className = 'chat-list-item chat-item' + (chat.uid === 'chronex-ai' ? ' chronex-ai-item' : '');
+  li.className = 'chat-list-item chat-item' + (chat.uid === 'chronex-ai' ? ' chronex-ai-item' : (isVault ? ' nexvault-item' : ''));
   li.dataset.chatId = chat.uid;
   li.dataset.uid = chat.uid;
-  li.dataset.chatType = chat.type || 'direct';
+  li.dataset.chatType = isVault ? 'vault' : (chat.type || 'direct');
   li.dataset.name = chat.name || 'Chat';
-  if (chat.uid !== 'chronex-ai') {
+  if (chat.uid !== 'chronex-ai' && !isVault) {
     li.dataset.localChat = 'true';
     const uid = getMyUID();
     if (uid) li.dataset.ownerUid = uid;
@@ -179,7 +190,15 @@ export function createContactListItem(chat) {
   const beaconHtml = `<span class="chat-online-beacon ${isContactOnline ? 'is-online' : ''}" style="${isContactOnline ? 'display: block !important;' : 'display: none !important;'}"></span>`;
 
   let avatarHtml = '';
-  if (chat.uid === 'chronex-ai') {
+  if (isVault) {
+    avatarHtml = `
+      <div class="chat-avatar-container" style="position: relative;">
+        <div class="chat-avatar nexvault-avatar" style="width: 52px; height: 52px; border-radius: 50%; background: linear-gradient(135deg, #064e3b 0%, #0f172a 100%); border: 1.5px solid #00e676; display: flex; align-items: center; justify-content: center; color: #00e676; font-size: 20px;">
+          <i class="fa-solid fa-vault"></i>
+        </div>
+        <span class="avatar-achievement-badge" style="background: linear-gradient(135deg, #00e676, #38bdf8); color: #041019;"><i class="fa-solid fa-bookmark"></i><span>YOU</span></span>
+      </div>`;
+  } else if (chat.uid === 'chronex-ai') {
     avatarHtml = `
       <div class="chat-avatar-container" style="position: relative;">
         <img src="chronex-ai.jpg" class="chat-avatar" onerror="this.src='logo.jpg';" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1.5px solid #25d366; box-shadow: 0 0 12px rgba(37, 211, 102, 0.3);">
@@ -202,7 +221,11 @@ export function createContactListItem(chat) {
   }
 
   let titleHeaderHtml = '';
-  if (chat.uid === 'chronex-ai') {
+  if (isVault) {
+    titleHeaderHtml = `
+      <span class="chat-name" style="font-family: 'Space Grotesk', sans-serif;">NexVault</span>
+      <span class="nexvault-you-pill" style="font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(0, 230, 118, 0.14); color: #00e676; border: 1px solid rgba(0, 230, 118, 0.28); margin-left: 4px;">YOU</span>`;
+  } else if (chat.uid === 'chronex-ai') {
     titleHeaderHtml = `
       <span class="chat-name" style="font-family: 'Space Grotesk', sans-serif;">Chronex AI</span>
       <span class="tg-verified-badge green nex-verified-badge" title="Verified AI Assistant"><i class="fa-solid fa-circle-check"></i></span>
@@ -212,7 +235,9 @@ export function createContactListItem(chat) {
   }
 
   let previewHtml = '';
-  if (chat.uid === 'chronex-ai') {
+  if (isVault) {
+    previewHtml = `<p class="chat-preview" style="font-size: 13.5px; color: #94a3b8; display: flex; align-items: center; gap: 4px;"><i class="fa-solid fa-lock" style="font-size: 10px; color: #00e676;"></i><span class="preview-text">${escapeHtml(chat.lastMsg || 'Message yourself • Personal notes & files')}</span></p>`;
+  } else if (chat.uid === 'chronex-ai') {
     previewHtml = `<p class="chat-preview" style="color: #25d366; font-size: 13.5px; font-weight: 500; display: flex; align-items: center; gap: 4px;"><i class="fa-solid fa-microchip delivery-icon"></i><span class="preview-text">Ready • Latency 14ms</span></p>`;
   } else if (chat.lastMsg && chat.lastMsg.startsWith('You: ')) {
     previewHtml = `<p class="chat-preview"><span class="delivery-tick sent" title="Sent"><i class="fa-solid fa-check"></i></span> <span class="preview-text">${escapeHtml(chat.lastMsg)}</span></p>`;
@@ -220,9 +245,11 @@ export function createContactListItem(chat) {
     previewHtml = `<p class="chat-preview"><span class="preview-text">${escapeHtml(chat.lastMsg || 'No messages yet')}</span></p>`;
   }
 
-  let timeHtml = chat.uid === 'chronex-ai'
-    ? `<span class="chat-item-time" style="color: #25d366; font-weight: 600; font-size: 12px;">ONLINE</span>`
-    : `<span class="chat-item-time">${escapeHtml(chat.time || '')}</span>`;
+  let timeHtml = isVault
+    ? `<span class="chat-item-time" style="color: #00e676; font-weight: 600; font-size: 11px;">${escapeHtml(chat.time || 'VAULT')}</span>`
+    : (chat.uid === 'chronex-ai'
+      ? `<span class="chat-item-time" style="color: #25d366; font-weight: 600; font-size: 12px;">ONLINE</span>`
+      : `<span class="chat-item-time">${escapeHtml(chat.time || '')}</span>`);
 
   li.innerHTML = `
     ${avatarHtml}
@@ -369,8 +396,11 @@ export function closeFabSheet() {
  * Creates or selects a chat, persists it, and opens chat view immediately
  */
 export function createAndOpenChat(chat) {
+  const isSpecial = chat && (chat.uid === 'chronex-ai' || chat.uid === 'nexvault' || chat.type === 'vault');
   const persistedChat = chat && typeof chat === 'object' ? { ...chat, userCreated: true } : chat;
-  saveStoredChat(persistedChat);
+  if (!isSpecial) {
+    saveStoredChat(persistedChat);
+  }
 
   const contactList = document.getElementById('contactList');
   if (contactList) {
@@ -380,7 +410,7 @@ export function createAndOpenChat(chat) {
     let existingLi = contactList.querySelector(`li[data-chat-id="${CSS.escape(chat.uid)}"]`);
     if (!existingLi) {
       existingLi = createContactListItem(persistedChat);
-      const firstChat = contactList.querySelector('.chat-item:not(.chronex-ai-item)');
+      const firstChat = contactList.querySelector('.chat-item:not(.chronex-ai-item):not(.nexvault-item)');
       if (firstChat) {
         contactList.insertBefore(existingLi, firstChat);
       } else {
@@ -391,7 +421,8 @@ export function createAndOpenChat(chat) {
 
   // Open Chat Screen
   if (typeof window.openChat === 'function') {
-    window.openChat(chat.uid, chat.name, chat.pic || 'logo.jpg', chat.type || 'direct');
+    const resolvedType = chat.uid === 'nexvault' ? 'vault' : (chat.uid === 'chronex-ai' ? 'ai' : (chat.type || 'direct'));
+    window.openChat(chat.uid, chat.name, chat.pic || 'logo.jpg', resolvedType);
   }
 
   // Switch to detail view on mobile
@@ -490,8 +521,12 @@ export function openContactPickerModal() {
     const li = document.createElement('li');
     li.className = 'nex-picker-item';
     li.dataset.name = contact.name;
+    const isVaultEntry = contact.uid === 'nexvault' || contact.type === 'vault';
+    const avatarEl = isVaultEntry
+      ? `<div class="nex-picker-avatar" style="background:linear-gradient(135deg,#064e3b,#0f172a);border:1.5px solid #00e676;display:flex;align-items:center;justify-content:center;color:#00e676;font-size:16px;"><i class="fa-solid fa-vault"></i></div>`
+      : `<img src="${contact.pic}" class="nex-picker-avatar" alt="${escapeHtml(contact.name)}" onerror="this.src='logo.jpg';">`;
     li.innerHTML = `
-      <img src="${contact.pic}" class="nex-picker-avatar" alt="${escapeHtml(contact.name)}" onerror="this.src='logo.jpg';">
+      ${avatarEl}
       <div class="nex-picker-meta">
         <div class="nex-picker-name">
           <span>${escapeHtml(contact.name)}</span>

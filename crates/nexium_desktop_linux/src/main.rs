@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use nexium_engine::desktop_host::{run_cli_host, CpuHardwareSnapshot, HostBridge};
+use nexium_engine::power::PowerStatusSnapshot;
 
 struct LinuxHostBridge;
 
@@ -63,6 +64,10 @@ impl HostBridge for LinuxHostBridge {
 
     fn compute_waveform_peaks(&self, samples: &[f32], bar_count: usize) -> Vec<i32> {
         linux_sys::compute_waveform_peaks_simd(samples, bar_count)
+    }
+
+    fn query_power_status(&self) -> PowerStatusSnapshot {
+        linux_sys::query_power_status()
     }
 
     fn launch_app_window(&self, url: &str, vault_dir: &str) {

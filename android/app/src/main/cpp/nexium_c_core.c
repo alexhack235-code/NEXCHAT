@@ -23,6 +23,7 @@ extern uint64_t nex_arm64_read_cntvct(void);
 extern uint64_t nex_arm64_read_cntfrq(void);
 extern float nex_arm64_neon_peak_abs_f32(const float *ptr, int count);
 extern void nex_arm64_neon_xor_bytes(uint8_t *dst, const uint8_t *src, uint8_t mask, int len);
+extern uint32_t nex_arm64_classify_power_policy(int32_t ac_online, int32_t battery_pct, int32_t temp_deci_c);
 #define NEX_HAS_ARM64_ASM 1
 #else
 #define NEX_HAS_ARM64_ASM 0
@@ -277,4 +278,44 @@ Java_com_nexchat_app_NexNativeCorePlugin_nativeComputeWaveformPeaksNeon(
         (*env)->SetIntArrayRegion(env, result, 0, bc, out_bars);
     }
     return result;
+}
+
+static int32_t nex_read_sysfs_temp_deci_c(void) {
+    for (int z = 0; z < 4; z++) {
+        char path[96];
+        snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", z);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            long val = -1;
+            if (fscanf(f, "%ld", &val) == 1 && val > 1000) {
+                fclose(f);
+                return (int32_t)(val / 100L);
+            }
+            fclose(f);
+        }
+    }
+    return -1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_nexchat_app_NexNativeCorePlugin_nativeEvaluatePowerPolicyArm64(
+    JNIEnv *env,
+    jclass clazz,
+    jint acOnline,
+    jint batteryPct,
+    jint tempDeciC
+) {
+    int32_t resolved_temp = (int32_t)tempDeciC;
+    if (resolved_temp < 0) {
+        resolved_temp = nex_read_sysfs_temp_deci_c();
+    }
+#if NEX_HAS_ARM64_ASM
+    return (jint)nex_arm64_classify_power_policy((int32_t)(acOnline != 0), (int32_t)batteryPct, resolved_temp);
+#else
+    uint32_t mask = acOnline ? 1U : 0U;
+    if (resolved_temp >= 380) mask |= 2U;
+    if (!acOnline && batteryPct <= 20) mask |= 4U;
+    if (acOnline && (batteryPct == 255 || batteryPct >= 25) && (resolved_temp < 0 || resolved_temp < 395)) mask |= 8U;
+    return (jint)mask;
+#endif
 }

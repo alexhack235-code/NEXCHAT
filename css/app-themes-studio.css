@@ -944,20 +944,43 @@ html body[class*="dark-theme-"] #chatWelcomePanel .welcome-feature-card {
 }
 
 /* ── Chat Detail View, Header, Messages Area, ChronEX AI Stage, Bubbles & Composer ── */
-html body.light-mode #chatDetailView:not(.has-custom-wallpaper),
-html body.light-theme #chatDetailView:not(.has-custom-wallpaper),
-html body[class*="light-theme-"] #chatDetailView:not(.has-custom-wallpaper),
-html body[class*="dark-theme-"] #chatDetailView:not(.has-custom-wallpaper),
-html body.light-mode .chat-detail-view:not(.has-custom-wallpaper),
-html body.light-theme .chat-detail-view:not(.has-custom-wallpaper),
-html body[class*="dark-theme-"] .chat-detail-view:not(.has-custom-wallpaper),
+html body.light-mode #chatDetailView:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]),
+html body.light-theme #chatDetailView:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]),
+html body[class*="light-theme-"] #chatDetailView:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]),
+html body[class*="dark-theme-"] #chatDetailView:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]),
+html body.light-mode .chat-detail-view:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]),
+html body.light-theme .chat-detail-view:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]),
+html body[class*="dark-theme-"] .chat-detail-view:not(.has-custom-wallpaper):not([data-solid-wallpaper="true"]) {
+  background-color: var(--nex-theme-bg-app) !important;
+  color: var(--nex-theme-text) !important;
+}
+
+html body.light-mode #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before,
+html body.light-theme #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before,
+html body[class*="light-theme-"] #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before {
+  background-image: var(--nex-default-doodle-light, url("../assets/wallpapers/nexchat-doodles-light.svg"));
+  background-size: 360px 360px;
+  background-repeat: repeat;
+}
+
+html body[class*="dark-theme-"] #chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before {
+  background-image: var(--nex-default-doodle-dark, url("../assets/wallpapers/nexchat-doodles-dark.svg"));
+  background-size: 360px 360px;
+  background-repeat: repeat;
+}
+
 html body.light-mode #messages-area:not(.has-custom-wallpaper),
 html body.light-theme #messages-area:not(.has-custom-wallpaper),
 html body[class*="light-theme-"] #messages-area:not(.has-custom-wallpaper),
 html body[class*="dark-theme-"] #messages-area:not(.has-custom-wallpaper),
 html body.light-mode .messages-area:not(.has-custom-wallpaper),
 html body.light-theme .messages-area:not(.has-custom-wallpaper),
-html body[class*="dark-theme-"] .messages-area:not(.has-custom-wallpaper),
+html body[class*="dark-theme-"] .messages-area:not(.has-custom-wallpaper) {
+  background: transparent !important;
+  background-color: transparent !important;
+  color: var(--nex-theme-text) !important;
+}
+
 html body.light-mode #chatDetailView.ai-chat #messages-area,
 html body.light-theme #chatDetailView.ai-chat #messages-area,
 html body[class*="light-theme-"] #chatDetailView.ai-chat #messages-area,

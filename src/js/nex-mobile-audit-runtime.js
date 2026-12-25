@@ -74,6 +74,10 @@ const MODAL_ROOT_SELECTOR = [
   '#globalDropComposerModal',
   '#globalDropRepliesDrawer',
   '#globalDropUserProfileModal',
+  '#stickerStoreModal',
+  '#stickerStudioModal',
+  '.sticker-store-modal',
+  '.sticker-studio-modal',
   '.mobile-more-sheet',
   '#mobileMoreSheet',
   '.fab-action-sheet-overlay',
@@ -96,7 +100,8 @@ const IGNORED_MODAL_CLASSES = [
   'nex-poll-modal-backdrop', 'nex-poll-modal-content', 'nex-poll-modal-header',
   'nex-poll-modal-close', 'nex-poll-modal-body', 'nex-poll-modal-footer',
   'nex-mood-composer-shell', 'nex-mood-player-shell',
-  'nex-gv-picker-card', 'nex-gv-picker-header'
+  'nex-gv-picker-card', 'nex-gv-picker-header',
+  'sticker-store-card', 'sticker-studio-card'
 ];
 
 const IGNORED_MODAL_IDS = new Set([
@@ -455,7 +460,7 @@ class NexMobileAuditRuntimeController {
     // Exclude decorative/non-overlay sub-elements inside another modal
     const parentModal = el.parentElement?.closest(
       '.modal, .cyber-hub-modal, .nextgen-modal-overlay, .nex-ext-modal-backdrop, .channels-modal-overlay, ' +
-      '.vc-modal-backdrop, .nex-bc-modal-backdrop, .nex-cr-modal-backdrop, .nex-poll-modal, .nex-mood-modal-backdrop, .nex-gv-picker-backdrop'
+      '.vc-modal-backdrop, .nex-bc-modal-backdrop, .nex-cr-modal-backdrop, .nex-poll-modal, .nex-mood-modal-backdrop, .nex-gv-picker-backdrop, .sticker-store-modal, .sticker-studio-modal'
     );
     if (parentModal && parentModal !== el && el.id !== 'statusMusicPickerModal') {
       return false;

@@ -109,10 +109,13 @@ service cloud.firestore {
     // Super Admin Verification (Token/email claims & developer UIDs; avoids cross-project /admins & /users reads missing in Account 2)
     function isSuperAdmin() {
       return isAuthenticated() && (
-        (request.auth.token.email_verified == true &&
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email is string &&
          request.auth.token.email in ['demonalexander526@gmail.com', 'alexhack235@gmail.com', 'alexandergamedeveloper74@gmail.com']) ||
-        request.auth.token.admin == true ||
-        ('role' in request.auth.token && request.auth.token.role in ['admin', 'superadmin']) ||
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        ('role' in request.auth.token && request.auth.token.role is string && request.auth.token.role in ['admin', 'superadmin']) ||
         request.auth.uid in ['demonalexander526', 'alexhack235', 'ZhvqSK7NNtQUP1sqszYfo1kzXSb2']
       );
     }
@@ -542,7 +545,7 @@ service cloud.firestore {
     // Escrow Contract Helpers & ChronEX Smart Escrow Guardian Validator
     function isEscrowBuyer(data) {
       return isAuthenticated() && (
-        ('buyer' in data && (data.buyer == request.auth.uid || (request.auth.token.email != null && data.buyer == request.auth.token.email))) ||
+        ('buyer' in data && (data.buyer == request.auth.uid || ('email' in request.auth.token && request.auth.token.email is string && data.buyer == request.auth.token.email))) ||
         ('buyerId' in data && data.buyerId == request.auth.uid) ||
         ('buyerUid' in data && data.buyerUid == request.auth.uid) ||
         ('buyerUID' in data && data.buyerUID == request.auth.uid)
@@ -551,7 +554,7 @@ service cloud.firestore {
 
     function isEscrowSeller(data) {
       return isAuthenticated() && (
-        ('seller' in data && (data.seller == request.auth.uid || (request.auth.token.email != null && data.seller == request.auth.token.email))) ||
+        ('seller' in data && (data.seller == request.auth.uid || ('email' in request.auth.token && request.auth.token.email is string && data.seller == request.auth.token.email))) ||
         ('sellerId' in data && data.sellerId == request.auth.uid) ||
         ('sellerUid' in data && data.sellerUid == request.auth.uid) ||
         ('sellerUID' in data && data.sellerUID == request.auth.uid)
@@ -1244,6 +1247,7 @@ service cloud.firestore {
         isValidStatusPoll(nextP) &&
         field in resource.data && prevP is map &&
         (!('status' in prevP) || prevP.status != 'closed') &&
+        (!('status' in prevP) || ('status' in nextP && nextP.status == prevP.status)) &&
         (!('pollId' in prevP) || ('pollId' in nextP && nextP.pollId == prevP.pollId)) &&
         (!('question' in prevP) || ('question' in nextP && nextP.question == prevP.question)) &&
         (!('title' in prevP) || ('title' in nextP && nextP.title == prevP.title)) &&
@@ -2861,14 +2865,15 @@ service cloud.firestore {
       }
 
       function isValidGlobalDropPollVoteUpdate(affected) {
-        let nextP = request.resource.data.poll;
-        let prevP = resource.data.poll;
+        let nextP = request.resource.data.get('poll', null);
+        let prevP = resource.data.get('poll', null);
         let uid = request.auth.uid;
         return !affected.hasAny(['poll']) || (
           'poll' in request.resource.data &&
           isValidStatusPoll(nextP) &&
           'poll' in resource.data && prevP is map &&
           (!('status' in prevP) || prevP.status != 'closed') &&
+        (!('status' in prevP) || ('status' in nextP && nextP.status == prevP.status)) &&
           (!('pollId' in prevP) || ('pollId' in nextP && nextP.pollId == prevP.pollId)) &&
           (!('question' in prevP) || ('question' in nextP && nextP.question == prevP.question)) &&
           (!('title' in prevP) || ('title' in nextP && nextP.title == prevP.title)) &&
@@ -3078,9 +3083,14 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isOwner(uid) &&
                        isValidUserCreate(request.resource.data) &&
-                       'ipHash' in request.resource.data &&
-                       isHex64(request.resource.data.ipHash) &&
-                       isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash);
+                       (
+                         !('ipHash' in request.resource.data) ||
+                         request.resource.data.ipHash == null ||
+                         (
+                           isHex64(request.resource.data.ipHash) &&
+                           isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash)
+                         )
+                       );
       allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
                        (
                          isAuthenticated() &&

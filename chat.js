@@ -552,6 +552,7 @@ import { uploadProfilePicture, saveUserProfile } from "./src/js/profile.js";
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadDocumentToCloudinary } from "./src/js/cloudinary.js";
 import { uploadMediaBlob, uploadAnyMedia, uploadStatusMedia, uploadToImageKit, storageApiClient } from "./src/js/media-upload.js";
+import { validateVideoDuration, isVideoCandidate } from "./src/js/video-pipeline.js";
 import { broadcastTyping, subscribeToChatPresence, unsubscribeChatPresence } from "./src/js/presence.js";
 import { joinCall as joinLiveKitCall, leaveCall as leaveLiveKitCall } from "./src/js/livekit-call.js";
 import {
@@ -1459,37 +1460,9 @@ if (typeof window !== 'undefined' && !window.__nexScrollStateUnloadBound) {
   });
 }
 
-function formatServerRelayCountdownBadge(m) {
-  if (!m || typeof m !== 'object') return '';
-  if (m.isLocalOnly || m.chatType === 'ai' || m.isUser || m.isAiResponse || m.to === 'chronex-ai' || String(m.docId || m.id || '').startsWith('ai_')) return '';
-  const delivered = m.status === 'delivered' || m.status === 'read' || m.delivered === true || m.read === true;
-  if (delivered && (m.ephemeralRelay || m.gatewayExpiresAtMs)) {
-    return '<span class="nex-relay-ttl-badge is-local" title="Delivered — removed from relay server, stored on your phone only"><i class="fa-solid fa-mobile-screen" style="font-size:8px;"></i> On device</span>';
-  }
-  const ttlMs = Number(window.NEX_EPHEMERAL_GATEWAY_TTL_MS || (7 * 86400000));
-  let expMs = Number(m.gatewayExpiresAtMs || 0);
-  if (!expMs) {
-    const rawTs = m.time || m.timestamp || m.createdAt || m.createdAtMs;
-    let baseMs = 0;
-    if (typeof rawTs === 'number' && rawTs > 1e11) baseMs = rawTs;
-    else if (rawTs && typeof rawTs.toMillis === 'function') baseMs = rawTs.toMillis();
-    else if (rawTs && typeof rawTs.toDate === 'function') baseMs = rawTs.toDate().getTime();
-    else if (typeof rawTs === 'string') {
-      const parsed = Date.parse(rawTs);
-      if (Number.isFinite(parsed)) baseMs = parsed;
-    }
-    if (baseMs > 0) expMs = baseMs + ttlMs;
-  }
-  if (!expMs) return '';
-  const remMs = expMs - Date.now();
-  if (remMs <= 0) {
-    return '<span class="nex-relay-ttl-badge is-expired" title="7-day temporary relay copy expired and scheduled for deletion"><i class="fa-regular fa-clock" style="font-size:8px;"></i> Expired</span>';
-  }
-  const remHours = Math.ceil(remMs / 3600000);
-  const remDays = Math.ceil(remMs / 86400000);
-  const label = remHours < 1 ? '<1h' : (remHours < 24 ? `${remHours}h` : `${Math.min(7, remDays)}d`);
-  const cls = remHours <= 24 ? 'nex-relay-ttl-badge is-expiring' : 'nex-relay-ttl-badge';
-  return `<span class="${cls}" title="Temporary relay copy auto-deletes from server in ${label} (stored locally on device)"><i class="fa-regular fa-clock" style="font-size:8px;"></i> ${label}</span>`;
+function formatServerRelayCountdownBadge(_m) {
+  // Keep user message bubbles clean; internal relay TTL scheduling runs silently in the background.
+  return '';
 }
 if (typeof window !== 'undefined') window.formatServerRelayCountdownBadge = formatServerRelayCountdownBadge;
 
@@ -1703,7 +1676,9 @@ function _attachDirectBubbleInteractions(wrapper, bubble, m, isOwn, opts = {}) {
           m.editedAt = new Date().toISOString();
           const contentEl = bubble.querySelector('.message-text-content, p');
           if (contentEl) contentEl.textContent = trimmedNew;
-          if (!String(msgId).startsWith('msg_') && auth?.currentUser) {
+          if ((currentChatType === 'vault' || currentChatUser === 'nexvault') && typeof window._updateNexVaultMessageLocal === 'function') {
+            window._updateNexVaultMessageLocal(msgId, { text: trimmedNew, isEdited: true, edited: true, editedAt: m.editedAt });
+          } else if (!String(msgId).startsWith('msg_') && auth?.currentUser) {
             (async () => {
               try {
                 const targetCol = currentChatType === 'group' ? 'groupMessages' : 'messages';
@@ -2004,7 +1979,7 @@ ${bodyText ? `<div class="message-text-content"${isPollDataText ? ' style="displ
 <div class="message-time-row" style="font-size:10.5px; margin-top:3px; opacity:0.85; display:flex; align-items:center; justify-content:flex-end; gap:4px; align-self:flex-end; position:static;">
 <span class="e2ee-secure-badge nex-sealed-badge" style="display:inline-flex; align-items:center; opacity:0.9; margin-right:auto;" title="NEX Sealed • AES-256-GCM"><i class="fa-solid fa-lock" style="font-size:8px; color:#00FFC6; filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i></span>
 <span class="message-time-text" style="display:inline-flex; align-items:center; gap:3px; font-size:10.5px; color:#00FFC6;">
-${typeof window.formatServerRelayCountdownBadge === 'function' ? window.formatServerRelayCountdownBadge(m) : ''}<span>${escapeHtml(formattedTime)}</span>${checkmarkHtml}
+<span>${escapeHtml(formattedTime)}</span>${checkmarkHtml}
 </span>
 </div>
 </div>
@@ -3014,11 +2989,14 @@ try {
 const { getMessaging, getToken, onMessage } = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging.js');
 fcmMessaging = getMessaging(app || window.firebaseApp);
 // 4. Obtain FCM Web Push Token and persist to users/{uid}/webPushToken
-const vapidKey = window.VAPID_KEY || 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuYkr3qBUYIHBQFLXYp5Nksh8U';
+const vapidKey = (typeof window !== 'undefined' && typeof window.VAPID_KEY === 'string') ? window.VAPID_KEY.trim() : '';
+if (!vapidKey) {
+  console.info('[FCM] Web Push VAPID key not configured for this project; skipping token subscription.');
+} else {
 try {
       const token = await getToken(fcmMessaging, {
         serviceWorkerRegistration: swRegistration,
-...(vapidKey ? { vapidKey } : {})
+        vapidKey
       });
       const curUid = myUID || window.myUID;
 if (token && curUid) {
@@ -3033,6 +3011,7 @@ pushTokenUpdatedAt: serverTimestamp()
     } catch (tokenErr) {
       console.log('[FCM] Web Push token notice:', tokenErr.message);
     }
+}
 // 5. Handle foreground FCM events (when app is open)
 onMessage(fcmMessaging, (payload) => {
       console.log('[FCM] Foreground push message received:', payload);
@@ -8395,7 +8374,19 @@ let liveServerSearchTimer = null;
 function harvestLocalSearchItems() {
   const localItems = [];
   const seenIds = new Set();
-// 1. Chronex AI bot (instant access)
+// 1. NexVault (Message Yourself / Personal Notes) & Chronex AI (instant access)
+seenIds.add('nexvault');
+localItems.push({
+    uid: 'nexvault',
+    id: 'nexvault',
+    name: 'NexVault (You)',
+    username: 'nexvault personal notes saved messages you',
+    email: 'Personal Notes & Files',
+    profilePic: 'logo.jpg',
+    online: true,
+    isGroup: false,
+    type: 'vault'
+  });
 seenIds.add('chronex-ai');
 localItems.push({
     uid: 'chronex-ai',
@@ -9190,7 +9181,7 @@ if (!myUID) {
 if (cachedUid) {
       myUID = cachedUid;
 window.myUID = cachedUid;
-    } else {
+    } else if (sendTargetType !== 'vault' && sendTargetUser !== 'nexvault') {
       showNotif("[Error] Please log in first", "error");
 return;
     }
@@ -9213,8 +9204,8 @@ try {
       detail: { text: text || '', chatUser: currentChatUser, chatType: currentChatType || 'direct' }
     }));
   } catch (_) {}
-// Autonomous Offline P2P Mesh Dispatch & IndexedDB Queue Routing
-if (!navigator.onLine) {
+// Autonomous Offline P2P Mesh Dispatch & IndexedDB Queue Routing (skip mesh notice for NexVault local notes)
+if (!navigator.onLine && sendTargetType !== 'vault' && sendTargetUser !== 'nexvault') {
     const clientMsgId = `offgrid_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const offgridMsg = {
       text: text || '',
@@ -9281,8 +9272,13 @@ if (messageText && !hasOverrideText) {
   }
 if (!hasOverrideFile && typeof removeAttachment === 'function') removeAttachment();
 if (typeof updateSendButtons === 'function') updateSendButtons(true);
-const userRef = doc(db, "users", myUID);
-if (tokens < 1) {
+const isNexVaultSend = sendTargetType === 'vault' || sendTargetUser === 'nexvault';
+if (isNexVaultSend && !stagedSendAttachment) {
+  await _dispatchNexVaultMessage(text || '', null, { replyTo: capturedReplyTo, replyId: activeReplyId });
+  return;
+}
+const userRef = (!isNexVaultSend && myUID) ? doc(db, "users", myUID) : null;
+if (!isNexVaultSend && userRef && tokens < 1) {
       tokens = 100;
 try {
         updateDoc(userRef, { tokens: 100 }).catch(console.warn);
@@ -9338,7 +9334,7 @@ if (stagedSendAttachment) {
         if (typeof appendLocalSentMessage === 'function') {
           appendLocalSentMessage(text || '', optimisticAtt, false, 'sending', inlineClientMsgId, null);
         }
-        if (!navigator.onLine) {
+        if (!navigator.onLine && !isNexVaultSend) {
           const queuedAtt = { ...optimisticAtt, isUploading: false, downloadURL: '' };
           if (typeof window.enqueueOutboxMessage === 'function') {
             window.enqueueOutboxMessage({
@@ -9429,6 +9425,23 @@ throw uploadErr;
         return;
       }
     }
+if (isNexVaultSend) {
+  const vaultAtt = attachment || (stagedSendAttachment ? {
+    fileName: stagedSendAttachment.name || 'Attachment',
+    fileType: stagedSendAttachment.type || 'application/octet-stream',
+    fileSize: stagedSendAttachment.size || 0,
+    downloadURL: inlineLocalPreviewUrl || '',
+    localMediaId: inlineClientMsgId,
+    isGif: attIsGif,
+    ...(attAltText ? { altText: attAltText } : {})
+  } : null);
+  await _dispatchNexVaultMessage(text || '', vaultAtt, {
+    existingClientMsgId: inlineClientMsgId,
+    replyTo: capturedReplyTo,
+    replyId: activeReplyId
+  });
+  return;
+}
 if (sendTargetType === 'ai') {
       try {
         console.log("[AI] Initiating Chronex AI synchronization...");
@@ -9906,7 +9919,8 @@ window.dispatchStickerMessage = async function(stickerUrl, stickerName, stickerM
     if (typeof showNotif === 'function') showNotif("Please select a conversation first", "error");
     return;
   }
-  if (!myUID) {
+  const isVaultTarget = currentChatType === 'vault' || currentChatUser === 'nexvault';
+  if (!myUID && !isVaultTarget) {
     if (typeof showNotif === 'function') showNotif("Please log in first", "error");
     return;
   }
@@ -9930,6 +9944,16 @@ window.dispatchStickerMessage = async function(stickerUrl, stickerName, stickerM
     audioUrl: stickerMeta?.audioUrl || null,
     soundPreset: stickerMeta?.soundPreset || null
   };
+  if (isVaultTarget) {
+    await _dispatchNexVaultMessage('', stickerAttachment, {
+      type: 'sticker',
+      imageUrl: stickerUrl,
+      isSticker: true
+    });
+    if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
+    if (typeof showNotif === 'function') showNotif(isVideo ? "Video Sticker saved to NexVault!" : (isGif ? "GIF saved to NexVault!" : "Sticker saved to NexVault!"), "success", 1200);
+    return;
+  }
   if (currentChatType === 'group' && typeof sendGroupMessage === 'function') {
     const sentRes = await sendGroupMessage(currentChatUser, '', stickerAttachment);
     if (sentRes === false) return;
@@ -10009,7 +10033,8 @@ if (!targetUser) {
     if (typeof showNotif === 'function') showNotif("Please select a conversation first", "error");
 return;
   }
-if (!senderId) {
+  const isVaultVoiceTarget = currentChatType === 'vault' || targetUser === 'nexvault';
+  if (!senderId && !isVaultVoiceTarget) {
     if (typeof showNotif === 'function') showNotif("Please log in first", "error");
 return;
   }
@@ -10101,6 +10126,14 @@ if (isViewOnce) {
     const toggleBtn = document.getElementById('btnToggleViewOnceAudio');
 if (toggleBtn) toggleBtn.classList.remove('active');
   }
+if (isVaultVoiceTarget) {
+  await _dispatchNexVaultMessage(isViewOnce ? "[1-VIEW VOICE NOTE]" : "", audioAttachment, {
+    type: isViewOnce ? "view_once" : "audio"
+  });
+  if (typeof playLuxuryPopSound === 'function') playLuxuryPopSound();
+  if (typeof showNotif === 'function') showNotif("Voice note saved to NexVault!", "success", 1500);
+  return;
+}
 // Seamless Group Voice Note Routing
 if (currentChatType === 'group' || window.currentGroupId === targetUser) {
     try {
@@ -10179,7 +10212,8 @@ if (!targetUser) {
     if (typeof showNotif === 'function') showNotif("Please select a conversation first", "error");
 return;
   }
-if (!senderId) {
+  const isVaultVoiceTarget = currentChatType === 'vault' || targetUser === 'nexvault';
+  if (!senderId && !isVaultVoiceTarget) {
     if (typeof showNotif === 'function') showNotif("Please log in first", "error");
 return;
   }
@@ -10248,7 +10282,8 @@ if (!targetUser) {
     if (typeof showNotif === 'function') showNotif("Please select a conversation first", "error");
 return;
   }
-if (!senderId) {
+  const isVaultVoiceTarget = currentChatType === 'vault' || targetUser === 'nexvault';
+  if (!senderId && !isVaultVoiceTarget) {
     if (typeof showNotif === 'function') showNotif("Please log in first", "error");
 return;
   }
@@ -13482,6 +13517,8 @@ if (isPasscodeLocked) {
 return;
   }
 const isChronexChatPre = targetType === 'ai' || targetUid === 'chronex-ai';
+const isNexVaultChatPre = targetType === 'vault' || targetUid === 'nexvault';
+const vaultOwnerPre = isNexVaultChatPre ? _getNexVaultOwnerUid() : myUID;
 let cachedDirectMessages = null;
 const storageCachedMessages = (!isChronexChatPre && typeof window.NexCacheEngine?.loadMessagesFromCacheSync === 'function')
   ? window.NexCacheEngine.loadMessagesFromCacheSync(targetUid)
@@ -13489,8 +13526,8 @@ const storageCachedMessages = (!isChronexChatPre && typeof window.NexCacheEngine
 if (Array.isArray(storageCachedMessages) && storageCachedMessages.length > 0) {
   cachedDirectMessages = storageCachedMessages;
 }
-if (!isChronexChatPre && (!cachedDirectMessages || cachedDirectMessages.length === 0) && targetType === 'direct' && myUID && targetUid) {
-  cachedDirectMessages = getCachedDirectChatMessages(myUID, targetUid);
+if (!isChronexChatPre && (!cachedDirectMessages || cachedDirectMessages.length === 0) && (targetType === 'direct' || isNexVaultChatPre) && vaultOwnerPre && targetUid) {
+  cachedDirectMessages = getCachedDirectChatMessages(vaultOwnerPre, targetUid);
 }
 try {
   const outboxForChat = (typeof window.getOutboxQueue === 'function' ? window.getOutboxQueue() : []).filter((item) => item && item.chatId === targetUid && item.kind !== 'status');
@@ -13541,7 +13578,7 @@ try {
     });
     return Array.from(map.values());
   };
-  const chatKey = getDirectChatCacheKey(myUID, targetUid);
+  const chatKey = getDirectChatCacheKey(vaultOwnerPre || myUID, targetUid);
 cancelChatLoadFeedback();
 if (!navigator.onLine) {
   window.showChatCacheBanner?.('Offline - showing cached messages', 'warning');
@@ -13618,6 +13655,21 @@ const isTestAuthMode = Boolean(
   loadParams.get('test_auth') === 'true' ||
   loadParams.get('preview') === 'true'
 );
+if (isNexVaultChatPre) {
+  completeChatReloadOverlay();
+  loaded1 = true;
+  loaded2 = true;
+  if (Array.isArray(cachedDirectMessages) && cachedDirectMessages.length > 0) {
+    messagesDiv.dataset.renderedChatKey = chatKey;
+    messagesDiv.dataset.renderedChatUser = targetUid || '';
+    renderCachedDirectChatHistory(cachedDirectMessages, messagesDiv, { chatId: targetUid, restoreSavedScroll: true });
+  } else {
+    messagesDiv.dataset.renderedChatKey = chatKey;
+    messagesDiv.dataset.renderedChatUser = targetUid || '';
+    renderNexVaultWelcomeStage(messagesDiv);
+  }
+  return;
+}
 if (!navigator.onLine || (!myUID && !isChronexTarget)) {
   window.showChatCacheBanner?.(navigator.onLine ? 'Session expired - showing cached messages' : 'Offline - showing cached messages', 'warning');
   completeChatReloadOverlay();
@@ -14234,8 +14286,7 @@ timeTextNode.style.alignItems = 'center';
 timeTextNode.style.gap = '3px';
 timeTextNode.style.fontSize = '10.5px';
 timeTextNode.style.color = isOwn ? 'rgba(255, 255, 255, 0.75)' : '#8696a0';
-const relayCountdownHtml = formatServerRelayCountdownBadge(m);
-timeTextNode.innerHTML = relayCountdownHtml + '<span>' + formattedTime + '</span>' + editedDiffBadge + checkmarkHTML;
+timeTextNode.innerHTML = '<span>' + formattedTime + '</span>' + editedDiffBadge + checkmarkHTML;
 timeSpan.appendChild(timeTextNode);
 // Only append bottom timeSpan if not a standalone image/sticker (where badge overlay is already rendered)
 const isMediaOnly = (isStk || (m.attachment && (m.attachment.fileType?.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|avif)$/i.test(m.attachment.fileName || '')))) && (!m.text || !m.text.trim());
@@ -14850,6 +14901,9 @@ async function resolveGroupParticipantSubtitle(memberIds, groupId) {
 async function openChat(uid, username, profilePic, chatType = 'direct') {
   if (uid === 'chronex-ai') {
     chatType = 'ai';
+  } else if (uid === 'nexvault') {
+    chatType = 'vault';
+    if (!username || username === 'User' || username === 'Chat') username = 'NexVault (You)';
   }
   const currentMyUid = (typeof myUID !== 'undefined' && myUID) || window.myUID || (typeof auth !== 'undefined' && auth?.currentUser ? auth.currentUser.uid : null) || localStorage.getItem('myUID') || localStorage.getItem('auth_uid') || '';
 // Fix 4: If chatId is missing, invalid, default 'User', or self-UID, redirect to chat list
@@ -15028,11 +15082,13 @@ const chatDetailView = document.getElementById('chatDetailView');
 if (chatDetailView) {
     chatDetailView.classList.toggle('group-chat', chatType === 'group');
     chatDetailView.classList.toggle('ai-chat', chatType === 'ai');
+    chatDetailView.classList.toggle('vault-chat', chatType === 'vault');
     chatDetailView.setAttribute('data-chat-type', chatType || 'direct');
   }
 if (chatDetailHeader) {
     chatDetailHeader.classList.toggle('group-chat', chatType === 'group');
     chatDetailHeader.classList.toggle('ai-chat', chatType === 'ai');
+    chatDetailHeader.classList.toggle('vault-chat', chatType === 'vault');
     chatDetailHeader.setAttribute('data-chat-type', chatType || 'direct');
   }
 if (typeof window.syncComposerIconsState === 'function') {
@@ -15093,7 +15149,9 @@ if (infoPicEl) {
 const cachedPartner = (window.loadedContactData && window.loadedContactData.find(c => c.uid === uid)) ||
                         (window.cachedUsers && window.cachedUsers.find(u => (u.uid || u.id) === uid));
   let initialPresence = 'offline';
-  if (chatType === 'ai') {
+  if (chatType === 'vault' || uid === 'nexvault') {
+    initialPresence = 'Personal notes • Local vault';
+  } else if (chatType === 'ai') {
     initialPresence = 'AI Ready';
   } else if (chatType === 'group') {
     initialPresence = 'Group';
@@ -15125,7 +15183,7 @@ if (chatType !== 'ai' && uid !== 'chronex-ai' && auth?.currentUser) {
 // Enforce suppression of Off-Grid Local P2P Mesh banner in user-to-user (direct) chat
 const tacticalMeshBanner = document.getElementById('tacticalMeshBanner');
 if (tacticalMeshBanner) {
-    if (chatType === 'direct' || chatType === 'ai') {
+    if (chatType === 'direct' || chatType === 'ai' || chatType === 'vault' || uid === 'nexvault') {
       tacticalMeshBanner.style.setProperty('display', 'none', 'important');
 tacticalMeshBanner.classList.add('direct-chat-hidden');
     } else if (chatType === 'group' && !navigator.onLine) {
@@ -15140,7 +15198,11 @@ const unverifiedWarnEl = document.getElementById('nexUnverifiedUserWarningBanner
 if (unverifiedWarnEl) {
   unverifiedWarnEl.style.display = 'none';
 }
-if (chatType === 'ai' || uid === 'chronex-ai') {
+if (chatType === 'vault' || uid === 'nexvault') {
+    if (chronexControls) chronexControls.style.setProperty('display', 'none', 'important');
+    if (headerVideoBtn) headerVideoBtn.style.setProperty('display', 'none', 'important');
+    if (headerCallBtn) headerCallBtn.style.setProperty('display', 'none', 'important');
+  } else if (chatType === 'ai' || uid === 'chronex-ai') {
     if (chronexControls) {
       chronexControls.style.setProperty('display', 'flex', 'important');
 initChronexHeaderControls();
@@ -15231,6 +15293,15 @@ if (memberIds.length > 0 && typeof resolveGroupParticipantSubtitle === 'function
               resolveGroupParticipantSubtitle(memberIds, uid);
             }
         }
+      } else if (chatType === 'vault' || uid === 'nexvault') {
+        clearGroupChatRestrictions();
+        const infoEmailEl = document.getElementById("infoEmail");
+        if (infoEmailEl) infoEmailEl.textContent = "Private Personal Notes Locker";
+        const statusTextEl = document.getElementById("statusText");
+        if (statusTextEl) statusTextEl.textContent = "Personal notes • Local vault";
+        const infoStatusEl = document.getElementById("infoStatus");
+        if (infoStatusEl) infoStatusEl.textContent = "On-device private storage";
+        updateChatProfileDisplay('NexVault (You)', profilePic || 'logo.jpg', 'Personal notes • Local vault');
       } else if (chatType === 'ai') {
         clearGroupChatRestrictions();
         const infoEmailEl = document.getElementById("infoEmail");
@@ -18037,15 +18108,21 @@ if (attachBtnInit && !attachBtnInit.dataset.bound) {
 const mainFileInput = document.getElementById("file-input");
 if (mainFileInput) {
   mainFileInput.multiple = true;
-  mainFileInput.addEventListener("change", (e) => {
+  mainFileInput.addEventListener("change", async (e) => {
     const rawFiles = Array.from(e.target.files || []);
     if (!rawFiles.length) return;
 
     const validFiles = [];
     for (const candidate of rawFiles) {
-      if (validateCandidateAttachmentFile(candidate)) {
-        validFiles.push(candidate);
+      if (!validateCandidateAttachmentFile(candidate)) continue;
+      if (isVideoCandidate(candidate)) {
+        const durCheck = await validateVideoDuration(candidate, { maxSeconds: 300, label: 'Chat video' });
+        if (!durCheck.ok) {
+          showNotif(durCheck.reason, "error", 4500);
+          continue;
+        }
       }
+      validFiles.push(candidate);
     }
 
     // Always reset value & restore accept so selecting same file later still triggers change
@@ -18354,20 +18431,21 @@ if (modal && !isInlineUpload) modal.style.display = 'flex';
       const blobFolder = isGroup ? `group-attachments/${chatId}` : `chat-attachments/${myUID}`;
 
       // Route strictly across external & serverless Storage APIs (never Firebase Storage buckets):
-      // 1. Cloudinary -> 2. ImageKit (12 vaults) -> 3. NEX-STORAGE-API -> 4. Vercel Blob -> 5. Compressed Image DataURL fallback
+      // 1. Cloudinary -> 2. ImageKit (12 vaults) -> 3. NEX-STORAGE-API (<=3.2MB) -> 4. Vercel Blob (<=4MB) -> 5. Compressed Image DataURL fallback
       (async () => {
+        const uploadTimeoutMs = isVideo ? 150000 : 35000;
         try {
           if (isVideo) {
-            const res = await uploadVideoToCloudinary(file, { folder: storageFolder, onProgress: updateProgress });
+            const res = await uploadVideoToCloudinary(file, { folder: storageFolder, timeoutMs: uploadTimeoutMs, onProgress: updateProgress });
             finishAttachmentSuccess(res.secure_url || res.url, defaultMimeType, successLabel);
             return;
           }
           if (isImg) {
-            const res = await uploadImageToCloudinary(file, { folder: storageFolder, onProgress: updateProgress });
+            const res = await uploadImageToCloudinary(file, { folder: storageFolder, timeoutMs: uploadTimeoutMs, onProgress: updateProgress });
             finishAttachmentSuccess(res.secure_url || res.url, defaultMimeType, successLabel);
             return;
           }
-          const docRes = await uploadDocumentToCloudinary(file, { folder: storageFolder, onProgress: updateProgress });
+          const docRes = await uploadDocumentToCloudinary(file, { folder: storageFolder, timeoutMs: uploadTimeoutMs, onProgress: updateProgress });
           finishAttachmentSuccess(docRes.secure_url || docRes.url, defaultMimeType, successLabel);
           return;
         } catch (cldErr) {
@@ -18375,7 +18453,7 @@ if (modal && !isInlineUpload) modal.style.display = 'flex';
         }
 
         try {
-          const ikRes = await uploadToImageKit(file, { folder: `/${storageFolder}`, uid: myUID, onProgress: updateProgress });
+          const ikRes = await uploadToImageKit(file, { folder: `/${storageFolder}`, uid: myUID, timeoutMs: uploadTimeoutMs, onProgress: updateProgress });
           if (ikRes && ikRes.url) {
             finishAttachmentSuccess(ikRes.downloadUrl || ikRes.url, defaultMimeType, successLabel);
             return;
@@ -18391,6 +18469,7 @@ if (modal && !isInlineUpload) modal.style.display = 'flex';
               fileType: isVideo ? 'video' : (isImg ? 'image' : 'auto'),
               category: storageFolder,
               userId: myUID || 'anon',
+              timeoutMs: 25000,
             });
             if (gwRes && gwRes.url) {
               finishAttachmentSuccess(gwRes.url, defaultMimeType, successLabel);
@@ -18401,17 +18480,20 @@ if (modal && !isInlineUpload) modal.style.display = 'flex';
           }
         }
 
-        try {
-          const blobRes = await uploadMediaBlob(file, {
-            folder: blobFolder,
-            uid: myUID,
-            access: 'public',
-            onProgress: updateProgress
-          });
-          finishAttachmentSuccess(blobRes.url || blobRes.downloadUrl, defaultMimeType, successLabel);
-          return;
-        } catch (blobErr) {
-          console.warn('[STORAGE] Vercel Blob fallback unavailable:', blobErr?.message || blobErr);
+        if (file.size <= 4 * 1024 * 1024) {
+          try {
+            const blobRes = await uploadMediaBlob(file, {
+              folder: blobFolder,
+              uid: myUID,
+              access: 'public',
+              timeoutMs: 30000,
+              onProgress: updateProgress
+            });
+            finishAttachmentSuccess(blobRes.url || blobRes.downloadUrl, defaultMimeType, successLabel);
+            return;
+          } catch (blobErr) {
+            console.warn('[STORAGE] Vercel Blob fallback unavailable:', blobErr?.message || blobErr);
+          }
         }
 
         if (await tryResolveOfflineGifFallback()) return;
@@ -26856,16 +26938,17 @@ try {
     const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
     const resolvedType = mediaType ? (mediaType.startsWith('image/') ? 'image' : (mediaType.startsWith('video/') ? 'video' : 'text')) : (imageUrl ? 'image' : 'text');
     const trimmerPayload = (resolvedType === 'video' && window.NexTransmitterTrimmer) ? window.NexTransmitterTrimmer.getTrimmingPayload() : null;
+    const isInlineDataUrl = typeof imageUrl === 'string' && imageUrl.startsWith('data:');
     const statusData = {
       userId: writeUid,
       username: String(activeUser?.displayName || myUsername || fallbackSession?.name || 'User').slice(0, 100),
       profilePic: safeAvatar,
       privacyMode: selectedPrivacy,
-      duration: trimmerPayload ? Math.max(1, Math.min(86400, trimmerPayload.duration || selectedDuration)) : selectedDuration,
+      duration: trimmerPayload ? Math.max(1, Math.min(86400, Number(trimmerPayload.duration) || selectedDuration)) : selectedDuration,
       content: String(textContent || '').slice(0, 10000),
       type: resolvedType,
       mediaType: mediaType ? String(mediaType).slice(0, 100) : (imageUrl ? 'image/jpeg' : null),
-      imageUrl: imageUrl || null,
+      imageUrl: isInlineDataUrl ? null : (imageUrl || null),
       mediaUrl: imageUrl || null,
       musicTrack: attachedMusic || null,
       expiresAt: new Date(expiresAtMs),
@@ -29596,6 +29679,7 @@ const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.lengt
       const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
       const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
       const resolvedMediaType = activeTab === 'audio' ? 'audio' : (activeTab === 'code' ? 'code' : (isMedia ? (fileType.startsWith('video/') ? 'video' : 'image') : 'text'));
+      const isInlineUploadedUrl = typeof uploadedUrl === 'string' && uploadedUrl.startsWith('data:');
       const statusDoc = {
         duration: selectedDuration,
         privacyMode: selectedPrivacy,
@@ -29603,7 +29687,7 @@ const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.lengt
         username: String(activeUser?.displayName || myUsername || fallbackSession?.name || 'User').slice(0, 100),
         profilePic: safeProfilePic,
         content: String(contentText || '').slice(0, 10000),
-        imageUrl: uploadedUrl || null,
+        imageUrl: isInlineUploadedUrl ? null : (uploadedUrl || null),
         mediaUrl: uploadedUrl || null,
         musicTrack: attachedMusic || null,
         mediaType: resolvedMediaType,
@@ -29652,43 +29736,35 @@ if (db) {
         }
 if (trimmerPayload && trimmerPayload.mode === 'CHAIN' && trimmerPayload.parts && trimmerPayload.parts.length > 0) {
           const threadId = `thread_${now}_${Math.random().toString(36).substring(2, 8)}`;
-for (let i = 0; i < trimmerPayload.parts.length; i++) {
+          const totalParts = Math.max(1, Math.min(100, trimmerPayload.parts.length));
+for (let i = 0; i < totalParts; i++) {
             const pt = trimmerPayload.parts[i];
+            const safeStart = Math.max(0, Math.min(86400, Number(pt.start) || 0));
+            const safeEnd = Math.max(safeStart, Math.min(86400, Number(pt.end) || safeStart));
+            const safeDur = Math.max(1, Math.min(86400, Math.round(Number(pt.duration) || (safeEnd - safeStart) || 1)));
             const partDoc = {
               ...statusDoc,
-content: contentText ? `${contentText} (Part ${pt.index}/${pt.total})` : `(Part ${pt.index}/${pt.total})`,
-mode: 'CHAIN',
-threadId: threadId,
-chainIndex: pt.index,
-chainTotal: pt.total,
-timeWindow: {
-                start: pt.start,
-end: pt.end,
-duration: pt.duration
+              content: contentText ? `${contentText} (Part ${i + 1}/${totalParts})` : `(Part ${i + 1}/${totalParts})`,
+              mode: 'CHAIN',
+              threadId: threadId,
+              chainIndex: Math.max(1, Math.min(100, Number(pt.index) || (i + 1))),
+              chainTotal: totalParts,
+              timeWindow: {
+                start: safeStart,
+                end: safeEnd,
+                duration: safeDur
               },
-trimStart: pt.start,
-trimEnd: pt.end,
-duration: Math.round(pt.duration),
-isMuted: !!trimmerPayload.isMuted,
-createdAtMs: now + (i * 50)
+              trimStart: safeStart,
+              trimEnd: safeEnd,
+              duration: safeDur,
+              isMuted: !!trimmerPayload.isMuted,
+              createdAtMs: now + (i * 50)
             };
 await writeStatusDoc(partDoc);
           }
         } else if (trimmerPayload && (trimmerPayload.mode === 'TRIM' || trimmerPayload.isTrimmed)) {
-          const trimDoc = {
-            ...statusDoc,
-mode: 'TRIM',
-trimStart: trimmerPayload.startTime,
-trimEnd: trimmerPayload.endTime,
-timeWindow: {
-              start: trimmerPayload.startTime,
-end: trimmerPayload.endTime,
-duration: trimmerPayload.duration
-            },
-duration: trimmerPayload.duration,
-isMuted: !!trimmerPayload.isMuted
-          };
-await writeStatusDoc(trimDoc);
+          const trimDoc = statusDocApplyTrimmerFields({ ...statusDoc }, trimmerPayload);
+          await writeStatusDoc(trimDoc);
         } else {
           await writeStatusDoc(statusDoc);
         }
@@ -32127,6 +32203,190 @@ function _ensureChronexListItem(existingLi = null) {
   return chronexLi;
 }
 
+const NEXVAULT_CHAT_ID = 'nexvault';
+function _getNexVaultOwnerUid() {
+  return myUID || window.myUID || (typeof auth !== 'undefined' && auth?.currentUser ? auth.currentUser.uid : null) || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || 'guest';
+}
+function isNexVaultChat(uid = currentChatUser, chatType = currentChatType) {
+  return uid === NEXVAULT_CHAT_ID || chatType === 'vault';
+}
+window.isNexVaultChat = isNexVaultChat;
+
+function _refreshNexVaultListRow(notesList = null) {
+  const row = document.querySelector('#contactList li[data-chat-id="nexvault"]');
+  if (!row) return;
+  const list = Array.isArray(notesList)
+    ? notesList
+    : (window.loadMessagesFromCache?.(NEXVAULT_CHAT_ID) || getCachedDirectChatMessages(_getNexVaultOwnerUid(), NEXVAULT_CHAT_ID) || []);
+  const latest = list.length ? list[list.length - 1] : null;
+  const previewTextEl = row.querySelector('.preview-text');
+  const timeEl = row.querySelector('.chat-item-time');
+  if (!latest) {
+    if (previewTextEl) previewTextEl.textContent = 'Message yourself • Personal notes & files';
+    if (timeEl) timeEl.textContent = 'VAULT';
+    return;
+  }
+  let snippet = 'Saved note';
+  if (latest.text && String(latest.text).trim()) {
+    snippet = String(latest.text).trim();
+  } else if (latest.attachment?.isSticker || latest.type === 'sticker') {
+    snippet = 'Sticker';
+  } else if (latest.attachment?.fileType?.startsWith?.('audio') || latest.type === 'audio') {
+    snippet = 'Voice note';
+  } else if (latest.attachment?.fileType?.startsWith?.('video')) {
+    snippet = 'Video';
+  } else if (latest.attachment?.fileType?.startsWith?.('image')) {
+    snippet = 'Photo';
+  } else if (latest.attachment?.fileName) {
+    snippet = latest.attachment.fileName;
+  }
+  if (previewTextEl) previewTextEl.textContent = snippet.length > 36 ? snippet.slice(0, 36) + '...' : snippet;
+  if (timeEl) {
+    const ms = Number(latest.time || latest.timestamp || Date.now());
+    timeEl.textContent = typeof _formatCompactListTime === 'function' ? _formatCompactListTime(ms) : 'NOW';
+  }
+}
+
+function _ensureNexVaultListItem(existingLi = null) {
+  const li = existingLi || document.createElement("li");
+  if (!existingLi) {
+    li.className = "chat-list-item chat-item nexvault-item";
+    li.setAttribute('data-chat-id', NEXVAULT_CHAT_ID);
+    li.setAttribute('data-chat-type', 'vault');
+    li.setAttribute('data-name', 'NexVault (You)');
+    li.innerHTML = `
+<div class="chat-avatar-container" style="position: relative;">
+  <div class="chat-avatar nexvault-avatar" style="width: 52px; height: 52px; border-radius: 50%; background: linear-gradient(135deg, #064e3b 0%, #0f172a 100%); border: 1.5px solid #00e676; display: flex; align-items: center; justify-content: center; color: #00e676; font-size: 20px;">
+    <i class="fa-solid fa-vault"></i>
+  </div>
+  <span class="avatar-achievement-badge" style="background: linear-gradient(135deg, #00e676, #38bdf8); color: #041019;"><i class="fa-solid fa-bookmark"></i><span>YOU</span></span>
+</div>
+<div class="chat-item-content">
+  <div class="chat-item-header">
+    <span class="chat-name" style="font-family: 'Space Grotesk', sans-serif;">NexVault</span>
+    <span class="nexvault-you-pill" style="font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(0, 230, 118, 0.14); color: #00e676; border: 1px solid rgba(0, 230, 118, 0.28); margin-left: 4px;">YOU</span>
+  </div>
+  <p class="chat-preview" style="font-size: 13.5px; color: #94a3b8; display: flex; align-items: center; gap: 4px;">
+    <i class="fa-solid fa-lock" style="font-size: 10px; color: #00e676;"></i>
+    <span class="preview-text">Message yourself • Personal notes &amp; files</span>
+  </p>
+</div>
+<div class="chat-time-container">
+  <span class="chat-item-time" style="color: #00e676; font-weight: 600; font-size: 11px;">VAULT</span>
+</div>
+<button class="chat-menu-btn" title="Options"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+`;
+  }
+  setTimeout(() => _refreshNexVaultListRow(), 0);
+  return li;
+}
+
+function renderNexVaultWelcomeStage(messagesDiv) {
+  if (!messagesDiv) return;
+  messagesDiv.innerHTML = `
+    <div class="nexvault-welcome-stage" style="max-width: 440px; margin: 40px auto; padding: 24px 20px; border-radius: 20px; background: rgba(11, 20, 26, 0.86); border: 1px solid rgba(0, 230, 118, 0.24); text-align: center; box-shadow: 0 18px 44px rgba(0,0,0,0.45);">
+      <div style="width: 58px; height: 58px; margin: 0 auto 14px; border-radius: 18px; background: linear-gradient(135deg, rgba(0,230,118,0.18), rgba(56,189,248,0.16)); border: 1px solid rgba(0,230,118,0.35); display: flex; align-items: center; justify-content: center; color: #00e676; font-size: 24px;">
+        <i class="fa-solid fa-vault"></i>
+      </div>
+      <h3 style="margin: 0 0 6px; font-size: 18px; font-weight: 800; color: #f8fafc;">NexVault (You)</h3>
+      <p style="margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: #94a3b8;">
+        Message yourself for quick notes, saved links, checklists, voice memos, stickers, and files. Stored privately on your device with zero token cost.
+      </p>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;">
+        <button type="button" class="nexvault-starter-chip" data-vault-prompt="📌 Quick Note: " style="padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(0,230,118,0.3); background: rgba(0,230,118,0.1); color: #6ee7b7; font-size: 12px; font-weight: 600; cursor: pointer;">📌 Quick Note</button>
+        <button type="button" class="nexvault-starter-chip" data-vault-prompt="✅ To-Do:\n- " style="padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(56,189,248,0.3); background: rgba(56,189,248,0.1); color: #7dd3fc; font-size: 12px; font-weight: 600; cursor: pointer;">✅ To-Do List</button>
+        <button type="button" class="nexvault-starter-chip" data-vault-prompt="🔗 Saved Link: " style="padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(251,191,36,0.3); background: rgba(251,191,36,0.1); color: #fde68a; font-size: 12px; font-weight: 600; cursor: pointer;">🔗 Save Link</button>
+      </div>
+    </div>
+  `;
+  messagesDiv.querySelectorAll('.nexvault-starter-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const promptPrefix = btn.getAttribute('data-vault-prompt') || '';
+      const input = document.getElementById('message-input');
+      if (input) {
+        input.value = promptPrefix;
+        input.focus();
+        window.adjustTextareaHeight?.();
+        window.updateSendButtons?.(true);
+      }
+    });
+  });
+}
+
+function _updateNexVaultMessageLocal(msgId, patch = {}) {
+  const ownerUid = _getNexVaultOwnerUid();
+  const existing = window.loadMessagesFromCache?.(NEXVAULT_CHAT_ID) || getCachedDirectChatMessages(ownerUid, NEXVAULT_CHAT_ID) || [];
+  if (!Array.isArray(existing) || existing.length === 0) return;
+  const updated = patch === null
+    ? existing.filter((item) => (item?.docId || item?.id || item?.clientMsgId) !== msgId)
+    : existing.map((item) => {
+        const itemId = item?.docId || item?.id || item?.clientMsgId;
+        return itemId === msgId ? { ...item, ...patch } : item;
+      });
+  cacheDirectChatMessages(ownerUid, NEXVAULT_CHAT_ID, updated);
+  window.saveMessagesToCache?.(NEXVAULT_CHAT_ID, updated);
+  _refreshNexVaultListRow(updated);
+}
+window._updateNexVaultMessageLocal = _updateNexVaultMessageLocal;
+
+async function _dispatchNexVaultMessage(text, attachment = null, opts = {}) {
+  const ownerUid = _getNexVaultOwnerUid();
+  const clientMsgId = opts.existingClientMsgId || `nv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const nowMs = Date.now();
+  const senderName = (typeof myUsername !== 'undefined' && myUsername) || (auth?.currentUser?.displayName) || 'You';
+  const senderAvatar = getValidImageSrc((typeof myProfilePic !== 'undefined' && myProfilePic) || auth?.currentUser?.photoURL || '/logo.jpg', '/logo.jpg');
+  const noteRecord = {
+    id: clientMsgId,
+    docId: clientMsgId,
+    clientMsgId,
+    from: ownerUid,
+    to: NEXVAULT_CHAT_ID,
+    senderId: ownerUid,
+    senderName,
+    senderUsername: senderName,
+    senderAvatar,
+    text: text || '',
+    attachment: attachment || null,
+    type: opts.type || (attachment?.isSticker ? 'sticker' : (attachment?.fileType?.startsWith?.('audio') ? 'audio' : 'text')),
+    ...(opts.imageUrl ? { imageUrl: opts.imageUrl } : {}),
+    ...(opts.isSticker ? { isSticker: true } : {}),
+    time: nowMs,
+    timestamp: nowMs,
+    read: true,
+    status: 'delivered',
+    isNexVaultNote: true,
+    ...(opts.replyTo ? {
+      replyToId: opts.replyId || null,
+      replyTo: {
+        id: opts.replyId || '',
+        messageId: opts.replyId || '',
+        text: opts.replyTo.text || '',
+        senderName: opts.replyTo.senderName || 'You',
+        senderId: opts.replyTo.senderId || ownerUid,
+        timestamp: new Date(nowMs).toISOString()
+      }
+    } : {})
+  };
+  const welcomeStage = document.querySelector('#messages-area .nexvault-welcome-stage');
+  if (welcomeStage) welcomeStage.remove();
+  if (opts.existingClientMsgId) {
+    updateLocalSentMessageStatus(clientMsgId, 'delivered');
+  } else if (typeof appendLocalSentMessage === 'function') {
+    appendLocalSentMessage(text || '', attachment, false, 'delivered', clientMsgId, null, {
+      type: noteRecord.type,
+      ...(opts.imageUrl ? { imageUrl: opts.imageUrl } : {})
+    });
+  }
+  const existing = window.loadMessagesFromCache?.(NEXVAULT_CHAT_ID) || getCachedDirectChatMessages(ownerUid, NEXVAULT_CHAT_ID) || [];
+  const nextList = [...(Array.isArray(existing) ? existing.filter((m) => (m?.clientMsgId || m?.id) !== clientMsgId) : []), noteRecord];
+  cacheDirectChatMessages(ownerUid, NEXVAULT_CHAT_ID, nextList);
+  window.saveMessagesToCache?.(NEXVAULT_CHAT_ID, nextList);
+  _refreshNexVaultListRow(nextList);
+  playLuxuryPopSound?.();
+  hapticFeedback?.('success');
+  return noteRecord;
+}
+
 function _isEnvelopeCipherPreview(latestMsg) {
   if (!latestMsg || !latestMsg.envelope || !latestMsg.envelope.isEncrypted) return false;
   const raw = typeof latestMsg.text === 'string' ? latestMsg.text.trim() : '';
@@ -32580,6 +32840,7 @@ function _hydrateContactListFromLocalCacheSync(forceUid = null) {
   let hydrated = false;
   try {
     const chronexLi = _ensureChronexListItem(contactList.querySelector('li[data-chat-id="chronex-ai"]'));
+    const nexVaultLi = _ensureNexVaultListItem(contactList.querySelector('li[data-chat-id="nexvault"]'));
     let localDeleted = [];
     try {
       const delKey = getDeletedChatsStorageKey(uid);
@@ -32598,7 +32859,7 @@ function _hydrateContactListFromLocalCacheSync(forceUid = null) {
     const cachedGroups = (engineBundle && Array.isArray(engineBundle.groups) && engineBundle.groups.length > 0)
       ? engineBundle.groups
       : _getCachedGroupsForUid(uid);
-    const directNodes = [chronexLi];
+    const directNodes = [chronexLi, nexVaultLi];
     const groupNodes = [];
     const decryptTasks = [];
 
@@ -32608,7 +32869,7 @@ function _hydrateContactListFromLocalCacheSync(forceUid = null) {
       }
       const seenCached = new Set();
       cached.forEach(data => {
-        if (!data || !data.uid || !data.name || data.uid === uid || data.uid === 'chronex-ai') return;
+        if (!data || !data.uid || !data.name || data.uid === uid || data.uid === 'chronex-ai' || data.uid === 'nexvault') return;
         if (deletedSet.has(data.uid) || seenCached.has(data.uid)) return;
         if (window.NexLockedChats && window.NexLockedChats.isChatLocked(data.uid)) return;
         if (window.NexArchivedChats && window.NexArchivedChats.isChatArchived(data.uid)) return;
@@ -32642,7 +32903,7 @@ function _hydrateContactListFromLocalCacheSync(forceUid = null) {
       groupNodes.push(grpLi);
     });
 
-    if (directNodes.length > 1 || groupNodes.length > 0) {
+    if (directNodes.length > 2 || groupNodes.length > 0) {
       const allCachedNodes = [...directNodes, ...groupNodes];
       const firstPage = allCachedNodes.slice(0, CHAT_LIST_INITIAL_PAGE_SIZE + 1);
       const deferredNodes = allCachedNodes.slice(CHAT_LIST_INITIAL_PAGE_SIZE + 1);
@@ -32694,6 +32955,7 @@ if (!contactList || !myUID) return;
 window._bindChatListDelegation?.(contactList);
 const runGen = ++_loadContactsGen;
 const chronexLi = _ensureChronexListItem(contactList.querySelector('li[data-chat-id="chronex-ai"]'));
+const nexVaultLi = _ensureNexVaultListItem(contactList.querySelector('li[data-chat-id="nexvault"]'));
 let localDeleted = [];
 try {
   const delKey = getDeletedChatsStorageKey(myUID);
@@ -32830,7 +33092,7 @@ try {
 const existingDirectById = new Map();
 contactList.querySelectorAll('li[data-chat-id]').forEach((el) => {
   const id = el.getAttribute('data-chat-id');
-  if (!id || id === 'chronex-ai') return;
+  if (!id || id === 'chronex-ai' || id === 'nexvault') return;
   if (el.classList.contains('group-item') || el.getAttribute('data-chat-type') === 'group' || el.classList.contains('local-chat') || el.dataset.localChat === 'true') return;
   existingDirectById.set(id, el);
 });
@@ -32860,7 +33122,7 @@ function _prepareDirectNode(data, existingDirectById, seenContactIds, decryptTas
 }
 
 const seenContactIds = new Set();
-const desiredDirectNodes = [chronexLi];
+const desiredDirectNodes = [chronexLi, nexVaultLi];
 const decryptTasks = [];
 contactDataList.forEach(data => {
   const li = _prepareDirectNode(data, existingDirectById, seenContactIds, decryptTasks);
@@ -34147,23 +34409,81 @@ document.addEventListener('keydown', (e) => {
     }
   });
 // Universal Cross-Origin Media & Document Downloader
+function triggerAnchorDownload(href, fileName, openBlank = false) {
+  const a = document.createElement('a');
+  a.href = href;
+  if (fileName) a.download = fileName;
+  if (openBlank) {
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+  }
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function buildDirectCdnDownloadUrl(url, fileName) {
+  try {
+    const parsed = new URL(url, window.location.origin);
+    const host = parsed.hostname.toLowerCase();
+    // Cloudinary native Content-Disposition: attachment (avoids CORS buffering of large videos)
+    if (host.includes('res.cloudinary.com') && parsed.pathname.includes('/upload/') && !parsed.pathname.includes('/fl_attachment')) {
+      const cleanBase = String(fileName || 'nexchat_media').replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'nexchat_media';
+      parsed.pathname = parsed.pathname.replace('/upload/', `/upload/fl_attachment:${cleanBase}/`);
+      return parsed.toString();
+    }
+    // ImageKit native attachment header
+    if (host.includes('ik.imagekit.io')) {
+      parsed.searchParams.set('ik-attachment', 'true');
+      return parsed.toString();
+    }
+    // Internal private/public serve-blob proxy with native attachment filename
+    if (parsed.pathname.endsWith('/api/serve-blob')) {
+      parsed.searchParams.set('download', '1');
+      if (fileName) parsed.searchParams.set('filename', fileName);
+      return parsed.toString();
+    }
+  } catch (_) {}
+  return url;
+}
+
 async function downloadMediaAttachment(url, fileName = 'attachment') {
   if (!url) return;
-try {
-    const res = await fetch(url, { mode: 'cors' });
-if (!res.ok) throw new Error(`HTTP error ${res.status}`);
+  const safeName = String(fileName || 'attachment').trim() || 'attachment';
+
+  if (url.startsWith('data:') || url.startsWith('blob:')) {
+    triggerAnchorDownload(url, safeName);
+    return;
+  }
+
+  const directUrl = buildDirectCdnDownloadUrl(url, safeName);
+
+  // If Cloudinary / ImageKit / signed /api/serve-blob URL carries native attachment disposition, trigger directly without buffering huge files into RAM
+  if (
+    directUrl.includes('/fl_attachment') ||
+    directUrl.includes('ik-attachment=true') ||
+    (directUrl.includes('/api/serve-blob') && directUrl.includes('sig='))
+  ) {
+    triggerAnchorDownload(directUrl, safeName);
+    return;
+  }
+
+  try {
+    const fetchHeaders = {};
+    if (directUrl.includes('/api/serve-blob')) {
+      const activeUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
+      const token = await activeUser?.getIdToken?.().catch(() => '');
+      if (token) fetchHeaders['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(directUrl, { mode: 'cors', headers: fetchHeaders });
+    if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const blob = await res.blob();
     const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-a.href = blobUrl;
-a.download = fileName;
-document.body.appendChild(a);
-a.click();
-document.body.removeChild(a);
-setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    triggerAnchorDownload(blobUrl, safeName);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
   } catch (err) {
-    console.warn('[Downloader] Direct blob fetch failed, falling back to window.open:', err);
-window.open(url, '_blank', 'noopener,noreferrer');
+    console.warn('[Downloader] Direct blob fetch failed, triggering link download:', err);
+    triggerAnchorDownload(directUrl, safeName, true);
   }
 }
 window.downloadMediaAttachment = downloadMediaAttachment;
@@ -34173,11 +34493,18 @@ modal.style.display = 'flex';
 document.body.style.overflow = 'hidden';
 if (titleEl) titleEl.textContent = title || (type === 'video' ? 'Video Player' : 'Photo Viewer');
 if (downloadBtn) {
+      let inferredExt = type === 'video' ? 'mp4' : 'jpg';
+      try {
+        const pathPart = String(url).split('?')[0];
+        const m = pathPart.match(/\.([a-z0-9]{2,5})$/i);
+        if (m) inferredExt = m[1].toLowerCase();
+      } catch (_) {}
+      const dlFileName = `nexchat-media-${Date.now()}.${inferredExt}`;
       downloadBtn.href = url;
-downloadBtn.download = `nexchat-media-${Date.now()}`;
-downloadBtn.onclick = (e) => {
+      downloadBtn.download = dlFileName;
+      downloadBtn.onclick = (e) => {
         e.preventDefault();
-downloadMediaAttachment(url, `nexchat-media-${Date.now()}`);
+        downloadMediaAttachment(url, dlFileName);
       };
     }
 if (type === 'video') {

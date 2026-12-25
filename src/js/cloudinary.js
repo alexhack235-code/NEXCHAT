@@ -11,6 +11,8 @@
 /**
  * Retrieves the current dynamic vault target from COLD-VAULT.
  */
+import { resolveNexApiEndpoint } from './firebase-auth-header.js';
+
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
   (window.__NEX_DEBUG === true ||
@@ -49,23 +51,12 @@ async function getAuthHeaders(baseHeaders = {}) {
   return headers;
 }
 
-const resolveApiEndpoint = (path) => {
-  if (typeof window !== 'undefined') {
-    const portNum = Number(window.location?.port || 0);
-    const isDesktopLocalHost = window.location?.hostname === '127.0.0.1' && portNum >= 18492 && portNum <= 18549;
-    if (isDesktopLocalHost || window.Capacitor?.isNativePlatform?.() || window.location?.protocol === 'capacitor:' || window.location?.protocol === 'ionic:') {
-      return `https://nexchat-drab.vercel.app${path}`;
-    }
-  }
-  return path;
-};
-
 async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 4500);
   try {
     const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(resolveApiEndpoint('/api/vault'), {
+    const res = await fetch(resolveNexApiEndpoint('/api/vault'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ resourceType, folder, action: 'dispatch' }),
@@ -93,7 +84,7 @@ async function reportVaultFailure(vaultId, reason) {
   const tid = setTimeout(() => controller.abort(), 4000);
   try {
     const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
-    await fetch(resolveApiEndpoint('/api/vault'), {
+    await fetch(resolveNexApiEndpoint('/api/vault'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ action: 'report_failure', vaultId, reason }),
@@ -168,7 +159,19 @@ export async function uploadMediaToCloudinary(file, options = {}) {
 
     try {
       if (__isNexDebug()) console.log(`[COLD-VAULT] Uploading to ${target.vaultName} (${target.cloudName})...`);
-      const result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+      const useChunked = resourceType === 'video' && file.size > 8 * 1024 * 1024;
+      let result;
+      if (useChunked) {
+        try {
+          result = await uploadChunkedToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+        } catch (chunkErr) {
+          if (chunkErr && chunkErr.name === 'AbortError') throw chunkErr;
+          if (__isNexDebug()) console.warn(`[COLD-VAULT] Chunked upload fallback to single POST (${target.vaultName}):`, chunkErr?.message);
+          result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+        }
+      } else {
+        result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+      }
       if (__isNexDebug()) console.log(`[COLD-VAULT] Upload complete via ${target.vaultName}:`, result.secure_url);
       return {
         ...result,
@@ -189,6 +192,132 @@ export async function uploadMediaToCloudinary(file, options = {}) {
   throw new Error(`Media upload failed across all attempted vaults. Last error: ${lastError?.message || 'Unknown'}`);
 }
 
+const CLOUDINARY_CHUNK_BYTES = 6 * 1024 * 1024;
+
+function resolveCloudinaryTimeoutMs(resourceType, fileSize, options = {}) {
+  const isVideo = resourceType === 'video';
+  const defaultMs = isVideo ? Math.max(120000, Math.min(300000, Math.round((fileSize / (1024 * 1024)) * 4000) + 60000)) : 35000;
+  return Math.max(15000, Number(options.timeoutMs) || defaultMs);
+}
+
+async function uploadChunkedToSingleCloudinaryVault(file, vault, resourceType, folder, fileSizeMb, onProgress, options = {}) {
+  const totalSize = file.size;
+  const uploadId = `nx_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const endpoint = vault.uploadUrl || `https://api.cloudinary.com/v1_1/${encodeURIComponent(vault.cloudName)}/${resourceType}/upload`;
+  let finalResponse = null;
+
+  for (let start = 0; start < totalSize; start += CLOUDINARY_CHUNK_BYTES) {
+    if (options.signal?.aborted) {
+      throw new DOMException('Upload aborted', 'AbortError');
+    }
+    const end = Math.min(totalSize, start + CLOUDINARY_CHUNK_BYTES);
+    const chunkBlob = file.slice(start, end, file.type || 'video/mp4');
+
+    finalResponse = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const stallMs = 35000;
+      let stallTimer = null;
+      const resetStall = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          try { xhr.abort(); } catch (_) {}
+          reject(new Error(`Cloudinary chunk upload stalled after ${Math.round(stallMs / 1000)}s`));
+        }, stallMs);
+      };
+
+      const externalSignal = options.signal;
+      const onExternalAbort = () => {
+        try { xhr.abort(); } catch (_) {}
+      };
+      const cleanupSignal = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+      };
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          reject(new DOMException('Upload aborted', 'AbortError'));
+          return;
+        }
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      if (typeof options.onXHRCreated === 'function') {
+        try { options.onXHRCreated(xhr); } catch (_) {}
+      }
+
+      xhr.open('POST', endpoint, true);
+      xhr.timeout = 90000;
+      xhr.setRequestHeader('X-Unique-Upload-Id', uploadId);
+      xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${totalSize}`);
+      resetStall();
+
+      xhr.ontimeout = () => {
+        cleanupSignal();
+        reject(new Error('Cloudinary chunk upload timed out'));
+      };
+      xhr.onabort = () => {
+        cleanupSignal();
+        reject(new DOMException('Upload aborted by user', 'AbortError'));
+      };
+      if (xhr.upload) {
+        xhr.upload.onprogress = (e) => {
+          resetStall();
+          if (onProgress && e.lengthComputable) {
+            const overallLoaded = Math.min(totalSize, start + e.loaded);
+            const percent = Math.min(94, Math.round((overallLoaded / totalSize) * 94));
+            const uploadedMb = (overallLoaded / (1024 * 1024)).toFixed(2);
+            onProgress(percent, `${uploadedMb} / ${fileSizeMb} MB`, vault.vaultName || vault.name);
+          }
+        };
+      }
+      xhr.onload = () => {
+        cleanupSignal();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText));
+          } catch (err) {
+            reject(new Error(`Failed to parse chunk response: ${err.message}`));
+          }
+        } else {
+          let errMessage = `Cloudinary returned HTTP status ${xhr.status}`;
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (parsed.error && parsed.error.message) errMessage = parsed.error.message;
+          } catch (_) {}
+          reject(new Error(errMessage));
+        }
+      };
+      xhr.onerror = () => {
+        cleanupSignal();
+        reject(new Error('Network connection error to Cloudinary CDN'));
+      };
+
+      const formData = new FormData();
+      formData.append('file', chunkBlob, file.name || 'video.mp4');
+      formData.append('upload_preset', vault.uploadPreset);
+      if (folder) formData.append('folder', folder);
+      xhr.send(formData);
+    });
+  }
+
+  if (!finalResponse || !finalResponse.secure_url) {
+    throw new Error('Cloudinary chunked upload did not return secure_url');
+  }
+  return {
+    secure_url: finalResponse.secure_url,
+    downloadURL: finalResponse.secure_url,
+    url: finalResponse.secure_url,
+    public_id: finalResponse.public_id,
+    duration: finalResponse.duration || 0,
+    format: finalResponse.format || (file.name ? file.name.split('.').pop() : 'mp4'),
+    bytes: finalResponse.bytes || file.size,
+    fileName: file.name || `${finalResponse.public_id}.${finalResponse.format || 'mp4'}`,
+    fileType: file.type || 'video/mp4',
+    fileSize: file.size,
+  };
+}
+
 /**
  * Executes direct upload to the Cloudinary endpoint.
  * @private
@@ -196,12 +325,22 @@ export async function uploadMediaToCloudinary(file, options = {}) {
 function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSizeMb, onProgress, options = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    xhr.timeout = resolveCloudinaryTimeoutMs(resourceType, file.size, options);
+    const stallMs = resourceType === 'video' ? 35000 : 25000;
+    let stallTimer = null;
+    const resetStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        try { xhr.abort(); } catch (_) {}
+        reject(new Error(`Cloudinary upload stalled after ${Math.round(stallMs / 1000)}s`));
+      }, stallMs);
+    };
     const externalSignal = options.signal;
     const onExternalAbort = () => {
       try { xhr.abort(); } catch (_) {}
     };
     const cleanupSignal = () => {
+      if (stallTimer) clearTimeout(stallTimer);
       if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
         externalSignal.removeEventListener('abort', onExternalAbort);
       }
@@ -236,15 +375,17 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
     }
 
     xhr.open('POST', endpoint, true);
+    resetStall();
 
     xhr.onabort = () => {
       cleanupSignal();
       reject(new DOMException('Upload aborted by user', 'AbortError'));
     };
 
-    if (xhr.upload && onProgress) {
+    if (xhr.upload) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable && e.total > 0) {
+        resetStall();
+        if (onProgress && e.lengthComputable && e.total > 0) {
           const percent = Math.min(94, Math.round((e.loaded / e.total) * 94));
           const uploadedMb = (e.loaded / (1024 * 1024)).toFixed(2);
           onProgress(percent, `${uploadedMb} / ${fileSizeMb} MB`, vault.vaultName || vault.name);

@@ -1,6 +1,17 @@
 use std::os::raw::{c_int, c_ulong, c_void};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use nexium_engine::desktop_host::{classify_tier, CpuHardwareSnapshot};
+use nexium_engine::power::PowerStatusSnapshot;
+
+static WEBVIEW_CHILD_PID: AtomicU32 = AtomicU32::new(0);
+
+const PROCESS_SET_QUOTA: DWORD = 0x0100;
+const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
+
+pub fn register_webview_child_pid(pid: u32) {
+    WEBVIEW_CHILD_PID.store(pid, Ordering::Relaxed);
+}
 
 type HANDLE = *mut c_void;
 type DWORD = c_ulong;
@@ -50,12 +61,26 @@ extern "system" {
     ) -> BOOL;
     fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> BOOL;
     fn GetSystemInfo(lp_system_info: *mut SystemInfo);
+    fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
+    fn CloseHandle(h_object: HANDLE) -> BOOL;
+    fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> BOOL;
+}
+
+#[repr(C)]
+pub struct SystemPowerStatus {
+    pub ac_line_status: u8,
+    pub battery_flag: u8,
+    pub battery_life_percent: u8,
+    pub system_status_flag: u8,
+    pub battery_life_time: DWORD,
+    pub battery_full_life_time: DWORD,
 }
 
 extern "C" {
     pub fn nex_x64_rdtsc() -> u64;
     pub fn nex_x64_cpuid_flags() -> u32;
     pub fn nex_x64_sse2_peak_abs_f32(ptr: *const f32, count: c_int) -> f32;
+    pub fn nex_x64_classify_thermal_mask(ac_online: c_int, battery_pct: c_int, temp_deci_c: c_int) -> u32;
 }
 
 pub fn query_cpu_profile() -> CpuHardwareSnapshot {
@@ -133,7 +158,24 @@ pub fn set_foreground_boost(active: bool) -> i32 {
 }
 
 pub fn trim_working_set() -> bool {
-    unsafe { SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0) != 0 }
+    let self_ok = unsafe {
+        SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0) != 0
+    };
+    let child_pid = WEBVIEW_CHILD_PID.load(Ordering::Relaxed);
+    if child_pid > 0 {
+        unsafe {
+            let h = OpenProcess(
+                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                child_pid,
+            );
+            if !h.is_null() {
+                let _ = SetProcessWorkingSetSizeEx(h, usize::MAX, usize::MAX, 0);
+                CloseHandle(h);
+            }
+        }
+    }
+    self_ok
 }
 
 pub fn compute_waveform_peaks_sse2(samples: &[f32], bar_count: usize) -> Vec<i32> {
@@ -155,6 +197,27 @@ pub fn compute_waveform_peaks_sse2(samples: &[f32], bar_count: usize) -> Vec<i32
         out.push((peak * 88.0 + 12.0) as i32);
     }
     out
+}
+
+pub fn query_power_status() -> PowerStatusSnapshot {
+    let mut sps = SystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 255,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: 0xFFFF_FFFF,
+        battery_full_life_time: 0xFFFF_FFFF,
+    };
+    let ok = unsafe { GetSystemPowerStatus(&mut sps) };
+    let ac = if ok != 0 { sps.ac_line_status == 1 || (sps.battery_flag & 8) != 0 } else { false };
+    let pct = if ok != 0 && sps.battery_life_percent <= 100 { sps.battery_life_percent } else { 255 };
+    let _asm_mask = unsafe { nex_x64_classify_thermal_mask(if ac { 1 } else { 0 }, pct as c_int, -1) };
+    PowerStatusSnapshot {
+        charging: ac,
+        battery_pct: pct,
+        temp_deci_c: -1,
+        source: "win32-getsystempowerstatus-x64asm",
+    }
 }
 
 pub fn find_edge_browser_exe() -> Option<PathBuf> {

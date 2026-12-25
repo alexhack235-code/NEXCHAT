@@ -6,6 +6,7 @@ import {
   validatePathname,
   validateSafeUrl,
   verifyFirebaseIdToken,
+  verifySignedBlobRequest,
   isOwnedBlobPath,
   handleCors
 } from './_security.js';
@@ -134,29 +135,32 @@ export default async function handler(req, res) {
   const isPrivateReels = type === 'reels' && vaultStr !== '0';
   const isPrivateBlob = type === 'private' || type === 'status' || isPrivateReels || req.query.access === 'private';
 
-  // SECURITY PROTOCOL: Authenticate and enforce strict path-segment ownership on all private/status/private-reels blobs
+  // SECURITY PROTOCOL: Authenticate via HMAC-signed URL OR Firebase Bearer token + strict path-segment ownership
   if (isPrivateBlob) {
-    let authenticatedUser = null;
-    try {
-      authenticatedUser = await verifyFirebaseIdToken(req);
-    } catch (authErr) {
-      console.warn('[AUTH NOTICE] Private blob token check error:', authErr.message);
-    }
-
-    if (!authenticatedUser) {
-      return res.status(401).json({
-        error: 'Unauthorized: Valid Firebase session token required to access private encrypted blobs.',
-        code: 'PRIVATE_BLOB_AUTH_REQUIRED'
-      });
-    }
-
-    // STRICT BOLA/IDOR PREVENTION: Exact path-segment UID ownership check (no substring match)
     const cleanPath = pathname.replace(/^\/+/, '');
-    if (!isOwnedBlobPath(cleanPath, authenticatedUser.uid, { allowGroupAttachments: false })) {
-      return res.status(403).json({
-        error: 'Forbidden: You do not own this private storage resource.',
-        code: 'PRIVATE_BLOB_FORBIDDEN'
-      });
+    const signedAccess = verifySignedBlobRequest(req, cleanPath);
+
+    if (!signedAccess) {
+      let authenticatedUser = null;
+      try {
+        authenticatedUser = await verifyFirebaseIdToken(req);
+      } catch (authErr) {
+        console.warn('[AUTH NOTICE] Private blob token check error:', authErr.message);
+      }
+
+      if (!authenticatedUser) {
+        return res.status(401).json({
+          error: 'Unauthorized: Valid Firebase session token or signed media token required.',
+          code: 'PRIVATE_BLOB_AUTH_REQUIRED'
+        });
+      }
+
+      if (!isOwnedBlobPath(cleanPath, authenticatedUser.uid, { allowGroupAttachments: true })) {
+        return res.status(403).json({
+          error: 'Forbidden: You do not own this private storage resource.',
+          code: 'PRIVATE_BLOB_FORBIDDEN'
+        });
+      }
     }
   }
 
@@ -239,12 +243,20 @@ export default async function handler(req, res) {
     const isDangerousType = DANGEROUS_SERVE_TYPES.has(rawContentType);
     const contentType = isDangerousType ? 'application/octet-stream' : rawContentType;
 
+    const wantDownload = req.query.download === '1' || req.query.download === 'true';
+    const rawDlName = typeof req.query.filename === 'string' && req.query.filename.trim()
+      ? req.query.filename.trim()
+      : (pathname.split('/').pop() || 'nexchat-media');
+    const safeDlName = rawDlName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'nexchat-media';
+
     // Strict Security & Anti-Hacking Headers
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self' data: blob:; img-src 'self' data: blob:; sandbox");
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     if (isDangerousType) {
       res.setHeader('Content-Disposition', 'attachment');
+    } else if (wantDownload) {
+      res.setHeader('Content-Disposition', `attachment; filename="${safeDlName}"`);
     }
 
     if (isPrivateBlob) {

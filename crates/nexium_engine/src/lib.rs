@@ -3,6 +3,7 @@ pub mod desktop_host;
 pub mod ffi;
 pub mod journal;
 pub mod physics;
+pub mod power;
 pub mod sticker_trie;
 
 #[cfg(test)]
@@ -65,6 +66,9 @@ mod tests {
         fn set_foreground_boost(&self, _active: bool) -> i32 { -4 }
         fn trim_working_set(&self) -> bool { true }
         fn compute_waveform_peaks(&self, _samples: &[f32], bar_count: usize) -> Vec<i32> { vec![50; bar_count.max(1)] }
+        fn query_power_status(&self) -> power::PowerStatusSnapshot {
+            power::PowerStatusSnapshot { charging: true, battery_pct: 80, temp_deci_c: 320, source: "mock-test" }
+        }
         fn launch_app_window(&self, _url: &str, _vault_dir: &str) {}
     }
 
@@ -73,11 +77,57 @@ mod tests {
         assert!(desktop_host::sanitize_rel_path("/../../etc/passwd").is_none());
         assert_eq!(desktop_host::sanitize_rel_path("/index.html?v=1").unwrap().to_str(), Some("index.html"));
         let host = MockHost;
-        let (st, caps) = desktop_host::handle_native_api(&host, "/__nex_native/capabilities", "{}", ".");
+        let (st, caps) = desktop_host::handle_native_api(&host, "/__nex_native/capabilities", "{}", ".", true, false);
         assert_eq!(st, "200 OK");
         assert!(caps.contains("\"platform\":\"linux-native\""));
-        let (st2, sha) = desktop_host::handle_native_api(&host, "/__nex_native/sha256", "{\"input\":\"abc\"}", ".");
+        let (st2, sha) = desktop_host::handle_native_api(&host, "/__nex_native/sha256", "{\"input\":\"abc\"}", ".", true, false);
         assert_eq!(st2, "200 OK");
         assert!(sha.contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+        // Ensure nested keys inside payload strings don't shadow outer keys & UTF-8 emoji query > 12 bytes doesn't panic
+        assert_eq!(desktop_host::extract_json_str("{\"payloadJson\":\"{\\\"id\\\":\\\"inner\\\"}\",\"id\":\"outer\"}", "id").as_deref(), Some("outer"));
+        let _ = desktop_host::handle_native_api(&host, "/__nex_native/sticker-trie/clear", "{}", ".", true, false);
+        let (st3, batch_res) = desktop_host::handle_native_api(
+            &host,
+            "/__nex_native/sticker-trie/insert-batch",
+            "{\"tsv\":\"stk_1\\t1\\t9\\tsmile happy\\nstk_2\\t0\\t2\\tabcdefghijk\\uD83D\\uDE00\"}",
+            ".",
+            true,
+            false,
+        );
+        assert_eq!(st3, "200 OK");
+        assert!(batch_res.contains("\"inserted\":2"));
+        let (st4, qry_utf8) = desktop_host::handle_native_api(
+            &host,
+            "/__nex_native/sticker-trie/query",
+            "{\"prefix\":\"abcdefghijk😀\",\"limit\":5}",
+            ".",
+            true,
+            false,
+        );
+        assert_eq!(st4, "200 OK");
+        assert!(qry_utf8.starts_with("{\"ids\":"));
+        let (st5, pwr) = desktop_host::handle_native_api(&host, "/__nex_native/power-status", "{}", ".", true, false);
+        assert_eq!(st5, "200 OK");
+        assert!(pwr.contains("\"allowMaintenance\":true"));
+        assert!(pwr.contains("\"coolChargeMode\":false"));
+    }
+
+    #[test]
+    fn test_power_policy_and_thermal_thresholds() {
+        let hot_charging = power::evaluate_policy(true, 60, 405);
+        assert!(hot_charging.cool_charge_mode);
+        assert!(hot_charging.throttle_heavy_media);
+        assert!(!hot_charging.allow_maintenance);
+        assert_eq!(hot_charging.recommended_fps_cap, 30);
+
+        let cool_charging = power::evaluate_policy(true, 60, 310);
+        assert!(!cool_charging.cool_charge_mode);
+        assert!(cool_charging.allow_maintenance);
+        assert_eq!(cool_charging.recommended_fps_cap, 60);
+
+        let low_unplugged = power::evaluate_policy(false, 15, 300);
+        assert!(low_unplugged.cool_charge_mode);
+        assert!(!low_unplugged.allow_maintenance);
     }
 }

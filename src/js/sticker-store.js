@@ -1148,12 +1148,19 @@
 
     injectModals() {
       // 1. Sticker Store & Picker Modal
-      if (!document.getElementById('stickerStoreModal')) {
-        const storeModal = document.createElement('div');
+      let storeModal = document.getElementById('stickerStoreModal');
+      const needsStoreBuild = !storeModal || !storeModal.querySelector('#stickerGridContainer');
+      if (!storeModal) {
+        storeModal = document.createElement('div');
         storeModal.id = 'stickerStoreModal';
         storeModal.className = 'sticker-store-modal';
         storeModal.style.display = 'none';
-
+        document.body.appendChild(storeModal);
+      }
+      if (needsStoreBuild) {
+        storeModal.className = 'sticker-store-modal';
+        storeModal.style.display = 'none';
+        storeModal.dataset.nexStoreBound = '0';
         storeModal.innerHTML = `
           <div class="sticker-store-card">
             <div class="sticker-store-header">
@@ -1202,98 +1209,219 @@
             </div>
           </div>
         `;
-        document.body.appendChild(storeModal);
       }
 
-      // 2. Sticker Studio Creator Mini Pop-Up Page
-      if (!document.getElementById('stickerStudioModal')) {
-        const creatorModal = document.createElement('div');
+      // 2. Sticker Studio Creator & Editor Modal
+      let creatorModal = document.getElementById('stickerStudioModal');
+      const needsStudioBuild =
+        !creatorModal ||
+        !creatorModal.querySelector('#stickerStudioCanvas') ||
+        !creatorModal.querySelector('#stickerStudioTitle');
+      if (!creatorModal) {
+        creatorModal = document.createElement('div');
         creatorModal.id = 'stickerStudioModal';
         creatorModal.className = 'sticker-studio-modal';
         creatorModal.style.display = 'none';
-
+        document.body.appendChild(creatorModal);
+      }
+      if (needsStudioBuild) {
+        creatorModal.className = 'sticker-studio-modal';
+        creatorModal.setAttribute('role', 'dialog');
+        creatorModal.setAttribute('aria-modal', 'true');
+        creatorModal.setAttribute('aria-labelledby', 'stickerStudioTitle');
+        creatorModal.style.display = 'none';
+        creatorModal.dataset.nexStudioBound = '0';
         creatorModal.innerHTML = `
           <div class="sticker-studio-card">
             <div class="sticker-studio-header">
-              <div class="flex items-center gap-2">
-                <i class="fa-solid fa-wand-magic-sparkles text-[#00ff66] text-lg"></i>
-                <span class="font-bold text-white text-[15px]">Sticker Studio & Creator</span>
+              <div class="sticker-studio-title-wrap">
+                <div class="sticker-studio-icon-badge"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+                <div>
+                  <div class="sticker-studio-title-row">
+                    <span id="stickerStudioTitle" class="sticker-studio-title">Sticker Studio</span>
+                    <span id="stickerStudioModeBadge" class="sticker-studio-mode-badge">NEW</span>
+                  </div>
+                  <div id="stickerStudioSubtitle" class="sticker-studio-subtitle">Drag image on canvas to position • 512px WebP</div>
+                </div>
               </div>
-              <button type="button" id="closeStickerStudioBtn" class="sticker-close-btn"><i class="fa-solid fa-xmark"></i></button>
+              <div class="sticker-studio-header-actions">
+                <button type="button" id="stickerResetTransformBtn" class="sticker-studio-ghost-btn" title="Reset edits">
+                  <i class="fa-solid fa-rotate-left"></i> <span>Reset</span>
+                </button>
+                <button type="button" id="closeStickerStudioBtn" class="sticker-close-btn" aria-label="Close Sticker Studio"><i class="fa-solid fa-xmark"></i></button>
+              </div>
             </div>
 
             <div class="sticker-studio-body">
-              <!-- Left: Canvas / Video Preview Box -->
+              <!-- Left: Interactive Canvas / Video Stage -->
               <div class="sticker-canvas-wrapper">
-                <div class="sticker-checkered-stage">
-                  <canvas id="stickerStudioCanvas" width="360" height="360"></canvas>
+                <div class="sticker-checkered-stage" id="stickerCheckeredStage">
+                  <canvas id="stickerStudioCanvas" width="380" height="380" title="Drag to reposition"></canvas>
                   <video id="stickerStudioVideoPreview" autoplay loop muted playsinline style="display:none;width:100%;height:100%;max-width:300px;max-height:300px;object-fit:contain;border-radius:16px;"></video>
+                  <div class="sticker-stage-toolbar">
+                    <button type="button" id="stickerReplaceMediaBtn" class="sticker-stage-chip" title="Change photo or video">
+                      <i class="fa-regular fa-image"></i> <span>Replace</span>
+                    </button>
+                    <button type="button" id="stickerRotate90Btn" class="sticker-stage-chip" title="Rotate 90°">
+                      <i class="fa-solid fa-rotate-right"></i> <span>90°</span>
+                    </button>
+                    <button type="button" id="stickerFlipHBtn" class="sticker-stage-chip" title="Flip horizontal">
+                      <i class="fa-solid fa-left-right"></i> <span>Flip</span>
+                    </button>
+                  </div>
                 </div>
-                <span class="text-[11px] text-gray-400 mt-2 text-center block">Real-time Image &amp; Video Sticker Preview</span>
+                <span class="sticker-stage-hint">Drag artwork to reposition • Crisp aspect-preserved WebP export</span>
               </div>
 
-              <!-- Right: Controls & Customization -->
+              <!-- Right: Clean Tabbed Studio Controls -->
               <div class="sticker-controls-column">
-                <div class="sticker-upload-dropzone" id="stickerDropzone">
-                  <input type="file" id="stickerImageInput" accept="image/*,video/mp4,video/webm,video/quicktime" style="display: none;">
-                  <i class="fa-solid fa-cloud-arrow-up text-2xl text-[#00f2fe] mb-1"></i>
-                  <strong class="text-white text-xs block">Choose Photo, GIF or Video Sticker</strong>
-                  <span class="text-[10px] text-gray-400">PNG, WebP, GIF, MP4, WebM supported</span>
+                <div class="sticker-studio-tabs" role="tablist">
+                  <button type="button" class="sticker-studio-tab active" data-studio-tab="adjust" role="tab" aria-selected="true">
+                    <i class="fa-solid fa-sliders"></i> <span>Adjust</span>
+                  </button>
+                  <button type="button" class="sticker-studio-tab" data-studio-tab="style" role="tab" aria-selected="false">
+                    <i class="fa-solid fa-shapes"></i> <span>Style &amp; FX</span>
+                  </button>
+                  <button type="button" class="sticker-studio-tab" data-studio-tab="text" role="tab" aria-selected="false">
+                    <i class="fa-solid fa-font"></i> <span>Text &amp; Audio</span>
+                  </button>
                 </div>
 
-                <div class="sticker-control-group mt-3">
-                  <label class="sticker-control-label">Sticker Outline Style</label>
-                  <div class="flex gap-2">
-                    <button type="button" class="sticker-style-pill active" data-style="diecut">White Die-Cut</button>
-                    <button type="button" class="sticker-style-pill" data-style="squircle">Squircle</button>
-                    <button type="button" class="sticker-style-pill" data-style="circle">Circle</button>
-                    <button type="button" class="sticker-style-pill" data-style="transparent">Transparent</button>
+                <!-- Tab 1: Upload + Transform -->
+                <div class="sticker-studio-pane active" data-studio-pane="adjust">
+                  <div class="sticker-upload-dropzone" id="stickerDropzone">
+                    <input type="file" id="stickerImageInput" accept="image/*,video/mp4,video/webm,video/quicktime" style="display: none;">
+                    <i class="fa-solid fa-cloud-arrow-up text-xl text-[#00f2fe]"></i>
+                    <div>
+                      <strong class="text-white text-xs block">Choose or Drop Media</strong>
+                      <span class="text-[10.5px] text-gray-400">PNG, WebP, JPG, GIF, MP4, WebM</span>
+                    </div>
+                  </div>
+
+                  <div class="sticker-control-group">
+                    <div class="sticker-control-header">
+                      <label class="sticker-control-label" for="stickerZoomRange">Zoom / Scale</label>
+                      <span id="stickerZoomVal" class="sticker-control-value">100%</span>
+                    </div>
+                    <input type="range" id="stickerZoomRange" min="50" max="240" value="100" class="sticker-range-input">
+                  </div>
+
+                  <div class="sticker-control-group">
+                    <div class="sticker-control-header">
+                      <label class="sticker-control-label" for="stickerRotateRange">Rotation Angle</label>
+                      <span id="stickerRotateVal" class="sticker-control-value">0°</span>
+                    </div>
+                    <input type="range" id="stickerRotateRange" min="-180" max="180" value="0" class="sticker-range-input">
                   </div>
                 </div>
 
-                <div class="sticker-control-group mt-2">
-                  <label class="sticker-control-label">Border Stroke: <span id="strokeVal">6px</span></label>
-                  <input type="range" id="stickerBorderRange" min="0" max="14" value="6" class="w-full accent-[#00ff66]">
-                </div>
+                <!-- Tab 2: Cutout Shape, Outline Color/Width, Filters -->
+                <div class="sticker-studio-pane" data-studio-pane="style">
+                  <div class="sticker-control-group">
+                    <label class="sticker-control-label">Cutout Frame</label>
+                    <div class="sticker-pill-grid">
+                      <button type="button" class="sticker-style-pill active" data-style="diecut">Die-Cut</button>
+                      <button type="button" class="sticker-style-pill" data-style="squircle">Squircle</button>
+                      <button type="button" class="sticker-style-pill" data-style="circle">Circle</button>
+                      <button type="button" class="sticker-style-pill" data-style="transparent">Clean</button>
+                    </div>
+                  </div>
 
-                <div class="sticker-control-group mt-2">
-                  <label class="sticker-control-label">Meme Caption / Text (Optional)</label>
-                  <input type="text" id="stickerCaptionInput" class="sticker-text-input" placeholder="e.g. GG, NO WAY, APPROVED" maxlength="24">
-                </div>
+                  <div class="sticker-control-group">
+                    <div class="sticker-control-header">
+                      <label class="sticker-control-label" for="stickerBorderRange">Outline Width</label>
+                      <span id="strokeVal" class="sticker-control-value">6px</span>
+                    </div>
+                    <input type="range" id="stickerBorderRange" min="0" max="16" value="6" class="sticker-range-input">
+                  </div>
 
-                <div class="sticker-control-group mt-2">
-                  <label class="sticker-control-label">Sticker Audio / Sound Effect</label>
-                  <div style="display:flex;gap:6px;align-items:center;">
-                    <select id="stickerSoundPresetSelect" class="sticker-text-input" style="flex:1;">
-                      <option value="none">No Audio</option>
-                      <option value="bass_drop">Bass Drop</option>
-                      <option value="sci_fi_chime">Sci-Fi Chime</option>
-                      <option value="laser_zap">Laser Zap</option>
-                      <option value="applause_burst">Applause Burst</option>
-                      <option value="pop_laugh">Pop Laugh</option>
-                      <option value="hype_siren">Hype Siren</option>
-                    </select>
-                    <label class="sticker-style-pill" style="cursor:pointer;white-space:nowrap;" title="Attach custom audio file">
-                      <i class="fa-solid fa-music"></i> MP3/WAV
-                      <input type="file" id="stickerAudioInput" accept="audio/*" style="display:none;" />
-                    </label>
-                    <button type="button" id="stickerTestSoundBtn" class="sticker-style-pill" title="Preview Sound"><i class="fa-solid fa-volume-high"></i></button>
+                  <div class="sticker-control-group">
+                    <label class="sticker-control-label">Outline Color</label>
+                    <div class="sticker-swatch-row" id="stickerBorderSwatches">
+                      <button type="button" class="sticker-swatch active" data-border-color="#ffffff" style="background:#ffffff;" title="Classic White"></button>
+                      <button type="button" class="sticker-swatch" data-border-color="#0b141a" style="background:#0b141a;" title="Obsidian"></button>
+                      <button type="button" class="sticker-swatch" data-border-color="#00e676" style="background:#00e676;" title="NEX Emerald"></button>
+                      <button type="button" class="sticker-swatch" data-border-color="#38bdf8" style="background:#38bdf8;" title="Sky Cyan"></button>
+                      <button type="button" class="sticker-swatch" data-border-color="#fbbf24" style="background:#fbbf24;" title="Gold"></button>
+                      <button type="button" class="sticker-swatch" data-border-color="#ef4444" style="background:#ef4444;" title="Crimson"></button>
+                    </div>
+                  </div>
+
+                  <div class="sticker-control-group">
+                    <label class="sticker-control-label">Color Tone</label>
+                    <div class="sticker-pill-grid">
+                      <button type="button" class="sticker-filter-pill active" data-filter="none">Original</button>
+                      <button type="button" class="sticker-filter-pill" data-filter="vivid">Vivid</button>
+                      <button type="button" class="sticker-filter-pill" data-filter="crisp">Crisp</button>
+                      <button type="button" class="sticker-filter-pill" data-filter="mono">Mono</button>
+                      <button type="button" class="sticker-filter-pill" data-filter="warm">Warm</button>
+                    </div>
                   </div>
                 </div>
 
-                <div class="sticker-studio-actions mt-4 flex gap-2">
+                <!-- Tab 3: Caption Text & Audio -->
+                <div class="sticker-studio-pane" data-studio-pane="text">
+                  <div class="sticker-control-group">
+                    <div class="sticker-control-header">
+                      <label class="sticker-control-label" for="stickerCaptionInput">Sticker Text</label>
+                      <button type="button" id="stickerUppercaseToggle" class="sticker-mini-toggle active" title="Toggle ALL CAPS">AA</button>
+                    </div>
+                    <input type="text" id="stickerCaptionInput" class="sticker-text-input" placeholder="Add caption overlay (optional)..." maxlength="28" autocomplete="off">
+                  </div>
+
+                  <div class="sticker-control-group">
+                    <label class="sticker-control-label">Text Position &amp; Color</label>
+                    <div class="sticker-text-meta-row">
+                      <div class="sticker-pill-grid sticker-pos-pills">
+                        <button type="button" class="sticker-pos-pill" data-pos="top">Top</button>
+                        <button type="button" class="sticker-pos-pill" data-pos="center">Center</button>
+                        <button type="button" class="sticker-pos-pill active" data-pos="bottom">Bottom</button>
+                      </div>
+                      <div class="sticker-swatch-row" id="stickerTextSwatches">
+                        <button type="button" class="sticker-swatch active" data-text-color="#ffffff" style="background:#ffffff;" title="White"></button>
+                        <button type="button" class="sticker-swatch" data-text-color="#fbbf24" style="background:#fbbf24;" title="Gold"></button>
+                        <button type="button" class="sticker-swatch" data-text-color="#00e676" style="background:#00e676;" title="Emerald"></button>
+                        <button type="button" class="sticker-swatch" data-text-color="#0b141a" style="background:#0b141a;" title="Black"></button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="sticker-control-group">
+                    <label class="sticker-control-label" for="stickerSoundPresetSelect">Sticker Audio Effect</label>
+                    <div class="sticker-audio-row">
+                      <select id="stickerSoundPresetSelect" class="sticker-text-input" style="flex:1;">
+                        <option value="none">No Audio</option>
+                        <option value="bass_drop">Bass Drop</option>
+                        <option value="sci_fi_chime">Sci-Fi Chime</option>
+                        <option value="laser_zap">Laser Zap</option>
+                        <option value="applause_burst">Applause Burst</option>
+                        <option value="pop_laugh">Pop Laugh</option>
+                        <option value="hype_siren">Hype Siren</option>
+                      </select>
+                      <label class="sticker-stage-chip" style="cursor:pointer;" title="Attach custom audio file">
+                        <i class="fa-solid fa-music"></i> MP3
+                        <input type="file" id="stickerAudioInput" accept="audio/*" style="display:none;" />
+                      </label>
+                      <button type="button" id="stickerTestSoundBtn" class="sticker-stage-chip" title="Preview Sound"><i class="fa-solid fa-volume-high"></i></button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sticker-studio-actions">
                   <button type="button" id="saveStickerToDeviceBtn" class="sticker-action-primary flex-1">
-                    <i class="fa-solid fa-floppy-disk"></i> Save to My Stickers
+                    <i class="fa-solid fa-floppy-disk"></i> <span>Save Sticker</span>
+                  </button>
+                  <button type="button" id="saveStickerAsCopyBtn" class="sticker-action-copy" style="display:none;" title="Save as a separate copy">
+                    <i class="fa-regular fa-clone"></i> <span>Save Copy</span>
                   </button>
                   <button type="button" id="sendStickerDirectBtn" class="sticker-action-send">
-                    <i class="fa-solid fa-paper-plane"></i> Send Now
+                    <i class="fa-solid fa-paper-plane"></i> <span>Send</span>
                   </button>
                 </div>
               </div>
             </div>
           </div>
         `;
-        document.body.appendChild(creatorModal);
       }
     }
 
@@ -1309,76 +1437,89 @@
         });
       }
 
-      // Close store modal
+      // Close store & studio modals
       const storeModalEl = document.getElementById('stickerStoreModal');
-      if (storeModalEl) {
+      if (storeModalEl && storeModalEl.dataset.nexStoreBound !== '1') {
+        storeModalEl.dataset.nexStoreBound = '1';
         storeModalEl.addEventListener('click', (e) => {
           if (e.target === storeModalEl) this.closeStoreModal();
         });
-      }
-      const closeStoreBtn = document.getElementById('closeStickerStoreBtn');
-      if (closeStoreBtn) {
-        closeStoreBtn.addEventListener('click', () => this.closeStoreModal());
-      }
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          const modal = document.getElementById('stickerStoreModal');
-          if (modal && modal.style.display !== 'none') {
-            this.closeStoreModal();
-          }
+        const closeStoreBtn = document.getElementById('closeStickerStoreBtn');
+        if (closeStoreBtn) {
+          closeStoreBtn.addEventListener('click', () => this.closeStoreModal());
         }
-      });
+        const openImporterBtn = document.getElementById('openStickerImporterBtn');
+        if (openImporterBtn) {
+          openImporterBtn.addEventListener('click', () => {
+            this.closeStoreModal();
+            const settingsBtn = document.getElementById('settingsBtn') || document.getElementById('openSettingsBtn');
+            const settingsModal = document.getElementById('settingsModal');
+            if (settingsModal && settingsModal.style.display !== 'flex') {
+              if (settingsBtn) settingsBtn.click();
+              else settingsModal.style.display = 'flex';
+            }
+            setTimeout(() => {
+              const tabBtn = document.querySelector('#settingsModal .settings-nav-tab[data-tab="tab-stickers"]');
+              if (tabBtn) tabBtn.click();
+            }, 50);
+          });
+        }
+        const openCreatorBtn = document.getElementById('openStickerCreatorBtn');
+        if (openCreatorBtn) {
+          openCreatorBtn.addEventListener('click', () => {
+            this.closeStoreModal();
+            this.openStudioModal();
+          });
+        }
+        const tabs = document.querySelectorAll('.sticker-tab-pill');
+        tabs.forEach(tab => {
+          tab.addEventListener('click', () => {
+            tabs.forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            this.activePack = tab.getAttribute('data-pack');
+            this.renderPack(this.activePack);
+          });
+        });
+      }
 
-      // Open WA/TG importer tab in Settings from store modal
-      const openImporterBtn = document.getElementById('openStickerImporterBtn');
-      if (openImporterBtn) {
-        openImporterBtn.addEventListener('click', () => {
-          this.closeStoreModal();
-          const settingsBtn = document.getElementById('settingsBtn') || document.getElementById('openSettingsBtn');
-          const settingsModal = document.getElementById('settingsModal');
-          if (settingsModal && settingsModal.style.display !== 'flex') {
-            if (settingsBtn) settingsBtn.click();
-            else settingsModal.style.display = 'flex';
+      if (!this._escBound) {
+        this._escBound = true;
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            const studio = document.getElementById('stickerStudioModal');
+            if (studio && studio.style.display !== 'none') {
+              this.closeStudioModal();
+              return;
+            }
+            const modal = document.getElementById('stickerStoreModal');
+            if (modal && modal.style.display !== 'none') {
+              this.closeStoreModal();
+            }
           }
-          setTimeout(() => {
-            const tabBtn = document.querySelector('#settingsModal .settings-nav-tab[data-tab="tab-stickers"]');
-            if (tabBtn) tabBtn.click();
-          }, 50);
         });
       }
 
-      // Open creator from store modal
-      const openCreatorBtn = document.getElementById('openStickerCreatorBtn');
-      if (openCreatorBtn) {
-        openCreatorBtn.addEventListener('click', () => {
-          this.closeStoreModal();
-          this.openStudioModal();
+      // Close creator modal (bound cleanly on the newly populated modal)
+      const studioModalEl = document.getElementById('stickerStudioModal');
+      if (studioModalEl && studioModalEl.dataset.nexStudioCloseBound !== '1') {
+        studioModalEl.dataset.nexStudioCloseBound = '1';
+        studioModalEl.addEventListener('click', (e) => {
+          if (e.target === studioModalEl) this.closeStudioModal();
         });
       }
-
-      // Close creator modal
       const closeStudioBtn = document.getElementById('closeStickerStudioBtn');
-      if (closeStudioBtn) {
+      if (closeStudioBtn && closeStudioBtn.dataset.nexCloseBound !== '1') {
+        closeStudioBtn.dataset.nexCloseBound = '1';
         closeStudioBtn.addEventListener('click', () => this.closeStudioModal());
       }
-
-      // Tab switcher
-      const tabs = document.querySelectorAll('.sticker-tab-pill');
-      tabs.forEach(tab => {
-        tab.addEventListener('click', () => {
-          tabs.forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
-          this.activePack = tab.getAttribute('data-pack');
-          this.renderPack(this.activePack);
-        });
-      });
 
       // Canvas Studio bindings
       this.bindStudioEvents();
     }
 
     openStoreModal(packId = null, opts = null) {
-      if (typeof this.setupDOM === 'function' && !document.getElementById('stickerStoreModal')) {
+      const storeEl = document.getElementById('stickerStoreModal');
+      if (typeof this.setupDOM === 'function' && (!storeEl || !storeEl.querySelector('#stickerGridContainer'))) {
         try { this.setupDOM(); } catch (_) {}
       }
       this._onSelectCallback = (opts && typeof opts.onSelect === 'function') ? opts.onSelect : null;
@@ -1392,7 +1533,20 @@
         document.querySelectorAll('#stickerPackTabs .sticker-tab-pill').forEach((t) => {
           t.classList.toggle('active', t.getAttribute('data-pack') === targetPack);
         });
-        modal.style.display = 'flex';
+        modal.hidden = false;
+      modal.removeAttribute('hidden');
+      modal.removeAttribute('inert');
+      modal.removeAttribute('aria-hidden');
+      const studioCard = modal.querySelector('.sticker-studio-card');
+      if (studioCard) {
+        studioCard.hidden = false;
+        studioCard.removeAttribute('hidden');
+        studioCard.removeAttribute('inert');
+        studioCard.removeAttribute('aria-hidden');
+        if (studioCard.style.display === 'none') studioCard.style.display = '';
+        if (studioCard.style.visibility === 'hidden') studioCard.style.visibility = '';
+      }
+      modal.style.display = 'flex';
         this.renderPack(targetPack);
       }
     }
@@ -1578,13 +1732,25 @@
     }
 
     openStudioModal(opts = {}) {
-      if (typeof this.setupDOM === 'function' && !document.getElementById('stickerStudioModal')) {
+      const studioEl = document.getElementById('stickerStudioModal');
+      if (typeof this.setupDOM === 'function' && (!studioEl || !studioEl.querySelector('#stickerStudioCanvas') || !studioEl.querySelector('#stickerStudioTitle'))) {
         try { this.setupDOM(); } catch (_) {}
       }
       const modal = document.getElementById('stickerStudioModal');
       if (!modal) return;
+      if (modal.dataset.nexStudioBound !== '1') {
+        try { this.bindStudioEvents(); } catch (_) {}
+      }
+
+      const isEditMode = opts?.mode === 'edit' && Boolean(opts?.sticker);
+      const sticker = isEditMode ? opts.sticker : null;
+      const isExistingCustom = Boolean(isEditMode && sticker?.id && String(sticker.id).startsWith('stk_'));
 
       this._studioReturnTarget = opts?.returnTo || null;
+      this._studioMode = isEditMode ? 'edit' : 'create';
+      this._editingStickerId = isExistingCustom ? sticker.id : null;
+      this._editingCreatedAt = sticker?.createdAt || null;
+
       this.studioImage = null;
       this.studioVideoFile = null;
       if (this.studioVideoPreviewUrl && String(this.studioVideoPreviewUrl).startsWith('blob:')) {
@@ -1602,13 +1768,52 @@
       this.studioSoundPreset = 'none';
       this.studioStyle = 'diecut';
       this.studioBorderWidth = 6;
+      this.studioBorderColor = '#ffffff';
+      this.studioFilter = 'none';
       this.studioCaption = '';
+      this.studioCaptionPos = 'bottom';
+      this.studioCaptionColor = '#ffffff';
+      this.studioUppercase = true;
+      this.studioZoom = 1;
+      this.studioRotation = 0;
+      this.studioFlipX = false;
+      this.studioOffsetX = 0;
+      this.studioOffsetY = 0;
+
+      const titleEl = document.getElementById('stickerStudioTitle');
+      const badgeEl = document.getElementById('stickerStudioModeBadge');
+      const subtitleEl = document.getElementById('stickerStudioSubtitle');
+      const saveBtn = document.getElementById('saveStickerToDeviceBtn');
+      const saveCopyBtn = document.getElementById('saveStickerAsCopyBtn');
+      if (titleEl) titleEl.textContent = isEditMode ? 'Edit Sticker' : 'Create Sticker';
+      if (badgeEl) {
+        badgeEl.textContent = isEditMode ? 'EDIT' : 'NEW';
+        badgeEl.classList.toggle('is-edit', isEditMode);
+      }
+      if (subtitleEl) {
+        subtitleEl.textContent = isEditMode
+          ? (sticker?.packName ? `Editing from ${sticker.packName} • Drag canvas to adjust` : 'Drag artwork on canvas to adjust')
+          : 'Drag artwork on canvas to position • 512px WebP';
+      }
+      if (saveBtn) {
+        const lbl = saveBtn.querySelector('span');
+        if (lbl) lbl.textContent = isExistingCustom ? 'Update Sticker' : 'Save Sticker';
+      }
+      if (saveCopyBtn) {
+        saveCopyBtn.style.display = isExistingCustom ? 'inline-flex' : 'none';
+      }
 
       const canvas = document.getElementById('stickerStudioCanvas');
       const vidPrev = document.getElementById('stickerStudioVideoPreview');
       const captionInput = document.getElementById('stickerCaptionInput');
       const borderRange = document.getElementById('stickerBorderRange');
       const strokeVal = document.getElementById('strokeVal');
+      const zoomRange = document.getElementById('stickerZoomRange');
+      const zoomVal = document.getElementById('stickerZoomVal');
+      const rotateRange = document.getElementById('stickerRotateRange');
+      const rotateVal = document.getElementById('stickerRotateVal');
+      const flipBtn = document.getElementById('stickerFlipHBtn');
+      const uppercaseBtn = document.getElementById('stickerUppercaseToggle');
       const soundSelect = document.getElementById('stickerSoundPresetSelect');
       const fileInput = document.getElementById('stickerImageInput');
       const audioInput = document.getElementById('stickerAudioInput');
@@ -1617,9 +1822,36 @@
       if (captionInput) captionInput.value = '';
       if (borderRange) borderRange.value = '6';
       if (strokeVal) strokeVal.textContent = '6px';
+      if (zoomRange) zoomRange.value = '100';
+      if (zoomVal) zoomVal.textContent = '100%';
+      if (rotateRange) rotateRange.value = '0';
+      if (rotateVal) rotateVal.textContent = '0°';
+      if (flipBtn) flipBtn.classList.remove('active');
+      if (uppercaseBtn) uppercaseBtn.classList.add('active');
       if (soundSelect) soundSelect.value = 'none';
+
+      document.querySelectorAll('.sticker-studio-tab').forEach((t) => {
+        const active = t.getAttribute('data-studio-tab') === (isEditMode ? 'style' : 'adjust');
+        t.classList.toggle('active', active);
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      document.querySelectorAll('.sticker-studio-pane').forEach((p) => {
+        p.classList.toggle('active', p.getAttribute('data-studio-pane') === (isEditMode ? 'style' : 'adjust'));
+      });
       document.querySelectorAll('.sticker-style-pill').forEach((p) => {
         p.classList.toggle('active', p.getAttribute('data-style') === 'diecut');
+      });
+      document.querySelectorAll('.sticker-filter-pill').forEach((p) => {
+        p.classList.toggle('active', p.getAttribute('data-filter') === 'none');
+      });
+      document.querySelectorAll('.sticker-pos-pill').forEach((p) => {
+        p.classList.toggle('active', p.getAttribute('data-pos') === 'bottom');
+      });
+      document.querySelectorAll('#stickerBorderSwatches .sticker-swatch').forEach((s) => {
+        s.classList.toggle('active', s.getAttribute('data-border-color') === '#ffffff');
+      });
+      document.querySelectorAll('#stickerTextSwatches .sticker-swatch').forEach((s) => {
+        s.classList.toggle('active', s.getAttribute('data-text-color') === '#ffffff');
       });
 
       if (vidPrev) {
@@ -1629,9 +1861,21 @@
       }
       if (canvas) canvas.style.display = 'block';
 
+      modal.hidden = false;
+      modal.removeAttribute('hidden');
+      modal.removeAttribute('inert');
+      modal.removeAttribute('aria-hidden');
+      const studioCard = modal.querySelector('.sticker-studio-card');
+      if (studioCard) {
+        studioCard.hidden = false;
+        studioCard.removeAttribute('hidden');
+        studioCard.removeAttribute('inert');
+        studioCard.removeAttribute('aria-hidden');
+        if (studioCard.style.display === 'none') studioCard.style.display = '';
+        if (studioCard.style.visibility === 'hidden') studioCard.style.visibility = '';
+      }
       modal.style.display = 'flex';
 
-      const sticker = opts?.mode === 'edit' ? opts.sticker : null;
       if (sticker) {
         const src = sticker.dataUrl || sticker.url || sticker.downloadURL || sticker.imageUrl || '';
         const isVid = Boolean(
@@ -1639,7 +1883,7 @@
           /^data:video\/|\.(mp4|webm|mov|m4v)([?#].*)?$/i.test(src)
         );
         if (sticker.name && !/^(Custom Sticker|Video Sticker|Sticker)$/i.test(sticker.name)) {
-          this.studioCaption = String(sticker.name).slice(0, 24).toUpperCase();
+          this.studioCaption = String(sticker.name).slice(0, 28);
           if (captionInput) captionInput.value = this.studioCaption;
         }
         if (sticker.soundPreset && sticker.soundPreset !== 'none') {
@@ -2105,28 +2349,117 @@
 
     // ─── 3. Canvas Sticker Studio Implementation ───
     bindStudioEvents() {
+      const studioModalEl = document.getElementById('stickerStudioModal');
+      if (!studioModalEl || studioModalEl.dataset.nexStudioBound === '1') return;
+      studioModalEl.dataset.nexStudioBound = '1';
+
       const dropzone = document.getElementById('stickerDropzone');
       const fileInput = document.getElementById('stickerImageInput');
+      const replaceBtn = document.getElementById('stickerReplaceMediaBtn');
+      const canvas = document.getElementById('stickerStudioCanvas');
       const borderRange = document.getElementById('stickerBorderRange');
       const strokeVal = document.getElementById('strokeVal');
+      const zoomRange = document.getElementById('stickerZoomRange');
+      const zoomVal = document.getElementById('stickerZoomVal');
+      const rotateRange = document.getElementById('stickerRotateRange');
+      const rotateVal = document.getElementById('stickerRotateVal');
+      const rotate90Btn = document.getElementById('stickerRotate90Btn');
+      const flipHBtn = document.getElementById('stickerFlipHBtn');
+      const resetTransformBtn = document.getElementById('stickerResetTransformBtn');
       const captionInput = document.getElementById('stickerCaptionInput');
+      const uppercaseBtn = document.getElementById('stickerUppercaseToggle');
       const stylePills = document.querySelectorAll('.sticker-style-pill');
+      const filterPills = document.querySelectorAll('.sticker-filter-pill');
+      const posPills = document.querySelectorAll('.sticker-pos-pill');
+      const borderSwatches = document.querySelectorAll('#stickerBorderSwatches .sticker-swatch');
+      const textSwatches = document.querySelectorAll('#stickerTextSwatches .sticker-swatch');
+      const studioTabs = document.querySelectorAll('.sticker-studio-tab');
+      const studioPanes = document.querySelectorAll('.sticker-studio-pane');
       const saveBtn = document.getElementById('saveStickerToDeviceBtn');
+      const saveCopyBtn = document.getElementById('saveStickerAsCopyBtn');
       const sendBtn = document.getElementById('sendStickerDirectBtn');
 
-      this.studioImage = null;
-      this.studioVideoFile = null;
-      this.studioVideoPreviewUrl = null;
-      this.studioAudioFile = null;
-      this.studioAudioUrl = null;
-      this.studioSoundPreset = 'none';
-      this.studioStyle = 'diecut';
-      this.studioBorderWidth = 6;
-      this.studioCaption = '';
+      this.studioStyle = this.studioStyle || 'diecut';
+      this.studioBorderWidth = Number.isFinite(this.studioBorderWidth) ? this.studioBorderWidth : 6;
+      this.studioBorderColor = this.studioBorderColor || '#ffffff';
+      this.studioFilter = this.studioFilter || 'none';
+      this.studioCaption = this.studioCaption || '';
+      this.studioCaptionPos = this.studioCaptionPos || 'bottom';
+      this.studioCaptionColor = this.studioCaptionColor || '#ffffff';
+      this.studioUppercase = this.studioUppercase !== false;
+      this.studioZoom = this.studioZoom || 1;
+      this.studioRotation = this.studioRotation || 0;
+      this.studioFlipX = Boolean(this.studioFlipX);
+      this.studioOffsetX = this.studioOffsetX || 0;
+      this.studioOffsetY = this.studioOffsetY || 0;
+      this.studioSoundPreset = this.studioSoundPreset || 'none';
 
       const soundSelect = document.getElementById('stickerSoundPresetSelect');
       const audioInput = document.getElementById('stickerAudioInput');
       const testSoundBtn = document.getElementById('stickerTestSoundBtn');
+
+      // Tab switching
+      studioTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const target = tab.getAttribute('data-studio-tab');
+          studioTabs.forEach((t) => {
+            const active = t === tab;
+            t.classList.toggle('active', active);
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          studioPanes.forEach((p) => {
+            p.classList.toggle('active', p.getAttribute('data-studio-pane') === target);
+          });
+        });
+      });
+
+      // Interactive drag-to-reposition on the canvas with pointercancel/lostpointercapture cleanup
+      if (canvas) {
+        let draggingCanvas = false;
+        let dragPointerId = null;
+        let lastX = 0;
+        let lastY = 0;
+
+        const stopCanvasDrag = (ev) => {
+          const pid = ev && typeof ev.pointerId === 'number' ? ev.pointerId : dragPointerId;
+          draggingCanvas = false;
+          dragPointerId = null;
+          canvas.classList.remove('is-panning');
+          if (pid !== null && pid !== undefined) {
+            try {
+              if (typeof canvas.hasPointerCapture !== 'function' || canvas.hasPointerCapture(pid)) {
+                canvas.releasePointerCapture(pid);
+              }
+            } catch (_) {}
+          }
+        };
+
+        canvas.addEventListener('pointerdown', (e) => {
+          if (!this.studioImage) return;
+          draggingCanvas = true;
+          dragPointerId = e.pointerId;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          canvas.classList.add('is-panning');
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        });
+        canvas.addEventListener('pointermove', (e) => {
+          if (!draggingCanvas || !this.studioImage) return;
+          const rect = canvas.getBoundingClientRect();
+          const scaleX = rect.width ? (canvas.width / rect.width) : 1;
+          const scaleY = rect.height ? (canvas.height / rect.height) : 1;
+          const dx = (e.clientX - lastX) * scaleX;
+          const dy = (e.clientY - lastY) * scaleY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          this.studioOffsetX = Math.max(-180, Math.min(180, (this.studioOffsetX || 0) + dx));
+          this.studioOffsetY = Math.max(-180, Math.min(180, (this.studioOffsetY || 0) + dy));
+          this.redrawStudioCanvas();
+        });
+        canvas.addEventListener('pointerup', stopCanvasDrag);
+        canvas.addEventListener('pointercancel', stopCanvasDrag);
+        canvas.addEventListener('lostpointercapture', stopCanvasDrag);
+      }
 
       soundSelect?.addEventListener('change', () => {
         this.studioSoundPreset = soundSelect.value || 'none';
@@ -2163,6 +2496,55 @@
           }
         });
       }
+      replaceBtn?.addEventListener('click', () => fileInput?.click());
+
+      if (zoomRange && zoomVal) {
+        zoomRange.addEventListener('input', () => {
+          const pct = parseInt(zoomRange.value, 10) || 100;
+          this.studioZoom = pct / 100;
+          zoomVal.textContent = `${pct}%`;
+          this.redrawStudioCanvas();
+        });
+      }
+
+      if (rotateRange && rotateVal) {
+        rotateRange.addEventListener('input', () => {
+          this.studioRotation = parseInt(rotateRange.value, 10) || 0;
+          rotateVal.textContent = `${this.studioRotation}°`;
+          this.redrawStudioCanvas();
+        });
+      }
+
+      rotate90Btn?.addEventListener('click', () => {
+        let next = ((this.studioRotation || 0) + 90);
+        if (next > 180) next -= 360;
+        this.studioRotation = next;
+        if (rotateRange) rotateRange.value = String(next);
+        if (rotateVal) rotateVal.textContent = `${next}°`;
+        this.redrawStudioCanvas();
+      });
+
+      flipHBtn?.addEventListener('click', () => {
+        this.studioFlipX = !this.studioFlipX;
+        flipHBtn.classList.toggle('active', this.studioFlipX);
+        this.redrawStudioCanvas();
+      });
+
+      resetTransformBtn?.addEventListener('click', () => {
+        this.studioZoom = 1;
+        this.studioRotation = 0;
+        this.studioFlipX = false;
+        this.studioOffsetX = 0;
+        this.studioOffsetY = 0;
+        this.studioFilter = 'none';
+        if (zoomRange) zoomRange.value = '100';
+        if (zoomVal) zoomVal.textContent = '100%';
+        if (rotateRange) rotateRange.value = '0';
+        if (rotateVal) rotateVal.textContent = '0°';
+        if (flipHBtn) flipHBtn.classList.remove('active');
+        filterPills.forEach((p) => p.classList.toggle('active', p.getAttribute('data-filter') === 'none'));
+        this.redrawStudioCanvas();
+      });
 
       if (borderRange && strokeVal) {
         borderRange.addEventListener('input', () => {
@@ -2172,12 +2554,54 @@
         });
       }
 
+      borderSwatches.forEach((sw) => {
+        sw.addEventListener('click', () => {
+          borderSwatches.forEach((s) => s.classList.remove('active'));
+          sw.classList.add('active');
+          this.studioBorderColor = sw.getAttribute('data-border-color') || '#ffffff';
+          this.redrawStudioCanvas();
+        });
+      });
+
+      filterPills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          filterPills.forEach((p) => p.classList.remove('active'));
+          pill.classList.add('active');
+          this.studioFilter = pill.getAttribute('data-filter') || 'none';
+          this.redrawStudioCanvas();
+        });
+      });
+
       if (captionInput) {
         captionInput.addEventListener('input', () => {
-          this.studioCaption = captionInput.value.toUpperCase();
+          this.studioCaption = captionInput.value;
           this.redrawStudioCanvas();
         });
       }
+
+      uppercaseBtn?.addEventListener('click', () => {
+        this.studioUppercase = !this.studioUppercase;
+        uppercaseBtn.classList.toggle('active', this.studioUppercase);
+        this.redrawStudioCanvas();
+      });
+
+      posPills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          posPills.forEach((p) => p.classList.remove('active'));
+          pill.classList.add('active');
+          this.studioCaptionPos = pill.getAttribute('data-pos') || 'bottom';
+          this.redrawStudioCanvas();
+        });
+      });
+
+      textSwatches.forEach((sw) => {
+        sw.addEventListener('click', () => {
+          textSwatches.forEach((s) => s.classList.remove('active'));
+          sw.classList.add('active');
+          this.studioCaptionColor = sw.getAttribute('data-text-color') || '#ffffff';
+          this.redrawStudioCanvas();
+        });
+      });
 
       stylePills.forEach(pill => {
         pill.addEventListener('click', () => {
@@ -2236,11 +2660,11 @@
           };
         }
 
-        const canvas = document.getElementById('stickerStudioCanvas');
+        const cEl = document.getElementById('stickerStudioCanvas');
         let dataUrl = '';
-        if (canvas) {
+        if (cEl) {
           try {
-            dataUrl = canvas.toDataURL('image/webp', 0.95);
+            dataUrl = cEl.toDataURL('image/webp', 0.95);
           } catch (_) {
             dataUrl = this.studioPreloadedDataUrl || '';
           }
@@ -2255,42 +2679,53 @@
         };
       };
 
+      const persistStudioSticker = async ({ asCopy = false } = {}) => {
+        const payload = await buildStudioStickerPayload();
+        if (!payload.dataUrl) return;
+        const captionName = this.studioCaption ? (this.studioUppercase ? this.studioCaption.toUpperCase() : this.studioCaption) : '';
+        const keepId = !asCopy && this._editingStickerId;
+        const record = {
+          id: keepId || ('stk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)),
+          name: captionName || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker'),
+          pack: 'my_stickers',
+          packName: 'My Stickers',
+          creator: 'You',
+          dataUrl: payload.dataUrl,
+          isVideoSticker: payload.isVideoSticker,
+          mimeType: payload.mimeType,
+          hasAudio: payload.hasAudio,
+          audioUrl: payload.audioUrl,
+          soundPreset: payload.soundPreset,
+          createdAt: keepId ? (this._editingCreatedAt || Date.now()) : Date.now(),
+          updatedAt: Date.now()
+        };
+        await this.saveCustomSticker(record);
+        if (window.showNotif) {
+          window.showNotif(keepId ? 'Sticker updated!' : 'Sticker saved to your collection!', 'success');
+        }
+        this.closeStudioModal();
+        if (this._studioReturnTarget === 'hub' && typeof window.openStickerHubDrawer === 'function') {
+          window.openStickerHubDrawer({ tab: 'sticker', section: 'pack:my_stickers' });
+        } else if (typeof window.openStickerHubDrawer === 'function' && !document.getElementById('stickerStoreModal')?.style?.display?.includes('flex')) {
+          window.openStickerHubDrawer({ tab: 'sticker', section: 'pack:my_stickers' });
+        } else {
+          this.openStoreModal('my_stickers');
+        }
+      };
+
       if (saveBtn) {
-        saveBtn.addEventListener('click', async () => {
-          const payload = await buildStudioStickerPayload();
-          if (!payload.dataUrl) return;
-          const newSticker = {
-            id: 'stk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-            name: this.studioCaption || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker'),
-            pack: 'my_stickers',
-            packName: 'My Stickers',
-            creator: 'You',
-            dataUrl: payload.dataUrl,
-            isVideoSticker: payload.isVideoSticker,
-            mimeType: payload.mimeType,
-            hasAudio: payload.hasAudio,
-            audioUrl: payload.audioUrl,
-            soundPreset: payload.soundPreset,
-            createdAt: Date.now()
-          };
-          await this.saveCustomSticker(newSticker);
-          if (window.showNotif) window.showNotif('Sticker saved to your device collection!', 'success');
-          this.closeStudioModal();
-          if (this._studioReturnTarget === 'hub' && typeof window.openStickerHubDrawer === 'function') {
-            window.openStickerHubDrawer({ tab: 'sticker', section: 'pack:my_stickers' });
-          } else if (typeof window.openStickerHubDrawer === 'function' && !document.getElementById('stickerStoreModal')?.style?.display?.includes('flex')) {
-            window.openStickerHubDrawer({ tab: 'sticker', section: 'pack:my_stickers' });
-          } else {
-            this.openStoreModal('my_stickers');
-          }
-        });
+        saveBtn.addEventListener('click', () => persistStudioSticker({ asCopy: false }));
+      }
+      if (saveCopyBtn) {
+        saveCopyBtn.addEventListener('click', () => persistStudioSticker({ asCopy: true }));
       }
 
       if (sendBtn) {
         sendBtn.addEventListener('click', async () => {
           const payload = await buildStudioStickerPayload();
           if (!payload.dataUrl) return;
-          const name = this.studioCaption || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker');
+          const captionName = this.studioCaption ? (this.studioUppercase ? this.studioCaption.toUpperCase() : this.studioCaption) : '';
+          const name = captionName || (payload.isVideoSticker ? 'Video Sticker' : 'Custom Sticker');
           this.recordRecentSticker({ ...payload, name, creator: 'You', packName: 'My Stickers' }).catch(() => {});
           this.sendStickerToChat(payload.dataUrl, name, payload);
           this.closeStudioModal();
@@ -2383,7 +2818,9 @@
       const canvas = document.getElementById('stickerStudioCanvas');
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const W = canvas.width;
+      const H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
 
       if (!this.studioImage) {
         this.drawDefaultStudioCanvas();
@@ -2391,75 +2828,116 @@
       }
 
       const img = this.studioImage;
-      const size = 320;
-      const x = 20;
-      const y = 20;
+      const natW = img.naturalWidth || img.width || 320;
+      const natH = img.naturalHeight || img.height || 320;
+      const pad = 28;
+      const maxBox = W - pad * 2;
+      const baseScale = Math.min(maxBox / natW, maxBox / natH);
+      const drawW = natW * baseScale;
+      const drawH = natH * baseScale;
+
+      const zoom = Number(this.studioZoom) || 1;
+      const rotRad = ((Number(this.studioRotation) || 0) * Math.PI) / 180;
+      const flip = this.studioFlipX ? -1 : 1;
+      const cx = W / 2 + (Number(this.studioOffsetX) || 0);
+      const cy = H / 2 + (Number(this.studioOffsetY) || 0);
+
+      const filterMap = {
+        none: 'none',
+        vivid: 'saturate(1.38) contrast(1.08)',
+        crisp: 'contrast(1.18) brightness(1.04)',
+        mono: 'grayscale(1) contrast(1.12)',
+        warm: 'sepia(0.28) saturate(1.22) brightness(1.03)',
+      };
+      const canvasFilter = filterMap[this.studioFilter] || 'none';
+
+      // Render transformed artwork onto an offscreen canvas with preserved aspect ratio
+      const artCanvas = document.createElement('canvas');
+      artCanvas.width = W;
+      artCanvas.height = H;
+      const artCtx = artCanvas.getContext('2d');
+      artCtx.save();
+      artCtx.translate(cx, cy);
+      artCtx.rotate(rotRad);
+      artCtx.scale(zoom * flip, zoom);
+      artCtx.filter = canvasFilter;
+      artCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+      artCtx.restore();
+
+      const borderW = Math.max(0, Number(this.studioBorderWidth) || 0);
+      const borderColor = this.studioBorderColor || '#ffffff';
 
       ctx.save();
-
-      // Shadow for realistic WhatsApp sticker appearance
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-      ctx.shadowBlur = 16;
-      ctx.shadowOffsetY = 8;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 6;
 
       if (this.studioStyle === 'circle') {
+        const radius = (W - pad * 2) / 2;
         ctx.beginPath();
-        ctx.arc(180, 180, 140, 0, Math.PI * 2);
-        if (this.studioBorderWidth > 0) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = this.studioBorderWidth * 2;
+        ctx.arc(W / 2, H / 2, radius, 0, Math.PI * 2);
+        if (borderW > 0) {
+          ctx.strokeStyle = borderColor;
+          ctx.lineWidth = borderW * 2;
           ctx.stroke();
         }
         ctx.clip();
-        ctx.drawImage(img, x, y, size, size);
+        ctx.drawImage(artCanvas, 0, 0);
       } else if (this.studioStyle === 'squircle') {
-        const r = 40;
+        const x = pad;
+        const y = pad;
+        const size = W - pad * 2;
         ctx.beginPath();
-        ctx.roundRect(x, y, size, size, r);
-        if (this.studioBorderWidth > 0) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = this.studioBorderWidth * 2;
+        ctx.roundRect(x, y, size, size, 44);
+        if (borderW > 0) {
+          ctx.strokeStyle = borderColor;
+          ctx.lineWidth = borderW * 2;
           ctx.stroke();
         }
         ctx.clip();
-        ctx.drawImage(img, x, y, size, size);
-      } else {
-        // Die-cut outline style / transparent
-        if (this.studioBorderWidth > 0) {
-          // Die-cut border: Draw image multiple times offset in white to generate outline
-          const offCanvas = document.createElement('canvas');
-          offCanvas.width = canvas.width;
-          offCanvas.height = canvas.height;
-          const offCtx = offCanvas.getContext('2d');
-          offCtx.drawImage(img, x, y, size, size);
+        ctx.drawImage(artCanvas, 0, 0);
+      } else if (this.studioStyle === 'diecut' && borderW > 0) {
+        // Crisp 16-angle ring silhouette outline around transparent PNG/WebP cutouts
+        const tintCanvas = document.createElement('canvas');
+        tintCanvas.width = W;
+        tintCanvas.height = H;
+        const tCtx = tintCanvas.getContext('2d');
+        tCtx.drawImage(artCanvas, 0, 0);
+        tCtx.globalCompositeOperation = 'source-in';
+        tCtx.fillStyle = borderColor;
+        tCtx.fillRect(0, 0, W, H);
 
-          // Apply silhouette stroke
-          ctx.save();
-          ctx.shadowColor = '#ffffff';
-          ctx.shadowBlur = this.studioBorderWidth * 2;
-          ctx.drawImage(offCanvas, 0, 0);
-          ctx.drawImage(offCanvas, 0, 0);
-          ctx.restore();
+        const steps = 16;
+        for (let i = 0; i < steps; i++) {
+          const ang = (i / steps) * Math.PI * 2;
+          ctx.drawImage(tintCanvas, Math.cos(ang) * borderW, Math.sin(ang) * borderW);
         }
-        ctx.drawImage(img, x, y, size, size);
+        ctx.shadowColor = 'transparent';
+        ctx.drawImage(artCanvas, 0, 0);
+      } else {
+        ctx.drawImage(artCanvas, 0, 0);
       }
 
       ctx.restore();
 
-      // Meme Caption overlay
-      if (this.studioCaption) {
+      // Caption overlay (supports Top / Center / Bottom + custom color + casing)
+      if (this.studioCaption && this.studioCaption.trim()) {
+        const text = this.studioUppercase ? this.studioCaption.toUpperCase() : this.studioCaption;
+        const textColor = this.studioCaptionColor || '#ffffff';
+        const strokeColor = textColor.toLowerCase() === '#0b141a' ? '#ffffff' : '#0b141a';
         ctx.save();
-        ctx.font = '900 36px Impact, sans-serif';
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = '#000000';
+        ctx.font = '800 32px Inter, Impact, sans-serif';
+        ctx.fillStyle = textColor;
+        ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 6;
         ctx.textAlign = 'center';
-        ctx.lineJoin = 'miter';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
         ctx.miterLimit = 2;
 
-        const captionY = 320;
-        ctx.strokeText(this.studioCaption, 180, captionY);
-        ctx.fillText(this.studioCaption, 180, captionY);
+        const captionY = this.studioCaptionPos === 'top' ? 46 : (this.studioCaptionPos === 'center' ? H / 2 : H - 42);
+        ctx.strokeText(text, W / 2, captionY, W - 36);
+        ctx.fillText(text, W / 2, captionY, W - 36);
         ctx.restore();
       }
     }

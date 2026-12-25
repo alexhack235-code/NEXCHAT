@@ -5,6 +5,17 @@
  */
 
 import { VERCEL_BLOB_WALLPAPERS } from './wallpapers-catalog.js';
+import {
+  NEXCHAT_DOODLES_DARK_URI,
+  NEXCHAT_DOODLES_LIGHT_URI,
+  NEXCHAT_DOODLES_DARK_OVERLAY_URI,
+  NEXCHAT_DOODLES_LIGHT_OVERLAY_URI,
+} from './nexchat-doodles.js';
+
+if (typeof document !== 'undefined' && document.documentElement) {
+  document.documentElement.style.setProperty('--nex-default-doodle-dark', `url("${NEXCHAT_DOODLES_DARK_OVERLAY_URI}")`);
+  document.documentElement.style.setProperty('--nex-default-doodle-light', `url("${NEXCHAT_DOODLES_LIGHT_OVERLAY_URI}")`);
+}
 
 /**
  * Escapes HTML special characters to prevent template injection / XSS.
@@ -21,7 +32,8 @@ function escapeHTML(str) {
 
 // SVG Doodle Pattern Generators (Optimized Data URIs)
 const toSvgDataUri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-const SVG_DOODLE_CLASSIC = toSvgDataUri('<svg xmlns="http://www.w3.org/2000/svg" width="340" height="340" viewBox="0 0 340 340"><rect width="340" height="340" fill="#0b141a"/><g fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.075"><path d="M30 40h40a10 10 0 0 1 10 10v20a10 10 0 0 1-10 10h-25l-12 10v-10h-3a10 10 0 0 1-10-10v-20a10 10 0 0 1 10-10z"/><circle cx="50" cy="60" r="2" fill="#fff"/><circle cx="60" cy="60" r="2" fill="#fff"/><path d="M140 50h25v18a10 10 0 0 1-10 10h-5a10 10 0 0 1-10-10z"/><path d="M165 54h6a5 5 0 0 1 0 10h-6"/><rect x="230" y="45" width="34" height="24" rx="4"/><circle cx="247" cy="57" r="6"/><path d="M242 45l2-5h6l2 5"/><path d="M30 150l45 15-20 8 10 15 5-10 18-5z"/><rect x="130" y="130" width="22" height="40" rx="4"/><line x1="138" y1="164" x2="144" y2="164"/><path d="M240 145a5 5 0 0 0-7 7l7 7 7-7a5 5 0 0 0-7-7z"/><path d="M275 130l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><rect x="40" y="240" width="24" height="18" rx="3"/><path d="M46 240v-8a6 6 0 0 1 12 0v8"/><circle cx="52" cy="249" r="2" fill="#fff"/><path d="M130 250a16 16 0 0 1 32 0v10h-6v-8h6a10 10 0 0 0-20 0v8h-6z"/><circle cx="245" cy="245" r="14"/><circle cx="240" cy="242" r="1.5" fill="#fff"/><circle cx="250" cy="242" r="1.5" fill="#fff"/><path d="M239 250a6 6 0 0 0 12 0"/><path d="M90 300l10-15 10 15-4-2v6h-12v-6z"/><path d="M190 310h20v-10h-20z"/><circle cx="196" cy="305" r="1.5" fill="#fff"/><circle cx="204" cy="305" r="1.5" fill="#fff"/></g></svg>');
+const SVG_DOODLE_CLASSIC = NEXCHAT_DOODLES_DARK_URI;
+const SVG_DOODLE_LIGHT = NEXCHAT_DOODLES_LIGHT_URI;
 
 const SVG_DOODLE_EMERALD = toSvgDataUri('<svg xmlns="http://www.w3.org/2000/svg" width="340" height="340" viewBox="0 0 340 340"><rect width="340" height="340" fill="#060c11"/><g fill="none" stroke="#00ff88" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.14"><rect x="25" y="35" width="46" height="30" rx="5"/><path d="M33 46l6 4-6 4"/><line x1="43" y1="54" x2="52" y2="54"/><path d="M140 40l16-6 16 6v14c0 10-16 18-16 18s-16-8-16-18z"/><path d="M235 55a16 16 0 0 1 24 0"/><path d="M240 60a9 9 0 0 1 14 0"/><circle cx="247" cy="65" r="1.5" fill="#00ff88"/><path d="M45 130l-12 18h10l-4 18 16-22h-10z"/><rect x="135" y="135" width="26" height="26" rx="4"/><rect x="140" y="140" width="16" height="16" fill="#00ff88" opacity="0.2"/><line x1="148" y1="130" x2="148" y2="135"/><line x1="148" y1="161" x2="148" y2="166"/><line x1="130" y1="148" x2="135" y2="148"/><line x1="161" y1="148" x2="166" y2="148"/><circle cx="240" cy="145" r="7"/><line x1="247" y1="145" x2="265" y2="145"/><line x1="257" y1="145" x2="257" y2="150"/><line x1="262" y1="145" x2="262" y2="148"/><path d="M35 245c0-6 4-10 10-10h14c6 0 10 4 10 10v10l-6 10h-6l-4-6-4 6h-6l-6-10z"/><circle cx="60" cy="245" r="1.5" fill="#00ff88"/><polygon points="148,230 166,240 148,250 130,240"/><polygon points="130,240 148,250 148,270 130,260"/><polygon points="166,240 148,250 148,270 166,260"/><path d="M235 250l5 5 10-10"/><path d="M243 250l5 5 10-10"/></g></svg>');
 
@@ -45,7 +57,7 @@ export const CLASSIC_PRESETS = [
   },
   {
     id: 'classic_encrypted_doodle',
-    name: 'Classic Encrypted Doodle',
+    name: 'NEXCHAT Doodles (Dark)',
     genre: 'doodles',
     category: 'Doodles & Solids',
     type: 'doodle',
@@ -53,7 +65,19 @@ export const CLASSIC_PRESETS = [
     thumbnailUrl: SVG_DOODLE_CLASSIC,
     previewBg: '#0b141a',
     accentColor: '#00a884',
-    description: 'Iconic authentic dark doodle wallpaper pattern.'
+    description: 'Signature NEXCHAT monoline dark doodle default wallpaper.'
+  },
+  {
+    id: 'nexchat_doodle_light',
+    name: 'NEXCHAT Doodles (Light)',
+    genre: 'doodles',
+    category: 'Doodles & Solids',
+    type: 'doodle',
+    url: SVG_DOODLE_LIGHT,
+    thumbnailUrl: SVG_DOODLE_LIGHT,
+    previewBg: '#efeae2',
+    accentColor: '#00a884',
+    description: 'Warm parchment NEXCHAT monoline doodle wallpaper.'
   },
   {
     id: 'cyber_emerald_doodle',
@@ -213,6 +237,7 @@ export function applyActiveWallpaper(wallpaperUrl, solidColor = null) {
 
     if (chatDetail) {
       chatDetail.classList.add('has-custom-wallpaper', 'chat-background');
+      chatDetail.removeAttribute('data-solid-wallpaper');
       chatDetail.style.setProperty('--chat-wallpaper', `url("${cleanUrl}")`);
       chatDetail.style.setProperty('--chat-wallpaper-size', bgSize);
       chatDetail.style.setProperty('--chat-wallpaper-repeat', bgRepeat);
@@ -265,6 +290,7 @@ export function applyActiveWallpaper(wallpaperUrl, solidColor = null) {
       chatDetail.style.backgroundColor = solidColor;
       chatDetail.classList.remove('has-custom-wallpaper');
       chatDetail.removeAttribute('data-wallpaper-type');
+      chatDetail.setAttribute('data-solid-wallpaper', 'true');
     }
     if (messagesArea) {
       messagesArea.classList.remove('has-custom-wallpaper');
@@ -282,6 +308,7 @@ export function applyActiveWallpaper(wallpaperUrl, solidColor = null) {
       chatDetail.style.background = '';
       chatDetail.classList.remove('has-custom-wallpaper');
       chatDetail.removeAttribute('data-wallpaper-type');
+      chatDetail.removeAttribute('data-solid-wallpaper');
     }
     if (messagesArea) {
       messagesArea.classList.remove('has-custom-wallpaper');

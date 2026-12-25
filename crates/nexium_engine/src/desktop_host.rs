@@ -3,11 +3,67 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::{crypto, journal, sticker_trie};
+use crate::{crypto, journal, power, sticker_trie};
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() || ab.is_empty() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for i in 0..ab.len() {
+        diff |= ab[i] ^ bb[i];
+    }
+    diff == 0
+}
+
+fn is_allowed_origin(origin: &str, port: u16) -> bool {
+    let o = origin.trim();
+    if o.is_empty() {
+        return false;
+    }
+    let local1 = format!("http://127.0.0.1:{}", port);
+    let local2 = format!("http://localhost:{}", port);
+    if o.eq_ignore_ascii_case(&local1)
+        || o.eq_ignore_ascii_case(&local2)
+        || o.eq_ignore_ascii_case("http://127.0.0.1")
+        || o.eq_ignore_ascii_case("http://localhost")
+        || o.eq_ignore_ascii_case("capacitor://localhost")
+        || o.eq_ignore_ascii_case("https://nexchat-drab.vercel.app")
+        || o.eq_ignore_ascii_case("https://nexchat-47326.web.app")
+        || o.eq_ignore_ascii_case("https://nexchat-47326.firebaseapp.com")
+    {
+        return true;
+    }
+    false
+}
+
+fn inject_token_meta(html_bytes: &[u8], token: &str) -> Vec<u8> {
+    let html = String::from_utf8_lossy(html_bytes);
+    let meta = format!("<meta name=\"nex-native-token\" content=\"{}\">", token);
+    if let Some(pos) = html.find("<head>") {
+        let mut out = String::with_capacity(html.len() + meta.len() + 8);
+        out.push_str(&html[..pos + 6]);
+        out.push_str(&meta);
+        out.push_str(&html[pos + 6..]);
+        return out.into_bytes();
+    }
+    if let Some(pos) = html.find("<HEAD>") {
+        let mut out = String::with_capacity(html.len() + meta.len() + 8);
+        out.push_str(&html[..pos + 6]);
+        out.push_str(&meta);
+        out.push_str(&html[pos + 6..]);
+        return out.into_bytes();
+    }
+    let mut out = meta.into_bytes();
+    out.extend_from_slice(html_bytes);
+    out
+}
 
 pub struct CpuHardwareSnapshot {
     pub arch: &'static str,
@@ -37,6 +93,7 @@ pub trait HostBridge: Send + Sync + 'static {
     fn set_foreground_boost(&self, active: bool) -> i32;
     fn trim_working_set(&self) -> bool;
     fn compute_waveform_peaks(&self, samples: &[f32], bar_count: usize) -> Vec<i32>;
+    fn query_power_status(&self) -> power::PowerStatusSnapshot;
     fn launch_app_window(&self, url: &str, vault_dir: &str);
 }
 
@@ -130,12 +187,64 @@ pub fn json_escape(s: &str) -> String {
     out
 }
 
+fn find_top_level_key(body: &str, key: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let needle = key.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut escape = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth -= 1;
+                i += 1;
+            }
+            b'"' => {
+                if depth == 1 {
+                    let start = i + 1;
+                    let end = start + needle.len();
+                    if end < bytes.len()
+                        && &bytes[start..end] == needle
+                        && bytes[end] == b'"'
+                    {
+                        let mut j = end + 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b':' {
+                            return Some(j + 1);
+                        }
+                    }
+                }
+                in_str = true;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 pub fn extract_json_str(body: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\"", key);
-    let idx = body.find(&needle)?;
-    let rest = &body[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    let val_start = find_top_level_key(body, key)?;
+    let after = body[val_start..].trim_start();
     if !after.starts_with('"') {
         return None;
     }
@@ -154,6 +263,16 @@ pub fn extract_json_str(body: &str, key: &str) -> Option<String> {
                     '"' => out.push('"'),
                     '\\' => out.push('\\'),
                     '/' => out.push('/'),
+                    'u' => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if hex.len() == 4 {
+                            if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                                if let Some(ch) = char::from_u32(code) {
+                                    out.push(ch);
+                                }
+                            }
+                        }
+                    }
                     other => out.push(other),
                 }
             }
@@ -165,11 +284,8 @@ pub fn extract_json_str(body: &str, key: &str) -> Option<String> {
 }
 
 pub fn extract_json_i64(body: &str, key: &str) -> Option<i64> {
-    let needle = format!("\"{}\"", key);
-    let idx = body.find(&needle)?;
-    let rest = &body[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    let val_start = find_top_level_key(body, key)?;
+    let after = body[val_start..].trim_start();
     let digits: String = after
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '-')
@@ -178,11 +294,8 @@ pub fn extract_json_i64(body: &str, key: &str) -> Option<i64> {
 }
 
 pub fn extract_json_bool(body: &str, key: &str) -> Option<bool> {
-    let needle = format!("\"{}\"", key);
-    let idx = body.find(&needle)?;
-    let rest = &body[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    let val_start = find_top_level_key(body, key)?;
+    let after = body[val_start..].trim_start();
     if after.starts_with("true") {
         Some(true)
     } else if after.starts_with("false") {
@@ -193,11 +306,8 @@ pub fn extract_json_bool(body: &str, key: &str) -> Option<bool> {
 }
 
 pub fn extract_json_f32_array(body: &str, key: &str) -> Vec<f32> {
-    let needle = format!("\"{}\"", key);
-    let Some(idx) = body.find(&needle) else { return Vec::new(); };
-    let rest = &body[idx + needle.len()..];
-    let Some(colon) = rest.find(':') else { return Vec::new(); };
-    let after = rest[colon + 1..].trim_start();
+    let Some(val_start) = find_top_level_key(body, key) else { return Vec::new(); };
+    let after = body[val_start..].trim_start();
     let Some(start) = after.find('[') else { return Vec::new(); };
     let Some(end) = after[start..].find(']') else { return Vec::new(); };
     let inner = &after[start + 1..start + end];
@@ -208,12 +318,27 @@ pub fn extract_json_f32_array(body: &str, key: &str) -> Vec<f32> {
         .collect()
 }
 
-fn send_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+fn send_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    cors_origin: Option<&str>,
+) {
+    let cors_hdr = if let Some(origin) = cors_origin {
+        format!(
+            "Access-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Nex-Native-Token\r\nVary: Origin\r\n",
+            origin
+        )
+    } else {
+        "Vary: Origin\r\n".to_string()
+    };
     let hdr = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}X-Content-Type-Options: nosniff\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
         status,
         content_type,
-        body.len()
+        body.len(),
+        cors_hdr
     );
     let _ = stream.write_all(hdr.as_bytes());
     let _ = stream.write_all(body);
@@ -224,6 +349,8 @@ pub fn handle_native_api(
     path: &str,
     body: &str,
     vault_dir: &str,
+    cached_sse2: bool,
+    cached_neon: bool,
 ) -> (&'static str, String) {
     match path {
         "/__nex_native/capabilities" => {
@@ -282,6 +409,19 @@ pub fn handle_native_api(
             let purged = journal::purge_expired(vault_dir);
             ("200 OK", format!("{{\"trimmed\":{},\"purged\":{}}}", trimmed, purged))
         }
+        "/__nex_native/power-status" => {
+            let snap = bridge.query_power_status();
+            let decision = power::evaluate_and_maintain(
+                vault_dir,
+                snap.charging,
+                snap.battery_pct,
+                snap.temp_deci_c,
+            );
+            if decision.allow_maintenance {
+                let _ = bridge.trim_working_set();
+            }
+            ("200 OK", power::policy_to_json(&decision, snap.source))
+        }
         "/__nex_native/sha256" => {
             let input = extract_json_str(body, "input").unwrap_or_default();
             let hash = crypto::hex_encode(&crypto::sha256_bytes(input.as_bytes()));
@@ -335,7 +475,6 @@ pub fn handle_native_api(
             ("200 OK", format!("{{\"wiped\":{}}}", wiped))
         }
         "/__nex_native/waveform-peaks" => {
-            let cpu = bridge.query_cpu_profile();
             let samples = extract_json_f32_array(body, "samples");
             let bars_n = extract_json_i64(body, "barCount").unwrap_or(40) as usize;
             let bars = bridge.compute_waveform_peaks(&samples, bars_n);
@@ -345,8 +484,8 @@ pub fn handle_native_api(
                 format!(
                     "{{\"bars\":[{}],\"sse2Enabled\":{},\"neonEnabled\":{}}}",
                     list.join(","),
-                    cpu.sse2,
-                    cpu.neon
+                    cached_sse2,
+                    cached_neon
                 ),
             )
         }
@@ -361,6 +500,25 @@ pub fn handle_native_api(
             let score = extract_json_i64(body, "recentScore").unwrap_or(0).max(0) as u32;
             sticker_trie::with_global_trie(|t| t.insert(&id, &tags, is_fav, score));
             ("200 OK", "{\"ok\":true}".to_string())
+        }
+        "/__nex_native/sticker-trie/insert-batch" => {
+            let tsv = extract_json_str(body, "tsv").unwrap_or_default();
+            let mut inserted = 0usize;
+            sticker_trie::with_global_trie(|t| {
+                for line in tsv.lines() {
+                    let mut cols = line.splitn(4, '\t');
+                    let id = cols.next().unwrap_or("").trim();
+                    if id.is_empty() {
+                        continue;
+                    }
+                    let is_fav = cols.next().unwrap_or("0") == "1";
+                    let score = cols.next().unwrap_or("0").parse::<u32>().unwrap_or(0);
+                    let tags = cols.next().unwrap_or("");
+                    t.insert(id, tags, is_fav, score);
+                    inserted += 1;
+                }
+            });
+            ("200 OK", format!("{{\"ok\":true,\"inserted\":{}}}", inserted))
         }
         "/__nex_native/sticker-trie/query" => {
             let prefix = extract_json_str(body, "prefix").unwrap_or_default();
@@ -377,7 +535,16 @@ pub fn handle_native_api(
     }
 }
 
-fn handle_client(mut stream: TcpStream, bridge: &dyn HostBridge, dist_dir: &Path, vault_dir: &str) {
+fn handle_client(
+    mut stream: TcpStream,
+    bridge: &dyn HostBridge,
+    dist_dir: &Path,
+    vault_dir: &str,
+    native_token: &str,
+    bound_port: u16,
+    cached_sse2: bool,
+    cached_neon: bool,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let mut buf = Vec::with_capacity(8192);
     let mut tmp = [0u8; 4096];
@@ -408,18 +575,32 @@ fn handle_client(mut stream: TcpStream, bridge: &dyn HostBridge, dist_dir: &Path
     let full_url = parts.next().unwrap_or("/");
     let path_only = full_url.split('?').next().unwrap_or("/");
 
-    if method == "OPTIONS" {
-        send_response(&mut stream, "204 No Content", "text/plain", b"");
-        return;
-    }
-
     let mut content_len = 0usize;
+    let mut req_origin: Option<String> = None;
+    let mut req_token: Option<String> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             if k.eq_ignore_ascii_case("Content-Length") {
                 content_len = v.trim().parse::<usize>().unwrap_or(0).min(1024 * 1024);
+            } else if k.eq_ignore_ascii_case("Origin") {
+                req_origin = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("X-Nex-Native-Token") {
+                req_token = Some(v.trim().to_string());
             }
         }
+    }
+
+    let allowed_origin = req_origin
+        .as_deref()
+        .filter(|o| is_allowed_origin(o, bound_port));
+
+    if method == "OPTIONS" {
+        if req_origin.is_some() && allowed_origin.is_none() {
+            send_response(&mut stream, "403 Forbidden", "text/plain", b"CORS Forbidden", None);
+            return;
+        }
+        send_response(&mut stream, "204 No Content", "text/plain", b"", allowed_origin);
+        return;
     }
 
     let mut body_bytes = buf[hdr_end..].to_vec();
@@ -432,14 +613,48 @@ fn handle_client(mut stream: TcpStream, bridge: &dyn HostBridge, dist_dir: &Path
     }
 
     if path_only.starts_with("/__nex_native/") {
+        if req_origin.is_some() && allowed_origin.is_none() {
+            send_response(
+                &mut stream,
+                "403 Forbidden",
+                "application/json; charset=utf-8",
+                b"{\"error\":\"Disallowed origin\"}",
+                None,
+            );
+            return;
+        }
+        let provided = req_token.as_deref().unwrap_or("");
+        if !ct_eq(provided, native_token) {
+            send_response(
+                &mut stream,
+                "401 Unauthorized",
+                "application/json; charset=utf-8",
+                b"{\"error\":\"Missing or invalid X-Nex-Native-Token\"}",
+                allowed_origin,
+            );
+            return;
+        }
         let body_str = String::from_utf8_lossy(&body_bytes);
-        let (status, resp_json) = handle_native_api(bridge, path_only, &body_str, vault_dir);
-        send_response(&mut stream, status, "application/json; charset=utf-8", resp_json.as_bytes());
+        let (status, resp_json) = handle_native_api(
+            bridge,
+            path_only,
+            &body_str,
+            vault_dir,
+            cached_sse2,
+            cached_neon,
+        );
+        send_response(
+            &mut stream,
+            status,
+            "application/json; charset=utf-8",
+            resp_json.as_bytes(),
+            allowed_origin,
+        );
         return;
     }
 
     let Some(rel) = sanitize_rel_path(path_only) else {
-        send_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden");
+        send_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", allowed_origin);
         return;
     };
 
@@ -456,10 +671,16 @@ fn handle_client(mut stream: TcpStream, bridge: &dyn HostBridge, dist_dir: &Path
 
     match fs::read(&target) {
         Ok(bytes) => {
-            send_response(&mut stream, "200 OK", mime_for_path(&target), &bytes);
+            let mime = mime_for_path(&target);
+            let payload = if mime.starts_with("text/html") {
+                inject_token_meta(&bytes, native_token)
+            } else {
+                bytes
+            };
+            send_response(&mut stream, "200 OK", mime, &payload, allowed_origin);
         }
         Err(_) => {
-            send_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
+            send_response(&mut stream, "404 Not Found", "text/plain", b"Not Found", allowed_origin);
         }
     }
 }
@@ -498,6 +719,12 @@ pub fn run_audit(bridge: &dyn HostBridge, vault_dir: &str) -> i32 {
     println!("{}_SIMD_PEAKS={:?}", tag, bars);
     println!("{}_RUST_AEAD_OK={}", tag, opened == "NEXCHAT-DESKTOP-AUDIT");
     println!("{}_TRIE_SMI={:?}", tag, hits);
+    let pwr = bridge.query_power_status();
+    let pwr_decision = power::evaluate_and_maintain(vault_dir, pwr.charging, pwr.battery_pct, pwr.temp_deci_c);
+    println!(
+        "{}_POWER_POLICY={{charging:{},pct:{},cool:{},maint:{},fps:{},src:{}}}",
+        tag, pwr_decision.charging, pwr_decision.battery_pct, pwr_decision.cool_charge_mode, pwr_decision.allow_maintenance, pwr_decision.recommended_fps_cap, pwr.source
+    );
     println!("{}_VAULT_PURGED={}", tag, journal::purge_expired(vault_dir));
     0
 }
@@ -507,11 +734,14 @@ pub fn run_cli_host<B: HostBridge>(bridge: Arc<B>, default_port: u16) -> ! {
     let vault_dir = bridge.vault_dir();
     journal::init(&vault_dir);
     journal::purge_expired(&vault_dir);
-    bridge.set_foreground_boost(true);
 
     if args.iter().any(|a| a == "--audit" || a == "--diagnose") {
         std::process::exit(run_audit(bridge.as_ref(), &vault_dir));
     }
+
+    bridge.set_foreground_boost(true);
+    let initial_cpu = bridge.query_cpu_profile();
+    let native_token = crypto::hex_encode(&crypto::random_bytes_32());
 
     let explicit_dist = args
         .iter()
@@ -555,11 +785,39 @@ pub fn run_cli_host<B: HostBridge>(bridge: Arc<B>, default_port: u16) -> ! {
 
     let dist_arc = Arc::new(dist_dir);
     let vault_arc = Arc::new(vault_dir);
-    for stream in listener.incoming().flatten() {
+    let token_arc = Arc::new(native_token);
+    let (tx, rx) = mpsc::sync_channel::<TcpStream>(128);
+    let rx_shared = Arc::new(Mutex::new(rx));
+
+    for _ in 0..6 {
         let b = Arc::clone(&bridge);
         let d = Arc::clone(&dist_arc);
         let v = Arc::clone(&vault_arc);
-        thread::spawn(move || handle_client(stream, b.as_ref(), &d, &v));
+        let t = Arc::clone(&token_arc);
+        let r_arc = Arc::clone(&rx_shared);
+        let sse2_flag = initial_cpu.sse2;
+        let neon_flag = initial_cpu.neon;
+        thread::spawn(move || loop {
+            let stream = {
+                let guard = r_arc.lock().unwrap_or_else(|e| e.into_inner());
+                guard.recv()
+            };
+            let Ok(stream) = stream else { break; };
+            handle_client(
+                stream,
+                b.as_ref(),
+                &d,
+                &v,
+                &t,
+                bound_port,
+                sse2_flag,
+                neon_flag,
+            );
+        });
+    }
+
+    for stream in listener.incoming().flatten() {
+        let _ = tx.try_send(stream);
     }
     std::process::exit(0);
 }

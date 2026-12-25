@@ -139,3 +139,17 @@ void nex_ios_compute_waveform_peaks(
         out_bars[b] = (int32_t)(peak * 88.0f + 12.0f);
     }
 }
+
+int32_t nex_ios_evaluate_power_policy_flags(int32_t charging, int32_t battery_pct, int32_t thermal_state) {
+    /* bit 0: charging, bit 1: coolChargeMode, bit 2: allowMaintenance */
+    int32_t flags = charging ? 1 : 0;
+    int32_t warm_or_hot = (thermal_state >= 2) ? 1 : 0;
+    int32_t low_batt = (battery_pct >= 0 && battery_pct <= 20) ? 1 : 0;
+    if ((charging && warm_or_hot) || (!charging && low_batt)) {
+        flags |= 2;
+    }
+    if (charging && (battery_pct < 0 || battery_pct >= 25) && thermal_state <= 1) {
+        flags |= 4;
+    }
+    return flags;
+}

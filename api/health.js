@@ -1,5 +1,5 @@
 import { checkHealth } from '../lib/translator.js';
-import { applySecurityHeaders, handleCors, getClientIp } from './_security.js';
+import { applySecurityHeaders, handleCors, getClientIp, authenticateRequest } from './_security.js';
 import handleRegisterGuardRequest from './_register-guard.js';
 import { createRequire } from 'module';
 
@@ -95,8 +95,12 @@ export default async function handler(req, res) {
     });
   }
 
-  // 3. Email Alert & Dispatcher Gateway Health
+  // 3. Email Alert & Dispatcher Gateway Health (auth-gated)
   if (isEmail) {
+    const { authenticated } = await authenticateRequest(req);
+    if (!authenticated) {
+      return res.status(401).json({ error: 'Unauthorized', code: 'AUTH_REQUIRED' });
+    }
     const summary = getEmailerHealthSummary();
     return res.status(200).json({
       configured: summary.configured,

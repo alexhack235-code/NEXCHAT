@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use nexium_engine::desktop_host::{run_cli_host, CpuHardwareSnapshot, HostBridge};
+use nexium_engine::power::PowerStatusSnapshot;
 
 struct WindowsHostBridge;
 
@@ -53,6 +54,10 @@ impl HostBridge for WindowsHostBridge {
         win32_cpu::compute_waveform_peaks_sse2(samples, bar_count)
     }
 
+    fn query_power_status(&self) -> PowerStatusSnapshot {
+        win32_cpu::query_power_status()
+    }
+
     fn launch_app_window(&self, url: &str, vault_dir: &str) {
         if let Some(browser) = win32_cpu::find_edge_browser_exe() {
             let profile_dir = PathBuf::from(vault_dir).join("webview_profile");
@@ -62,7 +67,9 @@ impl HostBridge for WindowsHostBridge {
                 .arg(format!("--user-data-dir={}", profile_dir.display()))
                 .arg("--no-first-run")
                 .arg("--disable-background-networking");
-            let _ = cmd.spawn();
+            if let Ok(child) = cmd.spawn() {
+                win32_cpu::register_webview_child_pid(child.id());
+            }
         }
     }
 }

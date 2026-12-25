@@ -22,12 +22,16 @@ service cloud.firestore {
     }
     function isSuperAdmin() {
       return isAuthenticated() && (
-        (request.auth.token.email_verified == true &&
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email is string &&
          request.auth.token.email in ['demonalexander526@gmail.com', 'alexhack235@gmail.com', 'alexandergamedeveloper74@gmail.com']) ||
-        request.auth.token.admin == true ||
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
         request.auth.uid in ['demonalexander526', 'alexhack235', 'ZhvqSK7NNtQUP1sqszYfo1kzXSb2'] ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin'])
       );
     }
@@ -729,8 +733,13 @@ service cloud.firestore {
           'id', 'trackName', 'artistName', 'collectionName', 'previewUrl', 'artworkUrl',
           'durationSec', 'startSec', 'endSec', 'clipDuration', 'syncWithVideo', 'volume'
         ]) &&
+        (!('id' in m) || m.id == null || m.id is number || (m.id is string && m.id.size() <= 128)) &&
         isOptionalMapStr(m, 'trackName', 200) && isOptionalMapStr(m, 'artistName', 200) &&
-        isOptionalMapStr(m, 'previewUrl', 4096) && isOptionalMapStr(m, 'artworkUrl', 4096)
+        isOptionalMapStr(m, 'collectionName', 200) && isOptionalMapStr(m, 'previewUrl', 4096) &&
+        isOptionalMapStr(m, 'artworkUrl', 4096) && isOptionalMapNum(m, 'durationSec', 86400) &&
+        isOptionalMapNum(m, 'startSec', 86400) && isOptionalMapNum(m, 'endSec', 86400) &&
+        isOptionalMapNum(m, 'clipDuration', 86400) && isOptionalMapNum(m, 'volume', 2) &&
+        (!('syncWithVideo' in m) || m.syncWithVideo == null || m.syncWithVideo is bool)
       );
     }
     function isValidStatusPoll(p) {
@@ -854,6 +863,7 @@ service cloud.firestore {
         isValidStatusPoll(nextP) &&
         field in resource.data && prevP is map &&
         (!('status' in prevP) || prevP.status != 'closed') &&
+        (!('status' in prevP) || ('status' in nextP && nextP.status == prevP.status)) &&
         (!('pollId' in prevP) || ('pollId' in nextP && nextP.pollId == prevP.pollId)) &&
         (!('question' in prevP) || ('question' in nextP && nextP.question == prevP.question)) &&
         (!('title' in prevP) || ('title' in nextP && nextP.title == prevP.title)) &&
@@ -980,75 +990,6 @@ service cloud.firestore {
              (!('timestamp' in d) || isValidTimestampOrNumber(d.timestamp)) &&
              (!('updatedAt' in d) || isValidTimestampOrNumber(d.updatedAt));
     }
-    function isValidReel(data) {
-      return data.keys().hasOnly([
-        'videoUrl', 'thumbnailUrl', 'rawBlobUrl', 'pathname', 'vault', 'vaultIndex',
-        'access', 'duration', 'qualityMode', 'caption', 'sound', 'audioUrl',
-        'authorId', 'authorUid', 'userId', 'authorName', 'authorPic', 'authorPhoto', 'authorAvatar', 'username',
-        'publishingIdentity', 'c2paManifest', 'syntheticMetrics', 'provenanceStatus',
-        'isAuthentic', 'authenticityScore', 'likes', 'likesCount', 'commentsCount',
-        'sharesCount', 'views', 'viewsCount', 'poll', 'hasBounty', 'bountyAmount',
-        'tokensTipped', 'country', 'status', 'tags', 'category', 'musicTrack',
-        'createdAt', 'updatedAt'
-      ]) &&
-      (
-        ('authorId' in data && data.authorId == request.auth.uid) ||
-        ('authorUid' in data && data.authorUid == request.auth.uid) ||
-        ('userId' in data && data.userId == request.auth.uid)
-      ) &&
-      (!('authorId' in data) || data.authorId == null || data.authorId == request.auth.uid) &&
-      (!('authorUid' in data) || data.authorUid == null || data.authorUid == request.auth.uid) &&
-      (!('userId' in data) || data.userId == null || data.userId == request.auth.uid) &&
-      optStr('caption', 2000) &&
-      optStr('authorName', 100) &&
-      optStr('username', 100) &&
-      optStr('sound', 200) &&
-      optStr('country', 20) &&
-      optStr('access', 50) &&
-      optStr('qualityMode', 50) &&
-      optStr('vault', 100) &&
-      optStr('pathname', 500) &&
-      optStr('status', 50) &&
-      optStr('category', 100) &&
-      isValidOptionalUrl('videoUrl') &&
-      isValidOptionalUrl('thumbnailUrl') &&
-      isValidOptionalUrl('rawBlobUrl') &&
-      isValidOptionalUrl('audioUrl') &&
-      isValidOptionalUrl('authorPic') &&
-      isValidOptionalUrl('authorPhoto') &&
-      isValidOptionalUrl('authorAvatar') &&
-      isValidOptionalList('likes', 10000) &&
-      isValidOptionalList('tags', 50) &&
-      (!('vaultIndex' in data) || data.vaultIndex == null || (data.vaultIndex is number && data.vaultIndex >= 0)) &&
-      (!('duration' in data) || data.duration == null || (data.duration is number && data.duration >= 0 && data.duration <= 86400)) &&
-      (!('likesCount' in data) || data.likesCount == null || (data.likesCount is number && data.likesCount >= 0)) &&
-      (!('commentsCount' in data) || data.commentsCount == null || (data.commentsCount is number && data.commentsCount >= 0)) &&
-      (!('sharesCount' in data) || data.sharesCount == null || (data.sharesCount is number && data.sharesCount >= 0)) &&
-      (!('views' in data) || data.views == null || (data.views is number && data.views >= 0)) &&
-      (!('viewsCount' in data) || data.viewsCount == null || (data.viewsCount is number && data.viewsCount >= 0)) &&
-      (!('tokensTipped' in data) || data.tokensTipped == null || (data.tokensTipped is number && data.tokensTipped >= 0)) &&
-      (!('bountyAmount' in data) || data.bountyAmount == null || (data.bountyAmount is number && data.bountyAmount >= 0)) &&
-      (!('hasBounty' in data) || data.hasBounty == null || data.hasBounty is bool) &&
-      optStr('provenanceStatus', 100) &&
-      (!('isAuthentic' in data) || data.isAuthentic == null || data.isAuthentic is bool) &&
-      (!('authenticityScore' in data) || data.authenticityScore == null || (data.authenticityScore is number && data.authenticityScore >= 0 && data.authenticityScore <= 100)) &&
-      (!('publishingIdentity' in data) || data.publishingIdentity == null || (data.publishingIdentity is map && data.publishingIdentity.size() <= 20) || (data.publishingIdentity is string && data.publishingIdentity.size() <= 200)) &&
-      (!('c2paManifest' in data) || data.c2paManifest == null || (data.c2paManifest is map && data.c2paManifest.size() <= 30) || (data.c2paManifest is string && data.c2paManifest.size() <= 100000)) &&
-      (!('syntheticMetrics' in data) || data.syntheticMetrics == null || (data.syntheticMetrics is map && data.syntheticMetrics.size() <= 30)) &&
-      (!('musicTrack' in data) || isValidStatusMusicTrack(data.musicTrack)) &&
-      (!('poll' in data) || isValidStatusPoll(data.poll)) &&
-      (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
-      (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
-    }
-    function isValidReelCreateBounds(data) {
-      return optEmptyList('likes') &&
-             optZeroNum('likesCount') &&
-             optZeroNum('commentsCount') &&
-             optZeroNum('sharesCount') &&
-             optZeroNum('tokensTipped') &&
-             (!('views' in data) || data.views == null || (data.views is number && data.views >= 0 && data.views <= 1)) &&
-             (!('viewsCount' in data) || data.viewsCount == null || (data.viewsCount is number && data.viewsCount >= 0 && data.viewsCount <= 1));
-    }
     function isValidGlobalDropLocation(loc) {
       return loc == null ||
              (loc is string && loc.size() <= 200) ||
@@ -1056,8 +997,13 @@ service cloud.firestore {
                loc is map &&
                loc.size() <= 10 &&
                loc.keys().hasOnly(['city', 'country', 'countryCode', 'label', 'lat', 'lng', 'timestamp']) &&
+               isOptionalMapStr(loc, 'city', 120) &&
+               isOptionalMapStr(loc, 'country', 120) &&
+               isOptionalMapStr(loc, 'countryCode', 16) &&
+               isOptionalMapStr(loc, 'label', 200) &&
                (!('lat' in loc) || loc.lat == null || (loc.lat is number && loc.lat >= -90 && loc.lat <= 90)) &&
-               (!('lng' in loc) || loc.lng == null || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180))
+               (!('lng' in loc) || loc.lng == null || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180)) &&
+               (!('timestamp' in loc) || isValidTimestampOrNumber(loc.timestamp))
              );
     }
     function isValidGlobalDropMediaItem(item) {
@@ -1068,7 +1014,13 @@ service cloud.firestore {
             item.size() <= 8 &&
             item.keys().hasOnly(['url', 'downloadUrl', 'type', 'name', 'alt', 'width', 'height', 'duration']) &&
             (!('url' in item) || isValidStatusMedia(item.url)) &&
-            (!('downloadUrl' in item) || isValidStatusMedia(item.downloadUrl))
+            (!('downloadUrl' in item) || isValidStatusMedia(item.downloadUrl)) &&
+            isOptionalMapStr(item, 'type', 32) &&
+            isOptionalMapStr(item, 'name', 255) &&
+            isOptionalMapStr(item, 'alt', 500) &&
+            isOptionalMapNum(item, 'width', 20000) &&
+            isOptionalMapNum(item, 'height', 20000) &&
+            isOptionalMapNum(item, 'duration', 86400)
           );
     }
     function isValidGlobalDropMediaItems(field, maxSize) {
@@ -1095,10 +1047,19 @@ service cloud.firestore {
           'id', 'dropId', 'authorId', 'userId', 'authorName', 'authorHandle',
           'authorPhoto', 'content', 'text', 'mediaType', 'mediaUrls', 'createdAt', 'createdAtMs'
         ]) &&
+        isOptionalMapStr(q, 'id', 128) &&
+        isOptionalMapStr(q, 'dropId', 128) &&
+        isOptionalMapStr(q, 'authorId', 128) &&
+        isOptionalMapStr(q, 'userId', 128) &&
+        isOptionalMapStr(q, 'authorName', 100) &&
+        isOptionalMapStr(q, 'authorHandle', 100) &&
         (!('authorPhoto' in q) || isValidStatusAvatar(q.authorPhoto)) &&
         isOptionalMapStr(q, 'content', 5000) &&
         isOptionalMapStr(q, 'text', 5000) &&
-        (!('mediaUrls' in q) || q.mediaUrls == null || isValidList(q.mediaUrls, 20))
+        isOptionalMapStr(q, 'mediaType', 50) &&
+        (!('mediaUrls' in q) || q.mediaUrls == null || isValidList(q.mediaUrls, 20)) &&
+        (!('createdAt' in q) || isValidTimestampOrNumber(q.createdAt)) &&
+        (!('createdAtMs' in q) || q.createdAtMs == null || (q.createdAtMs is number && q.createdAtMs >= 0))
       );
     }
     function isValidGlobalDrop(data) {
@@ -1268,6 +1229,8 @@ service cloud.firestore {
         'createdAt', 'updatedAt', 'expiresAt'
       ]) &&
       ('sellerUID' in data && data.sellerUID == request.auth.uid) &&
+      optStr('title', 150) &&
+      optStr('productName', 150) &&
       (
         validStringLength('title', 1, 150) ||
         validStringLength('productName', 1, 150)
@@ -1561,41 +1524,18 @@ service cloud.firestore {
         (affected.hasOnly(['approvedChatUsers']) && isSelfListToggle(resource.data, request.resource.data, 'approvedChatUsers', 1000))
       );
     }
-    function isValidReelCommentUpdate() {
-      let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return isAuthenticated() && (
-        (
-          (
-            ('authorId' in resource.data && resource.data.authorId == request.auth.uid) ||
-            ('userId' in resource.data && resource.data.userId == request.auth.uid)
-          ) &&
-          (!('authorId' in resource.data) || resource.data.authorId == null || resource.data.authorId == request.auth.uid) &&
-          (!('userId' in resource.data) || resource.data.userId == null || resource.data.userId == request.auth.uid) &&
-          hasOnlyAllowedFields(['authorId', 'userId', 'authorName', 'authorPic', 'text', 'likes', 'likesCount', 'likedBy', 'createdAt', 'updatedAt']) &&
-          areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt']) &&
-          validStringLength('text', 1, 1000) &&
-          optStr('authorName', 100) &&
-          isValidOptionalUrl('authorPic') &&
-          (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt))
-        ) ||
-        (
-          areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt', 'text', 'authorName', 'authorPic']) &&
-          affected.hasOnly(['likes', 'likesCount', 'likedBy']) &&
-          (!affected.hasAny(['likedBy']) || isSelfListToggle(resource.data, request.resource.data, 'likedBy', 10000)) &&
-          isStatusCounterPlusMinusOne('likesCount', affected) &&
-          (!affected.hasAny(['likes']) ||
-           isStatusCounterPlusMinusOne('likes', affected) ||
-           isSelfListToggle(resource.data, request.resource.data, 'likes', 10000))
-        )
-      );
-    }
     match /users/{uid} {
       allow read: if isAuthenticated();
       allow create: if isOwner(uid) &&
                        isValidUserCreate(request.resource.data) &&
-                       'ipHash' in request.resource.data &&
-                       isHex64(request.resource.data.ipHash) &&
-                       isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash);
+                       (
+                         !('ipHash' in request.resource.data) ||
+                         request.resource.data.ipHash == null ||
+                         (
+                           isHex64(request.resource.data.ipHash) &&
+                           isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash)
+                         )
+                       );
       allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
                        isValidUserPeerToggleUpdate(uid);
       match /{devColl}/{deviceId} {
@@ -2088,11 +2028,48 @@ service cloud.firestore {
       function isMoodOwner(data) {
         return isAuthenticated() && data != null && 'userId' in data && data.userId == request.auth.uid;
       }
+      function isValidVibeReplyMapItem(entry) {
+        return entry is map &&
+               entry.size() <= 10 &&
+               entry.keys().hasOnly([
+                 'id', 'userId', 'username', 'profilePic', 'audioUrl',
+                 'palette', 'durationSec', 'createdAtMs'
+               ]) &&
+               'userId' in entry &&
+               entry.userId == request.auth.uid &&
+               isOptionalMapStr(entry, 'id', 128) &&
+               isOptionalMapStr(entry, 'username', 100) &&
+               (!('profilePic' in entry) || isValidStatusAvatar(entry.profilePic)) &&
+               (!('audioUrl' in entry) || entry.audioUrl == null || entry.audioUrl == '' || isValidUrl(entry.audioUrl)) &&
+               isOptionalMapStr(entry, 'palette', 64) &&
+               isOptionalMapNum(entry, 'durationSec', 300) &&
+               (!('createdAtMs' in entry) || entry.createdAtMs == null || (entry.createdAtMs is number && entry.createdAtMs >= 0));
+      }
+      function isValidStatusMoodVibeReplyUpdate() {
+        let nextReplies = request.resource.data.vibeReplies;
+        return 'vibeReplies' in request.resource.data &&
+               nextReplies is list &&
+               nextReplies.size() >= 1 &&
+               nextReplies.size() <= 100 &&
+               (
+                 (
+                   'vibeReplies' in resource.data &&
+                   resource.data.vibeReplies is list &&
+                   nextReplies.size() == resource.data.vibeReplies.size() + 1 &&
+                   (resource.data.vibeReplies.size() == 0 || nextReplies[0:resource.data.vibeReplies.size()] == resource.data.vibeReplies)
+                 ) ||
+                 (
+                   (!('vibeReplies' in resource.data) || resource.data.vibeReplies == null) &&
+                   nextReplies.size() == 1
+                 )
+               ) &&
+               isValidVibeReplyMapItem(nextReplies[nextReplies.size() - 1]);
+      }
       function isValidMoodCreate(data) {
         return data.keys().hasOnly([
                  'statusId', 'id', 'userId', 'username', 'profilePic', 'audioUrl',
                  'durationSec', 'palette', 'particleStyle', 'caption', 'moodTimeline',
-                 'vibeReplies', 'avgF0', 'peakRms', 'createdAtMs', 'expiresAtMs', 'createdAt'
+                 'vibeReplies', 'avgF0', 'peakRms', 'createdAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
                ]) &&
                data.keys().hasAll(['userId', 'audioUrl', 'palette', 'createdAtMs', 'expiresAtMs']) &&
                data.userId == request.auth.uid &&
@@ -2100,73 +2077,40 @@ service cloud.firestore {
                (!('id' in data) || (data.id is string && data.id == statusId)) &&
                data.audioUrl is string && isValidUrl(data.audioUrl) &&
                data.palette in ['hype', 'chill', 'electric', 'warm'] &&
-               (!('particleStyle' in data) || data.particleStyle in ['aurora', 'fireflies', 'glitch-shards']) &&
+               (!('particleStyle' in data) || data.particleStyle == null || data.particleStyle in ['aurora', 'fireflies', 'glitch-shards']) &&
                (!('username' in data) || data.username == null || (data.username is string && data.username.size() <= 100)) &&
                (!('profilePic' in data) || isValidStatusAvatar(data.profilePic)) &&
                (!('caption' in data) || data.caption == null || (data.caption is string && data.caption.size() <= 300)) &&
                (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 60)) &&
                (!('moodTimeline' in data) || (data.moodTimeline is list && data.moodTimeline.size() <= 60)) &&
-               (!('vibeReplies' in data) || (data.vibeReplies is list && data.vibeReplies.size() <= 50)) &&
+               (!('vibeReplies' in data) || (data.vibeReplies is list && data.vibeReplies.size() <= 100)) &&
                (!('avgF0' in data) || (data.avgF0 is number && data.avgF0 >= 0 && data.avgF0 <= 5000)) &&
                (!('peakRms' in data) || (data.peakRms is number && data.peakRms >= 0 && data.peakRms <= 10)) &&
                data.createdAtMs is int &&
                data.expiresAtMs is int &&
                data.expiresAtMs > data.createdAtMs &&
-               (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
+               (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)) &&
+               (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
       }
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() && (
         (
-          (resource == null || (isMoodOwner(resource.data) && areImmutableFieldsUnchanged(['statusId', 'id', 'userId', 'createdAt', 'createdAtMs']))) &&
+          (
+            (resource == null && (!('vibeReplies' in request.resource.data) || request.resource.data.vibeReplies == null || request.resource.data.vibeReplies.size() == 0)) ||
+            (resource != null && isMoodOwner(resource.data) && areImmutableFieldsUnchanged(['statusId', 'id', 'userId', 'createdAt', 'createdAtMs', 'vibeReplies']))
+          ) &&
           isValidMoodCreate(request.resource.data)
         ) ||
         (
           resource != null &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vibeReplies']) &&
-          request.resource.data.vibeReplies is list &&
-          request.resource.data.vibeReplies.size() <= 50 &&
-          (!('vibeReplies' in resource.data) || resource.data.vibeReplies == null ||
-           (resource.data.vibeReplies is list && request.resource.data.vibeReplies.size() >= resource.data.vibeReplies.size()))
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vibeReplies', 'updatedAt']) &&
+          (!('updatedAt' in request.resource.data) || isValidTimestampOrNumber(request.resource.data.updatedAt)) &&
+          isValidStatusMoodVibeReplyUpdate()
         )
       );
       allow delete: if isMoodOwner(resource.data);
     }
     match /reels/{reelId} {
-      function isReelOwner(data) {
-        return isAuthenticated() && data != null &&
-               (
-                 ('authorId' in data && data.authorId == request.auth.uid) ||
-                 ('authorUid' in data && data.authorUid == request.auth.uid) ||
-                 ('userId' in data && data.userId == request.auth.uid)
-               ) &&
-               (!('authorId' in data) || data.authorId == null || data.authorId == request.auth.uid) &&
-               (!('authorUid' in data) || data.authorUid == null || data.authorUid == request.auth.uid) &&
-               (!('userId' in data) || data.userId == null || data.userId == request.auth.uid);
-      }
-      function isValidReelEngagementUpdate() {
-        let affected = request.resource.data.diff(resource.data).affectedKeys();
-        return affected.hasOnly([
-          'likes', 'likesCount', 'commentsCount', 'views', 'viewsCount', 'sharesCount',
-          'poll', 'tokensTipped'
-        ]) &&
-        isStatusCounterPlusOne('views', affected) &&
-        isStatusCounterPlusOne('viewsCount', affected) &&
-        isStatusCounterPlusOne('sharesCount', affected) &&
-        isStatusCounterPlusMinusOne('commentsCount', affected) &&
-        isStatusCounterPlusMinusOne('likesCount', affected) &&
-        (!affected.hasAny(['likes']) || isSelfListToggle(resource.data, request.resource.data, 'likes', 10000)) &&
-        isValidStatusPollVoteUpdate('poll', affected) &&
-        (!affected.hasAny(['tokensTipped']) || (
-          request.resource.data.tokensTipped is number &&
-          request.resource.data.tokensTipped > 0 &&
-          (
-            ((!('tokensTipped' in resource.data) || resource.data.tokensTipped == null) && request.resource.data.tokensTipped <= 100000) ||
-            ('tokensTipped' in resource.data && resource.data.tokensTipped is number &&
-             request.resource.data.tokensTipped > resource.data.tokensTipped &&
-             request.resource.data.tokensTipped <= resource.data.tokensTipped + 100000)
-          )
-        ));
-      }
       allow read, create, update, delete: if isSuperAdmin();
       match /comments/{commentId} {
         allow read, create, update, delete: if isSuperAdmin();
@@ -2250,6 +2194,7 @@ service cloud.firestore {
           isValidStatusPoll(nextP) &&
           'poll' in resource.data && prevP is map &&
           (!('status' in prevP) || prevP.status != 'closed') &&
+        (!('status' in prevP) || ('status' in nextP && nextP.status == prevP.status)) &&
           (!('pollId' in prevP) || ('pollId' in nextP && nextP.pollId == prevP.pollId)) &&
           (!('question' in prevP) || ('question' in nextP && nextP.question == prevP.question)) &&
           (!('title' in prevP) || ('title' in nextP && nextP.title == prevP.title)) &&
@@ -2306,7 +2251,7 @@ service cloud.firestore {
         isStatusCounterPlusOne('viewsCount', affected) &&
         isValidGlobalDropPollVoteUpdate(affected);
       }
-      allow read: if isSuperAdmin();
+      allow read: if true;
       allow create, update: if isAuthenticated() && (
         (
           (
@@ -2393,7 +2338,7 @@ service cloud.firestore {
         );
       }
       match /likes/{likeId} {
-        allow read: if isSuperAdmin();
+        allow read: if true;
         allow write: if isAuthenticated() && (
           (request.resource == null && (likeId == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid))) ||
           (request.resource != null && resource == null && exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
@@ -2620,7 +2565,7 @@ service cloud.firestore {
       allow delete: if isLinkedTokenOwner(resource.data);
     }
     match /advertisements/{adId} {
-      allow read: if isSuperAdmin();
+      allow read: if true;
       allow create, update: if isAuthenticated() && (
         (
           (
@@ -2962,7 +2907,9 @@ service cloud.firestore {
         return isAuthenticated() && data != null && (
           ('uid' in data && data.uid == request.auth.uid) ||
           (
+            'email_verified' in request.auth.token &&
             request.auth.token.email_verified == true &&
+            'email' in request.auth.token &&
             request.auth.token.email is string &&
             'email' in data &&
             data.email is string &&

@@ -270,11 +270,41 @@ pub fn aead_open(key: &[u8; 32], aad: &[u8], packet: &[u8]) -> Option<Vec<u8>> {
     Some(chacha20_xor(key, 1, &nonce, ct))
 }
 
-pub fn random_nonce_12() -> [u8; 12] {
-    let mut nonce = [0u8; 12];
+#[cfg(windows)]
+fn win_bcrypt_fill(out: &mut [u8]) -> bool {
+    use std::os::raw::{c_char, c_int, c_ulong, c_void};
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: c_ulong = 0x0000_0002;
+    type FnGenRandom = unsafe extern "system" fn(*mut c_void, *mut u8, c_ulong, c_ulong) -> i32;
+    extern "system" {
+        fn LoadLibraryA(lp_lib_file_name: *const c_char) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(h_lib_module: *mut c_void) -> c_int;
+    }
+    unsafe {
+        let h = LoadLibraryA(b"bcrypt.dll\0".as_ptr() as *const c_char);
+        if h.is_null() {
+            return false;
+        }
+        let proc = GetProcAddress(h, b"BCryptGenRandom\0".as_ptr() as *const c_char);
+        let ok = if !proc.is_null() {
+            let gen_fn: FnGenRandom = std::mem::transmute(proc);
+            gen_fn(std::ptr::null_mut(), out.as_mut_ptr(), out.len() as c_ulong, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0
+        } else {
+            false
+        };
+        FreeLibrary(h);
+        ok
+    }
+}
+
+pub fn random_bytes_fill(out: &mut [u8]) {
+    #[cfg(windows)]
+    if win_bcrypt_fill(out) {
+        return;
+    }
     if let Ok(mut f) = File::open("/dev/urandom") {
-        if f.read_exact(&mut nonce).is_ok() {
-            return nonce;
+        if f.read_exact(out).is_ok() {
+            return;
         }
     }
     let nanos = SystemTime::now()
@@ -282,13 +312,30 @@ pub fn random_nonce_12() -> [u8; 12] {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let seq = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let stack_addr = (&nonce as *const [u8; 12]) as usize as u64;
+    let stack_addr = out.as_ptr() as usize as u64;
     let mut seed = Vec::with_capacity(32);
     seed.extend_from_slice(&nanos.to_le_bytes());
     seed.extend_from_slice(&seq.to_le_bytes());
     seed.extend_from_slice(&stack_addr.to_le_bytes());
-    let hash = sha256_bytes(&seed);
-    nonce.copy_from_slice(&hash[0..12]);
+    let mut offset = 0usize;
+    while offset < out.len() {
+        let hash = sha256_bytes(&seed);
+        let take = (out.len() - offset).min(32);
+        out[offset..offset + take].copy_from_slice(&hash[..take]);
+        offset += take;
+        seed.extend_from_slice(&offset.to_le_bytes());
+    }
+}
+
+pub fn random_bytes_32() -> [u8; 32] {
+    let mut buf = [0u8; 32];
+    random_bytes_fill(&mut buf);
+    buf
+}
+
+pub fn random_nonce_12() -> [u8; 12] {
+    let mut nonce = [0u8; 12];
+    random_bytes_fill(&mut nonce);
     nonce
 }
 

@@ -95,7 +95,7 @@ pub fn append(vault_dir: &str, chat_id: &str, msg_id_raw: &str, payload_raw: &st
     }
     let msg_id = sanitize_id(msg_id_raw).replace('\t', "_");
     let payload = payload_raw.replace(['\r', '\n', '\t'], " ");
-    let _guard = JOURNAL_LOCK.lock().unwrap();
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = chat_journal_path(vault_dir, chat_id);
     let ts = now_ms();
     let exp = if ttl_ms > 0 { ts.saturating_add(ttl_ms as u64) } else { 0 };
@@ -109,7 +109,7 @@ pub fn read_window_json(vault_dir: &str, chat_id: &str, limit: i32) -> String {
     if vault_dir.is_empty() || chat_id.is_empty() {
         return "[]".to_string();
     }
-    let _guard = JOURNAL_LOCK.lock().unwrap();
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = chat_journal_path(vault_dir, chat_id);
     let t = now_ms();
     let (mut rows, purged) = read_valid_rows(&path, t);
@@ -143,7 +143,7 @@ pub fn delete_message(vault_dir: &str, chat_id: &str, msg_id_raw: &str) -> i32 {
     if vault_dir.is_empty() || chat_id.is_empty() || msg_id.is_empty() {
         return 0;
     }
-    let _guard = JOURNAL_LOCK.lock().unwrap();
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = chat_journal_path(vault_dir, chat_id);
     let (rows, _) = read_valid_rows(&path, now_ms());
     let before = rows.len();
@@ -159,7 +159,7 @@ pub fn purge_expired(vault_dir: &str) -> i32 {
     if vault_dir.is_empty() {
         return 0;
     }
-    let _guard = JOURNAL_LOCK.lock().unwrap();
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let base = Path::new(vault_dir).join("nexium_vault");
     let Ok(entries) = fs::read_dir(&base) else { return 0; };
     let t = now_ms();
@@ -181,7 +181,7 @@ pub fn wipe_all(vault_dir: &str) -> i32 {
     if vault_dir.is_empty() {
         return 0;
     }
-    let _guard = JOURNAL_LOCK.lock().unwrap();
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let base = Path::new(vault_dir).join("nexium_vault");
     if base.exists() && fs::remove_dir_all(&base).is_ok() { 1 } else { 0 }
 }

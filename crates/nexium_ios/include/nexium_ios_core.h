@@ -27,6 +27,7 @@ void nex_ios_compute_waveform_peaks(
     int32_t bar_count,
     int32_t *out_bars
 );
+int32_t nex_ios_evaluate_power_policy_flags(int32_t charging, int32_t battery_pct, int32_t thermal_state);
 
 #ifdef __cplusplus
 }

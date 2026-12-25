@@ -6135,10 +6135,28 @@ function initReelsStageBindings() {
           closeShareModal();
           window.NexWatermarkEngine.openWatermarkExportModal(activeShareReel);
         } else {
+          const dlName = `CAMSHOT_${activeShareReel.id}.mp4`;
+          let dlUrl = activeShareReel.videoUrl;
+          try {
+            const parsed = new URL(dlUrl, window.location.origin);
+            const host = parsed.hostname.toLowerCase();
+            if (host.includes('res.cloudinary.com') && parsed.pathname.includes('/upload/') && !parsed.pathname.includes('/fl_attachment')) {
+              const safeBase = dlName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+              parsed.pathname = parsed.pathname.replace('/upload/', `/upload/fl_attachment:${safeBase}/`);
+              dlUrl = parsed.toString();
+            } else if (host.includes('ik.imagekit.io')) {
+              parsed.searchParams.set('ik-attachment', 'true');
+              dlUrl = parsed.toString();
+            } else if (parsed.pathname.endsWith('/api/serve-blob')) {
+              parsed.searchParams.set('download', '1');
+              parsed.searchParams.set('filename', dlName);
+              dlUrl = parsed.toString();
+            }
+          } catch (_) {}
           const a = document.createElement('a');
-          a.href = activeShareReel.videoUrl;
-          a.download = `CAMSHOT_${activeShareReel.id}.mp4`;
-          a.target = '_blank';
+          a.href = dlUrl;
+          a.download = dlName;
+          a.rel = 'noopener noreferrer';
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -6541,7 +6559,9 @@ function initReelsStageBindings() {
     }
   
     if (duration > 90) {
-      showToast('Notice: Short CamShots are ideally under 90s');
+      showToast(`Reel length (${minutes}:${seconds < 10 ? '0' : ''}${seconds}) exceeds the 90s limit. Please select a video up to 90s.`);
+      resetVideoPicker();
+      return;
     }
   });
   

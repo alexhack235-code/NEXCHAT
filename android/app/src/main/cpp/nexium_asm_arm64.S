@@ -99,4 +99,49 @@ nex_arm64_neon_xor_bytes:
     ret
 .size nex_arm64_neon_xor_bytes, .-nex_arm64_neon_xor_bytes
 
+/* uint32_t nex_arm64_classify_power_policy(int32_t ac_online, int32_t battery_pct, int32_t temp_deci_c)
+ * Args: w0 = ac_online (0/1), w1 = battery_pct (0..100 or 255), w2 = temp_deci_c (tenths of deg C, <0 unknown)
+ * Returns packed w0 bitmask:
+ *   bit 0 (1): AC/USB charging active
+ *   bit 1 (2): thermal warm/hot (>= 380 deci-C)
+ *   bit 2 (4): low unplugged battery (<= 20%)
+ *   bit 3 (8): maintenance safe (charging && (pct == 255 || pct >= 25) && (temp < 0 || temp < 395))
+ */
+.global nex_arm64_classify_power_policy
+.type nex_arm64_classify_power_policy, %function
+nex_arm64_classify_power_policy:
+    mov w3, #0
+    cbz w0, .Larm_chk_warm
+    orr w3, w3, #1
+
+.Larm_chk_warm:
+    cmp w2, #380
+    b.lt .Larm_chk_low
+    orr w3, w3, #2
+
+.Larm_chk_low:
+    cbnz w0, .Larm_chk_maint
+    cmp w1, #20
+    b.gt .Larm_chk_maint
+    orr w3, w3, #4
+
+.Larm_chk_maint:
+    cbz w0, .Larm_pwr_done
+    cmp w1, #255
+    b.eq .Larm_chk_temp
+    cmp w1, #25
+    b.lt .Larm_pwr_done
+.Larm_chk_temp:
+    cmp w2, #0
+    b.lt .Larm_maint_ok
+    cmp w2, #395
+    b.ge .Larm_pwr_done
+.Larm_maint_ok:
+    orr w3, w3, #8
+
+.Larm_pwr_done:
+    mov w0, w3
+    ret
+.size nex_arm64_classify_power_policy, .-nex_arm64_classify_power_policy
+
 #endif

@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_longlong};
 
-use crate::{crypto, journal, sticker_trie};
+use crate::{crypto, journal, power, sticker_trie};
 
 fn cstr_to_str<'a>(ptr: *const c_char) -> &'a str {
     if ptr.is_null() {
@@ -156,4 +156,16 @@ pub extern "C" fn nexium_sticker_trie_query_json(
         out
     });
     into_c_string(&json)
+}
+
+#[no_mangle]
+pub extern "C" fn nexium_eval_power_policy_json(
+    ac_online: c_int,
+    battery_pct: c_int,
+    temp_deci_c: c_int,
+    vault_dir: *const c_char,
+) -> *mut c_char {
+    let pct = battery_pct.clamp(0, 255) as u8;
+    let d = power::evaluate_and_maintain(cstr_to_str(vault_dir), ac_online != 0, pct, temp_deci_c);
+    into_c_string(&power::policy_to_json(&d, "nexium-c-ffi"))
 }

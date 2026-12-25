@@ -22,6 +22,7 @@ int nexium_journal_wipe_all(const char *vault_dir);
 void nexium_sticker_trie_clear(void);
 void nexium_sticker_trie_insert(const char *id, const char *tags_csv, int is_fav, int recent_score);
 char *nexium_sticker_trie_query_json(const char *prefix, int offset, int limit);
+char *nexium_eval_power_policy_json(int ac_online, int battery_pct, int temp_deci_c, const char *vault_dir);
 
 #ifdef __cplusplus
 }

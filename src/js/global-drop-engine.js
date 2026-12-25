@@ -29,6 +29,7 @@ import {
 import { uploadAnyMedia } from './media-upload.js';
 import { buildNexPublicLink } from './nex-public-links.js';
 import { globalDropAlgo } from './global-drop-algo.js';
+import { validateVideoDuration } from './video-pipeline.js';
 import {
   GlobalDropPhotoStudio,
   GlobalDropLightbox,
@@ -634,14 +635,20 @@ class GlobalDropEngine {
     }
 
     let added = 0;
+    const videoItemsToCheck = [];
     files.forEach((f) => {
-      if (f.size > 100 * 1024 * 1024) {
-        if (window.showNotif) window.showNotif(`File ${f.name} exceeds 100MB limit`, 'error');
-        return;
-      }
       const isVideo = this._isVideoFile(f);
       const isGif = !isVideo && this._isGifFile(f);
-      this.selectedMediaItems.push({
+      if (isVideo) {
+        if (f.size > 250 * 1024 * 1024) {
+          if (window.showNotif) window.showNotif(`Video ${f.name} exceeds 250MB safety ceiling. Please trim shorter.`, 'error');
+          return;
+        }
+      } else if (f.size > 25 * 1024 * 1024) {
+        if (window.showNotif) window.showNotif(`File ${f.name} exceeds 25MB limit`, 'error');
+        return;
+      }
+      const item = {
         id: `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         file: f,
         originalFile: f,
@@ -651,7 +658,9 @@ class GlobalDropEngine {
         editState: createDefaultStudioState(),
         altText: '',
         isEdited: false
-      });
+      };
+      this.selectedMediaItems.push(item);
+      if (isVideo) videoItemsToCheck.push(item);
       added++;
     });
 
@@ -659,6 +668,23 @@ class GlobalDropEngine {
       this._syncSelectedMediaFiles();
       this.renderComposerMediaPreviews();
       this._updateTransmitButtonState();
+    }
+    if (videoItemsToCheck.length > 0) {
+      videoItemsToCheck.forEach((item) => {
+        validateVideoDuration(item.file, { maxSeconds: 180, label: 'Drop video' }).then((check) => {
+          if (!check.ok) {
+            const idx = this.selectedMediaItems.findIndex((x) => x.id === item.id);
+            if (idx !== -1) {
+              this.selectedMediaItems.splice(idx, 1);
+              try { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+              this._syncSelectedMediaFiles();
+              this.renderComposerMediaPreviews();
+              this._updateTransmitButtonState();
+            }
+            if (window.showNotif) window.showNotif(check.reason, 'error', 4500);
+          }
+        }).catch(() => {});
+      });
     }
     return added > 0;
   }
@@ -1448,7 +1474,13 @@ class GlobalDropEngine {
         };
 
         try {
-          const timeoutDuration = isVideo ? 30000 : 14000;
+          if (isVideo) {
+            const durCheck = await validateVideoDuration(uploadSourceFile, { maxSeconds: 180, label: 'Drop video' });
+            if (!durCheck.ok) {
+              throw new Error(durCheck.reason);
+            }
+          }
+          const timeoutDuration = isVideo ? 150000 : 35000;
           const uploadController = typeof AbortController !== 'undefined' ? new AbortController() : null;
           let timeoutId = null;
           const uploadPromise = uploadAnyMedia(uploadSourceFile, {
@@ -1468,6 +1500,9 @@ class GlobalDropEngine {
           let res;
           try {
             res = await Promise.race([uploadPromise, timeoutPromise]).catch(async (err) => {
+              if (isVideo) {
+                throw err;
+              }
               console.warn('[GLOBAL DROP] Media upload timed out or failed, using client fallback:', err);
               const fb = await encodeLocalFallback();
               if (fb) return fb;
@@ -1806,11 +1841,19 @@ class GlobalDropEngine {
       }, (err) => {
         console.warn('[GLOBAL DROP] Feed listener notice:', err);
         if (streamContainer && !streamContainer.querySelector('.global-drop-card')) {
+          const isPerm = err?.code === 'permission-denied' || String(err?.message || '').toLowerCase().includes('permission');
+          const headline = isPerm ? 'Global Radar access denied' : 'Unable to sync Global Radar';
+          const detail = isPerm
+            ? 'Firestore permission was rejected. Sign in or refresh and tap Retry.'
+            : (err?.message || 'Check your connection and retry.');
           streamContainer.innerHTML = `
             <div class="x-empty-stream-state" style="padding: 40px 20px; text-align: center; color: var(--drop-text-muted);">
-              <i class="fa-solid fa-earth-americas" style="font-size: 32px; color: var(--drop-card-border); margin-bottom: 12px; display: block;"></i>
-              <p style="font-weight: 600; margin-bottom: 6px;">No drops received yet</p>
-              <span style="font-size: 13px;">Be the first transmitter to broadcast a Global Drop!</span>
+              <i class="fa-solid fa-triangle-exclamation" style="font-size: 32px; color: #f59e0b; margin-bottom: 12px; display: block;"></i>
+              <p style="font-weight: 600; margin-bottom: 6px;">${headline}</p>
+              <span style="font-size: 13px; display: block; margin-bottom: 14px;">${detail}</span>
+              <button type="button" onclick="window.globalDropEngine?.subscribeFeed?.()" style="padding: 8px 16px; border-radius: 999px; border: 1px solid rgba(0,255,136,0.45); background: rgba(0,255,136,0.12); color: #00ff88; font-weight: 700; cursor: pointer;">
+                <i class="fa-solid fa-rotate-right"></i> Retry Radar
+              </button>
             </div>
           `;
         }
@@ -2901,7 +2944,7 @@ class GlobalDropEngine {
         const videoSrc = this.escapeHtml(withVideoPosterHint(entry.url));
         return `
           <div class="x-media-cell global-drop-media-cell is-video-cell" data-media-url="${safeUrl}" data-raw-url="${safeRaw}" data-media-index="${idx}" data-drop-id="${safeDropId}">
-            <video src="${videoSrc}" controls preload="metadata" playsinline webkit-playsinline controlsList="nodownload"></video>
+            <video src="${videoSrc}" controls preload="metadata" playsinline webkit-playsinline></video>
             <button type="button" class="x-video-play-overlay-btn" aria-label="Play video" title="Play video">
               <i class="fa-solid fa-play"></i>
             </button>

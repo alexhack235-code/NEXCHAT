@@ -40,15 +40,26 @@ function canProbeDesktopHost() {
   }
 }
 
+function getNativeToken() {
+  try {
+    if (typeof document === 'undefined') return '';
+    return document.querySelector('meta[name="nex-native-token"]')?.getAttribute('content') || '';
+  } catch (_) {
+    return '';
+  }
+}
+
 async function desktopRpc(path, body = null) {
+  const token = getNativeToken();
+  const hdrs = token ? { 'X-Nex-Native-Token': token } : {};
   const init = body !== null
     ? {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...hdrs },
         body: JSON.stringify(body),
         cache: 'no-store'
       }
-    : { method: 'GET', cache: 'no-store' };
+    : { method: 'GET', headers: hdrs, cache: 'no-store' };
   const res = await fetch(`/__nex_native/${path}`, init);
   if (!res.ok) throw new Error(`Desktop IPC HTTP ${res.status}`);
   const ctype = res.headers?.get?.('content-type') || '';
@@ -332,6 +343,25 @@ export async function trimNativeMemory() {
   return null;
 }
 
+export async function getNativePowerPolicy() {
+  const plugin = getNativePlugin();
+  if (plugin && typeof plugin.getPowerPolicy === 'function') {
+    try {
+      return await plugin.getPowerPolicy();
+    } catch (_) {
+      return null;
+    }
+  }
+  if (await probeDesktopHost()) {
+    try {
+      return await desktopRpc('power-status');
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function stickerTrieClear() {
   const plugin = getNativePlugin();
   if (plugin && typeof plugin.stickerTrieClear === 'function') {
@@ -374,6 +404,30 @@ export async function stickerTrieInsert(id, tagsCsv, isFav = false, recentScore 
   return false;
 }
 
+export async function stickerTrieInsertBatch(items) {
+  if (!Array.isArray(items) || !items.length) return false;
+  if (await probeDesktopHost()) {
+    try {
+      const lines = [];
+      for (let i = 0; i < items.length && i < 400; i++) {
+        const it = items[i];
+        if (!it?.id) continue;
+        const cleanId = String(it.id).replace(/[\t\r\n]/g, '_');
+        const cleanTags = String(it.tags || it.tagsCsv || '').replace(/[\t\r\n]/g, ' ');
+        const favFlag = it.isFav ? '1' : '0';
+        const score = Math.max(0, Number(it.recentScore || 0) | 0);
+        lines.push(`${cleanId}\t${favFlag}\t${score}\t${cleanTags}`);
+      }
+      if (!lines.length) return true;
+      const res = await desktopRpc('sticker-trie/insert-batch', { tsv: lines.join('\n') });
+      return Boolean(res?.ok);
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+
 export async function stickerTrieQuery(prefix, offset = 0, limit = 30) {
   const plugin = getNativePlugin();
   if (plugin && typeof plugin.stickerTrieQuery === 'function') {
@@ -407,6 +461,16 @@ function applyCpuProfileAttrs(profile) {
   } catch (_) {}
 }
 
+function applyNativePowerPolicyUi(policy) {
+  if (!policy || typeof document === 'undefined') return;
+  try {
+    document.documentElement?.classList.toggle('nex-cool-charge-mode', Boolean(policy.coolChargeMode));
+    document.documentElement?.setAttribute('data-nex-thermal', String(policy.thermalState || 'nominal'));
+    window.__NEX_POWER_POLICY = policy;
+    window.dispatchEvent(new CustomEvent('nex:power-policy', { detail: policy }));
+  } catch (_) {}
+}
+
 export function initNativeTrimMemoryBridge(onCriticalTrim) {
   if (_trimListenerBound) return;
   const plugin = getNativePlugin();
@@ -414,6 +478,10 @@ export function initNativeTrimMemoryBridge(onCriticalTrim) {
     _trimListenerBound = true;
     boostNativeThreadPriority(-4).catch(() => {});
     getCpuHardwareProfile().then(applyCpuProfileAttrs).catch(() => {});
+    getNativePowerPolicy().then(applyNativePowerPolicyUi).catch(() => {});
+    try {
+      plugin.addListener('powerPolicyChange', applyNativePowerPolicyUi);
+    } catch (_) {}
     try {
       plugin.addListener('trimMemory', (info) => {
         try {
@@ -432,9 +500,13 @@ export function initNativeTrimMemoryBridge(onCriticalTrim) {
     _trimListenerBound = true;
     boostNativeThreadPriority(-4).catch(() => {});
     getCpuHardwareProfile().then(applyCpuProfileAttrs).catch(() => {});
+    getNativePowerPolicy().then(applyNativePowerPolicyUi).catch(() => {});
     document.addEventListener('visibilitychange', () => {
       const hidden = document.visibilityState === 'hidden';
       boostNativeThreadPriority(hidden ? 4 : -4).catch(() => {});
+      if (!hidden) {
+        getNativePowerPolicy().then(applyNativePowerPolicyUi).catch(() => {});
+      }
       if (hidden) {
         trimNativeMemory().then((info) => {
           if (!info) return;
@@ -461,8 +533,10 @@ export const nexNativeCore = {
   journalPurgeExpired,
   journalWipeAll,
   trimNativeMemory,
+  getNativePowerPolicy,
   stickerTrieClear,
   stickerTrieInsert,
+  stickerTrieInsertBatch,
   stickerTrieQuery,
   initNativeTrimMemoryBridge
 };

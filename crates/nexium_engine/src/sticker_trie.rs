@@ -30,8 +30,21 @@ fn pack_lower_u64(bytes: &[u8]) -> u64 {
     acc
 }
 
+#[inline]
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
+    }
+    let mut i = max_bytes;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 pub struct StickerTrie {
     entries: Vec<StickerEntry>,
+    id_to_idx: HashMap<String, usize>,
     fast_u64: Vec<FastPrefixPosting>,
     long_prefixes: HashMap<String, Vec<usize>>,
     dirty_sort: bool,
@@ -41,6 +54,7 @@ impl StickerTrie {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            id_to_idx: HashMap::new(),
             fast_u64: Vec::new(),
             long_prefixes: HashMap::new(),
             dirty_sort: false,
@@ -49,6 +63,7 @@ impl StickerTrie {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.id_to_idx.clear();
         self.fast_u64.clear();
         self.long_prefixes.clear();
         self.dirty_sort = false;
@@ -58,7 +73,18 @@ impl StickerTrie {
         if id.is_empty() {
             return;
         }
+        if let Some(&existing_idx) = self.id_to_idx.get(id) {
+            if let Some(entry) = self.entries.get_mut(existing_idx) {
+                if entry.is_fav != is_fav || entry.recent_score != recent_score {
+                    entry.is_fav = is_fav;
+                    entry.recent_score = recent_score;
+                    self.dirty_sort = true;
+                }
+            }
+            return;
+        }
         let idx = self.entries.len();
+        self.id_to_idx.insert(id.to_string(), idx);
         self.entries.push(StickerEntry {
             id: id.to_string(),
             is_fav,
@@ -143,7 +169,8 @@ impl StickerTrie {
         }
 
         let lower = p.to_ascii_lowercase();
-        let capped_key = if lower.len() > 12 { &lower[..12] } else { lower.as_str() };
+        let boundary = floor_char_boundary(&lower, 12);
+        let capped_key = &lower[..boundary];
         let Some(indices) = self.long_prefixes.get(capped_key) else {
             return Vec::new();
         };
@@ -159,7 +186,7 @@ impl StickerTrie {
 static GLOBAL_TRIE: Mutex<Option<StickerTrie>> = Mutex::new(None);
 
 pub fn with_global_trie<R>(f: impl FnOnce(&mut StickerTrie) -> R) -> R {
-    let mut guard = GLOBAL_TRIE.lock().unwrap();
+    let mut guard = GLOBAL_TRIE.lock().unwrap_or_else(|e| e.into_inner());
     let trie = guard.get_or_insert_with(StickerTrie::new);
     f(trie)
 }

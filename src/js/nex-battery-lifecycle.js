@@ -194,6 +194,11 @@ export function initNexBatteryLifecycle() {
     });
   }, { passive: true });
 
+  window.addEventListener('nex:power-policy', (ev) => {
+    if (ev?.detail?.coolChargeMode) _pauseAnimationDrivers();
+    else if (!_isBackgrounded) _resumeAnimationDrivers();
+  }, { passive: true });
+
   _bindCapacitorAppState();
   // Retry once on DOMContentLoaded / load in case Capacitor bridge injects late
   if (!_capListenerBound) {

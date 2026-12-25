@@ -20112,14 +20112,46 @@ body,
 .chat-list-view,
 #chatListView,
 .chat-welcome-panel,
-#chatWelcomePanel,
-.chat-detail-view:not(.has-custom-wallpaper),
-#chatDetailView:not(.has-custom-wallpaper),
-.messages-area:not(.has-custom-wallpaper),
-#messages-area:not(.has-custom-wallpaper),
-#messagesContainer:not(.has-custom-wallpaper) {
+#chatWelcomePanel {
   background: #0f0a1e !important;
   background-color: #0f0a1e !important;
+}
+
+/* Default NEXCHAT Official Doodles chat backdrop (WhatsApp-style monoline pattern) */
+.chat-detail-view:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"]),
+#chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"]) {
+  position: relative;
+  isolation: isolate;
+  background: #0b141a !important;
+  background-color: #0b141a !important;
+}
+
+.chat-detail-view:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before,
+#chatDetailView:not(.has-custom-wallpaper):not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--nex-default-doodle-dark, url("./assets/wallpapers/nexchat-doodles-dark.svg"));
+  background-size: 360px 360px;
+  background-position: center center;
+  background-repeat: repeat;
+}
+
+#chatDetailView:not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"]) .messages-area:not(.has-custom-wallpaper),
+#chatDetailView:not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"]) #messages-area:not(.has-custom-wallpaper),
+#chatDetailView:not(.ai-chat):not([data-chat-type="ai"]):not([data-solid-wallpaper="true"]) #messagesContainer:not(.has-custom-wallpaper) {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+#chatDetailView.ai-chat,
+#chatDetailView[data-chat-type="ai"],
+#chatDetailView.ai-chat #messages-area,
+#chatDetailView[data-chat-type="ai"] #messages-area {
+  background: #0a0e14 !important;
+  background-color: #0a0e14 !important;
 }
 
 .chat-background,
@@ -20148,28 +20180,28 @@ body,
 
 .chat-detail-view.has-custom-wallpaper[data-wallpaper-type="svg"]::before,
 #chatDetailView.has-custom-wallpaper[data-wallpaper-type="svg"]::before {
-  background-size: auto;
+  background-size: 360px 360px;
   background-repeat: repeat;
 }
 
-/* Elevate ONLY in-flow conversation layers above ::before wallpaper — NEVER override position on absolute/fixed overlays & drawers */
-.chat-detail-view.has-custom-wallpaper > .chat-detail-header,
-#chatDetailView.has-custom-wallpaper > .chat-detail-header {
+/* Elevate ONLY in-flow conversation layers above ::before wallpaper (default doodles & custom wallpapers) */
+.chat-detail-view > .chat-detail-header,
+#chatDetailView > .chat-detail-header {
   z-index: 100;
 }
 
-.chat-detail-view.has-custom-wallpaper > .in-chat-search-bar,
-#chatDetailView.has-custom-wallpaper > .in-chat-search-bar,
-.chat-detail-view.has-custom-wallpaper > .group-synergy-hud,
-#chatDetailView.has-custom-wallpaper > #groupSynergyHudBar,
-.chat-detail-view.has-custom-wallpaper > .nex-pinboard-root-wrapper,
-#chatDetailView.has-custom-wallpaper > #pinnedMessagesBar,
-.chat-detail-view.has-custom-wallpaper > .chat-banners-container,
-#chatDetailView.has-custom-wallpaper > #chatBannersContainer,
-.chat-detail-view.has-custom-wallpaper > .messages-area,
-#chatDetailView.has-custom-wallpaper > #messages-area,
-.chat-detail-view.has-custom-wallpaper > .chat-input-wrapper,
-#chatDetailView.has-custom-wallpaper > #messageInputArea {
+.chat-detail-view > .in-chat-search-bar,
+#chatDetailView > .in-chat-search-bar,
+.chat-detail-view > .group-synergy-hud,
+#chatDetailView > #groupSynergyHudBar,
+.chat-detail-view > .nex-pinboard-root-wrapper,
+#chatDetailView > #pinnedMessagesBar,
+.chat-detail-view > .chat-banners-container,
+#chatDetailView > #chatBannersContainer,
+.chat-detail-view > .messages-area,
+#chatDetailView > #messages-area,
+.chat-detail-view > .chat-input-wrapper,
+#chatDetailView > #messageInputArea {
   position: relative;
   z-index: 2;
 }

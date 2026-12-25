@@ -6,6 +6,7 @@ import {
   validatePathname,
   verifyFirebaseIdToken,
   isOwnedBlobPath,
+  createSignedBlobParams,
   handleCors
 } from './_security.js';
 
@@ -324,11 +325,13 @@ export default async function handler(req, res) {
 
     const blob = successfulBlob;
 
-    // If private blob, route via secure streaming proxy
+    // If private blob, route via secure HMAC-signed streaming proxy so <img>/<video>/<a> tags work without Bearer failures
     let playableUrl = blob.url;
     if (accessMode === 'private') {
       const proxyType = vaultInfo ? (vaultInfo.category || uploadType) : (uploadType === 'media' ? 'private' : uploadType);
-      playableUrl = `/api/serve-blob?type=${proxyType}&vault=${vaultInfo ? vaultInfo.index : 1}&pathname=${encodeURIComponent(blob.pathname)}`;
+      const ttlSec = uploadType === 'status' ? 90000 : 604800;
+      const { uid: signedUid, exp, sig } = createSignedBlobParams(blob.pathname, authenticatedUser.uid, ttlSec);
+      playableUrl = `/api/serve-blob?type=${proxyType}&vault=${vaultInfo ? vaultInfo.index : 1}&pathname=${encodeURIComponent(blob.pathname)}&uid=${encodeURIComponent(signedUid)}&exp=${exp}&sig=${sig}`;
     }
 
     return res.status(200).json({

@@ -165,20 +165,30 @@
     validateFileAttachment(file) {
       if (!file) return { ok: false, reason: 'No file selected' };
 
+      const isVideoFile = Boolean(
+        (file.type && file.type.startsWith('video/')) ||
+        /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(file.name || '')
+      );
       const tierConfig = this.getUserUploadTierConfig();
-      const maxBytes = tierConfig.maxMB * 1024 * 1024;
+      // Video uploads are validated primarily by duration in seconds rather than small MB byte caps
+      const maxBytes = isVideoFile
+        ? Math.max(tierConfig.maxMB * 1024 * 1024, 250 * 1024 * 1024)
+        : tierConfig.maxMB * 1024 * 1024;
+      const effectiveMaxMB = isVideoFile ? Math.round(maxBytes / (1024 * 1024)) : tierConfig.maxMB;
       const fileBytes = file.size || 0;
       const fileSizeMB = (fileBytes / (1024 * 1024)).toFixed(1);
 
-      // Check file size against plan tier sequence
+      // Check file size against plan tier / video safety ceiling
       if (fileBytes > maxBytes) {
         return {
           ok: false,
-          isSizeLimit: true,
+          isSizeLimit: !isVideoFile,
           fileSizeMB: parseFloat(fileSizeMB),
-          maxMB: tierConfig.maxMB,
+          maxMB: effectiveMaxMB,
           tierConfig,
-          reason: `File size (${fileSizeMB} MB) exceeds your ${tierConfig.name} limit of ${tierConfig.maxMB} MB.`
+          reason: isVideoFile
+            ? `Video file (${fileSizeMB} MB) exceeds the ${effectiveMaxMB} MB safety ceiling.`
+            : `File size (${fileSizeMB} MB) exceeds your ${tierConfig.name} limit of ${tierConfig.maxMB} MB.`
         };
       }
 
@@ -679,8 +689,10 @@
           window.evictMessageFromCache(docId);
         }
 
-        // 3. Purge from Firestore
-        if (isGroupChat && typeof window.GroupChat?.deleteMessage === 'function') {
+        // 3. Purge from Firestore (skip cloud writes for device-local NexVault notes)
+        if (msg?.isNexVaultNote || String(docId).startsWith('nv_') || window.isNexVaultChat?.()) {
+          window._updateNexVaultMessageLocal?.(docId, null);
+        } else if (isGroupChat && typeof window.GroupChat?.deleteMessage === 'function') {
           await window.GroupChat.deleteMessage(docId, { forEveryone: true });
         } else if (typeof window.deleteMessageFromFirestore === 'function') {
           await window.deleteMessageFromFirestore(collectionName, docId, true);

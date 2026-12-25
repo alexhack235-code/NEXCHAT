@@ -4,7 +4,8 @@
  */
 import { uploadVideoToCloudinary } from './cloudinary.js';
 import { uploadToImageKit } from './imagekit-vault.js';
-import { getFirebaseAuthorizationHeaders } from './firebase-auth-header.js';
+import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
+import { formatDurationSeconds } from './video-pipeline.js';
 
 export const REELS_VAULTS = [
   { index: 0, name: 'NEX-REELS VAULT 0', access: 'public', configured: true },
@@ -54,6 +55,9 @@ export function getVideoDuration(file) {
  * @private
  */
 async function uploadToSingleVault(file, vaultIndex, options = {}) {
+  if (file.size > 4 * 1024 * 1024) {
+    throw new Error('Reel file exceeds Vercel Serverless 4MB direct upload limit');
+  }
   const vault = REELS_VAULTS.find(v => v.index === vaultIndex) || REELS_VAULTS[vaultIndex] || { name: `Vault ${vaultIndex}`, access: 'public', configured: false };
   if (vault.configured === false) {
     throw new Error(`${vault.name} is not configured`);
@@ -71,7 +75,7 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const endpoint = `/api/upload?type=reels&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`;
+    const endpoint = resolveNexApiEndpoint(`/api/upload?type=reels&vault=${vaultIndex}&filename=${encodeURIComponent(filename)}`);
     const externalSignal = options.signal;
     const onExternalAbort = () => {
       try { xhr.abort(); } catch (_) {}
@@ -95,7 +99,7 @@ async function uploadToSingleVault(file, vaultIndex, options = {}) {
     }
 
     xhr.open('POST', endpoint, true);
-    xhr.timeout = Math.min(15000, Math.max(5000, Number(options.timeoutMs) || 14000));
+    xhr.timeout = Math.max(45000, Number(options.timeoutMs) || 60000);
     xhr.setRequestHeader('x-filename', filename);
     xhr.setRequestHeader('x-upload-type', 'reels');
     xhr.setRequestHeader('x-vault-index', String(vaultIndex));
@@ -184,17 +188,21 @@ export async function uploadReelVideo(file, options = {}) {
     throw new Error('No video file selected.');
   }
 
-  // Duration check for short video reels
+  // Duration check in seconds for short video reels
   const duration = await getVideoDuration(file);
-  const maxDuration = options.maxDuration || 90;
-  if (duration > 0 && duration > maxDuration) {
-    console.warn(`[NEX-REELS] Video duration (${duration.toFixed(1)}s) exceeds max reel duration (${maxDuration}s).`);
+  const maxDuration = Number(options.maxDuration) || 90;
+  if (!options.allowLongDuration && duration > 0 && duration > maxDuration + 0.5) {
+    throw new Error(`Reel length (${formatDurationSeconds(duration)}) exceeds the ${maxDuration}s limit. Please trim shorter before uploading.`);
   }
 
-  // 1. Primary Strategy: Multi-Vault Cloudinary Pipeline (Zero backend, direct CDN streaming)
+  const reelTimeoutMs = Math.max(150000, Number(options.timeoutMs) || 150000);
+
+  // 1. Primary Strategy: Multi-Vault Cloudinary Pipeline (Direct CDN chunked video streaming)
   try {
     const cldRes = await uploadVideoToCloudinary(file, {
       folder: 'nexchat-reels',
+      timeoutMs: reelTimeoutMs,
+      signal: options.signal,
       onXHRCreated: options.onXHRCreated,
       onProgress: (percent, msg, vaultName) => {
         if (options.onProgress) {
@@ -228,6 +236,8 @@ export async function uploadReelVideo(file, options = {}) {
     const ikRes = await uploadToImageKit(file, {
       folder: '/nexchat-reels',
       uid: options.uid || 'anon',
+      timeoutMs: reelTimeoutMs,
+      signal: options.signal,
       onXHRCreated: options.onXHRCreated,
       onProgress: options.onProgress,
       onVaultSwitch: options.onVaultSwitch,
@@ -251,52 +261,38 @@ export async function uploadReelVideo(file, options = {}) {
     console.warn('[NEX-REELS] ImageKit pool warning, trying Blob vaults fallback:', ikErr.message);
   }
 
-  // 2. Secondary Strategy: Sequential Vercel Blob Vaults (skip unconfigured vaults like VAULT 1)
-  const configuredVaults = REELS_VAULTS.filter(v => v.configured !== false);
-  const startVaultIdx = options.startVault !== undefined ? options.startVault : 0;
-  const startPos = Math.max(0, configuredVaults.findIndex(v => v.index === startVaultIdx));
-  const orderedVaults = [
-    ...configuredVaults.slice(startPos),
-    ...configuredVaults.slice(0, startPos),
-  ].slice(0, 3);
-
+  // 2. Secondary Strategy: Sequential Vercel Blob Vaults (only for <= 4MB serverless ceiling)
   let lastError = null;
+  if (file.size <= 4 * 1024 * 1024) {
+    const configuredVaults = REELS_VAULTS.filter(v => v.configured !== false);
+    const startVaultIdx = options.startVault !== undefined ? options.startVault : 0;
+    const startPos = Math.max(0, configuredVaults.findIndex(v => v.index === startVaultIdx));
+    const orderedVaults = [
+      ...configuredVaults.slice(startPos),
+      ...configuredVaults.slice(0, startPos),
+    ].slice(0, 3);
 
-  for (const vaultInfo of orderedVaults) {
-    const vaultIdx = vaultInfo.index;
-    try {
-      if (options.onVaultSwitch && vaultIdx !== startVaultIdx) {
-        options.onVaultSwitch(REELS_VAULTS[startVaultIdx]?.name, vaultInfo.name);
+    for (const vaultInfo of orderedVaults) {
+      const vaultIdx = vaultInfo.index;
+      try {
+        if (options.onVaultSwitch && vaultIdx !== startVaultIdx) {
+          options.onVaultSwitch(REELS_VAULTS[startVaultIdx]?.name, vaultInfo.name);
+        }
+        console.log(`[NEX-REELS] Attempting upload to ${vaultInfo.name} (${vaultInfo.access})...`);
+        
+        const result = await uploadToSingleVault(file, vaultIdx, options);
+        console.log(`[NEX-REELS] Successfully saved to ${vaultInfo.name}:`, result.url);
+        return {
+          ...result,
+          duration: duration,
+        };
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        console.warn(`[NEX-REELS] ${vaultInfo.name} failed:`, err.message);
+        lastError = err;
       }
-      console.log(`[NEX-REELS] Attempting upload to ${vaultInfo.name} (${vaultInfo.access})...`);
-      
-      const result = await uploadToSingleVault(file, vaultIdx, options);
-      console.log(`[NEX-REELS] Successfully saved to ${vaultInfo.name}:`, result.url);
-      return {
-        ...result,
-        duration: duration,
-      };
-    } catch (err) {
-      if (err && err.name === 'AbortError') throw err;
-      console.warn(`[NEX-REELS] ${vaultInfo.name} failed:`, err.message);
-      lastError = err;
-      // Cascade to the next configured vault
     }
   }
 
-  // Fallback 2: Local Object URL (ensures client-side testing never hangs)
-  console.warn('[NEX-REELS] Using local browser object URL fallback.');
-  const localUrl = URL.createObjectURL(file);
-  return {
-    url: localUrl,
-    rawBlobUrl: localUrl,
-    pathname: `local/${file.name}`,
-    vault: 'Local Device Vault',
-    vaultIndex: -2,
-    access: 'local',
-    duration: duration,
-    fileName: file.name,
-    fileSize: file.size,
-    fileType: file.type || 'video/mp4',
-  };
+  throw new Error(lastError?.message || 'All video cloud vaults failed or timed out. Please check your connection and try again.');
 }

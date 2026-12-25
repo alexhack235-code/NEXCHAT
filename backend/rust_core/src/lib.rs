@@ -1446,7 +1446,7 @@ pub extern "C" fn nexium_supercomputer_gemm_benchmark(
     let bandwidth_gbps = bytes_transferred / elapsed_secs;
 
     let result = format!(
-        r#"{{"matrix_dim":{},"iterations":{},"elapsed_ms":{:.2},"gflops":{:.2},"simulated_tflops":{:.4},"memory_bandwidth_gbps":{:.2},"total_flops":{:.0},"status":"optimal","simd_pipeline":"avx2_fma_parallel"}}"#,
+        r#"{{"matrix_dim":{},"iterations":{},"elapsed_ms":{:.2},"gflops":{:.2},"simulated_tflops":{:.4},"memory_bandwidth_gbps":{:.2},"total_flops":{:.0},"status":"optimal","simd_pipeline":"scalar_rust_f32_ijk"}}"#,
         n, iters, elapsed_ms, gflops, simulated_tflops, bandwidth_gbps, total_flops
     );
 
