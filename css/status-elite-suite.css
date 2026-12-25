@@ -863,6 +863,16 @@ body.nex-low-end .status-audio-pulse-ring {
   user-select: none !important;
 }
 
+html.nex-low-end #createStatusModal,
+body.nex-low-end #createStatusModal,
+html.nex-low-end #createStatusModal.status-studio-modal,
+body.nex-low-end #createStatusModal.status-studio-modal,
+html.nex-low-end .status-studio-modal,
+body.nex-low-end .status-studio-modal {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 #createStatusModal:not([style*="display: none"]):not([style*="display:none"]):not([hidden]):not([aria-hidden="true"]):not([data-nex-modal-closed="true"]),
 .status-studio-modal:not([style*="display: none"]):not([style*="display:none"]):not([hidden]):not([aria-hidden="true"]):not([data-nex-modal-closed="true"]) {
   display: flex !important;
@@ -4278,7 +4288,17 @@ body.nex-low-end .status-audio-pulse-ring {
   color: #fca5a5;
 }
 
-.status-viewer-modal.status-held :is(.status-viewer-music-sticker-badge, #statusViewerMusicSheet, #statusViewerUnmutePromptBtn) {
+.status-viewer-modal.status-held :is(.status-viewer-music-sticker-badge, #statusViewerMusicStickerBadge, #statusViewerMusicSheet, #statusViewerUnmutePromptBtn) {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+html.nex-low-end #statusViewerMusicStickerBadge,
+body.nex-low-end #statusViewerMusicStickerBadge,
+html.nex-low-end #statusViewerUnmutePromptBtn,
+body.nex-low-end #statusViewerUnmutePromptBtn,
+html.nex-low-end #statusViewerMusicSheet,
+body.nex-low-end #statusViewerMusicSheet {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }

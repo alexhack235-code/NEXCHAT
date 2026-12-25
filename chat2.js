@@ -1045,10 +1045,15 @@ export function injectTranslateButtons(targetRoot = null) {
   restorePersistedTranslationsInDom(scope);
 }
 
+let _chat2Initialized = false;
+
 /**
  * MASTER INITIALIZER
  */
 export function initChat2() {
+  if (_chat2Initialized) return;
+  _chat2Initialized = true;
+
   // 1. Initial sync of saved chats to DOM
   syncLocalChatsToDOM();
 
@@ -1140,7 +1145,11 @@ export function initChat2() {
   }
 
   // 5. Reactive Event-Driven Scanner & Mutation Observer for dynamic elements (replaces CPU-heavy 1000ms polling)
-  injectTranslateButtons();
+  if (typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(() => injectTranslateButtons());
+  } else {
+    injectTranslateButtons();
+  }
 
   // Watch ONLY direct childList additions (zero subtree/countdown thrashing)
   const messagesArea = document.getElementById('messages-area') || document.querySelector('.chat-messages');
@@ -1297,16 +1306,33 @@ function scheduleDeferredSubsystemsBoot() {
     ['#nav-global-drop, [data-nav="global-drop"]', 'GlobalDropEngine', ensureGlobalDropInitialized]
   ];
 
+  const isLowEndBoot = () => Boolean(
+    window.NexLowEndPerf?.isLowEndMode?.() ||
+    document.documentElement?.classList.contains('nex-low-end') ||
+    document.body?.classList.contains('nex-low-end')
+  );
+
+  let bootedQueueCount = 0;
+  const runQueuedSubsystem = (name, fn) => {
+    const already = _bootedSubsystems.has(name);
+    runSubsystemOnce(name, fn);
+    if (!already) bootedQueueCount++;
+  };
+
   const onEarlyInteraction = (e) => {
     const target = e.target;
     if (!target || typeof target.closest !== 'function') return;
     for (let i = 0; i < triggerMap.length; i++) {
       const [selector, name, fn] = triggerMap[i];
       if (target.closest(selector)) {
-        runSubsystemOnce(name, fn);
+        if (name === 'GlobalDropEngine') {
+          runSubsystemOnce(name, fn);
+        } else {
+          runQueuedSubsystem(name, fn);
+        }
       }
     }
-    if (_bootedSubsystems.size >= queue.length) {
+    if (bootedQueueCount >= queue.length && _globalDropInitialized) {
       document.removeEventListener('pointerdown', onEarlyInteraction, true);
       document.removeEventListener('click', onEarlyInteraction, true);
     }
@@ -1317,33 +1343,39 @@ function scheduleDeferredSubsystemsBoot() {
 
   let idx = 0;
   const scheduleNextSlice = (cb) => {
+    const lowEnd = isLowEndBoot();
     if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(cb, { timeout: 2500 });
+      window.requestIdleCallback(cb, { timeout: lowEnd ? 3500 : 2000 });
     } else {
-      setTimeout(cb, 120);
+      setTimeout(cb, lowEnd ? 180 : 80);
     }
   };
 
-  const runBatch = () => {
-    const batchEnd = Math.min(idx + 3, queue.length);
-    while (idx < batchEnd) {
+  const runBatch = (deadline) => {
+    const lowEnd = isLowEndBoot();
+    // Spread non-critical subsystems 1-per-idle-slice on low-end devices so contact/channel loads never stall
+    let ran = 0;
+    while (idx < queue.length) {
       const [name, fn] = queue[idx++];
-      runSubsystemOnce(name, fn);
+      runQueuedSubsystem(name, fn);
+      ran++;
+      if (lowEnd) break;
+      const remaining = deadline && typeof deadline.timeRemaining === 'function' ? deadline.timeRemaining() : 0;
+      if (ran >= 2 || remaining < 12) break;
     }
     if (idx < queue.length) {
-      scheduleNextSlice(runBatch);
-    } else {
+      // Yield a short timer before queueing next idle slice to avoid back-to-back frame saturation
+      setTimeout(() => scheduleNextSlice(runBatch), lowEnd ? 90 : 16);
+    } else if (_globalDropInitialized) {
       document.removeEventListener('pointerdown', onEarlyInteraction, true);
       document.removeEventListener('click', onEarlyInteraction, true);
     }
   };
 
   const startIdleBoot = () => {
-    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(runBatch, { timeout: 2500 });
-    } else {
-      setTimeout(runBatch, 1200);
-    }
+    const lowEnd = isLowEndBoot();
+    // Let initial contact & channel hydration finish painting before running secondary boot tasks
+    setTimeout(() => scheduleNextSlice(runBatch), lowEnd ? 1200 : 350);
   };
 
   if (document.readyState === 'complete') {

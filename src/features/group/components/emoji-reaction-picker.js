@@ -291,6 +291,8 @@ export function closeEmojiReactionPicker() {
     const el = _activeOverlay;
     _activeOverlay = null;
     el.classList.remove('open');
+    el.setAttribute('aria-hidden', 'true');
+    el.style.pointerEvents = 'none';
     setTimeout(() => {
       if (el.parentNode) el.parentNode.removeChild(el);
     }, 140);
@@ -354,10 +356,18 @@ export function openEmojiReactionPicker(options = {}) {
   const activeSet = new Set(Array.isArray(options.activeEmojis) ? options.activeEmojis : []);
 
   const overlay = document.createElement('div');
-  overlay.className = 'nex-emoji-picker-overlay';
+  overlay.className = 'nex-emoji-picker-overlay open';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', 'Choose emoji reaction');
+  overlay.removeAttribute('inert');
+  overlay.removeAttribute('hidden');
+  overlay.removeAttribute('aria-hidden');
+  // Apply visible flex styling + .open synchronously so mobile-ux-audit-fixes.css
+  // and nex-mobile-audit-runtime.js do not mark [role="dialog"]:not(.open) hidden/inert.
+  overlay.style.display = 'flex';
+  overlay.style.visibility = 'visible';
+  overlay.style.pointerEvents = 'auto';
 
   const panel = document.createElement('div');
   panel.className = 'nex-emoji-picker-panel';
@@ -613,11 +623,13 @@ export function openEmojiReactionPicker(options = {}) {
   };
 
   _positionDesktopPanel(panel, options.anchorEl);
+  if ((window.innerWidth || 0) >= 640) {
+    try { searchInput.focus({ preventScroll: true }); } catch (_) {}
+  }
   requestAnimationFrame(() => {
     if (_activeOverlay === overlay) {
-      overlay.classList.add('open');
       _positionDesktopPanel(panel, options.anchorEl);
-      if ((window.innerWidth || 0) >= 640) {
+      if ((window.innerWidth || 0) >= 640 && document.activeElement !== searchInput) {
         try { searchInput.focus({ preventScroll: true }); } catch (_) {}
       }
     }

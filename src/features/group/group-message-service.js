@@ -771,33 +771,77 @@ export async function sendMessage(params = {}) {
   }
 }
 
+function _isTemporaryGroupMessageId(messageId) {
+  if (typeof messageId !== 'string' || !messageId) return false;
+  return (
+    messageId.startsWith('optimistic_') ||
+    messageId.startsWith('supa_') ||
+    messageId.startsWith('local_') ||
+    messageId.startsWith('temp_')
+  );
+}
+
+function _findConfirmedGroupMessageId(origId) {
+  if (!origId) return null;
+  const msgs = groupStore.getState().messages;
+  if (!Array.isArray(msgs)) return null;
+  const match = msgs.find((m) => m && (m.id === origId || m.clientMsgId === origId));
+  if (match && match.id && !_isTemporaryGroupMessageId(match.id) && !match._optimistic && !match._pending) {
+    return match.id;
+  }
+  return null;
+}
+
 /**
  * Resolve a group message reference across both top-level `groupMessages` and nested `groups/{groupId}/messages`.
+ * Also supports resolving an `optimistic_...` clientMsgId once confirmed in Firestore.
  * @param {string} messageId
  * @param {string} [groupIdHint]
  * @returns {Promise<{ref: any, snap: any, collectionType: 'groupMessages'|'subgroup'}|null>}
  */
 async function _resolveGroupMessageRef(messageId, groupIdHint = '') {
   if (!messageId || !db) return null;
-  const topRef = doc(db, 'groupMessages', messageId);
-  const topSnap = await getDoc(topRef);
-  if (topSnap.exists()) {
-    return { ref: topRef, snap: topSnap, collectionType: 'groupMessages' };
-  }
+  const confirmedId = _findConfirmedGroupMessageId(messageId);
+  const lookupId = confirmedId || messageId;
   const gid = groupIdHint || groupStore.getState().currentGroupId || '';
-  if (gid) {
-    const subRef = doc(db, 'groups', gid, 'messages', messageId);
-    const subSnap = await getDoc(subRef);
-    if (subSnap.exists()) {
-      return { ref: subRef, snap: subSnap, collectionType: 'subgroup' };
+
+  if (!_isTemporaryGroupMessageId(lookupId)) {
+    const topRef = doc(db, 'groupMessages', lookupId);
+    const topSnap = await getDoc(topRef);
+    if (topSnap.exists()) {
+      return { ref: topRef, snap: topSnap, collectionType: 'groupMessages' };
+    }
+    if (gid) {
+      const subRef = doc(db, 'groups', gid, 'messages', lookupId);
+      const subSnap = await getDoc(subRef);
+      if (subSnap.exists()) {
+        return { ref: subRef, snap: subSnap, collectionType: 'subgroup' };
+      }
     }
   }
+
+  if (gid && String(messageId).startsWith('optimistic_')) {
+    try {
+      const clientQ = query(
+        collection(db, 'groupMessages'),
+        where('groupId', '==', gid),
+        where('clientMsgId', '==', messageId),
+        limit(1)
+      );
+      const clientSnap = await getDocs(clientQ);
+      if (clientSnap && !clientSnap.empty) {
+        const docSnap = clientSnap.docs[0];
+        return { ref: docSnap.ref, snap: docSnap, collectionType: 'groupMessages' };
+      }
+    } catch (_) {}
+  }
+
   return null;
 }
 
 /**
  * Add or toggle a reaction on a group message (supports both `groupMessages` and `groups/{groupId}/messages`).
- * Supports independent WhatsApp-style (emoji, uid) multi-emoji toggling.
+ * Performs optimistic UI toggle before Firestore resolution and gracefully handles temporary/offline messages.
  * @param {string} messageId
  * @param {string} rawEmoji
  * @returns {Promise<void>}
@@ -809,31 +853,83 @@ export async function addReaction(messageId, rawEmoji) {
 
   const state = groupStore.getState();
   const groupId = state.currentGroupId;
-  const resolved = await _resolveGroupMessageRef(messageId, groupId);
-  if (!resolved) return;
-
-  const { ref: msgRef, snap: msgSnap } = resolved;
-  const data = msgSnap.data() || {};
-  const rawReactions = data.reactions || [];
-  const updatedReactions = toggleReaction(rawReactions, normalizedEmoji, uid);
-
-  // Optimistically sync groupStore so UI updates immediately
   const prevMessages = Array.isArray(state.messages) ? state.messages : [];
-  const nextMessages = prevMessages.map((m) => (m && m.id === messageId ? { ...m, reactions: updatedReactions } : m));
-  groupStore.setState({ messages: nextMessages });
+  const matchesTarget = (m) => Boolean(m && (m.id === messageId || m.clientMsgId === messageId));
+  const targetMsg = prevMessages.find(matchesTarget) || null;
+  const prevReactions = targetMsg ? (targetMsg.reactions || []) : [];
+  const optimisticReactions = toggleReaction(prevReactions, normalizedEmoji, uid);
+
+  // Optimistically sync groupStore BEFORE awaiting Firestore resolution so UI responds immediately
+  if (targetMsg) {
+    const nextMessages = prevMessages.map((m) =>
+      matchesTarget(m) ? { ...m, reactions: optimisticReactions } : m
+    );
+    groupStore.setState({ messages: nextMessages });
+    if (groupId) {
+      const last40 = nextMessages.slice(-PAGE_SIZE);
+      cacheMessages(groupId, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
+    }
+  }
+
+  const isTemporary = _isTemporaryGroupMessageId(messageId) || Boolean(targetMsg && (targetMsg._optimistic || targetMsg._pending));
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    console.warn('[GroupMsg] Offline: kept local optimistic reaction for:', messageId);
+    return;
+  }
+
+  const revertReaction = () => {
+    if (!targetMsg) return;
+    const latestState = groupStore.getState();
+    if (latestState.currentGroupId !== groupId || !Array.isArray(latestState.messages)) return;
+    const revertedMessages = latestState.messages.map((m) =>
+      matchesTarget(m) ? { ...m, reactions: prevReactions } : m
+    );
+    groupStore.setState({ messages: revertedMessages });
+  };
 
   try {
+    let resolved = await _resolveGroupMessageRef(messageId, groupId);
+
+    // Retry briefly if message is in-flight (optimistic send confirming into Firestore)
+    if (!resolved && isTemporary) {
+      const retryDelays = [350, 750];
+      for (let i = 0; i < retryDelays.length && !resolved; i++) {
+        await new Promise((r) => setTimeout(r, retryDelays[i]));
+        if (groupStore.getState().currentGroupId !== groupId) return;
+        resolved = await _resolveGroupMessageRef(messageId, groupId);
+      }
+    }
+
+    if (!resolved) {
+      console.warn('[GroupMsg] Message unpersisted or unindexed; kept local reaction for:', messageId);
+      return;
+    }
+
+    const { ref: msgRef, snap: msgSnap } = resolved;
+    const data = msgSnap.data() || {};
+    const resolvedId = msgSnap.id || messageId;
+    const updatedReactions = toggleReaction(data.reactions || prevReactions, normalizedEmoji, uid);
+
+    const latestMessages = Array.isArray(groupStore.getState().messages) ? groupStore.getState().messages : [];
+    const syncedMessages = latestMessages.map((m) =>
+      (m && (m.id === resolvedId || m.id === messageId || m.clientMsgId === messageId))
+        ? { ...m, reactions: updatedReactions }
+        : m
+    );
+    groupStore.setState({ messages: syncedMessages });
+
     await updateDoc(msgRef, { reactions: updatedReactions });
     const targetGid = data.groupId || groupId;
     if (targetGid) {
-      const last40 = nextMessages.slice(-PAGE_SIZE);
+      const last40 = syncedMessages.slice(-PAGE_SIZE);
       cacheMessages(targetGid, last40.map(({ _docSnap, _optimistic, _pending, ...clean }) => clean)).catch(() => {});
     }
   } catch (err) {
-    // Revert optimistic store update on permission/network failure
-    if (groupStore.getState().currentGroupId === groupId) {
-      groupStore.setState({ messages: prevMessages });
+    if ((typeof navigator !== 'undefined' && navigator.onLine === false) || err?.code === 'unavailable') {
+      console.warn('[GroupMsg] Network unavailable; kept local reaction for:', messageId);
+      return;
     }
+    revertReaction();
     throw err;
   }
 }
@@ -1088,7 +1184,16 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
         if (existingIdx >= 0) {
           // Check if message actually differs to avoid redundant re-renders on initial snapshot
           const oldMsg = messages[existingIdx];
-          const hasDiff = oldMsg.text !== data.text ||
+          const carryOptimisticReactions = Boolean(
+            oldMsg?._optimistic &&
+            Array.isArray(oldMsg.reactions) &&
+            oldMsg.reactions.length > 0 &&
+            (!Array.isArray(data.reactions) || data.reactions.length === 0)
+          );
+          const mergedReactions = carryOptimisticReactions ? oldMsg.reactions : data.reactions;
+          const hasDiff = oldMsg.id !== msgId ||
+            oldMsg._optimistic !== undefined ||
+            oldMsg.text !== data.text ||
             oldMsg.edited !== data.edited ||
             oldMsg.status !== data.status ||
             !!oldMsg.isDeleted !== !!data.isDeleted ||
@@ -1097,17 +1202,30 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
             oldMsg.pollId !== data.pollId ||
             JSON.stringify(oldMsg.poll || null) !== JSON.stringify(data.poll || null) ||
             JSON.stringify(oldMsg.attachment || null) !== JSON.stringify(data.attachment || null) ||
-            JSON.stringify(normalizeReactionEntries(oldMsg.reactions)) !== JSON.stringify(normalizeReactionEntries(data.reactions)) ||
+            JSON.stringify(normalizeReactionEntries(oldMsg.reactions)) !== JSON.stringify(normalizeReactionEntries(mergedReactions)) ||
             (oldMsg.readBy?.length || 0) !== (data.readBy?.length || 0);
 
           if (hasDiff) {
-            messages[existingIdx] = { id: msgId, ...data };
+            messages[existingIdx] = { id: msgId, ...data, reactions: mergedReactions || [] };
             changed = true;
+            if (carryOptimisticReactions) {
+              updateDoc(doc(db, 'groupMessages', msgId), { reactions: oldMsg.reactions }).catch(() => {});
+            }
           }
         } else if (optimisticIdx >= 0) {
-          // Replace optimistic with confirmed
-          messages[optimisticIdx] = { id: msgId, ...data };
+          // Replace optimistic with confirmed, preserving any queued optimistic reactions
+          const optMsg = messages[optimisticIdx];
+          const carryOptReactions = Boolean(
+            Array.isArray(optMsg?.reactions) &&
+            optMsg.reactions.length > 0 &&
+            (!Array.isArray(data.reactions) || data.reactions.length === 0)
+          );
+          const mergedReactions = carryOptReactions ? optMsg.reactions : data.reactions;
+          messages[optimisticIdx] = { id: msgId, ...data, reactions: mergedReactions || [] };
           changed = true;
+          if (carryOptReactions) {
+            updateDoc(doc(db, 'groupMessages', msgId), { reactions: optMsg.reactions }).catch(() => {});
+          }
         } else if (duplicateIdx >= 0) {
           // Replace any early Supabase broadcast/CDC echo with authoritative Firestore document
           messages[duplicateIdx] = { id: msgId, ...data };
@@ -1118,7 +1236,9 @@ function _attachRealtimeListener(groupId, newestMessage, gen = _openGeneration) 
           changed = true;
         }
       } else if (change.type === 'modified') {
-        const idx = messages.findIndex(m => m.id === msgId);
+        const idx = messages.findIndex(m =>
+          m.id === msgId || (data.clientMsgId && (m.clientMsgId === data.clientMsgId || m.id === data.clientMsgId))
+        );
         if (idx >= 0) {
           messages[idx] = { id: msgId, ...data };
           changed = true;

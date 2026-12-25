@@ -241,28 +241,65 @@
         }
         document.head.appendChild(frag);
       }
+      var _secondaryCursor = 0;
+      var _secondaryBatchTimer = 0;
+      function scheduleNextSecondaryBatch() {
+        if (_allDeferredDone || _secondaryCursor >= _secondaryStyles.length) {
+          _allDeferredDone = true;
+          return;
+        }
+        var runBatch = function() {
+          if (_allDeferredDone || _secondaryCursor >= _secondaryStyles.length) {
+            _allDeferredDone = true;
+            return;
+          }
+          var now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          var lastTap = window.__nexLastTapAt || 0;
+          if (lastTap && (now - lastTap) < 450) {
+            _secondaryBatchTimer = setTimeout(scheduleNextSecondaryBatch, 450 - Math.max(0, now - lastTap) + 60);
+            return;
+          }
+          var chunkSize = _secondaryCursor === 0 ? 7 : (_secondaryStyles.length - _secondaryCursor);
+          var chunk = _secondaryStyles.slice(_secondaryCursor, _secondaryCursor + chunkSize);
+          _secondaryCursor += chunk.length;
+          injectListAtomic(chunk, function() {
+            if (_secondaryCursor >= _secondaryStyles.length) {
+              _allDeferredDone = true;
+            } else {
+              _secondaryBatchTimer = setTimeout(scheduleNextSecondaryBatch, 320);
+            }
+          });
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(runBatch, { timeout: 1200 });
+        } else {
+          _secondaryBatchTimer = setTimeout(runBatch, 110);
+        }
+      }
       window.__nexEnsureSecondaryStyles = function(immediate) {
         if (!_primaryDeferredDone) {
           _primaryDeferredDone = true;
           injectListAtomic(_coreSecondary, function() {
             if (!_allDeferredDone) {
               if (immediate) {
+                if (_secondaryBatchTimer) { clearTimeout(_secondaryBatchTimer); _secondaryBatchTimer = 0; }
                 _allDeferredDone = true;
-                injectListAtomic(_secondaryStyles);
+                var remInit = _secondaryStyles.slice(_secondaryCursor);
+                _secondaryCursor = _secondaryStyles.length;
+                if (remInit.length) injectListAtomic(remInit);
               } else {
-                setTimeout(function() {
-                  if (_allDeferredDone) return;
-                  _allDeferredDone = true;
-                  injectListAtomic(_secondaryStyles);
-                }, 40);
+                scheduleNextSecondaryBatch();
               }
             }
           });
           return;
         }
         if (immediate && !_allDeferredDone) {
+          if (_secondaryBatchTimer) { clearTimeout(_secondaryBatchTimer); _secondaryBatchTimer = 0; }
           _allDeferredDone = true;
-          injectListAtomic(_secondaryStyles);
+          var rem = _secondaryStyles.slice(_secondaryCursor);
+          _secondaryCursor = _secondaryStyles.length;
+          if (rem.length) injectListAtomic(rem);
         }
       };
       var _schedule = function() {
@@ -883,7 +920,7 @@
           <!-- Status updates stream: WhatsApp-style rounded portrait cards / horizontal story items -->
           <div class="status-horizontal-list scrollbar-hide" id="statusHorizontalList">
             <!-- 1. My status card -->
-            <div class="status-circle-item my-status-item status-story-card my-status-story-card" id="myStatusCircleItem" onclick="if(window.openCreateStatusModal) window.openCreateStatusModal('media');" title="My status">
+            <div class="status-circle-item my-status-item status-story-card my-status-story-card" id="myStatusCircleItem" onclick="if(window.handleMyStatusCardClick) window.handleMyStatusCardClick(event);" title="My status">
               <div class="status-story-card-backdrop" id="myStatusBackdrop">
                 <img id="myStatusBgPreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="Status preview" class="status-card-bg-img" />
                 <div class="status-card-gradient-overlay"></div>
@@ -2781,7 +2818,7 @@
           </div>
 
           <!-- Unique NEXCHAT Terminal Hash Typing Indicator (Above Input Box - Unclipped) -->
-          <div id="typingIndicator" class="nex-typing-indicator" style="min-height: 22px; height: auto; overflow: visible; visibility: hidden; flex-shrink: 0;">
+          <div id="typingIndicator" class="nex-typing-indicator" style="display: none; min-height: 0; height: 0; padding: 0; margin: 0; overflow: hidden; visibility: hidden; flex-shrink: 0;">
             <img id="typingAvatar" class="typing-avatar" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="User">
             <div class="typing-hashes">
               <span class="hash-dot">#</span>
@@ -3595,8 +3632,6 @@
         </div>
       </div>
       </main>
-      <script src="src/js/nex-offline-bootstrap.js"></script>
-      <script src="src/js/nex-local-scheduler.js"></script>
 
       <!-- LUXURY CONTROL CENTER & SETTINGS SUITE -->
       <div id="settingsModal" class="modal settings-modal" style="display: none;">
@@ -10651,6 +10686,9 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
 
         for (var i = 0; i < TRIGGER_RULES.length; i++) {
           var rule = TRIGGER_RULES[i];
+          if (rule.features && rule.features.indexOf('statusSuite') !== -1 && target.closest('#myStatusDetailsQuickBtn')) {
+            continue;
+          }
           var el = target.closest(rule.selector);
           if (!el || _replaying.has(el)) continue;
           if (!primaryEl) primaryEl = el;

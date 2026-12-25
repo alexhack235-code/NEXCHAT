@@ -6799,10 +6799,26 @@ body.motion-120hz .chat-messages:not(.nex-virtual-scroller) {
   border-radius: 50% !important;
 }
 
-/* RULE 4: Typing Indicator - Flexible unclipped container */
-.typing-indicator,
-#typingIndicator,
-.nex-typing-indicator {
+/* RULE 4: Typing Indicator - Collapse when idle, flexible unclipped container when active */
+#typingIndicator:not(.visible):not(.is-typing-active):not(.is-multi-typer):not([style*="visibility: visible"]),
+#typingIndicator[style*="display: none"],
+#typingIndicator[style*="display:none"],
+#typingIndicator[style*="visibility: hidden"],
+#typingIndicator[style*="visibility:hidden"] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+
+.typing-indicator:not([style*="display: none"]):not([style*="display:none"]):not([style*="visibility: hidden"]):not([style*="visibility:hidden"]),
+#typingIndicator:is(.visible, .is-typing-active, .is-multi-typer, [style*="visibility: visible"]):not([style*="display: none"]):not([style*="display:none"]),
+.nex-typing-indicator:not(#typingIndicator):not([style*="display: none"]):not([style*="display:none"]) {
   height: auto !important;
   min-height: 22px !important;
   max-height: none !important;
@@ -8316,6 +8332,12 @@ html.nex-glow-enabled #chatListNTemplatesBtn.active {
 html.nex-low-end *,
 html.nex-low-end *::before,
 html.nex-low-end *::after,
+html.nex-low-end body *,
+html.nex-low-end body *::before,
+html.nex-low-end body *::after,
+html.nex-low-end body:is(.light-mode, .light-theme, [class*="light-theme-"]) *,
+html.nex-low-end body:is(.light-mode, .light-theme, [class*="light-theme-"]) *::before,
+html.nex-low-end body:is(.light-mode, .light-theme, [class*="light-theme-"]) *::after,
 body.nex-low-end *,
 body.nex-low-end *::before,
 body.nex-low-end *::after {
@@ -8505,6 +8527,27 @@ body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"])
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .sticker-spoiler-badge,
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .announcements-top-bar {
   background: #0d141b !important;
+}
+
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .announcements-top-bar,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .message-input-area,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .bottom-nav,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .top-header,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .chat-detail-header {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+/* Keep Mood Ripple composer & player shells visible inside open backdrop (beats mobile-ux-audit-fixes [role="dialog"] rule) */
+#nexMoodRippleComposerModal.open > .nex-mood-composer-shell,
+#nexMoodRippleComposerModal[style*="display: flex"] > .nex-mood-composer-shell,
+#nexMoodRipplePlayerModal.open > .nex-mood-player-shell,
+.nex-mood-modal-backdrop.open > .nex-mood-composer-shell,
+.nex-mood-modal-backdrop.open > .nex-mood-player-shell {
+  display: flex !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
 }
 
 /* ==========================================================================

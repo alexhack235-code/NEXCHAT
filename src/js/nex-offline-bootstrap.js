@@ -1,5 +1,9 @@
 (function (global) {
   'use strict';
+  if (global.__nexOfflineBootstrapLoaded && global.NexCacheEngine) {
+    return;
+  }
+  global.__nexOfflineBootstrapLoaded = true;
 
   var CACHE_DB_NAME = 'NEXCHATCacheEngineDB';
   var CACHE_DB_VERSION = 2;

@@ -396,6 +396,73 @@ export class VirtualScroller {
     });
   }
 
+  _reactionsSig(reactions) {
+    if (!reactions) return '';
+    if (Array.isArray(reactions)) {
+      const len = reactions.length;
+      if (len === 0) return '';
+      let out = String(len);
+      for (let i = 0; i < len; i++) {
+        const r = reactions[i];
+        if (!r) continue;
+        if (typeof r === 'string') {
+          out += '|' + r;
+        } else {
+          const em = r.emoji || r.key || r.reaction || '';
+          if (Array.isArray(r.uids)) {
+            out += '|' + em + ':' + r.uids.length;
+            for (let j = 0; j < r.uids.length; j++) out += ':' + r.uids[j];
+          } else {
+            out += '|' + em + ':' + (r.uid || '');
+          }
+        }
+      }
+      return out;
+    }
+    if (typeof reactions === 'object') {
+      const keys = Object.keys(reactions);
+      if (keys.length === 0) return '';
+      let out = String(keys.length);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const v = reactions[k];
+        if (Array.isArray(v)) {
+          out += '|' + k + ':' + v.length;
+          for (let j = 0; j < v.length; j++) out += ':' + v[j];
+        } else {
+          out += '|' + k + ':' + String(v || '');
+        }
+      }
+      return out;
+    }
+    return '';
+  }
+
+  _attachmentSig(att) {
+    if (!att) return '';
+    if (typeof att !== 'object') return String(att);
+    const pd = att.pollData;
+    const pollPart = pd
+      ? `${pd.question || ''}:${pd.totalVotes || 0}:${pd.closed ? 1 : 0}:${Array.isArray(pd.options) ? pd.options.length : 0}`
+      : '';
+    return `${att.downloadURL || att.url || att.fileUrl || att.imageUrl || ''}|${att.fileName || ''}|${att.fileType || att.mimeType || ''}|${att.fileSize || 0}|${att.isUploading ? 1 : 0}|${att.uploadProgress || 0}|${att.isSticker ? 1 : 0}|${att.isGif ? 1 : 0}|${att.altText || att.alt || ''}|${att.transcript || ''}|${att.viewOnceType || ''}|${att.viewOnceOpened ? 1 : 0}|${pollPart}`;
+  }
+
+  _pollSig(item) {
+    if (!item.isPoll && !item.pollId && !item.poll) return '';
+    const p = item.poll;
+    if (!p || typeof p !== 'object') return `${item.isPoll ? 1 : 0}|${item.pollId || ''}`;
+    let optSig = '';
+    if (Array.isArray(p.options)) {
+      for (let i = 0; i < p.options.length; i++) {
+        const o = p.options[i];
+        const vc = typeof o?.votes === 'number' ? o.votes : (Array.isArray(o?.voters) ? o.voters.length : 0);
+        optSig += `,${o?.text || ''}:${vc}`;
+      }
+    }
+    return `${item.isPoll ? 1 : 0}|${item.pollId || ''}|${p.question || ''}|${p.totalVotes ?? ''}|${p.closed ? 1 : 0}|${optSig}`;
+  }
+
   /**
    * Core render — renders items into clean, natural document flow.
    * Completely avoids position:absolute, eliminate message overlapping,
@@ -413,13 +480,13 @@ export class VirtualScroller {
     if (item.type === 'system') {
       return `system:${item.id || ''}:${item.text || ''}`;
     }
-    const reactions = item.reactions ? JSON.stringify(item.reactions) : '';
+    const reactions = this._reactionsSig(item.reactions);
     const replyKey = item.replyTo ? (item.replyTo.messageId || item.replyTo.id || item.replyTo.text || '1') : '';
     const readByKey = Array.isArray(item.readBy)
-      ? item.readBy.join(',')
-      : (item.readBy && typeof item.readBy === 'object' ? Object.keys(item.readBy).join(',') : '');
-    const attachmentKey = item.attachment ? JSON.stringify(item.attachment) : '';
-    const pollKey = `${item.isPoll ? '1' : '0'}|${item.pollId || ''}|${item.poll ? JSON.stringify(item.poll) : ''}`;
+      ? `${item.readBy.length}:${item.readBy[0] || ''}:${item.readBy[item.readBy.length - 1] || ''}`
+      : (item.readBy && typeof item.readBy === 'object' ? Object.keys(item.readBy).length : '');
+    const attachmentKey = this._attachmentSig(item.attachment);
+    const pollKey = this._pollSig(item);
     return `${item.id || item.clientMsgId || ''}|${item.text || ''}|${item.edited ? '1' : '0'}|${item.isDeleted ? '1' : '0'}|${item.deletedForEveryone ? '1' : '0'}|${item.status || ''}|${item.hideSenderHeader ? '1' : '0'}|${item.hideAvatar ? '1' : '0'}|${item.senderName || ''}|${item.senderAvatar || ''}|${reactions}|${replyKey}|${readByKey}|${attachmentKey}|${pollKey}`;
   }
 

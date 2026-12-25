@@ -104,6 +104,41 @@ const IGNORED_MODAL_CLASSES = [
   'sticker-store-card', 'sticker-studio-card'
 ];
 
+const MODAL_ROOT_IDS = new Set([
+  'nexExtensionHubModal',
+  'nexConsentModal',
+  'extensionsDrawer',
+  'createStatusModal',
+  'statusMusicPickerModal',
+  'nexCyberHubModal',
+  'cyberHubModal',
+  'settingsModal',
+  'nexbotStudioModal',
+  'neuralRadarModal',
+  'cipherPinModal',
+  'streakStatusModal',
+  'cyberLootboxModal',
+  'cyberStreakModal',
+  'nexDailyStreakModal',
+  'channelsExploreModal',
+  'createChannelModal',
+  'channelFeedModal',
+  'chronexGhostSettingsModal',
+  'chronexGhostBriefingModal',
+  'globalDropComposerModal',
+  'globalDropRepliesDrawer',
+  'globalDropUserProfileModal',
+  'stickerStoreModal',
+  'stickerStudioModal',
+  'mobileMoreSheet',
+  'fabActionSheet',
+  'nexGroupFarmModal',
+  'nexMoodRippleComposerModal',
+  'nexMoodRipplePlayerModal',
+  'nexMyStatusDetailsOverlay',
+  'statusViewerModal'
+]);
+
 const IGNORED_MODAL_IDS = new Set([
   'chatOptionsMenu',
   'chatOptionsBackdrop',
@@ -384,6 +419,8 @@ class NexMobileAuditRuntimeController {
     return Boolean(
       el && (
         el.id === 'mobileMoreSheet' ||
+        el.id === 'fabActionSheet' ||
+        el.id === 'nexGroupFarmModal' ||
         el.classList?.contains('mobile-more-sheet') ||
         el.classList?.contains('fab-action-sheet-overlay')
       )
@@ -394,11 +431,35 @@ class NexMobileAuditRuntimeController {
     return Boolean(
       el && (
         el.classList?.contains('open') ||
+        el.classList?.contains('is-open') ||
         el.classList?.contains('active') ||
         el.classList?.contains('show') ||
         el.classList?.contains('is-active')
       )
     );
+  }
+
+  hasModalHint(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (NON_MODAL_TAGS.has(el.tagName)) return false;
+    const id = el.id || '';
+    if (id) {
+      if (IGNORED_MODAL_IDS.has(id)) return false;
+      if (MODAL_ROOT_IDS.has(id)) return true;
+    }
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (cls && (
+      cls.includes('modal') ||
+      cls.includes('backdrop') ||
+      cls.includes('overlay') ||
+      cls.includes('sheet') ||
+      cls.includes('whatsapp-channel-route')
+    )) {
+      return true;
+    }
+    const role = el.getAttribute?.('role');
+    if (role === 'dialog') return true;
+    return el.getAttribute?.('aria-modal') === 'true';
   }
 
   clearClosedModalFlags(el, clearDisplayNone = false) {
@@ -454,6 +515,7 @@ class NexMobileAuditRuntimeController {
       if (el.classList.contains(cls)) return false;
     }
 
+    if (!this.hasModalHint(el)) return false;
     const matchesKnown = el.matches(MODAL_ROOT_SELECTOR);
     if (!matchesKnown && el.getAttribute('aria-modal') !== 'true' && el.getAttribute('role') !== 'dialog') return false;
 
@@ -644,6 +706,7 @@ class NexMobileAuditRuntimeController {
       this.collectModalCandidates(document).forEach((candidate) => {
         if (!this.isModalRoot(candidate) || candidate === activeModal) return;
         if (activeModal.contains(candidate) || candidate.contains(activeModal)) return;
+        if (activeModal.id === 'nexMyStatusDetailsOverlay' && candidate.id === 'statusViewerModal') return;
         if (this.isModalVisuallyOpen(candidate)) {
           this.markModalClosed(candidate);
         }
@@ -668,9 +731,14 @@ class NexMobileAuditRuntimeController {
 
       // Keep only top-most active modal open
       if (openModals.length > 1) {
-        const winner = openModals[openModals.length - 1];
+        let winner = openModals[openModals.length - 1];
+        if (winner.id === 'statusViewerModal') {
+          const detailsOverlay = openModals.find((m) => m.id === 'nexMyStatusDetailsOverlay');
+          if (detailsOverlay) winner = detailsOverlay;
+        }
         openModals.forEach((m) => {
           if (m !== winner && !winner.contains(m) && !m.contains(winner)) {
+            if (winner.id === 'nexMyStatusDetailsOverlay' && m.id === 'statusViewerModal') return;
             this.markModalClosed(m);
           }
         });
@@ -745,17 +813,31 @@ class NexMobileAuditRuntimeController {
       this.sweepAllModals();
     }
 
-    const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll';
+    const FAST_IGNORE_NODE_SELECTOR = '#messages-area, #chatMessagesContainer, #messages, #contactList, #groupsList, #archivedList, #globalDropStreamList, #announcementsFeed, #statusTray, #statusTrayScroll, #statusHorizontalFeed, #nexMoodRippleStrip, #statusRecentList, #statusViewedList, #statusUpdatesFeed, #nexMoodUpdatesStrip, #callHistoryFeed';
     const FAST_IGNORE_IDS = new Set([
       'messages-area', 'chatMessagesContainer', 'messages', 'contactList',
       'groupsList', 'archivedList', 'globalDropStreamList', 'announcementsFeed',
-      'statusTray', 'statusTrayScroll'
+      'statusTray', 'statusTrayScroll', 'statusHorizontalFeed', 'nexMoodRippleStrip',
+      'statusRecentList', 'statusViewedList', 'statusUpdatesFeed', 'nexMoodUpdatesStrip',
+      'callHistoryFeed'
     ]);
     const ignoredContainerCache = new WeakSet();
     const isIgnoredTarget = (target) => {
       if (!target || target.nodeType !== 1) return false;
       if (ignoredContainerCache.has(target)) return true;
       if (target.id && FAST_IGNORE_IDS.has(target.id)) {
+        ignoredContainerCache.add(target);
+        return true;
+      }
+      const cls = typeof target.className === 'string' ? target.className : '';
+      if (cls && (
+        cls.includes('status-horizontal-feed') ||
+        cls.includes('nex-mood-updates-strip') ||
+        cls.includes('nex-mood-strip-card') ||
+        cls.includes('chat-list-item') ||
+        cls.includes('message-wrapper') ||
+        cls.includes('message-bubble')
+      )) {
         ignoredContainerCache.add(target);
         return true;
       }
@@ -876,13 +958,18 @@ class NexMobileAuditRuntimeController {
               const node = added[j];
               if (!node || node.nodeType !== 1) continue;
               if (NON_MODAL_TAGS.has(node.tagName)) continue;
+              if ((node.id && FAST_IGNORE_IDS.has(node.id)) || ignoredContainerCache.has(node)) continue;
               if (targetIgnored === null) {
                 targetIgnored = isIgnoredTarget(target);
               }
               if (targetIgnored) break;
-              if (this.isModalRoot(node)) {
+              if (this.hasModalHint(node) && this.isModalRoot(node)) {
                 handleModalCandidate(node);
               } else if (document.readyState !== 'loading' && node.firstElementChild) {
+                const nCls = typeof node.className === 'string' ? node.className : '';
+                if (nCls && (nCls.includes('chat-list-item') || nCls.includes('message-wrapper') || nCls.includes('nex-mood-strip-card') || nCls.includes('status-row-item'))) {
+                  continue;
+                }
                 pendingSubtreeNodes.add(node);
                 needsSubtreeFlush = true;
               }
@@ -906,14 +993,8 @@ class NexMobileAuditRuntimeController {
         if (m.type === 'attributes') {
           if (!target || target.nodeType !== 1 || NON_MODAL_TAGS.has(target.tagName)) continue;
           if (ignoredContainerCache.has(target) || (target.id && FAST_IGNORE_IDS.has(target.id))) continue;
-          const targetClass = typeof target.className === 'string' ? target.className : '';
-          const matchesCandidateAttr =
-            targetClass.includes('-modal') ||
-            this.isClassDrivenSheet(target) ||
-            target.getAttribute?.('role') === 'dialog' ||
-            target.getAttribute?.('aria-modal') === 'true' ||
-            Boolean(target.matches?.(MODAL_ROOT_SELECTOR));
-          if (!matchesCandidateAttr) continue;
+          // Fast-path skip before running the 45-selector MODAL_ROOT_SELECTOR.matches()
+          if (!this.hasModalHint(target)) continue;
           if (isIgnoredTarget(target)) continue;
           if (!this.isModalRoot(target)) continue;
           const el = target;
@@ -970,6 +1051,21 @@ class NexMobileAuditRuntimeController {
         return;
       }
       const topModal = [...this.openModalOrder].reverse().find((m) => this.isModalVisuallyOpen(m));
+      const detailsOverlay = document.getElementById('nexMyStatusDetailsOverlay');
+      if (
+        detailsOverlay &&
+        this.isModalVisuallyOpen(detailsOverlay) &&
+        (!topModal || topModal.id === 'nexMyStatusDetailsOverlay' || topModal.id === 'statusViewerModal')
+      ) {
+        if (typeof window.closeMyStatusDetailsModal === 'function') {
+          window.closeMyStatusDetailsModal();
+        } else if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.close === 'function') {
+          window.NexMyStatusDetails.close({ resumeViewer: true });
+        } else {
+          this.runWithModalCoordination(() => this.markModalClosed(detailsOverlay));
+        }
+        return;
+      }
       if (!topModal) return;
       if (topModal.id === 'createStatusModal' && typeof window.closeCreateStatusModal === 'function') {
         window.closeCreateStatusModal();

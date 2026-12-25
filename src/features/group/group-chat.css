@@ -43,6 +43,7 @@
    1. Message Bubbles & WhatsApp Layout
    ========================================================================== */
 .nex-msg-wrapper {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -122,6 +123,7 @@
 }
 
 .nex-msg-content-area {
+  position: relative;
   max-width: clamp(220px, 80%, 640px);
   min-width: 0;
   display: flex;
@@ -500,21 +502,35 @@ body.nex-liquid-glass .nex-system-pill {
 /* ==========================================================================
    3. Reactions (WhatsApp-Style Multi-Emoji Quick Bar & Full Emoji Picker)
    ========================================================================== */
-.nex-reactions-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: -5px;
-  margin-bottom: 4px;
-  margin-left: 6px;
-  position: relative;
-  z-index: 4;
+.nex-msg-wrapper .nex-reactions-row,
+.nex-msg-content-area > .nex-reactions-row {
+  position: relative !important;
+  top: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  right: auto !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  align-self: flex-start !important;
+  gap: 5px !important;
+  margin: -5px 0 4px 6px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  cursor: default !important;
+  max-width: 100%;
+  z-index: 4 !important;
 }
 
-.nex-msg-wrapper.sent .nex-reactions-row {
-  justify-content: flex-end;
-  margin-right: 6px;
-  margin-left: 0;
+.nex-msg-wrapper.sent .nex-reactions-row,
+.nex-msg-wrapper.sent .nex-msg-content-area > .nex-reactions-row {
+  justify-content: flex-end !important;
+  align-self: flex-end !important;
+  margin: -5px 6px 4px 0 !important;
 }
 
 .nex-reaction-pill {
@@ -1026,6 +1042,16 @@ body.nex-liquid-glass .nex-system-pill {
   overflow: visible;
   margin-bottom: 4px;
   animation: nex-fade-in 0.3s ease;
+}
+
+#chatDetailView.group-chat #typingIndicator:not(.visible),
+.nex-typing-indicator.nex-typing-multi-pill:not(.visible) {
+  display: none !important;
+  min-height: 0 !important;
+  height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
 }
 
 .nex-typing-dot {

@@ -700,8 +700,8 @@
         this.renderFrame(now);
         const lowEnd = isLowEndMode();
         const isActiveMotion = this.targetEnergy > 0.16 || this.glitchBurst >= 0.04 || this.blendAmount >= 0.04;
-        // Keep full 60fps during voice recording/playback; gently cap to ~24fps only when truly idle in low-end mode
-        scheduleNext(lowEnd && !isActiveMotion ? 42 : 0);
+        // Throttle canvas FPS on low-end hardware (30fps active, ~10fps idle) to keep main thread responsive
+        scheduleNext(lowEnd ? (isActiveMotion ? 33 : 100) : 0);
       };
 
       if (!this._onVisibilityChange && typeof document !== 'undefined') {
@@ -1224,6 +1224,13 @@
           box-sizing: border-box;
           overflow: hidden;
         }
+        .nex-mood-modal-backdrop.open,
+        .nex-mood-modal-backdrop[style*="display: flex"],
+        .nex-mood-modal-backdrop[style*="display:flex"] {
+          display: flex !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
+        }
         .nex-mood-composer-shell {
           position: relative;
           width: 100%;
@@ -1238,6 +1245,14 @@
           flex-direction: column;
           box-sizing: border-box;
         }
+        .nex-mood-composer-shell.open,
+        .nex-mood-player-shell.open {
+          display: flex !important;
+          flex-direction: column !important;
+          visibility: visible !important;
+          opacity: 1 !important;
+          pointer-events: auto !important;
+        }
         .nex-mood-bg-canvas {
           position: absolute;
           inset: 0;
@@ -1250,9 +1265,41 @@
           z-index: 1;
           pointer-events: none;
         }
+        html.nex-low-end .nex-mood-modal-backdrop,
+        body.nex-low-end .nex-mood-modal-backdrop {
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+          background: rgba(3, 6, 14, 0.96) !important;
+        }
+        html.nex-low-end .nex-mood-brand-pill,
+        body.nex-low-end .nex-mood-brand-pill,
+        html.nex-low-end .nex-mood-composer-shell,
+        body.nex-low-end .nex-mood-composer-shell,
+        html.nex-low-end .nex-mood-player-shell,
+        body.nex-low-end .nex-mood-player-shell,
+        html.nex-low-end .nex-mood-card,
+        body.nex-low-end .nex-mood-card {
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+          box-shadow: none !important;
+        }
+        html.nex-low-end .nex-mood-record-orb,
+        body.nex-low-end .nex-mood-record-orb,
         html.nex-low-end .nex-mood-record-orb.recording,
-        html.nex-low-end .nex-mood-vibe-back-btn.recording {
-          animation: nexMoodOrbPulse 1.1s infinite ease-in-out !important;
+        body.nex-low-end .nex-mood-record-orb.recording,
+        html.nex-low-end .nex-mood-vibe-back-btn,
+        body.nex-low-end .nex-mood-vibe-back-btn,
+        html.nex-low-end .nex-mood-vibe-back-btn.recording,
+        body.nex-low-end .nex-mood-vibe-back-btn.recording,
+        html.nex-low-end .nex-mood-play-orb,
+        body.nex-low-end .nex-mood-play-orb,
+        html.nex-low-end .nex-mood-strip-card,
+        body.nex-low-end .nex-mood-strip-card,
+        html.nex-low-end .nex-mood-btn-primary,
+        body.nex-low-end .nex-mood-btn-primary {
+          animation: none !important;
+          box-shadow: none !important;
+          transition: none !important;
         }
         .nex-mood-ui-layer {
           position: relative;
@@ -1989,11 +2036,17 @@
       const backdrop = document.createElement('div');
       backdrop.id = 'nexMoodRippleComposerModal';
       backdrop.className = 'nex-mood-modal-backdrop open';
-      backdrop.style.display = 'flex';
-      backdrop.setAttribute('aria-hidden', 'false');
+      backdrop.hidden = false;
+      backdrop.inert = false;
+      backdrop.removeAttribute('hidden');
+      backdrop.removeAttribute('inert');
       backdrop.removeAttribute('data-nex-modal-closed');
+      backdrop.setAttribute('aria-hidden', 'false');
+      backdrop.style.display = 'flex';
+      backdrop.style.visibility = 'visible';
+      backdrop.style.pointerEvents = 'auto';
       backdrop.innerHTML = `
-        <div class="nex-mood-composer-shell" role="dialog" aria-modal="true" aria-label="Mood Ripple Composer">
+        <div class="nex-mood-composer-shell open" role="dialog" aria-modal="true" aria-hidden="false" aria-label="Mood Ripple Composer" style="display:flex;flex-direction:column;visibility:visible;pointer-events:auto;">
           <canvas id="nexMoodComposerCanvas" class="nex-mood-bg-canvas"></canvas>
           <div class="nex-mood-ui-layer">
             <div>
@@ -2062,6 +2115,20 @@
       `;
 
       document.body.appendChild(backdrop);
+      const shell = backdrop.querySelector('.nex-mood-composer-shell');
+      if (shell) {
+        shell.classList.add('open');
+        shell.hidden = false;
+        shell.inert = false;
+        shell.removeAttribute('hidden');
+        shell.removeAttribute('inert');
+        shell.removeAttribute('data-nex-modal-closed');
+        shell.setAttribute('aria-hidden', 'false');
+        shell.style.display = 'flex';
+        shell.style.flexDirection = 'column';
+        shell.style.visibility = 'visible';
+        shell.style.pointerEvents = 'auto';
+      }
       this.composerModal = backdrop;
 
       const canvas = backdrop.querySelector('#nexMoodComposerCanvas');
@@ -3026,12 +3093,27 @@
       const backdrop = document.createElement('div');
       backdrop.id = 'nexMoodRipplePlayerModal';
       backdrop.className = 'nex-mood-modal-backdrop open';
-      backdrop.style.display = 'flex';
-      backdrop.setAttribute('aria-hidden', 'false');
+      backdrop.hidden = false;
+      backdrop.inert = false;
+      backdrop.removeAttribute('hidden');
+      backdrop.removeAttribute('inert');
       backdrop.removeAttribute('data-nex-modal-closed');
+      backdrop.setAttribute('aria-hidden', 'false');
+      backdrop.style.display = 'flex';
+      backdrop.style.visibility = 'visible';
+      backdrop.style.pointerEvents = 'auto';
 
       const shell = document.createElement('div');
-      shell.className = 'nex-mood-player-shell';
+      shell.className = 'nex-mood-player-shell open';
+      shell.setAttribute('role', 'dialog');
+      shell.setAttribute('aria-modal', 'true');
+      shell.setAttribute('aria-hidden', 'false');
+      shell.hidden = false;
+      shell.inert = false;
+      shell.style.display = 'flex';
+      shell.style.flexDirection = 'column';
+      shell.style.visibility = 'visible';
+      shell.style.pointerEvents = 'auto';
 
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';

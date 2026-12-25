@@ -111,7 +111,9 @@
     ensureMoodRippleLoaded() {
       if (window.NexMoodRipple) return Promise.resolve(window.NexMoodRipple);
       if (typeof window._loadLazyFeature === 'function') {
-        return window._loadLazyFeature('moodRipple').then(() => window.NexMoodRipple || null).catch(() => window.NexMoodRipple || null);
+        return window._loadLazyFeature('moodRipple')
+          .then(() => window.NexMoodRipple || null)
+          .catch(() => window.NexMoodRipple || null);
       }
       return new Promise((resolve) => {
         const existing = document.querySelector('script[data-nex-mood-ripple="1"]');
@@ -1060,8 +1062,8 @@
       const searchInput = document.getElementById('statusViewersSearchInput');
       const viewerModal = document.getElementById('statusViewerModal');
 
-      if (badge && badge.dataset.drawerBound !== 'true') {
-        badge.dataset.drawerBound = 'true';
+      if (badge && badge.dataset.viewsClickBound !== 'true') {
+        badge.dataset.viewsClickBound = 'true';
         badge.style.cursor = 'pointer';
         badge.addEventListener('click', (e) => {
           e.stopPropagation();

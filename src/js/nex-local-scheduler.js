@@ -14,6 +14,10 @@
  */
 (function (global) {
   'use strict';
+  if (global.__nexLocalSchedulerLoaded && global.NexLocalScheduler) {
+    return;
+  }
+  global.__nexLocalSchedulerLoaded = true;
 
   const DB_NAME = 'NEXCHATLocalSchedulerDB';
   const DB_VERSION = 1;
@@ -339,11 +343,22 @@
     refreshModalIfOpen();
   }
 
+  let _started = false;
+  let _listenersBound = false;
+
   function start() {
+    if (_started && _timer) return;
+    _started = true;
     loadAll().then(() => checkDueMessages());
+    if (global.__nexLocalSchedulerTimer) {
+      clearInterval(global.__nexLocalSchedulerTimer);
+      global.__nexLocalSchedulerTimer = null;
+    }
     if (_timer) clearInterval(_timer);
     _timer = setInterval(checkDueMessages, CHECK_INTERVAL_MS);
-    if (typeof window !== 'undefined') {
+    global.__nexLocalSchedulerTimer = _timer;
+    if (typeof window !== 'undefined' && !_listenersBound) {
+      _listenersBound = true;
       window.addEventListener('online', checkDueMessages);
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) checkDueMessages();

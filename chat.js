@@ -281,10 +281,33 @@ const _lazyFeatureLoaders = {
 };
 const _lazyFeatureCache = Object.create(null);
 let _globalDropStudioMod = null;
+function _ensureLeapfrogStylesLoaded() {
+  if (typeof document === 'undefined') return Promise.resolve();
+  if (window.NexOnDemandLoader && typeof window.NexOnDemandLoader.loadCss === 'function') {
+    return window.NexOnDemandLoader.loadCss('css/leapfrog-features.css?v=1.0').catch(() => {});
+  }
+  const existing = document.querySelector('link[rel="stylesheet"][href*="leapfrog-features.css"]');
+  if (existing) {
+    if (existing.media === 'print') existing.media = 'all';
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'css/leapfrog-features.css?v=1.0';
+    l.onload = () => resolve();
+    l.onerror = () => resolve();
+    (document.head || document.documentElement).appendChild(l);
+  });
+}
 function _loadLazyFeature(key) {
   if (!_lazyFeatureCache[key] && _lazyFeatureLoaders[key]) {
-    _lazyFeatureCache[key] = _lazyFeatureLoaders[key]()
-      .then((mod) => {
+    const needsLeapfrogCss = key === 'moodRipple' || key === 'vibeClash' || key === 'beatboxChain' || key === 'captionRoulette' || key === 'groupVibeSync';
+    _lazyFeatureCache[key] = Promise.all([
+      _lazyFeatureLoaders[key](),
+      needsLeapfrogCss ? _ensureLeapfrogStylesLoaded() : Promise.resolve()
+    ])
+      .then(([mod]) => {
         if (key === 'globalDropStudio') _globalDropStudioMod = mod;
         return mod;
       })
@@ -294,6 +317,9 @@ function _loadLazyFeature(key) {
       });
   }
   return _lazyFeatureCache[key] || Promise.resolve(null);
+}
+if (typeof window !== 'undefined') {
+  window._loadLazyFeature = _loadLazyFeature;
 }
 function _afterFirstPaint(fn) {
   if (typeof requestAnimationFrame === 'function') {
@@ -2605,8 +2631,14 @@ indicator.innerHTML = `
     ${iconOrHashes}
     <span class="typing-text nex-typing-name-shimmer">${escapeHtml(cleanText)}</span>
   `;
+indicator.classList.add('visible', 'is-typing-active');
 indicator.style.visibility = 'visible';
   indicator.style.display = 'inline-flex';
+  indicator.style.height = 'auto';
+  indicator.style.minHeight = '22px';
+  indicator.style.padding = '';
+  indicator.style.margin = '';
+  indicator.style.overflow = 'visible';
 if (otherTypingAutoDismissTimer) {
     clearTimeout(otherTypingAutoDismissTimer);
   }
@@ -2622,8 +2654,15 @@ otherTypingAutoDismissTimer = null;
   }
 const indicator = document.getElementById('typingIndicator');
 if (!indicator) return;
-// Fixed 20px container: keep height, hide content to prevent input jump/jitter (Rule 4)
+// Collapse typing indicator completely when idle so no blank strip sits above the input bar
+indicator.classList.remove('visible', 'is-typing-active', 'is-multi-typer');
+indicator.style.display = 'none';
 indicator.style.visibility = 'hidden';
+indicator.style.height = '0';
+indicator.style.minHeight = '0';
+indicator.style.padding = '0';
+indicator.style.margin = '0';
+indicator.style.overflow = 'hidden';
 indicator.innerHTML = '';
 }
 function getTypingUserName(uid) {
@@ -21745,6 +21784,11 @@ function pushNavHistoryTrap(force = false) {
 }
 
 function _dispatchHardwareBackAction(source = 'unknown') {
+  if (source === 'popstate' && window._nexIgnoreNextViewerPopstate > 0) {
+    window._nexIgnoreNextViewerPopstate--;
+    if (!history.state || !history.state.nexchatRoot) pushNavHistoryTrap();
+    return true;
+  }
   const now = Date.now();
   // Deduplicate simultaneous popstate + Capacitor backButton events for a single Android press
   if (_backActionInFlight || (now - _lastBackTriggerAt) < 250) {
@@ -21797,6 +21841,16 @@ function handleWhatsAppBackAction() {
     }
   }
   // 1. PRIORITY 1: Lightboxes & Fullscreen Media Viewers
+  const msdOverlay = document.getElementById('nexMyStatusDetailsOverlay');
+  if (_isBackTargetVisuallyOpen(msdOverlay, { activeClasses: ['is-open', 'open'] })) {
+    if (typeof window.closeMyStatusDetailsModal === 'function') {
+      window.closeMyStatusDetailsModal();
+    } else if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.close === 'function') {
+      window.NexMyStatusDetails.close({ resumeViewer: true });
+    }
+    pushNavHistoryTrap();
+    return true;
+  }
   const lightboxIds = ['mediaLightbox', 'statusViewerModal', 'profilePicModal', 'nexMediaPreviewModal'];
   for (const lbId of lightboxIds) {
     const el = document.getElementById(lbId);
@@ -27385,6 +27439,64 @@ setTimeout(() => {
   }, 3500);
 }
 let activeStoriesList = [];
+window.activeStoriesList = activeStoriesList;
+window.getActiveStoriesList = () => activeStoriesList;
+function getEffectiveMyStatusUid() {
+  return (typeof auth !== 'undefined' && auth?.currentUser?.uid) ||
+    myUID ||
+    (typeof window !== 'undefined' && window.myUID) ||
+    localStorage.getItem('auth_uid') ||
+    localStorage.getItem('myUID') ||
+    '';
+}
+window.getEffectiveMyStatusUid = getEffectiveMyStatusUid;
+async function handleMyStatusCardClick(e) {
+  if (e && e.target && typeof e.target.closest === 'function') {
+    if (e.target.closest('#myStatusAddBadge')) {
+      e.stopPropagation();
+      openCreateStatusModal('media');
+      return;
+    }
+    if (e.target.closest('#myStatusDetailsQuickBtn')) {
+      e.stopPropagation();
+      if (typeof window.openMyStatusDetailsModal === 'function') {
+        window.openMyStatusDetailsModal();
+      }
+      return;
+    }
+  }
+  const findOwnActiveGroup = () => {
+    const effectiveMyUid = getEffectiveMyStatusUid();
+    const now = Date.now();
+    for (let i = 0; i < activeStoriesList.length; i++) {
+      const g = activeStoriesList[i];
+      if (!g || !Array.isArray(g.slides) || g.slides.length === 0) continue;
+      const isOwner = Boolean(g.isOwn || (effectiveMyUid && g.userId === effectiveMyUid));
+      if (!isOwner) continue;
+      const activeSlideIdx = g.slides.findIndex((s) => s && (!s.expiresAtMs || Number(s.expiresAtMs) > now));
+      if (activeSlideIdx !== -1) {
+        return { myIdx: i, activeSlideIdx };
+      }
+    }
+    return null;
+  };
+  let found = findOwnActiveGroup();
+  if (!found) {
+    if (_loadStatusFeedInFlight) {
+      try { await _loadStatusFeedInFlight; } catch (_) {}
+      found = findOwnActiveGroup();
+    } else if (activeStoriesList.length === 0 && _lastStatusFeedCompletedAt === 0 && typeof loadStatusFeed === 'function') {
+      try { await loadStatusFeed(); } catch (_) {}
+      found = findOwnActiveGroup();
+    }
+  }
+  if (found) {
+    viewStatusGroup(found.myIdx, found.activeSlideIdx);
+  } else {
+    openCreateStatusModal('media');
+  }
+}
+window.handleMyStatusCardClick = handleMyStatusCardClick;
 let currentStoryGroupIndex = 0;
 let currentStorySlideIndex = 0;
 let storyProgressTimer = null;
@@ -27445,29 +27557,29 @@ async function loadStatusFeed(opts = {}) {
 if (myPic && auth?.currentUser?.photoURL) {
       myPic.src = auth.currentUser.photoURL;
     }
-// Set up click handlers on My Status
-if (myCircle && !myCircle.dataset.hasListener) {
+// Set up click handlers on My Status (card body/thumbnail = viewer if active status exists, + = composer, Details = details modal)
+if (myCircle) {
       myCircle.dataset.hasListener = 'true';
-myCircle.addEventListener('click', (e) => {
-        if (e.target.id === 'myStatusAddBadge' || !myCircle.classList.contains('has-status')) {
-          openCreateStatusModal('media');
-        } else {
-          const myIdx = activeStoriesList.findIndex(g => g.userId === myUID);
-if (myIdx !== -1) {
-            viewStatusGroup(myIdx);
-          } else {
-            openCreateStatusModal('media');
-          }
-        }
-      });
+      myCircle.dataset.myStatusClickBound = 'true';
+      myCircle.onclick = handleMyStatusCardClick;
     }
 const myAddBadge = document.getElementById('myStatusAddBadge');
-if (myAddBadge && !myAddBadge.dataset.hasListener) {
+if (myAddBadge) {
       myAddBadge.dataset.hasListener = 'true';
-myAddBadge.addEventListener('click', (e) => {
+      myAddBadge.onclick = (e) => {
         e.stopPropagation();
-openCreateStatusModal('media');
-      });
+        openCreateStatusModal('media');
+      };
+    }
+const myDetailsQuick = document.getElementById('myStatusDetailsQuickBtn');
+if (myDetailsQuick) {
+      myDetailsQuick.dataset.hasListener = 'true';
+      myDetailsQuick.onclick = (e) => {
+        e.stopPropagation();
+        if (typeof window.openMyStatusDetailsModal === 'function') {
+          window.openMyStatusDetailsModal();
+        }
+      };
     }
 const fileInput = document.getElementById('statusImageInput');
 if (fileInput && !fileInput.dataset.hasListener) {
@@ -27507,6 +27619,7 @@ fabText.addEventListener('click', () => openCreateStatusModal('text'));
     }
 const now = Date.now();
     let statusesData = [];
+    let fsQuerySucceeded = false;
 try {
       const cutoffMs = now - 24 * 60 * 60 * 1000;
       let q;
@@ -27516,6 +27629,7 @@ try {
         q = query(collection(db, 'statuses'), limit(100));
       }
 const snapshot = await getDocs(q);
+fsQuerySucceeded = true;
 snapshot.forEach(docSnap => {
         const d = docSnap.data();
         let expTime = d.expiresAtMs;
@@ -27548,10 +27662,16 @@ codeLanguage: d.codeLanguage || null,
 isMuted: Boolean(d.isMuted),
 musicTrack: d.musicTrack || null,
 caption: d.content || d.text || d.caption || '',
-timestamp: d.createdAtMs || (d.timestamp?.toMillis ? d.timestamp.toMillis() : now),
+privacyMode: d.privacyMode || 'contacts',
+reactions: d.reactions || [],
+likedBy: Array.isArray(d.likedBy) ? d.likedBy : [],
+viewersList: Array.isArray(d.viewersList) ? d.viewersList : (Array.isArray(d.viewers) ? d.viewers : []),
+timestamp: d.createdAtMs || (d.createdAt?.toMillis ? d.createdAt.toMillis() : (d.timestamp?.toMillis ? d.timestamp.toMillis() : now)),
+createdAtMs: d.createdAtMs || (d.createdAt?.toMillis ? d.createdAt.toMillis() : (d.timestamp?.toMillis ? d.timestamp.toMillis() : now)),
 expiresAtMs: expTime,
 isViewed: false,
 viewCount: d.viewCount || (Array.isArray(d.viewers) ? d.viewers.length : 0),
+views: d.viewCount || (Array.isArray(d.viewers) ? d.viewers.length : 0),
 viewers: Array.isArray(d.viewers) ? d.viewers : [],
 mode: d.mode || null,
 threadId: d.threadId || null,
@@ -27568,7 +27688,10 @@ duration: d.duration || null
       console.warn('[NEX-STATUS] Live Firestore query notice:', fsErr);
     }
 // Strictly real user statuses only - no demo fallbacks
-// If statusesData is empty, an authentic empty state is rendered.
+// If Firestore query failed while offline/transiently and we already have stories loaded, keep existing state intact
+if (!fsQuerySucceeded && statusesData.length === 0 && activeStoriesList.length > 0) {
+  return;
+}
 // Group statuses by user
 const userGroupsMap = new Map();
 statusesData.forEach(st => {
@@ -27603,16 +27726,28 @@ if (myBgPreview && !myCircle?.classList.contains('has-status')) {
       myBgPreview.src = userPhoto;
     }
 // Check if current user has an active status
-const myGroup = (myUID && userGroupsMap.has(myUID)) ? userGroupsMap.get(myUID) : null;
+const effectiveMyUid = getEffectiveMyStatusUid();
+const myGroup = (effectiveMyUid && userGroupsMap.has(effectiveMyUid)) ? userGroupsMap.get(effectiveMyUid) : null;
 let _myStatusQuickDetailsBtn = document.getElementById('myStatusDetailsQuickBtn');
 if (myGroup) {
+      myGroup.isOwn = true;
+      window.__nexMyActiveStatusGroup = myGroup;
       if (myCircle) myCircle.classList.add('has-status');
       if (_myStatusQuickDetailsBtn) _myStatusQuickDetailsBtn.style.display = 'inline-flex';
       const latestSlide = myGroup.slides[myGroup.slides.length - 1];
-if (myBgPreview && latestSlide?.mediaUrl) {
-        myBgPreview.src = latestSlide.mediaUrl;
+      const latestImgSlide = [...myGroup.slides].reverse().find((s) => s && s.mediaUrl && s.mediaType !== 'video' && s.mediaType !== 'audio');
+      const myBackdrop = document.getElementById('myStatusBackdrop');
+      if (myBgPreview) {
+        if (latestImgSlide?.mediaUrl) {
+          myBgPreview.src = latestImgSlide.mediaUrl;
+        } else {
+          myBgPreview.src = userPhoto;
+        }
       }
-const totalViews = myGroup.slides.reduce((acc, s) => acc + (s.viewCount || (Array.isArray(s.viewers) ? s.viewers.length : 0)), 0);
+      if (myBackdrop) {
+        myBackdrop.style.background = (!latestImgSlide && latestSlide?.gradient) ? latestSlide.gradient : '';
+      }
+const totalViews = myGroup.slides.reduce((acc, s) => acc + Math.max(Number(s.viewCount || s.views || 0), Array.isArray(s.viewersList) ? s.viewersList.length : (Array.isArray(s.viewers) ? s.viewers.length : 0)), 0);
       const mySubtext = myCircle?.querySelector('.status-card-subtext');
 if (mySubtext) {
         const d = new Date(latestSlide.timestamp);
@@ -27620,14 +27755,16 @@ if (mySubtext) {
         mySubtext.innerHTML = `<span class="my-status-views-tag"><i class="fa-solid fa-eye"></i> ${totalViews} ${totalViews === 1 ? 'view' : 'views'}</span> • ${timeStr}`;
       }
     } else {
+      window.__nexMyActiveStatusGroup = null;
       if (myCircle) myCircle.classList.remove('has-status');
       if (_myStatusQuickDetailsBtn) _myStatusQuickDetailsBtn.style.display = 'none';
       const mySubtext = myCircle?.querySelector('.status-card-subtext');
 if (mySubtext) mySubtext.textContent = 'Tap to add status update';
     }
 // Filter out current user from contacts story list so horizontal stream shows contacts
-let contactStories = Array.from(userGroupsMap.values()).filter(g => g.userId !== myUID);
+let contactStories = Array.from(userGroupsMap.values()).filter(g => g.userId !== effectiveMyUid);
 activeStoriesList = myGroup ? [myGroup, ...contactStories] : contactStories;
+window.activeStoriesList = activeStoriesList;
 // Helper for story timestamps
 const getStoryTimeLabel = (ts) => {
       if (!ts) return 'Just now';
@@ -27768,8 +27905,9 @@ if (recentList && viewedList) {
         viewedSection.style.display = hasViewed ? 'block' : 'none';
       }
       try {
+        const effectiveMyUid = getEffectiveMyStatusUid();
         const hasUnreadStatuses = activeStoriesList
-.filter(grp => grp.userId !== myUID)
+.filter(grp => grp.userId !== effectiveMyUid)
 .some(grp => !grp.isViewed);
         if (typeof updateNavUpdatesBeacon === 'function') {
           updateNavUpdatesBeacon(hasUnreadStatuses);
@@ -28098,10 +28236,14 @@ function _unlockAndPlayViewerAudio() {
   _syncViewerAudioControlsUI();
 }
 
-function viewStatusGroup(groupIndex) {
+function viewStatusGroup(groupIndex, slideIndex = 0) {
   if (!activeStoriesList || activeStoriesList.length === 0) return;
   currentStoryGroupIndex = Math.max(0, Math.min(groupIndex, activeStoriesList.length - 1));
-  currentStorySlideIndex = 0;
+  const targetSlides = activeStoriesList[currentStoryGroupIndex]?.slides || [];
+  const parsedSlideIdx = Number(slideIndex);
+  currentStorySlideIndex = Number.isFinite(parsedSlideIdx)
+    ? Math.max(0, Math.min(parsedSlideIdx, Math.max(0, targetSlides.length - 1)))
+    : 0;
   // Ensure creator music preview does not overlap Status Viewer
   try { window.statusMusicPickerEngine?.stopPreviewPlayback(); } catch (_) {}
   window._nexViewerMusicMuted = false;
@@ -28118,8 +28260,8 @@ function viewStatusGroup(groupIndex) {
     }
   } catch (_) {}
 
-  // ALWAYS prime/unlock singleton viewer audio synchronously inside user tap gesture (even when Slide 1 has music)
-  const firstSlide = activeStoriesList[currentStoryGroupIndex]?.slides?.[0];
+  // ALWAYS prime/unlock singleton viewer audio synchronously inside user tap gesture (even when Slide has music)
+  const firstSlide = targetSlides[currentStorySlideIndex];
   try {
     let viewerAudio = window._nexStatusViewerAudioEl || document.getElementById('statusViewerMusicAudioEl');
     if (!viewerAudio) {
@@ -28157,6 +28299,26 @@ function viewStatusGroup(groupIndex) {
 }
 window.viewStatusGroup = viewStatusGroup;
 window.showCurrentStorySlide = showCurrentStorySlide;
+window.getCurrentStoryPosition = function () {
+  const grp = activeStoriesList[currentStoryGroupIndex];
+  const slide = grp?.slides?.[currentStorySlideIndex];
+  return {
+    groupIndex: currentStoryGroupIndex,
+    slideIndex: currentStorySlideIndex,
+    slideId: slide?.id || null,
+    isOwn: Boolean(grp && (grp.isOwn || (getEffectiveMyStatusUid() && grp.userId === getEffectiveMyStatusUid())))
+  };
+};
+window.closeStatusViewerHistoryIfActive = function () {
+  try {
+    if (window._nexViewerHistoryActive && history.state && history.state.nexchatModal === 'statusViewer') {
+      window._nexViewerHistoryActive = false;
+      window._nexIgnoreNextViewerPopstate = (window._nexIgnoreNextViewerPopstate || 0) + 1;
+      setTimeout(() => { window._nexIgnoreNextViewerPopstate = 0; }, 500);
+      history.back();
+    }
+  } catch (_) {}
+};
 window.fetchStatusSlideViewers = async function (slideId) {
   if (!slideId || !db || !navigator.onLine) return [];
   try {
@@ -28170,12 +28332,37 @@ window.fetchStatusSlideViewers = async function (slideId) {
     return [];
   }
 };
+function _syncMyStatusCardAfterDelete(slideId) {
+  const effectiveMyUid = getEffectiveMyStatusUid();
+  for (let i = activeStoriesList.length - 1; i >= 0; i--) {
+    const grp = activeStoriesList[i];
+    if (!grp || !Array.isArray(grp.slides)) continue;
+    grp.slides = grp.slides.filter((s) => s && s.id !== slideId);
+    if (grp.slides.length === 0) {
+      activeStoriesList.splice(i, 1);
+    }
+  }
+  window.activeStoriesList = activeStoriesList;
+  const remainingOwn = activeStoriesList.find((g) => g && (g.isOwn || (effectiveMyUid && g.userId === effectiveMyUid)));
+  window.__nexMyActiveStatusGroup = remainingOwn || null;
+  const myCircle = document.getElementById('myStatusCircleItem');
+  const quickBtn = document.getElementById('myStatusDetailsQuickBtn');
+  if (!remainingOwn || !remainingOwn.slides || remainingOwn.slides.length === 0) {
+    if (myCircle) myCircle.classList.remove('has-status');
+    if (quickBtn) quickBtn.style.display = 'none';
+    const sub = myCircle?.querySelector('.status-card-subtext');
+    if (sub) sub.textContent = 'Tap to add status update';
+    const myBg = document.getElementById('myStatusBgPreview');
+    if (myBg) myBg.src = auth?.currentUser?.photoURL || myProfilePic || 'logo.jpg';
+  }
+}
 window.deleteMyStatusById = async function (slideId) {
   if (!slideId || !db) return false;
   if (!confirm('Are you sure you want to delete this status update?')) return false;
   try {
     await deleteDoc(doc(db, 'statuses', slideId));
     showNotif('Status update deleted', 'success', 2200);
+    _syncMyStatusCardAfterDelete(slideId);
     window._lastStatusFeedSignature = null;
     if (typeof loadStatusFeed === 'function') loadStatusFeed({ force: true });
     return true;
@@ -28224,8 +28411,10 @@ const remainingMs = Math.max(0, (currentSlide.expiresAtMs || (now + 86400000)) -
   const remHours = Math.floor(remainingMs / (1000 * 60 * 60));
   const remMins = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
   const expiresInLabel = remHours > 0 ? `Expires in ${remHours}h` : `Expires in ${remMins}m`;
+const effectiveMyUid = getEffectiveMyStatusUid();
+const isOwn = Boolean(effectiveMyUid && (currentGrp.isOwn || currentGrp.userId === effectiveMyUid));
 if (avatar) avatar.src = getValidImageSrc(currentGrp.avatarUrl, 'logo.jpg');
-if (name) name.textContent = currentGrp.userName || 'User';
+if (name) name.textContent = isOwn ? 'My status' : (currentGrp.userName || 'User');
 if (time) time.textContent = relativeTimeLabel;
 if (detailsExpires) detailsExpires.textContent = expiresInLabel;
 const chainBadge = document.getElementById('statusViewerChainBadge');
@@ -28644,7 +28833,6 @@ _syncViewerAudioControlsUI();
     }
   }
 // Own Status vs Other User Status Controls
-  const isOwn = (typeof myUID !== 'undefined' && myUID && currentGrp.userId === myUID);
   const ownControls = document.getElementById('statusViewerOwnControls');
   const replyRow = document.getElementById('statusViewerReplyRow');
   const quickReactions = document.getElementById('statusQuickReactionsTray');
@@ -28656,7 +28844,10 @@ if (isOwn) {
     }
 if (replyRow) replyRow.style.display = 'none';
     if (quickReactions) quickReactions.style.display = 'none';
-    if (viewCountEl) viewCountEl.textContent = currentSlide.viewCount || currentSlide.views || 0;
+    if (viewCountEl) {
+      const vLen = Array.isArray(currentSlide.viewersList) ? currentSlide.viewersList.length : (Array.isArray(currentSlide.viewers) ? currentSlide.viewers.length : 0);
+      viewCountEl.textContent = Math.max(Number(currentSlide.viewCount || currentSlide.views || 0), vLen);
+    }
 // Populate mini-avatars preview of viewers
     const miniAvatars = document.getElementById('statusViewsMiniAvatars');
     if (miniAvatars) {
@@ -28734,6 +28925,7 @@ try {
     if (!history.state || history.state.nexchatModal !== 'statusViewer') {
       history.pushState({ nexchatModal: 'statusViewer' }, '');
     }
+    window._nexViewerHistoryActive = true;
   } catch (_) {}
 // Set up listeners for tapping left/right, keys, hold-to-pause, and close
 setupViewerControls();
@@ -28854,11 +29046,15 @@ function closeStatusViewerModal(options = {}) {
 
     if (options.popHistory) {
       try {
-        if (history.state && history.state.nexchatModal === 'statusViewer') {
+        if (window._nexViewerHistoryActive && history.state && history.state.nexchatModal === 'statusViewer') {
+          window._nexViewerHistoryActive = false;
+          window._nexIgnoreNextViewerPopstate = (window._nexIgnoreNextViewerPopstate || 0) + 1;
+          setTimeout(() => { window._nexIgnoreNextViewerPopstate = 0; }, 500);
           history.back();
         }
       } catch (_) {}
     }
+    window._nexViewerHistoryActive = false;
   } finally {
     window._isClosingStatusViewer = false;
   }
@@ -28870,6 +29066,11 @@ function setStoryPaused(paused) {
 const pauseBtn = document.getElementById('statusViewerPauseBtn');
 if (pauseBtn) {
     pauseBtn.innerHTML = isStoryPaused ? '<i class="fa-solid fa-play"></i>' : '<i class="fa-solid fa-pause"></i>';
+  }
+const viewerModalEl = document.getElementById('statusViewerModal');
+if (!isStoryPaused && (!viewerModalEl || viewerModalEl.style.display === 'none' || viewerModalEl.hidden || viewerModalEl.hasAttribute('hidden'))) {
+    _syncViewerAudioControlsUI();
+    return;
   }
 const currentGrp = activeStoriesList[currentStoryGroupIndex];
   const currentSlide = currentGrp?.slides?.[currentStorySlideIndex];
@@ -28924,6 +29125,7 @@ if (currentSlide.musicTrack && (currentSlide.musicTrack.previewUrl || currentSli
   }
   _syncViewerAudioControlsUI();
 }
+window.setStoryPaused = setStoryPaused;
 function setupViewerControls() {
   const modal = document.getElementById('statusViewerModal');
   const closeBtn = document.getElementById('closeStatusViewerBtn');
@@ -29157,8 +29359,8 @@ if (modal && !modal.dataset.closeObserverBound && typeof MutationObserver !== 'u
 }
 
 const ownViewsBadge = document.getElementById('statusViewerViewsBadge');
-if (ownViewsBadge && !ownViewsBadge.dataset.msdBound) {
-  ownViewsBadge.dataset.msdBound = 'true';
+if (ownViewsBadge && ownViewsBadge.dataset.viewsClickBound !== 'true') {
+  ownViewsBadge.dataset.viewsClickBound = 'true';
   ownViewsBadge.addEventListener('click', (e) => {
     e.stopPropagation();
     const slide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
@@ -29181,13 +29383,16 @@ if (!slideToDelete || !slideToDelete.id) return;
 try {
         await deleteDoc(doc(db, 'statuses', slideToDelete.id));
 showNotif('Status update deleted', 'success', 2200);
-currentGrp.slides.splice(currentStorySlideIndex, 1);
-if (currentGrp.slides.length > 0) {
-          currentStorySlideIndex = Math.min(currentStorySlideIndex, currentGrp.slides.length - 1);
+_syncMyStatusCardAfterDelete(slideToDelete.id);
+const updatedGrp = activeStoriesList.find((g) => g && (g.userId === currentGrp.userId || (currentGrp.isOwn && g.isOwn)));
+if (updatedGrp && updatedGrp.slides.length > 0) {
+          currentStoryGroupIndex = activeStoriesList.indexOf(updatedGrp);
+          currentStorySlideIndex = Math.min(currentStorySlideIndex, updatedGrp.slides.length - 1);
 showCurrentStorySlide();
         } else {
-          closeStatusViewerModal();
+          closeStatusViewerModal({ popHistory: true });
         }
+window._lastStatusFeedSignature = null;
 if (typeof loadStatusFeed === 'function') loadStatusFeed({ force: true });
       } catch (err) {
         console.error('Delete status error:', err);
@@ -29255,7 +29460,7 @@ if (stage && !stage.dataset.hasHoldListener) {
         activeAxis = null;
         didHoldPause = false;
         resetStageTransform();
-        closeStatusViewerModal();
+        closeStatusViewerModal({ popHistory: Boolean(window._nexViewerHistoryActive) });
         return;
       }
       if (activeAxis === 'x' && Math.abs(dx) > 60) {
@@ -29294,6 +29499,21 @@ if (modal && !modal.dataset.hasKeyListeners) {
 window.addEventListener('keydown', (e) => {
       if (modal.style.display === 'none') return;
 if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      const msdOverlay = document.getElementById('nexMyStatusDetailsOverlay');
+      if (_isBackTargetVisuallyOpen(msdOverlay, { activeClasses: ['is-open', 'open'] })) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (typeof window.closeMyStatusDetailsModal === 'function') {
+            window.closeMyStatusDetailsModal();
+          } else if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.close === 'function') {
+            window.NexMyStatusDetails.close({ resumeViewer: true });
+          }
+        }
+        return;
+      }
+      if (e.key === 'Escape' && window.__nexMsdLastClosedAt && (Date.now() - window.__nexMsdLastClosedAt) < 120) {
+        return;
+      }
 if (e.key === 'ArrowLeft') {
         e.preventDefault();
 prevStorySlide();
@@ -30089,7 +30309,7 @@ playLuxuryChimeSound();
 showNotif('Status update published! Disappears in 24 hours.', 'success', 3500);
 closeCreateStatusModal();
 window._lastStatusFeedSignature = null;
-loadStatusFeed();
+loadStatusFeed({ force: true });
     } catch (err) {
       console.error('[STATUS] Publish error:', err);
       let userMsg = err.message || 'Unknown network error';
@@ -36056,11 +36276,33 @@ openCreateStatusModal(tab);
     }
   };
 bindTrigger('statusFabCamera', 'media');
-bindTrigger('myStatusAddBadge', 'media');
-bindTrigger('myStatusCircleItem', 'media');
 bindTrigger('statusHeaderCameraBtn', 'media');
 bindTrigger('statusHeaderTextBtn', 'text');
 bindTrigger('statusFabText', 'text');
+
+const myCircle = document.getElementById('myStatusCircleItem');
+if (myCircle && !myCircle.dataset.myStatusClickBound) {
+    myCircle.dataset.myStatusClickBound = 'true';
+    myCircle.onclick = handleMyStatusCardClick;
+  }
+const myAddBadge = document.getElementById('myStatusAddBadge');
+if (myAddBadge && !myAddBadge.dataset.fastBound) {
+    myAddBadge.dataset.fastBound = 'true';
+    myAddBadge.onclick = (e) => {
+      e.stopPropagation();
+      openCreateStatusModal('media');
+    };
+  }
+const myDetailsBtn = document.getElementById('myStatusDetailsQuickBtn');
+if (myDetailsBtn && !myDetailsBtn.dataset.fastBound) {
+    myDetailsBtn.dataset.fastBound = 'true';
+    myDetailsBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (typeof window.openMyStatusDetailsModal === 'function') {
+        window.openMyStatusDetailsModal();
+      }
+    };
+  }
 }
 // Wire everything on document ready and immediately
 if (typeof document !== 'undefined') {

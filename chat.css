@@ -17325,21 +17325,26 @@ body:not(.group-active) #tacticalMeshBanner {
   line-height: 1.3 !important;
 }
 
-/* Hanging Reactions at Bottom-Left */
+/* Reactions Row (Aligned to bubble direction, matching group-chat.css) */
 .nex-reactions-row {
-  position: absolute !important;
-  bottom: -9px !important;
-  left: 8px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 2px !important;
-  background: #1f2c34 !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
-  border-radius: 12px !important;
-  padding: 1px 5px !important;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45) !important;
-  z-index: 5 !important;
-  cursor: pointer !important;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: -5px;
+  margin-bottom: 4px;
+  margin-left: 6px;
+  position: relative;
+  z-index: 4;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+.nex-msg-wrapper.sent .nex-reactions-row {
+  justify-content: flex-end;
+  margin-right: 6px;
+  margin-left: 0;
 }
 
 /* Centered Date Separator Pill */
@@ -17847,7 +17852,7 @@ html.nex-glow-enabled .nex-verified-badge {
 /* ==========================================================================
    UNIQUE NEXCHAT TERMINAL HASH TYPING INDICATOR (Above Input Box)
    ========================================================================== */
-.nex-typing-indicator {
+.nex-typing-indicator:not([style*="display: none"]):not([style*="display:none"]):not([style*="visibility: hidden"]):not([style*="visibility:hidden"]) {
   display: inline-flex !important;
   align-items: center !important;
   gap: 8px !important;
@@ -20496,10 +20501,26 @@ body,
   border-radius: 50% !important;
 }
 
-/* RULE 4: Typing Indicator - Unclipped flexible container */
-.typing-indicator,
-#typingIndicator,
-.nex-typing-indicator {
+/* RULE 4: Typing Indicator - Collapse when idle, unclipped flexible container when active */
+#typingIndicator:not(.visible):not(.is-typing-active):not(.is-multi-typer):not([style*="visibility: visible"]),
+#typingIndicator[style*="display: none"],
+#typingIndicator[style*="display:none"],
+#typingIndicator[style*="visibility: hidden"],
+#typingIndicator[style*="visibility:hidden"] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+
+.typing-indicator:not([style*="display: none"]):not([style*="display:none"]):not([style*="visibility: hidden"]):not([style*="visibility:hidden"]),
+#typingIndicator:is(.visible, .is-typing-active, .is-multi-typer, [style*="visibility: visible"]):not([style*="display: none"]):not([style*="display:none"]),
+.nex-typing-indicator:not(#typingIndicator):not([style*="display: none"]):not([style*="display:none"]) {
   height: auto !important;
   min-height: 22px !important;
   max-height: none !important;
@@ -21471,6 +21492,31 @@ body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"])
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .chat-options-dropdown {
   background: #101926 !important;
   border: 1px solid rgba(0, 242, 254, 0.24) !important;
+}
+
+html.nex-low-end body:is(.light-mode, .light-theme, [class*="light-theme-"]) *,
+html.nex-low-end body:is(.light-mode, .light-theme, [class*="light-theme-"]) *::before,
+html.nex-low-end body:is(.light-mode, .light-theme, [class*="light-theme-"]) *::after,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) *,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) *::before,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .chat-detail-header,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .top-header,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .message-input-area,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .bottom-nav {
+  background: var(--bg-header, #ffffff) !important;
+  box-shadow: none !important;
+}
+
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .modal-content,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .cyber-hub-modal-content,
+body.nex-low-end:is(.light-mode, .light-theme, [class*="light-theme-"]) .chat-options-dropdown {
+  background: var(--bg-card, #ffffff) !important;
+  box-shadow: none !important;
 }
 
 /* Flagship Liquid Glass Display FX (Enabled on capable devices + Cyber Lab / Chat & Bubbles) */

@@ -44,9 +44,37 @@ export function createTypingIndicator(container) {
     }
   };
 
+  const collapseContainer = (resetInlineOverrides = false) => {
+    clearTimeout(hideTimeout);
+    hideTimeout = null;
+    element.classList.remove('visible');
+    element.style.display = 'none';
+    element.style.visibility = 'hidden';
+
+    if (container && (resetInlineOverrides || container.contains(element))) {
+      container.classList.remove('visible', 'is-multi-typer');
+      container.style.display = 'none';
+      container.style.visibility = 'hidden';
+      if (resetInlineOverrides) {
+        container.style.height = '';
+        container.style.minHeight = '';
+        container.style.padding = '';
+        container.style.margin = '';
+        container.style.overflow = '';
+      } else {
+        container.style.height = '0';
+        container.style.minHeight = '0';
+        container.style.padding = '0';
+        container.style.margin = '0';
+        container.style.overflow = 'hidden';
+      }
+    }
+  };
+
   if (container) {
     ensureMounted();
   }
+  collapseContainer(false);
 
   return {
     element,
@@ -62,6 +90,7 @@ export function createTypingIndicator(container) {
       }
 
       clearTimeout(hideTimeout);
+      hideTimeout = null;
       ensureMounted();
 
       const normalized = typers
@@ -102,24 +131,26 @@ export function createTypingIndicator(container) {
         container.style.display = 'inline-flex';
         container.style.visibility = 'visible';
         container.style.height = 'auto';
+        container.style.minHeight = '';
+        container.style.padding = '';
+        container.style.margin = '';
         container.style.overflow = 'visible';
         container.classList.add('visible', 'is-multi-typer');
       }
     },
 
     /**
-     * Hide the typing indicator
+     * Hide and collapse the typing indicator so it reserves zero vertical height
      */
     hide() {
-      clearTimeout(hideTimeout);
-      element.classList.remove('visible');
-      hideTimeout = setTimeout(() => {
-        element.style.display = 'none';
-        if (container && container.contains(element)) {
-          container.style.visibility = 'hidden';
-          container.classList.remove('visible', 'is-multi-typer');
-        }
-      }, 240);
+      collapseContainer(false);
+    },
+
+    /**
+     * Clear and immediately collapse the typing indicator
+     */
+    clear() {
+      collapseContainer(false);
     },
 
     /**
@@ -145,11 +176,7 @@ export function createTypingIndicator(container) {
      * Clean up
      */
     destroy() {
-      clearTimeout(hideTimeout);
-      if (container && container.contains(element)) {
-        container.style.visibility = 'hidden';
-        container.classList.remove('visible', 'is-multi-typer');
-      }
+      collapseContainer(true);
       element.remove();
     }
   };

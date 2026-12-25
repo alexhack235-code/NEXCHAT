@@ -543,6 +543,25 @@
   -webkit-backdrop-filter: blur(18px);
 }
 
+.nex-mood-modal-backdrop.open,
+.nex-mood-modal-backdrop[style*="display: flex"],
+.nex-mood-modal-backdrop[style*="display:flex"] {
+  display: flex !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+.nex-mood-modal-backdrop.open .nex-mood-composer-shell,
+.nex-mood-modal-backdrop.open .nex-mood-player-shell,
+.nex-mood-composer-shell.open,
+.nex-mood-player-shell.open {
+  display: flex !important;
+  flex-direction: column !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
 .vc-modal-header,
 .nex-bc-modal-header,
 .nex-cr-modal-header {
@@ -709,4 +728,44 @@
   .vc-controls-row {
     flex-wrap: wrap !important;
   }
+}
+
+/* =============================================================================
+   4. LOW-END HARDWARE OVERRIDES (Disable Expensive Blur & Continuous Pulse)
+   ============================================================================= */
+html.nex-low-end .nex-mood-modal-backdrop,
+body.nex-low-end .nex-mood-modal-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(3, 6, 14, 0.96) !important;
+}
+
+html.nex-low-end .nex-mood-composer-shell,
+body.nex-low-end .nex-mood-composer-shell,
+html.nex-low-end .nex-mood-player-shell,
+body.nex-low-end .nex-mood-player-shell,
+html.nex-low-end .nex-mood-brand-pill,
+body.nex-low-end .nex-mood-brand-pill,
+html.nex-low-end .nex-mood-card,
+body.nex-low-end .nex-mood-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html.nex-low-end .nex-mood-record-orb,
+body.nex-low-end .nex-mood-record-orb,
+html.nex-low-end .nex-mood-record-orb.recording,
+body.nex-low-end .nex-mood-record-orb.recording,
+html.nex-low-end .nex-mood-vibe-back-btn,
+body.nex-low-end .nex-mood-vibe-back-btn,
+html.nex-low-end .nex-mood-vibe-back-btn.recording,
+body.nex-low-end .nex-mood-vibe-back-btn.recording,
+html.nex-low-end .nex-mood-play-orb,
+body.nex-low-end .nex-mood-play-orb,
+html.nex-low-end .nex-mood-strip-card,
+body.nex-low-end .nex-mood-strip-card {
+  animation: none !important;
+  box-shadow: none !important;
+  transition: none !important;
 }
