@@ -17,3 +17,7 @@
 ## 4. Local-First Privacy & Email Routing
 - Never turn Firebase/Supabase into permanent storage for chat history, voice notes, stickers, or call logs; keep relay items ephemeral (delete after delivery, max 7d message TTL, 24h Status TTL) and delete all local state on app uninstall.
 - Transactional vs admin email routing: `nexchatlab@gmail.com` handles registration welcomes, developer badges, moderation warnings, and Reels waitlist alerts using clean full-width, glow-free `2027` templates.
+
+## 5. Modular Feature Plugin Rule (Read Docs First)
+- Before building or attaching any new chat/UI feature, ALWAYS read `README.md` (Section "Feature Plugin Architecture") alongside `src/features/registry.js` and `src/features/plugin-host.js`.
+- Attach new features as standalone lazy-loaded ES modules under `src/features/<feature-name>/index.js` registered in `src/features/registry.js` and consuming `NexPluginHost` (`on`, `emit`, `register`, `mountSlot`, `api`). Never add new feature code directly into `chat.js` or `chat2.js` (and do not create a `chat3.js`).

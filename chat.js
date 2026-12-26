@@ -302,6 +302,8 @@ import {
   onResume as _onAppResume,
   observeLazyVoiceCard as _observeLazyVoiceCard
 } from "./src/js/nex-battery-lifecycle.js";
+import { NexPluginHost } from "./src/features/plugin-host.js";
+import { initFeatureRegistry } from "./src/features/registry.js";
 
 if (typeof window !== 'undefined') {
   window.__nexChat2Bridge = {
@@ -453,6 +455,7 @@ if (typeof window !== 'undefined') {
 }
 
 initNexBatteryLifecycle();
+initFeatureRegistry(NexPluginHost);
 
 // Lazy dynamic module loaders for heavy optional studios/modals (keeps boot TBT minimal)
 const _lazyFeatureLoaders = {
@@ -7592,6 +7595,7 @@ function handleNavigation(section, options = {}) {
   const nextIdx = tabOrder.indexOf(normTarget);
   const slideDir = (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) ? (nextIdx > prevIdx ? 1 : -1) : 0;
   if (tabOrder.includes(normTarget)) window._nexLastNavSection = normTarget;
+  try { NexPluginHost.emit('nav:change', { section: normTarget, prevSection, options }); } catch (_) {}
 
   const app = document.querySelector(".app");
   const prevAppSection = String(app?.dataset?.activeSection || document.body?.dataset?.activeSection || '').toLowerCase().trim();
@@ -15458,6 +15462,7 @@ async function openChat(uid, username, profilePic, chatType = 'direct') {
   currentChatName = username;
   window.currentChatName = username;
   window.currentChatAvatar = profilePic || getNeutralInitialsAvatar(username);
+  try { NexPluginHost.emit('chat:open', { id: uid, name: username, type: chatType, prevChatUid }); } catch (_) {}
   window.activeGhostTtl = 0;
 
   // Toggle .selected and .active on the clicked row immediately and clear its unread pill

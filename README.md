@@ -74,7 +74,7 @@ NEXCHAT takes a split approach:
 
 ### Honest Architectural Limits
 - **Rendering is still DOM/WebView:** C, Rust, and Assembly speed up cryptography, disk I/O, audio peaks, physics stepping, and sticker indexing, which takes load off the JS thread—**but Blink (`WebView`) / `WebKit` still paints HTML & CSS**. If a screen leaves expensive CSS blurs, oversized unwindowed DOM lists, or heavy background timers running, WebView will still drop frames. That is why the native engine is paired with DOM windowing and mobile GPU CSS rules (Section 4).
-- **Bundle Size Still Matters:** `dist/chat.js` is currently ~`1,111.34 kB` (`dist/chunk-multilingual-dictionary-*.js` ~`845.20 kB`), with heavy features split onto on-demand loaders (`window.NexOnDemandLoader`).
+- **Bundle Size Still Matters:** `dist/chat.js` is now `791.18 kB` (`dist/chunk-chunk-chat-secondary-*.js` `620.70 kB`, `dist/chunk-multilingual-dictionary-*.js` split per locale), with heavy modules split onto on-demand loaders (`window.NexOnDemandLoader` & `window.NexPluginHost`).
 - **CamShot Reels Lock:** `reels.html` remains gated behind `#reelsUnderDevLock` for public users while under active development.
 
 ---
@@ -270,7 +270,14 @@ npm run rust:ios
 npm run ios:sync
 ```
 
+### 5. Modular Feature Plugin Architecture (`NexPluginHost` + `src/features/registry.js`)
+New chat or UI capabilities must attach externally instead of bloating `chat.js` (`26,531` lines) or `chat2.js` (`17,010` lines), and must **not** introduce a `chat3.js`:
+1. **Isolated Feature Module (`src/features/<feature-name>/index.js`):** Export `init(host, context)` (and optional `open(host, context)`). Vite code-splits each module into its own `dist/chunk-*.js` with zero boot parse cost on low-end phones.
+2. **Single Lazy Registry (`src/features/registry.js`):** Add one descriptor (`{ id, slot, label, icon, load: () => import('./<feature-name>/index.js') }`) to `FEATURE_PLUGINS`. Supported slots: `chatHeader`, `composerAttach`, `messageMenu`, `updatesTab`, `settingsSection`.
+3. **Host Contract (`src/features/plugin-host.js` / `window.NexPluginHost`):** Subscribe via `host.on('app:pluginsReady' | 'nav:change' | 'chat:open', fn)` and call `host.api` (`getMyUID()`, `getMyUsername()`, `getMyProfilePic()`, `getCurrentChat()`, `showNotif()`, `loadLazyFeature()`, `openChat()`, `navigate()`).
+
 ### Related Engineering Docs in Repo
+- [AGENTS.md](AGENTS.md) — Workspace engineering rules enforced across every agent session (includes the Plugin Architecture rule).
 - [ready.md](ready.md) — Pre-launch QA checklist, device verification items, and remaining deploy blockers.
 - [ENGINE_AND_STICKER_SPEC.md](ENGINE_AND_STICKER_SPEC.md) — Low-level CPU engine inventory & TikTok-style prefix sticker spec.
 - [STICKER_CATALOG_SPEC.md](STICKER_CATALOG_SPEC.md) — 25k–100k+ CSR sticker scale architecture.
