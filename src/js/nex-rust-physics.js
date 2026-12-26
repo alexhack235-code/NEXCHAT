@@ -323,6 +323,38 @@ function _encodeStickerSlotToWasm(ex, mem, slot, item) {
   ex.sticker_index_add(slot, item?.isFav ? 1 : 0, Math.max(0, item?.recentScore | 0), written);
 }
 
+function _indexStickerItemToJsBucket(item, slot) {
+  const tags = String(item?.tags || '').toLowerCase();
+  const tokens = tags.split(/[^a-z0-9_-]+/);
+  const seen = new Set();
+  for (let t = 0; t < tokens.length; t++) {
+    const tok = tokens[t];
+    if (!tok || tok.length < 2) continue;
+    const maxEnd = Math.min(tok.length, 8);
+    for (let end = 2; end <= maxEnd; end++) {
+      const key = tok.slice(0, end);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let bucket = _jsPrefixBuckets.get(key);
+      if (!bucket) {
+        bucket = [];
+        _jsPrefixBuckets.set(key, bucket);
+      }
+      const rank = (item?.isFav ? (1 << 28) : 0) + (Math.min(4095, Math.max(0, item?.recentScore | 0)) << 16) + (end === tok.length ? 40 : end * 3);
+      bucket.push({ slot, rank });
+    }
+  }
+}
+
+async function _yieldBetweenStickerChunks() {
+  await new Promise((r) => setTimeout(r, 0));
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const lastTap = (typeof window !== 'undefined' && window.__nexLastTapAt) ? window.__nexLastTapAt : 0;
+  if (lastTap && (now - lastTap) < 650) {
+    await new Promise((r) => setTimeout(r, 650 - Math.max(0, now - lastTap) + 40));
+  }
+}
+
 export function syncStickerPrefixIndex(items) {
   const list = Array.isArray(items) ? items : [];
   const ex = _wasmExports;
@@ -339,27 +371,7 @@ export function syncStickerPrefixIndex(items) {
   _jsPrefixBuckets.clear();
   _jsPrefixEntries = list;
   for (let slot = 0; slot < list.length; slot++) {
-    const item = list[slot];
-    const tags = String(item?.tags || '').toLowerCase();
-    const tokens = tags.split(/[^a-z0-9_-]+/);
-    const seen = new Set();
-    for (let t = 0; t < tokens.length; t++) {
-      const tok = tokens[t];
-      if (!tok || tok.length < 2) continue;
-      const maxEnd = Math.min(tok.length, 8);
-      for (let end = 2; end <= maxEnd; end++) {
-        const key = tok.slice(0, end);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        let bucket = _jsPrefixBuckets.get(key);
-        if (!bucket) {
-          bucket = [];
-          _jsPrefixBuckets.set(key, bucket);
-        }
-        const rank = (item?.isFav ? (1 << 28) : 0) + (Math.min(4095, Math.max(0, item?.recentScore | 0)) << 16) + (end === tok.length ? 40 : end * 3);
-        bucket.push({ slot, rank });
-      }
-    }
+    _indexStickerItemToJsBucket(list[slot], slot);
   }
   _jsPrefixBuckets.forEach((bucket) => {
     bucket.sort((a, b) => b.rank - a.rank || a.slot - b.slot);
@@ -369,30 +381,46 @@ export function syncStickerPrefixIndex(items) {
 
 export async function syncStickerPrefixIndexAsync(items, { chunkSize = 250 } = {}) {
   const list = Array.isArray(items) ? items : [];
+  const safeChunk = Math.max(25, chunkSize | 0);
   const ex = _wasmExports;
   if (ex?.memory && ex?.wasm_scratch_ptr && ex?.sticker_index_reset && ex?.sticker_index_add && ex?.sticker_index_commit && _utf8Encoder) {
     ex.sticker_index_reset();
     const ptr = ex.wasm_scratch_ptr();
     const limit = Math.min(list.length, 65000);
-    for (let start = 0; start < limit; start += chunkSize) {
+    for (let start = 0; start < limit; start += safeChunk) {
       const mem = new Uint8Array(ex.memory.buffer, ptr, 16384);
-      const end = Math.min(limit, start + chunkSize);
+      const end = Math.min(limit, start + safeChunk);
       for (let slot = start; slot < end; slot++) {
         _encodeStickerSlotToWasm(ex, mem, slot, list[slot]);
       }
       if (end < limit) {
-        await new Promise((r) => setTimeout(r, 0));
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        const lastTap = (typeof window !== 'undefined' && window.__nexLastTapAt) ? window.__nexLastTapAt : 0;
-        if (lastTap && (now - lastTap) < 650) {
-          await new Promise((r) => setTimeout(r, 650 - Math.max(0, now - lastTap) + 40));
-        }
+        await _yieldBetweenStickerChunks();
       }
     }
     await new Promise((r) => setTimeout(r, 0));
     return ex.sticker_index_commit() >>> 0;
   }
-  return syncStickerPrefixIndex(list);
+
+  _jsPrefixBuckets.clear();
+  _jsPrefixEntries = list;
+  for (let start = 0; start < list.length; start += safeChunk) {
+    const end = Math.min(list.length, start + safeChunk);
+    for (let slot = start; slot < end; slot++) {
+      _indexStickerItemToJsBucket(list[slot], slot);
+    }
+    if (end < list.length) {
+      await _yieldBetweenStickerChunks();
+    }
+  }
+  let sortedCount = 0;
+  for (const bucket of _jsPrefixBuckets.values()) {
+    bucket.sort((a, b) => b.rank - a.rank || a.slot - b.slot);
+    sortedCount++;
+    if (sortedCount % 200 === 0) {
+      await _yieldBetweenStickerChunks();
+    }
+  }
+  return list.length;
 }
 
 export function queryStickerPrefixSlots(prefixRaw, offset = 0, limit = 20) {
@@ -439,19 +467,14 @@ export const nexRustPhysics = {
 if (typeof window !== 'undefined') {
   window.NexRustPhysics = nexRustPhysics;
   window.__NEX_RUST_PHYSICS_ENGINE = _engineMode;
-  // Defer WASM download & compilation until first touch/typing interaction or idle
+  // Defer WASM download & compilation strictly to post-load browser idle time (never compete with first tap/swipe)
   const _scheduleWasmWarmup = () => {
-    const start = () => {
-      if ('requestIdleCallback' in window) {
-        window.requestIdleCallback(() => { ensureRustPhysicsReady(); }, { timeout: 2500 });
-      } else {
-        ensureRustPhysicsReady();
-      }
-    };
-    const onceOpts = { passive: true, once: true };
-    window.addEventListener('pointerdown', start, onceOpts);
-    window.addEventListener('keydown', start, onceOpts);
-    setTimeout(start, 4500);
+    const start = () => { ensureRustPhysicsReady(); };
+    if ('requestIdleCallback' in window) {
+      window.requestIdleCallback(start, { timeout: 3000 });
+    } else {
+      setTimeout(start, 1200);
+    }
   };
   if (document.readyState === 'complete') {
     _scheduleWasmWarmup();

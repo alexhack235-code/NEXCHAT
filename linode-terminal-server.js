@@ -1,6 +1,7 @@
 const WebSocket = require('ws');
 const { spawn } = require('child_process');
 const http = require('http');
+const crypto = require('crypto');
 
 // Create HTTP server for WebSocket upgrade
 const server = http.createServer();
@@ -9,10 +10,22 @@ const wss = new WebSocket.Server({ server });
 // Store active terminals
 const terminals = new Map();
 
-// Authentication (in production, use proper auth)
-const AUTH_USERS = {
-    'nexchat-user': 'your-secure-password' // Change this!
-};
+// Fail closed unless explicit environment credentials are configured
+const TERMINAL_AUTH_USER = process.env.TERMINAL_AUTH_USER || '';
+const TERMINAL_AUTH_PASS = process.env.TERMINAL_AUTH_PASS || '';
+if (!TERMINAL_AUTH_USER || !TERMINAL_AUTH_PASS || TERMINAL_AUTH_PASS.length < 16) {
+    console.error('[SECURITY FATAL] TERMINAL_AUTH_USER and TERMINAL_AUTH_PASS (>= 16 chars) environment variables must be set.');
+    process.exit(1);
+}
+
+function timingSafeSecretEqual(provided, expected) {
+    if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) {
+        return false;
+    }
+    const providedHash = crypto.createHash('sha256').update(provided, 'utf8').digest();
+    const expectedHash = crypto.createHash('sha256').update(expected, 'utf8').digest();
+    return crypto.timingSafeEqual(providedHash, expectedHash);
+}
 
 wss.on('connection', (ws, req) => {
     console.log('New WebSocket connection');
@@ -26,15 +39,20 @@ wss.on('connection', (ws, req) => {
             const data = JSON.parse(message);
 
             if (data.type === 'auth') {
-                // Handle authentication
-                if (AUTH_USERS[data.username] === data.password) {
+                if (authenticated) return;
+                // Handle authentication using constant-time digest comparison
+                const userValid = timingSafeSecretEqual(String(data.username || ''), TERMINAL_AUTH_USER);
+                const passValid = timingSafeSecretEqual(String(data.password || ''), TERMINAL_AUTH_PASS);
+                if (userValid && passValid) {
                     authenticated = true;
                     ws.send(JSON.stringify({ type: 'auth_success' }));
 
-                    // Create new terminal session
+                    // Create new terminal session without leaking auth secret to child env
+                    const childEnv = { ...process.env, TERM: 'xterm-256color' };
+                    delete childEnv.TERMINAL_AUTH_PASS;
                     terminal = spawn('bash', [], {
                         cwd: process.env.HOME || '/home',
-                        env: { ...process.env, TERM: 'xterm-256color' }
+                        env: childEnv
                     });
 
                     terminals.set(clientId, terminal);
@@ -66,6 +84,11 @@ wss.on('connection', (ws, req) => {
                     ws.close();
                 }
             } else if (data.type === 'system_info') {
+                if (!authenticated) {
+                    ws.send(JSON.stringify({ type: 'auth_failed' }));
+                    ws.close();
+                    return;
+                }
                 // Send system information
                 const os = require('os');
                 const info = {
@@ -105,7 +128,7 @@ wss.on('connection', (ws, req) => {
 const PORT = process.env.PORT || 8080;
 server.listen(PORT, () => {
     console.log(`Linode Terminal Server running on port ${PORT}`);
-    console.log('Make sure to configure authentication in AUTH_USERS!');
+    console.log('Authentication configured via TERMINAL_AUTH_USER / TERMINAL_AUTH_PASS.');
 });
 
 // Graceful shutdown

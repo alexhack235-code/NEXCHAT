@@ -151,9 +151,11 @@ function verifyAntiDebug() {
   const delta = Number(process.hrtime.bigint() - start);
   const isInspecting = process.execArgv.some(arg => arg.includes('--inspect'));
 
+  const timingThresholdNs = 150000000;
+
   return {
-    clean: !isInspecting && delta < 50000,
-    debugger_detected: isInspecting || delta > 50000,
+    clean: !isInspecting && delta < timingThresholdNs,
+    debugger_detected: isInspecting || delta >= timingThresholdNs,
     peb_flag_detected: isInspecting,
     delta_cycles: delta,
     engine: 'JS_HRTIME_FALLBACK'

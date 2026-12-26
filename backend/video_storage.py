@@ -10,6 +10,7 @@ Supported Cloud Vault Providers:
 4. Local Host Vault (Development fallback)
 """
 
+import asyncio
 import os
 import json
 import time
@@ -222,8 +223,11 @@ class VideoCloudVault:
                     "Authorization": f"Bearer {self.supabase_key}",
                     "Content-Type": "video/mp4"
                 }
-                with open(local_filepath, "rb") as f:
-                    file_data = f.read()
+                def _read_file_bytes(path: str) -> bytes:
+                    with open(path, "rb") as f:
+                        return f.read()
+
+                file_data = await asyncio.to_thread(_read_file_bytes, local_filepath)
 
                 async with httpx.AsyncClient(timeout=60.0) as client:
                     resp = await client.post(url, headers=headers, content=file_data)
@@ -245,19 +249,23 @@ class VideoCloudVault:
             try:
                 endpoint = f"https://{self.r2_account_id}.r2.cloudflarestorage.com"
                 import boto3
-                s3_client = boto3.client(
-                    "s3",
-                    endpoint_url=endpoint,
-                    aws_access_key_id=self.r2_access_key,
-                    aws_secret_access_key=self.r2_secret_key,
-                    region_name="auto"
-                )
-                s3_client.upload_file(
-                    local_filepath,
-                    self.r2_bucket,
-                    vault_key,
-                    ExtraArgs={"ContentType": "video/mp4"}
-                )
+
+                def _upload_r2():
+                    s3_client = boto3.client(
+                        "s3",
+                        endpoint_url=endpoint,
+                        aws_access_key_id=self.r2_access_key,
+                        aws_secret_access_key=self.r2_secret_key,
+                        region_name="auto"
+                    )
+                    s3_client.upload_file(
+                        local_filepath,
+                        self.r2_bucket,
+                        vault_key,
+                        ExtraArgs={"ContentType": "video/mp4"}
+                    )
+
+                await asyncio.to_thread(_upload_r2)
                 public_url = f"{self.r2_public_url}/{vault_key}" if self.r2_public_url else f"https://{self.r2_bucket}.{self.r2_account_id}.r2.dev/{vault_key}"
                 logger.info(f"[VideoCloudVault] Uploaded to Cloudflare R2 Vault: {public_url}")
                 return {

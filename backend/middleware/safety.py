@@ -1,8 +1,9 @@
-import time
+import asyncio
 import json
 import logging
 import os
-from typing import Callable
+import time
+from typing import Callable, List
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -21,6 +22,7 @@ logger.setLevel(logging.INFO)
 
 REDIS_URL = os.getenv("REDIS_URL")
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "60"))
+MAX_SCAN_BODY_BYTES = int(os.getenv("MAX_SAFETY_SCAN_BYTES", str(2 * 1024 * 1024)))
 
 _redis = None
 if REDIS_URL and aioredis is not None:
@@ -28,6 +30,30 @@ if REDIS_URL and aioredis is not None:
         _redis = aioredis.from_url(REDIS_URL)
     except Exception:
         _redis = None
+
+
+def _is_fail_open_enabled() -> bool:
+    return os.getenv("NEXIUM_SAFETY_FAIL_OPEN", "").strip() == "1"
+
+
+def _extract_strings(obj, max_depth: int = 8, max_items: int = 500) -> List[str]:
+    """Recursively collect string values from nested JSON structures with strict bounds."""
+    collected: List[str] = []
+    stack = [(obj, 0)]
+    while stack and len(collected) < max_items:
+        current, depth = stack.pop()
+        if isinstance(current, str):
+            if current:
+                collected.append(current)
+        elif depth < max_depth:
+            if isinstance(current, dict):
+                for val in current.values():
+                    stack.append((val, depth + 1))
+            elif isinstance(current, (list, tuple)):
+                for item in current:
+                    stack.append((item, depth + 1))
+    return collected
+
 
 async def safety_middleware(request: Request, call_next: Callable):
     client_ip = request.client.host if request.client else "unknown"
@@ -62,27 +88,41 @@ async def safety_middleware(request: Request, call_next: Callable):
         try:
             body_bytes = await request.body()
             if body_bytes:
-                try:
-                    payload = json.loads(body_bytes.decode("utf-8"))
-                except Exception:
-                    payload = None
+                if len(body_bytes) > MAX_SCAN_BODY_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"error": "payload_too_large", "detail": "Request body exceeds safety scan limit"},
+                    )
 
-                texts_to_scan = []
-                if isinstance(payload, dict):
-                    for key in ("prompt", "text", "query", "input", "content", "document"):
-                        val = payload.get(key)
-                        if isinstance(val, str):
-                            texts_to_scan.append(val)
-                    if isinstance(payload.get("messages"), list):
-                        for m in payload.get("messages"):
-                            if isinstance(m, dict):
-                                for k in ("content", "text"):
-                                    if isinstance(m.get(k), str):
-                                        texts_to_scan.append(m.get(k))
+                content_type = (request.headers.get("content-type") or "").lower()
+                texts_to_scan: List[str] = []
+
+                if "multipart/form-data" in content_type:
+                    decoded = body_bytes.decode("utf-8", errors="ignore")
+                    if decoded:
+                        texts_to_scan.append(decoded[:65536])
+                else:
+                    try:
+                        decoded_text = body_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        return JSONResponse(
+                            status_code=400,
+                            content={"error": "invalid_encoding", "detail": "Request body must be valid UTF-8"},
+                        )
+
+                    try:
+                        payload = json.loads(decoded_text)
+                        texts_to_scan = _extract_strings(payload)
+                    except json.JSONDecodeError:
+                        if "application/json" in content_type:
+                            return JSONResponse(
+                                status_code=400,
+                                content={"error": "invalid_json", "detail": "Malformed JSON payload"},
+                            )
+                        texts_to_scan = [decoded_text]
 
                 for t in texts_to_scan:
-                    # Native Rust safety scan: runs in microseconds without network latency
-                    scan_result = rust_core.safety_scan(t)
+                    scan_result = await asyncio.to_thread(rust_core.safety_scan, t)
                     if not scan_result.get("safe", True):
                         logger.warning(
                             f"Safety block triggered for {client_ip}: flags={scan_result.get('flags')}"
@@ -98,6 +138,14 @@ async def safety_middleware(request: Request, call_next: Callable):
                         )
         except Exception as e:
             logger.error(f"Error in safety middleware scanning: {e}")
+            if not _is_fail_open_enabled():
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": "safety_verification_failed",
+                        "detail": "Request blocked: safety verification unavailable",
+                    },
+                )
 
     # Proceed to next handler
     response = await call_next(request)

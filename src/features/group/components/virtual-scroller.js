@@ -285,6 +285,25 @@ export class VirtualScroller {
     if (this._rendered) {
       this._resizeObserver.observe(this._rendered);
     }
+
+    this._itemResizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver((entries) => {
+          if (this._destroyed) return;
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            const target = entry.target;
+            const id = target?.dataset?.vsId;
+            if (!id) continue;
+            const h = Math.round(
+              (entry.borderBoxSize && entry.borderBoxSize[0] && entry.borderBoxSize[0].blockSize) ||
+              (entry.contentRect ? entry.contentRect.height : 0)
+            );
+            if (h > 0) {
+              this._heightCache.set(id, h);
+            }
+          }
+        })
+      : null;
   }
 
   _syncScrollToBottomButton() {
@@ -316,13 +335,14 @@ export class VirtualScroller {
     });
   }
 
-  _measureMountedHeights() {
+  _measureMountedHeights(force = false) {
     if (!this._rendered) return;
     const children = this._rendered.children;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       const id = child?.dataset?.vsId;
       if (!id) continue;
+      if (!force && this._heightCache.has(id)) continue;
       const h = child.offsetHeight;
       if (h > 0) {
         this._heightCache.set(id, h);
@@ -595,34 +615,39 @@ export class VirtualScroller {
       (win.end < renderedEnd - this._overscan - hysteresis);
 
     if (needsWindowUpdate) {
-      // Preserve exact visual position of the topmost visible mounted item across window shifts
-      // so upward/downward scrolling never jumps when estimated heights differ from rendered heights.
+      // Batch any uncached height reads BEFORE mutating DOM
+      this._measureMountedHeights(false);
+      win = this._computeWindow();
+
       let anchorEl = null;
       let anchorBeforeTop = null;
+      let needsPostWriteCheck = false;
       if (!this._isNearBottom && this._visibleEnd >= 0 && this._container && this._rendered?.children?.length) {
-        const containerTop = this._container.getBoundingClientRect().top;
-        const children = this._rendered.children;
-        for (let i = 0; i < children.length; i++) {
-          const child = children[i];
-          const r = child.getBoundingClientRect();
-          if (r.bottom > containerTop + 1) {
-            anchorEl = child;
-            anchorBeforeTop = r.top;
-            break;
-          }
-        }
+        const anchorIdx = Math.max(this._visibleStart, Math.min(this._visibleEnd, win.firstVisible));
+        const anchorItem = this._items[anchorIdx];
+        const anchorId = anchorItem ? this._getItemId(anchorItem, anchorIdx) : null;
+        anchorEl = anchorId ? this._nodePool.get(anchorId) : null;
         if (!anchorEl) {
           anchorEl = this._rendered.firstElementChild;
-          anchorBeforeTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
+        }
+        // Only measure getBoundingClientRect around DOM writes when newly mounted uncached items appear above anchor
+        if (anchorEl && win.start < renderedStart) {
+          for (let i = win.start; i < renderedStart; i++) {
+            const it = this._items[i];
+            if (it && !this._heightCache.has(this._getItemId(it, i))) {
+              needsPostWriteCheck = true;
+              break;
+            }
+          }
+        }
+        if (anchorEl && needsPostWriteCheck) {
+          anchorBeforeTop = anchorEl.getBoundingClientRect().top;
         }
       }
 
-      // Measure mounted heights only right before a window shift so steady scroll frames stay DOM/layout-free
-      this._measureMountedHeights();
-      win = this._computeWindow();
       this._renderWindow(win, { animateNew: false });
 
-      if (anchorEl && anchorBeforeTop !== null && anchorEl.isConnected && this._container) {
+      if (needsPostWriteCheck && anchorEl && anchorBeforeTop !== null && anchorEl.isConnected && this._container) {
         const anchorAfterTop = anchorEl.getBoundingClientRect().top;
         const delta = anchorAfterTop - anchorBeforeTop;
         if (Math.abs(delta) >= 0.5) {
@@ -635,6 +660,9 @@ export class VirtualScroller {
 
   _cleanupNode(node) {
     if (!node) return;
+    if (this._itemResizeObserver) {
+      try { this._itemResizeObserver.unobserve(node); } catch (_) {}
+    }
     if (this._onRemoveItem) {
       try { this._onRemoveItem(node); } catch (_) {}
     }
@@ -688,6 +716,9 @@ export class VirtualScroller {
         node._lastRenderedSig = itemSig;
 
         this._nodePool.set(itemId, node);
+        if (this._itemResizeObserver) {
+          this._itemResizeObserver.observe(node);
+        }
 
         if (this._renderItem) {
           this._renderItem(item, node, i);
@@ -975,6 +1006,7 @@ export class VirtualScroller {
     if (index === -1) return;
 
     this._items[index] = updatedItem;
+    this._heightCache.delete(key);
 
     const node = this._nodePool.get(key);
     if (node && this._renderItem) {
@@ -1121,6 +1153,10 @@ export class VirtualScroller {
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
+    }
+    if (this._itemResizeObserver) {
+      this._itemResizeObserver.disconnect();
+      this._itemResizeObserver = null;
     }
     this._container?.removeEventListener('scroll', this._onScroll);
     this._container?.removeEventListener('wheel', this._onWheel);

@@ -1,3 +1,4 @@
+import asyncio
 import os
 from fastapi import APIRouter
 
@@ -45,18 +46,22 @@ async def health_rust():
         ],
     }
 
+def _ping_redis(redis_url: str) -> bool:
+    import redis
+    r = redis.from_url(redis_url, socket_timeout=2.0)
+    return bool(r.ping())
+
+
 @router.get("/health/redis")
 async def health_redis():
-    REDIS_URL = os.getenv("REDIS_URL")
-    if not REDIS_URL:
-        return {"redis": "disabled", "url": None}
+    redis_url = os.getenv("REDIS_URL")
+    if not redis_url:
+        return {"redis": "disabled", "configured": False}
     try:
-        import redis
-        r = redis.from_url(REDIS_URL, socket_timeout=2.0)
-        pong = r.ping()
-        return {"redis": "ok" if pong else "no-pong", "url": REDIS_URL}
-    except Exception as e:
-        return {"redis": "offline", "error": str(e), "fallback": "Rust in-memory rate limiter"}
+        pong = await asyncio.to_thread(_ping_redis, redis_url)
+        return {"redis": "ok" if pong else "no-pong", "configured": True}
+    except Exception:
+        return {"redis": "offline", "configured": True, "fallback": "Rust in-memory rate limiter"}
 
 @router.get("/health/supabase")
 async def health_supabase():

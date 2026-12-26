@@ -59,23 +59,33 @@ ALTER TABLE public.messages REPLICA IDENTITY FULL;
 
 -- ==============================================================================
 -- 3. ROW LEVEL SECURITY (RLS)
+-- NOTE: Requires a valid Supabase JWT (e.g. minted from Firebase Auth) so `auth.uid()`
+-- is populated. Never grant unbounded `TO anon USING (true)` access to chat shards.
 -- ==============================================================================
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Allow authenticated read on messages" ON public.messages;
 CREATE POLICY "Allow authenticated read on messages"
     ON public.messages FOR SELECT
-    TO authenticated, anon
-    USING (true);
+    TO authenticated
+    USING (
+        auth.uid() = sender_id
+        OR auth.uid() = recipient_id
+        OR room_id LIKE '%' || auth.uid()::text || '%'
+    );
 
+DROP POLICY IF EXISTS "Allow authenticated insert on messages" ON public.messages;
 CREATE POLICY "Allow authenticated insert on messages"
     ON public.messages FOR INSERT
-    TO authenticated, anon
-    WITH CHECK (true);
+    TO authenticated
+    WITH CHECK (auth.uid() = sender_id);
 
+DROP POLICY IF EXISTS "Allow authenticated update on messages" ON public.messages;
 CREATE POLICY "Allow authenticated update on messages"
     ON public.messages FOR UPDATE
-    TO authenticated, anon
-    USING (true);
+    TO authenticated
+    USING (auth.uid() = sender_id OR auth.uid() = recipient_id)
+    WITH CHECK (auth.uid() = sender_id OR auth.uid() = recipient_id);
 
 -- Auto-update updated_at timestamp trigger
 CREATE OR REPLACE FUNCTION public.handle_message_updated_at()

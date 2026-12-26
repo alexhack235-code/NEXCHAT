@@ -1,3 +1,4 @@
+import asyncio
 import re
 import json
 import logging
@@ -129,10 +130,15 @@ def detect_and_run_tools(prompt: str) -> List[Dict[str, Any]]:
 
     # 8. General Arithmetic / Calculation
     if not any("calculate" in t["tool"] or "solve" in t["tool"] or "calculus" in t["tool"] for t in tools_used):
-        math_match = re.search(r"(?:calculate|what is|compute)\s+([0-9\+\-\*\/\^\(\)\.\s\%sqrtlogsincoepita]+)", prompt, re.IGNORECASE)
+        math_match = re.search(
+            r"(?:calculate|what is|compute)\s+((?:\b(?:sqrt|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|log10|log2|log|exp|abs|round|floor|ceil|factorial|gcd|pi|tau|e)\b|[0-9+\-*/^().,%\s])+)",
+            prompt,
+            re.IGNORECASE,
+        )
         if math_match:
             expr = math_match.group(1).strip()
-            if any(op in expr for op in ("+", "-", "*", "/", "^", "sqrt", "sin", "cos", "tan", "log", "exp")):
+            expr_lower = expr.lower()
+            if any(op in expr_lower for op in ("+", "-", "*", "/", "^", "sqrt", "sin", "cos", "tan", "log", "exp", "abs", "round", "floor", "ceil", "factorial", "gcd")):
                 res = execute_tool("calculate", expression=expr)
                 if res.get("success"):
                     tools_used.append({"tool": "calculate", "input": expr, "result": res})
@@ -164,42 +170,14 @@ def detect_and_run_tools(prompt: str) -> List[Dict[str, Any]]:
         res = execute_tool("symbol_search", query=query_sym, max_results=10)
         tools_used.append({"tool": "symbol_search", "query": query_sym, "result": res})
 
-    # 10b. Test Suite Runner (e.g. "run tests", "run pytest", "test the suite")
-    if any(k in p_lower for k in ("run tests", "run pytest", "execute tests", "test suite")):
-        target = None
-        target_m = re.search(r"(?:run tests? on|test)\s+([a-zA-Z0-9_\-\.\/]+)", prompt, re.IGNORECASE)
-        if target_m and target_m.group(1).lower() not in ("suite", "code", "it", "all", "the"):
-            target = target_m.group(1)
-        res = execute_tool("run_tests", test_target=target)
-        tools_used.append({"tool": "run_tests", "result": res})
-
-    # 10c. Git Diff & Working Tree (e.g. "git diff", "show changes", "what changed", "git status")
-    if any(k in p_lower for k in ("git diff", "show git diff", "show changes", "what did i change", "what changed in git")):
-        res = execute_tool("git_diff")
-        tools_used.append({"tool": "git_diff", "result": res})
-
-    # 10d. AST Outline / File Map (e.g. "ast of backend/tools_engine.py", "outline of main.py")
-    ast_m = re.search(r"(?:ast of|outline of|map file)\s+([a-zA-Z0-9_\-\.\/]+)", prompt, re.IGNORECASE)
-    if ast_m:
-        fpath = ast_m.group(1).strip()
-        res = execute_tool("ast_map", file_path=fpath)
-        tools_used.append({"tool": "ast_map", "file": fpath, "result": res})
+    # NOTE: Prompt-keyword triggers for run_tests, git_diff, ast_map, and project_memory
+    # are intentionally disabled to prevent prompt-driven workspace probing/mutation.
+    # Use the gated /api/coder/* endpoints when NEXIUM_ENABLE_LOCAL_DEV_TOOLS=1.
 
     # 10e. Unreal Engine 5 Validation (e.g. "validate ue5", "check unreal class")
     if ("ue5" in p_lower or "unreal" in p_lower) and any(k in p_lower for k in ("validate", "check", "uclass", "blueprint")):
         res = execute_tool("ue5_validator", code=prompt)
         tools_used.append({"tool": "ue5_validator", "result": res})
-
-    # 10f. Project Memory Persistence (e.g. "remember that X is Y", "save to memory")
-    mem_m = re.search(r"(?:remember that|save to memory|store memory)\s+([a-zA-Z0-9_]+)\s*(?:is|=|as)\s*(.*)", prompt, re.IGNORECASE)
-    if mem_m:
-        k = mem_m.group(1).strip()
-        v = mem_m.group(2).strip()
-        res = execute_tool("project_memory", action="set", key=k, value=v)
-        tools_used.append({"tool": "project_memory", "key": k, "result": res})
-    elif any(k in p_lower for k in ("list memory", "project memory", "show memory")):
-        res = execute_tool("project_memory", action="list")
-        tools_used.append({"tool": "project_memory", "result": res})
 
     return tools_used
 
@@ -219,9 +197,13 @@ async def smart_chat(req: SmartChatRequest):
         empathy_context = ""
         if req.enable_emotion:
             try:
-                emotion_res = emotion_engine.record_feeling(session_id=session_id, user_text=req.prompt)
+                emotion_res = await asyncio.to_thread(
+                    emotion_engine.record_and_direct,
+                    user_text=req.prompt,
+                    session_id=session_id,
+                )
                 if emotion_res.get("directive"):
-                    empathy_context = f"\n[EMPATHY DIRECTIVE: {emotion_res['directive']}]\n"
+                    empathy_context = f"\n{emotion_res['directive']}\n"
             except Exception as em_err:
                 logger.warning(f"Emotion core tracking warning: {em_err}")
 
@@ -244,7 +226,7 @@ async def smart_chat(req: SmartChatRequest):
         tools_used = []
         tool_context = ""
         if req.enable_tools:
-            tools_used = detect_and_run_tools(req.prompt)
+            tools_used = await asyncio.to_thread(detect_and_run_tools, req.prompt)
             if tools_used:
                 tool_lines = ["[Tool Execution Results]"]
                 for t in tools_used:
@@ -321,13 +303,18 @@ async def smart_chat(req: SmartChatRequest):
                 }
 
         # 7. Record in session memory
-        session.add_message("user", req.prompt)
-        session.add_message("assistant", final_answer_str, thinking=thinking_block)
+        await asyncio.to_thread(session.add_message, "user", req.prompt)
+        await asyncio.to_thread(session.add_message, "assistant", final_answer_str, thinking=thinking_block)
 
         # 8. Autonomous Metacognition & Self-Reflection
         reflection = None
         try:
-            reflection = autonomous_mind.post_interaction_reflect(req.prompt, final_answer_str, tools_used)
+            reflection = await asyncio.to_thread(
+                autonomous_mind.post_interaction_reflect,
+                req.prompt,
+                final_answer_str,
+                tools_used,
+            )
         except Exception as ref_err:
             logger.warning(f"Autonomous reflection warning: {ref_err}")
 
@@ -363,9 +350,13 @@ async def smart_chat_stream(req: SmartChatRequest):
     empathy_context = ""
     if req.enable_emotion:
         try:
-            emotion_res = emotion_engine.record_feeling(session_id=session_id, user_text=req.prompt)
+            emotion_res = await asyncio.to_thread(
+                emotion_engine.record_and_direct,
+                user_text=req.prompt,
+                session_id=session_id,
+            )
             if emotion_res.get("directive"):
-                empathy_context = f"\n[EMPATHY DIRECTIVE: {emotion_res['directive']}]\n"
+                empathy_context = f"\n{emotion_res['directive']}\n"
         except Exception as em_err:
             logger.warning(f"Emotion core stream warning: {em_err}")
 
@@ -378,7 +369,7 @@ async def smart_chat_stream(req: SmartChatRequest):
             logger.warning(f"Neural core stream warning: {neu_err}")
 
     # Tool detection
-    tools_used = detect_and_run_tools(req.prompt) if req.enable_tools else []
+    tools_used = await asyncio.to_thread(detect_and_run_tools, req.prompt) if req.enable_tools else []
     tool_context = ""
     if tools_used:
         tool_lines = ["[Tool Results]"]
@@ -417,8 +408,8 @@ async def smart_chat_stream(req: SmartChatRequest):
                 yield f"data: {json.dumps({'token': token, 'session_id': session_id})}\n\n"
 
             full_text = "".join(collected_tokens)
-            session.add_message("user", req.prompt)
-            session.add_message("assistant", full_text)
+            await asyncio.to_thread(session.add_message, "user", req.prompt)
+            await asyncio.to_thread(session.add_message, "assistant", full_text)
 
             yield "data: [DONE]\n\n"
         except Exception as e:

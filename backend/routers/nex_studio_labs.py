@@ -5,6 +5,7 @@ NEX Studio Labs Router:
 - NEX Game Dev Lab (Unreal Engine impossible physics & animation)
 """
 
+from collections import OrderedDict
 import time
 import json
 import uuid
@@ -14,9 +15,17 @@ from pydantic import BaseModel, Field
 
 router = APIRouter()
 
-# Global in-memory storage for projects
-APP_FORGE_PROJECTS: Dict[str, Dict[str, Any]] = {}
-GAME_LAB_PROJECTS: Dict[str, Dict[str, Any]] = {}
+# Bounded global in-memory storage for projects
+MAX_PROJECT_CACHE = 200
+APP_FORGE_PROJECTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+GAME_LAB_PROJECTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+
+
+def _cache_project(store: "OrderedDict[str, Dict[str, Any]]", project_id: str, data: Dict[str, Any]) -> None:
+    store[project_id] = data
+    store.move_to_end(project_id)
+    while len(store) > MAX_PROJECT_CACHE:
+        store.popitem(last=False)
 
 # ============================================================================
 # Models
@@ -122,7 +131,7 @@ export default function App() {
       "generation_time_ms": round(elapsed_ms, 2),
       "status": "ready"
     }
-    APP_FORGE_PROJECTS[project_id] = res
+    _cache_project(APP_FORGE_PROJECTS, project_id, res)
     return res
 
 @router.post("/app-forge/fix")
@@ -196,7 +205,7 @@ async def generate_game_animation(req: GameAnimateRequest):
         "physics": physics,
         "generation_time_ms": round(elapsed_ms, 2)
     }
-    GAME_LAB_PROJECTS[project_id] = res
+    _cache_project(GAME_LAB_PROJECTS, project_id, res)
     return res
 
 @router.post("/game-lab/export")

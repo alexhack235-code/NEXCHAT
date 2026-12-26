@@ -18,7 +18,7 @@ async function runBenchmark() {
   console.log(`Total modular language code lines: ${totalLines.toLocaleString()}`);
 
   // Dynamic import of ESM module
-  const { fastTranslateSync } = await import('../src/js/fast-translator-core.js');
+  const { fastTranslateSync, loadLanguageDictionary } = await import('../src/js/fast-translator-core.js');
 
   const testCasesHit = [
     { text: 'hello', lang: 'Romania', expected: 'salut' },
@@ -31,6 +31,9 @@ async function runBenchmark() {
     { text: 'hello', lang: 'Egypt', expected: 'مرحباً' },
     { text: 'where is the file', lang: 'ro', expected: 'unde este fișier' }
   ];
+
+  // Pre-warm each target language chunk asynchronously before testing sync fast-path hits
+  await Promise.all(testCasesHit.map((tc) => loadLanguageDictionary(tc.lang)));
 
   console.log('Testing direct translation across requested modules:');
   for (const tc of testCasesHit) {

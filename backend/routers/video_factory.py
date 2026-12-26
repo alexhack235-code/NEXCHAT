@@ -5,11 +5,29 @@ Exposes automated video manufacturing endpoints for viral novel recap Shorts.
 Enforces Token and Free Limit System (Free: 2/day, Elite: 35 tokens/video).
 """
 
+import asyncio
+import hmac
 import os
 from typing import Dict, Any, Optional, List
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+
+MAX_CHAPTER_UPLOAD_BYTES = int(os.getenv("MAX_CHAPTER_UPLOAD_BYTES", str(2 * 1024 * 1024)))
+
+
+def require_internal_admin(request: Request):
+    expected = (os.getenv("INTERNAL_ADMIN_SECRET") or os.getenv("ADMIN_SECRET") or "").strip()
+    incoming = (
+        request.headers.get("x-internal-admin-secret")
+        or request.headers.get("x-admin-secret")
+        or ""
+    ).strip()
+    if not expected or not incoming or not hmac.compare_digest(incoming, expected):
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Valid internal admin secret required for this endpoint.",
+        )
 
 try:
     from ..video_factory import video_factory, VIDEOS_DIR, VIDEOFACTORY_SYSTEM_PROMPT
@@ -124,7 +142,12 @@ async def upload_chapter_file(
     template_id: Optional[str] = Form(None)
 ):
     """Upload a chapter file (.txt, .md) to directly synthesize a viral Short."""
-    content_bytes = await file.read()
+    content_bytes = await file.read(MAX_CHAPTER_UPLOAD_BYTES + 1)
+    if len(content_bytes) > MAX_CHAPTER_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Uploaded chapter exceeds maximum allowed size ({MAX_CHAPTER_UPLOAD_BYTES} bytes).",
+        )
     try:
         chapter_text = content_bytes.decode("utf-8")
     except UnicodeDecodeError:
@@ -185,28 +208,28 @@ async def get_upgrade_plans() -> Dict[str, Any]:
 
 @router.post("/tokens/buy")
 async def buy_token_pack(req: BuyTokenRequest) -> Dict[str, Any]:
-    """Purchases a token pack and upgrades user to Elite tier."""
+    """Purchases a token pack after server-side Paystack transaction verification."""
     if not token_manager:
         raise HTTPException(status_code=500, detail="Token manager not initialized.")
-    success, msg, user_record = token_manager.purchase_pack(
+    success, msg, user_record, status_code = await token_manager.verify_and_purchase_pack(
         user_id=req.user_id or "default_user",
         pack_identifier=req.pack,
-        paystack_ref=req.paystack_ref
+        paystack_ref=req.paystack_ref,
     )
     if not success:
-        raise HTTPException(status_code=400, detail=msg)
+        raise HTTPException(status_code=status_code, detail=msg)
     return {
         "status": "success",
         "message": msg,
         "user": user_record
     }
 
-@router.post("/tokens/reset-daily")
+@router.post("/tokens/reset-daily", dependencies=[Depends(require_internal_admin)])
 async def trigger_daily_reset() -> Dict[str, Any]:
     """Triggers the midnight WAT free-tier daily reset."""
     if not token_manager:
         raise HTTPException(status_code=500, detail="Token manager not initialized.")
-    count = token_manager.reset_all_free_users_daily()
+    count = await asyncio.to_thread(token_manager.reset_all_free_users_daily)
     return {
         "status": "success",
         "message": f"Daily midnight WAT reset completed. Reset {count} free tier accounts.",
@@ -224,7 +247,7 @@ async def get_vault_status() -> Dict[str, Any]:
         return {"active_provider": "LOCAL_DISK_VAULT", "configured": False}
     return cloud_vault.get_vault_status()
 
-@router.post("/vault/setup-cloudinary")
+@router.post("/vault/setup-cloudinary", dependencies=[Depends(require_internal_admin)])
 async def setup_cloudinary_vault(req: CloudinarySetupRequest) -> Dict[str, Any]:
     """Registers up to 5 Cloudinary upload presets or credentials into the persistent vault."""
     if not cloud_vault:
@@ -252,7 +275,7 @@ async def setup_cloudinary_vault(req: CloudinarySetupRequest) -> Dict[str, Any]:
     if not accounts:
         raise HTTPException(status_code=400, detail="No valid Cloudinary presets or credentials provided.")
 
-    count = cloud_vault.register_cloudinary_accounts(accounts)
+    count = await asyncio.to_thread(cloud_vault.register_cloudinary_accounts, accounts)
     return {
         "status": "success",
         "message": f"Successfully registered {count} Cloudinary vault presets into load balancer.",
@@ -280,7 +303,7 @@ async def get_all_jobs() -> Dict[str, Any]:
         "jobs": video_factory.list_jobs()
     }
 
-@router.post("/config")
+@router.post("/config", dependencies=[Depends(require_internal_admin)])
 async def update_config(req: ConfigUpdateRequest) -> Dict[str, Any]:
     """Updates API keys for ElevenLabs and Creatomate."""
     updates = {}
@@ -293,7 +316,7 @@ async def update_config(req: ConfigUpdateRequest) -> Dict[str, Any]:
     if req.voice_id is not None:
         updates["voice_id"] = req.voice_id
 
-    video_factory.save_config(updates)
+    await asyncio.to_thread(video_factory.save_config, updates)
     return {
         "status": "success",
         "message": "VideoFactory configuration saved.",

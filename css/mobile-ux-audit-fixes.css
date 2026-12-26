@@ -386,20 +386,28 @@ body,
   margin: 0 !important;
   padding: 0 !important;
   border: none !important;
-  border-radius: 0 !important;
-  background: #000000 !important;
   color: #f8fafc !important;
   display: flex !important;
   flex-direction: column !important;
   z-index: 99990 !important;
   visibility: visible !important;
   pointer-events: auto !important;
-  overflow: hidden !important;
   box-sizing: border-box !important;
 }
 
-#statusViewerModal .status-viewer-media-stage,
-#statusViewerStage {
+#statusViewerModal#statusViewerModal:is(.active, .open, .show, [style*="display: flex"], [style*="display:flex"], [style*="display: block"], [style*="display:block"]):not([aria-hidden="true"]):not([hidden]):not([inert]):not(.hidden):not(.is-hidden):not(.is-morphing-to-details) {
+  border-radius: 0 !important;
+  background: #000000 !important;
+  overflow: hidden !important;
+}
+
+#statusViewerModal#statusViewerModal.is-morphing-to-details {
+  background: var(--nex-morph-backdrop, transparent) !important;
+  overflow: visible !important;
+}
+
+#statusViewerModal:not(.is-morphing-to-details) .status-viewer-media-stage,
+#statusViewerModal:not(.is-morphing-to-details) #statusViewerStage {
   flex: 1 1 0% !important;
   width: 100% !important;
   height: 100% !important;
@@ -408,9 +416,20 @@ body,
   overflow: hidden !important;
 }
 
-#statusViewerImage,
-#statusViewerVideo,
-#statusViewerModal .status-media-content {
+#statusViewerModal#statusViewerModal.is-morphing-to-details .status-viewer-media-stage,
+#statusViewerModal#statusViewerModal.is-morphing-to-details #statusViewerStage {
+  flex: 1 1 0% !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  background: var(--nex-morph-stage-bg, transparent) !important;
+  overflow: hidden !important;
+  will-change: transform, border-radius, clip-path, opacity;
+}
+
+#statusViewerModal:not(.is-morphing-to-details) #statusViewerImage,
+#statusViewerModal:not(.is-morphing-to-details) #statusViewerVideo,
+#statusViewerModal:not(.is-morphing-to-details) .status-media-content {
   width: 100% !important;
   height: 100% !important;
   max-width: 100% !important;
@@ -418,6 +437,18 @@ body,
   object-fit: contain !important;
   background: #000000 !important;
   border-radius: 0 !important;
+  margin: 0 !important;
+}
+
+#statusViewerModal#statusViewerModal.is-morphing-to-details #statusViewerImage,
+#statusViewerModal#statusViewerModal.is-morphing-to-details #statusViewerVideo,
+#statusViewerModal#statusViewerModal.is-morphing-to-details .status-media-content {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  background: transparent !important;
+  border-radius: inherit !important;
   margin: 0 !important;
 }
 

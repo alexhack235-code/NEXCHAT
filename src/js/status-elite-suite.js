@@ -1054,22 +1054,11 @@
     // 6. SLIDE-UP VIEWERS ANALYTICS DRAWER (SWIPE & INTERACTION ENGINE)
     // -------------------------------------------------------------------------
     bindViewersDrawer() {
-      const badge = document.getElementById('statusViewerViewsBadge');
       const drawer = document.getElementById('statusViewersDrawer');
       const drawerContent = document.getElementById('statusViewersDrawerContent');
       const scrim = document.getElementById('statusViewersDrawerScrim');
       const closeBtn = document.getElementById('closeStatusViewersDrawerBtn');
       const searchInput = document.getElementById('statusViewersSearchInput');
-      const viewerModal = document.getElementById('statusViewerModal');
-
-      if (badge && badge.dataset.viewsClickBound !== 'true') {
-        badge.dataset.viewsClickBound = 'true';
-        badge.style.cursor = 'pointer';
-        badge.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.openViewersDrawer();
-        });
-      }
 
       if (scrim) scrim.addEventListener('click', () => this.closeViewersDrawer());
       if (closeBtn) closeBtn.addEventListener('click', () => this.closeViewersDrawer());
@@ -1086,30 +1075,6 @@
           const deltaY = e.changedTouches[0].clientY - drawerTouchStartY;
           if (deltaY > 60) {
             this.closeViewersDrawer();
-          }
-        }, { passive: true });
-      }
-
-      // Touch gesture: Swipe up on story viewer to open viewers drawer for own status
-      if (viewerModal && !viewerModal.dataset.swipeUpBound) {
-        viewerModal.dataset.swipeUpBound = 'true';
-        let viewerTouchStartY = 0;
-        let viewerTouchStartX = 0;
-
-        viewerModal.addEventListener('touchstart', (e) => {
-          viewerTouchStartY = e.touches[0].clientY;
-          viewerTouchStartX = e.touches[0].clientX;
-        }, { passive: true });
-
-        viewerModal.addEventListener('touchend', (e) => {
-          const deltaY = viewerTouchStartY - e.changedTouches[0].clientY;
-          const deltaX = Math.abs(viewerTouchStartX - e.changedTouches[0].clientX);
-          // Vertical upward swipe greater than 60px with minimal horizontal drift
-          if (deltaY > 60 && deltaX < 80) {
-            const ownControls = document.getElementById('statusViewerOwnControls');
-            if (ownControls && (ownControls.style.display !== 'none' || ownControls.classList.contains('visible'))) {
-              this.openViewersDrawer();
-            }
           }
         }, { passive: true });
       }

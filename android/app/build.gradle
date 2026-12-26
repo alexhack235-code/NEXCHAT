@@ -15,7 +15,11 @@ android {
         versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters "arm64-v8a"
+            if (file("src/main/jniLibs/armeabi-v7a/libnexium_rust_android.so").exists()) {
+                abiFilters "arm64-v8a", "armeabi-v7a"
+            } else {
+                abiFilters "arm64-v8a"
+            }
         }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -69,6 +73,7 @@ android {
             if (propsFile.exists()) {
                 signingConfig signingConfigs.release
             }
+            // Keep minifyEnabled false until Capacitor, Firebase, and JNI keep rules are defined in proguard-rules.pro.
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -77,6 +82,29 @@ android {
         cmake {
             path "src/main/cpp/CMakeLists.txt"
             version "3.22.1"
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def isReleaseTask = taskGraph.allTasks.any { t ->
+        t.project == project && t.name.toLowerCase().contains('release')
+    }
+    if (isReleaseTask) {
+        def propsFile = rootProject.file('keystore.properties')
+        if (!propsFile.exists()) {
+            throw new GradleException("Release build requires android/keystore.properties; refusing to emit unsigned release APK.")
+        }
+        def props = new Properties()
+        propsFile.withInputStream { props.load(it) }
+        ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].each { key ->
+            if (!props[key]?.toString()?.trim()) {
+                throw new GradleException("Missing required signing property '${key}' in android/keystore.properties.")
+            }
+        }
+        def ksFile = file(props['storeFile'])
+        if (!ksFile.exists()) {
+            throw new GradleException("Release keystore file not found at ${ksFile.path}.")
         }
     }
 }

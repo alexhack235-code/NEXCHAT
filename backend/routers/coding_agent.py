@@ -5,18 +5,29 @@ Endpoints for compile-time verification, workspace symbol lookup, AST mapping,
 atomic file patching, test suite execution, and recursive self-healing.
 """
 
+import asyncio
+import os
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 try:
     from ..coding_agent import coding_agent
-    from ..tools_engine import execute_tool, list_registered_tools
+    from ..tools_engine import execute_tool, list_registered_tools, resolve_workspace_path
 except ImportError:
     from coding_agent import coding_agent
-    from tools_engine import execute_tool, list_registered_tools
+    from tools_engine import execute_tool, list_registered_tools, resolve_workspace_path
 
-router = APIRouter()
+
+def require_local_dev_tools():
+    if os.getenv("NEXIUM_ENABLE_LOCAL_DEV_TOOLS", "").strip() != "1":
+        raise HTTPException(
+            status_code=403,
+            detail="Local dev tools are disabled. Set NEXIUM_ENABLE_LOCAL_DEV_TOOLS=1 to enable."
+        )
+
+
+router = APIRouter(dependencies=[Depends(require_local_dev_tools)])
 
 class VerifyCodeRequest(BaseModel):
     code: str = Field(..., description="Source code to verify")
@@ -57,8 +68,8 @@ class ProjectMemoryRequest(BaseModel):
 async def get_coder_status():
     """Returns status of autonomous coding engine, tools, and workspace memory."""
     all_tools = list_registered_tools()
-    mem_res = execute_tool("project_memory", action="list")
-    diff_res = execute_tool("git_diff", max_chars=500)
+    mem_res = await asyncio.to_thread(execute_tool, "project_memory", action="list")
+    diff_res = await asyncio.to_thread(execute_tool, "git_diff", max_chars=500)
     return {
         "status": "ONLINE",
         "engine": "NEX-CODER 3.8 HIGH",
@@ -77,19 +88,27 @@ async def get_coder_status():
 @router.post("/coder/verify")
 async def verify_code(req: VerifyCodeRequest):
     """Compile and verify code syntax, delimiters, and AST integrity."""
-    res = coding_agent.verify_code(req.code, language=req.language)
-    return res
+    return await asyncio.to_thread(coding_agent.verify_code, req.code, language=req.language)
 
 @router.post("/coder/symbol-search")
 async def symbol_search(req: SymbolSearchRequest):
     """Search workspace symbol table for classes, functions, structs, and interfaces."""
-    res = execute_tool("symbol_search", query=req.query, max_results=req.max_results)
-    return res
+    return await asyncio.to_thread(execute_tool, "symbol_search", query=req.query, max_results=req.max_results)
 
 @router.post("/coder/patch")
 async def patch_file(req: PatchFileRequest):
     """Apply an atomic search-and-replace chunk patch without rewriting whole files."""
-    res = execute_tool("patch_file", file_path=req.file_path, target_chunk=req.target_chunk, replacement_chunk=req.replacement_chunk)
+    try:
+        confined_path = resolve_workspace_path(req.file_path)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    res = await asyncio.to_thread(
+        execute_tool,
+        "patch_file",
+        file_path=confined_path,
+        target_chunk=req.target_chunk,
+        replacement_chunk=req.replacement_chunk,
+    )
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "Patch failed"))
     return res
@@ -97,13 +116,24 @@ async def patch_file(req: PatchFileRequest):
 @router.post("/coder/test")
 async def run_tests(req: TestSuiteRequest):
     """Execute project test suites and return parsed exit summaries."""
-    res = execute_tool("run_tests", test_target=req.test_target)
-    return res
+    confined_target = None
+    if req.test_target:
+        if req.test_target.strip().startswith("-"):
+            raise HTTPException(status_code=400, detail="Invalid test target")
+        try:
+            confined_target = resolve_workspace_path(req.test_target)
+        except ValueError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+    return await asyncio.to_thread(execute_tool, "run_tests", test_target=confined_target)
 
 @router.post("/coder/ast-map")
 async def get_ast_map(req: AstMapRequest):
     """Extract structural AST outline (classes, methods, docstrings, imports) of a file."""
-    res = execute_tool("ast_map", file_path=req.file_path)
+    try:
+        confined_path = resolve_workspace_path(req.file_path)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    res = await asyncio.to_thread(execute_tool, "ast_map", file_path=confined_path)
     if not res.get("success"):
         raise HTTPException(status_code=404, detail=res.get("error", "AST map failed"))
     return res
@@ -111,25 +141,32 @@ async def get_ast_map(req: AstMapRequest):
 @router.get("/coder/git-diff")
 async def get_git_diff(cached: bool = False):
     """Get current git diff and changed files in the workspace."""
-    return execute_tool("git_diff", cached=cached)
+    return await asyncio.to_thread(execute_tool, "git_diff", cached=cached)
 
 @router.post("/coder/ue5-validate")
 async def validate_ue5(req: UE5ValidateRequest):
     """Validate Unreal Engine 5 C++ character, rig, or animation architecture rules."""
-    return execute_tool("ue5_validator", code=req.code, class_name=req.class_name)
+    return await asyncio.to_thread(execute_tool, "ue5_validator", code=req.code, class_name=req.class_name)
 
 @router.post("/coder/auto-cycle")
 async def run_autonomous_cycle(req: AutoCycleRequest):
     """Execute end-to-end autonomous coding cycle (discovery -> verify -> self-heal -> test -> persist)."""
-    return coding_agent.execute_autonomous_cycle(
+    confined_target = None
+    if req.target_file:
+        try:
+            confined_target = resolve_workspace_path(req.target_file)
+        except ValueError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+    return await asyncio.to_thread(
+        coding_agent.execute_autonomous_cycle,
         task=req.task,
-        target_file=req.target_file,
+        target_file=confined_target,
         code_payload=req.code_payload,
         language=req.language,
-        run_tests=req.run_tests
+        run_tests=req.run_tests,
     )
 
 @router.post("/coder/memory")
 async def manage_project_memory(req: ProjectMemoryRequest):
     """Manage long-term project knowledge and memory key-values across sessions."""
-    return execute_tool("project_memory", action=req.action, key=req.key, value=req.value)
+    return await asyncio.to_thread(execute_tool, "project_memory", action=req.action, key=req.key, value=req.value)

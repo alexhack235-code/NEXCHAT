@@ -255,9 +255,15 @@ BEGIN
         s.anon_key
     FROM public.group_shards gs
     JOIN public.shards s ON s.name = gs.shard_name
-    WHERE gs.group_id = p_group_id;
+    WHERE gs.group_id = p_group_id
+      AND auth.uid() IS NOT NULL
+      AND EXISTS (
+          SELECT 1 FROM public.group_members gm
+          WHERE gm.group_id = gs.group_id
+            AND gm.user_id = auth.uid()
+      );
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
 -- ==============================================================================
 -- 10. AUTH TRIGGER: AUTO-CREATE PROFILE ON USER SIGNUP
@@ -295,6 +301,8 @@ CREATE TRIGGER on_auth_user_created
 
 -- ==============================================================================
 -- 11. ROW LEVEL SECURITY (RLS) POLICIES
+-- NOTE: Sensitive tables (`profiles`, `shards`, `group_shards`, `direct_chat_shards`)
+-- require an `authenticated` JWT (`auth.uid()`). Never open them to `anon USING (true)`.
 -- ==============================================================================
 ALTER TABLE public.shards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
@@ -304,19 +312,19 @@ ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_shards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.direct_chat_shards ENABLE ROW LEVEL SECURITY;
 
--- Shards: Anyone authenticated can view shards registry to resolve connection endpoints
+-- Shards: Only authenticated sessions can resolve active shard connection endpoints
 DROP POLICY IF EXISTS "Authenticated users can read shards" ON public.shards;
 CREATE POLICY "Authenticated users can read shards"
     ON public.shards FOR SELECT
-    TO authenticated, anon
-    USING (true);
+    TO authenticated
+    USING (status = 'active');
 
--- Profiles: Public read, owner update
+-- Profiles: Authenticated directory read (protects phone/push tokens from anon scraping), owner update
 DROP POLICY IF EXISTS "Profiles are readable by authenticated users" ON public.profiles;
 CREATE POLICY "Profiles are readable by authenticated users"
     ON public.profiles FOR SELECT
-    TO authenticated, anon
-    USING (true);
+    TO authenticated
+    USING (auth.uid() IS NOT NULL);
 
 DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile"
@@ -392,15 +400,21 @@ CREATE POLICY "Admins and creators can manage group members"
 DROP POLICY IF EXISTS "Group members can read shard mapping" ON public.group_shards;
 CREATE POLICY "Group members can read shard mapping"
     ON public.group_shards FOR SELECT
-    TO authenticated, anon
-    USING (true);
+    TO authenticated
+    USING (
+        EXISTS (
+            SELECT 1 FROM public.group_members gm
+            WHERE gm.group_id = group_id
+              AND gm.user_id = auth.uid()
+        )
+    );
 
 -- Direct Chat Shards: Participants can read their direct chat shard
 DROP POLICY IF EXISTS "Participants can read direct chat shard" ON public.direct_chat_shards;
 CREATE POLICY "Participants can read direct chat shard"
     ON public.direct_chat_shards FOR SELECT
-    TO authenticated, anon
-    USING (true);
+    TO authenticated
+    USING (room_id LIKE '%' || auth.uid()::text || '%');
 
 -- ==============================================================================
 -- 12. SUPABASE REALTIME REPLICATION SETUP

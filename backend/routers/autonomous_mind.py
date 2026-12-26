@@ -5,8 +5,9 @@ Provides endpoints for self-directed goals, inner monologue,
 metacognition, and autonomous thinking loops.
 """
 
+import os
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 try:
@@ -133,12 +134,20 @@ class ToolExecuteRequest(BaseModel):
     tool: str = Field(..., description="Tool name")
     arguments: Dict[str, Any] = Field(default_factory=dict, description="Keyword arguments")
 
+def require_local_dev_tools():
+    if os.getenv("NEXIUM_ENABLE_LOCAL_DEV_TOOLS", "").strip() != "1":
+        raise HTTPException(
+            status_code=403,
+            detail="Local dev tools are disabled. Set NEXIUM_ENABLE_LOCAL_DEV_TOOLS=1 to enable."
+        )
+
+
 @router.get("/mind/tools")
 async def get_all_tools():
     """List all registered and dynamically synthesized tools."""
     return {"tools": list_registered_tools()}
 
-@router.post("/mind/tools/synthesize")
+@router.post("/mind/tools/synthesize", dependencies=[Depends(require_local_dev_tools)])
 async def synthesize_tool(req: ToolSynthesizeRequest):
     """Synthesize, sandbox verify, and register a new tool live."""
     res = tool_synthesizer.synthesize_and_register(
@@ -153,7 +162,7 @@ async def synthesize_tool(req: ToolSynthesizeRequest):
         raise HTTPException(status_code=400, detail=res.get("error", "Tool synthesis failed"))
     return res
 
-@router.post("/mind/tools/execute")
+@router.post("/mind/tools/execute", dependencies=[Depends(require_local_dev_tools)])
 async def execute_dynamic_tool(req: ToolExecuteRequest):
     """Execute any tool (built-in or synthesized) with keyword arguments."""
     res = execute_tool(req.tool, **req.arguments)

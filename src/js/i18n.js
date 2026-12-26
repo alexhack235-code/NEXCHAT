@@ -70,9 +70,11 @@ export const UI_TRANSLATIONS = {
       "primaryLangDesc": "Choose your default chat language. The auto-correct engine activates its high-speed O(1) Radix prefix lookup table and typo mappings."
     },
     "settingsTabs": {
+      "tab-profile": "Profile & Identity",
       "tab-stealth-sensors": "Stealth & Sensors",
       "tab-privacy": "Privacy & Security",
       "tab-tokens": "Token Vault",
+      "tab-ai": "ChronEX AI Studio",
       "tab-cloud": "Realtime Engine",
       "tab-mesh": "Neural Protocols & Mesh",
       "tab-chats": "Chat & Bubbles",
@@ -80,10 +82,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sounds & Alerts",
       "tab-language": "Languages & Input",
       "tab-storage": "Storage & Data",
+      "tab-stickers": "Stickers (WA / TG)",
       "tab-devices": "Linked Devices",
+      "tab-cyber-lab": "Cyber Lab & Display",
       "tab-apps": "Install App",
       "tab-support": "Support & Terminal",
-      "tab-cyber-features-matrix": "100 Cyber Matrix"
+      "tab-cyber-features-matrix": "100 Cyber Matrix",
+      "tab-nextgen-suite": "Next-Gen Cyber Suite"
     },
     "modals": {
       "selectLanguage": "Select Your Preferred Language",
@@ -158,9 +163,11 @@ export const UI_TRANSLATIONS = {
       "primaryLangDesc": "Elige tu idioma de chat predeterminado. El motor de autocorrección activa su tabla de búsqueda de prefijos Radix O(1) de alta velocidad y mapas de errores tipográficos."
     },
     "settingsTabs": {
+      "tab-profile": "Perfil e Identidad",
       "tab-stealth-sensors": "Modo Sigilo y Sensores",
       "tab-privacy": "Privacidad y Seguridad",
       "tab-tokens": "Bóveda de Tokens",
+      "tab-ai": "ChronEX IA Studio",
       "tab-cloud": "Motor en Tiempo Real",
       "tab-mesh": "Protocolos Mesh Neural",
       "tab-chats": "Chats y Burbujas",
@@ -168,10 +175,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sonidos y Alertas",
       "tab-language": "Idiomas y Entrada",
       "tab-storage": "Datos y Almacenamiento",
+      "tab-stickers": "Stickers (WA / TG)",
       "tab-devices": "Dispositivos Vinculados",
+      "tab-cyber-lab": "Laboratorio Cyber y Pantalla",
       "tab-apps": "Instalar App",
       "tab-support": "Soporte y Terminal",
-      "tab-cyber-features-matrix": "Matriz Cyber 100"
+      "tab-cyber-features-matrix": "Matriz Cyber 100",
+      "tab-nextgen-suite": "Suite Cyber Next-Gen"
     },
     "modals": {
       "selectLanguage": "Selecciona tu Idioma Preferido",
@@ -246,9 +256,11 @@ export const UI_TRANSLATIONS = {
       "primaryLangDesc": "Pick your default chat language. The auto-correct engine dey sharp with high-speed O(1) Radix lookup table."
     },
     "settingsTabs": {
+      "tab-profile": "My Profile & Identity",
       "tab-stealth-sensors": "Stealth & Sensors",
       "tab-privacy": "Privacy & Security",
       "tab-tokens": "Token Vault",
+      "tab-ai": "ChronEX AI Studio",
       "tab-cloud": "Realtime Engine",
       "tab-mesh": "Neural Protocols & Mesh",
       "tab-chats": "Chat & Bubbles",
@@ -256,10 +268,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sounds & Alerts",
       "tab-language": "Languages & Input",
       "tab-storage": "Storage & Data",
+      "tab-stickers": "Stickers (WA / TG)",
       "tab-devices": "Linked Devices",
+      "tab-cyber-lab": "Cyber Lab & Display",
       "tab-apps": "Install App",
       "tab-support": "Support & Terminal",
-      "tab-cyber-features-matrix": "100 Cyber Matrix"
+      "tab-cyber-features-matrix": "100 Cyber Matrix",
+      "tab-nextgen-suite": "Next-Gen Cyber Suite"
     },
     "modals": {
       "selectLanguage": "Pick Language Wey You Like",
@@ -334,9 +349,11 @@ export const UI_TRANSLATIONS = {
       "primaryLangDesc": "Choisissez votre langue de discussion par défaut. Le moteur d'autocorrection active sa table de recherche de préfixes Radix O(1) haute vitesse."
     },
     "settingsTabs": {
+      "tab-profile": "Profil et Identité",
       "tab-stealth-sensors": "Furtivité et Capteurs",
       "tab-privacy": "Confidentialité et Sécurité",
       "tab-tokens": "Coffre de Jetons",
+      "tab-ai": "Studio ChronEX IA",
       "tab-cloud": "Moteur Temps Réel",
       "tab-mesh": "Protocoles Mesh Neuraux",
       "tab-chats": "Discussions et Bulles",
@@ -344,10 +361,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sons et Alertes",
       "tab-language": "Langues et Saisie",
       "tab-storage": "Données et Stockage",
+      "tab-stickers": "Autocollants (WA / TG)",
       "tab-devices": "Appareils Liés",
+      "tab-cyber-lab": "Labo Cyber et Affichage",
       "tab-apps": "Installer Application",
       "tab-support": "Support et Terminal",
-      "tab-cyber-features-matrix": "Matrice Cyber 100"
+      "tab-cyber-features-matrix": "Matrice Cyber 100",
+      "tab-nextgen-suite": "Suite Cyber Next-Gen"
     },
     "modals": {
       "selectLanguage": "Sélectionnez votre Langue",
@@ -422,9 +442,11 @@ export const UI_TRANSLATIONS = {
       "primaryLangDesc": "Wählen Sie Ihre Standard-Chatsprache. Die Autokorrektur aktiviert ihre schnelle O(1)-Radix-Präfix-Nachschlagetabelle."
     },
     "settingsTabs": {
+      "tab-profile": "Profil & Identität",
       "tab-stealth-sensors": "Tarnung & Sensoren",
       "tab-privacy": "Datenschutz & Sicherheit",
       "tab-tokens": "Token-Tresor",
+      "tab-ai": "ChronEX KI Studio",
       "tab-cloud": "Echtzeit-Engine",
       "tab-mesh": "Neuronale Mesh-Protokolle",
       "tab-chats": "Chat & Blasen",
@@ -432,10 +454,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Töne & Alarme",
       "tab-language": "Sprachen & Eingabe",
       "tab-storage": "Speicher & Daten",
+      "tab-stickers": "Sticker (WA / TG)",
       "tab-devices": "Verknüpfte Geräte",
+      "tab-cyber-lab": "Cyber-Labor & Anzeige",
       "tab-apps": "App installieren",
       "tab-support": "Support & Terminal",
-      "tab-cyber-features-matrix": "100 Cyber-Matrix"
+      "tab-cyber-features-matrix": "100 Cyber-Matrix",
+      "tab-nextgen-suite": "Next-Gen Cyber Suite"
     },
     "modals": {
       "selectLanguage": "Bevorzugte Sprache wählen",
@@ -508,9 +533,11 @@ export const UI_TRANSLATIONS = {
       "help": "Ajuda"
     },
     "settingsTabs": {
+      "tab-profile": "Perfil e Identidade",
       "tab-stealth-sensors": "Furtividade e Sensores",
       "tab-privacy": "Privacidade e Segurança",
       "tab-tokens": "Cofre de Tokens",
+      "tab-ai": "Estúdio ChronEX IA",
       "tab-cloud": "Motor em Tempo Real",
       "tab-mesh": "Protocolos Mesh Neurais",
       "tab-chats": "Conversas e Balões",
@@ -518,10 +545,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sons e Alertas",
       "tab-language": "Idiomas e Entrada",
       "tab-storage": "Armazenamento e Dados",
+      "tab-stickers": "Figurinhas (WA / TG)",
       "tab-devices": "Dispositivos Vinculados",
+      "tab-cyber-lab": "Laboratório Cyber e Tela",
       "tab-apps": "Instalar Aplicativo",
       "tab-support": "Suporte e Terminal",
-      "tab-cyber-features-matrix": "Matriz Cyber 100"
+      "tab-cyber-features-matrix": "Matriz Cyber 100",
+      "tab-nextgen-suite": "Suite Cyber Next-Gen"
     },
     "modals": {
       "selectLanguage": "Selecione seu Idioma",
@@ -596,9 +626,11 @@ export const UI_TRANSLATIONS = {
       "primaryLangDesc": "Выберите язык чата по умолчанию. Движок автокоррекции активирует высокоскоростную O(1) таблицу префиксов Radix и сопоставление опечаток."
     },
     "settingsTabs": {
+      "tab-profile": "Профиль и Личность",
       "tab-stealth-sensors": "Стелс и Датчики",
       "tab-privacy": "Приватность и Защита",
       "tab-tokens": "Хранилище Токенов",
+      "tab-ai": "Студия ChronEX ИИ",
       "tab-cloud": "Реалтайм Движок",
       "tab-mesh": "Нейро-протоколы и Mesh",
       "tab-chats": "Чаты и Сообщения",
@@ -606,10 +638,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Звуки и Сигналы",
       "tab-language": "Языки и Ввод",
       "tab-storage": "Память и Данные",
+      "tab-stickers": "Стикеры (WA / TG)",
       "tab-devices": "Связанные устройства",
+      "tab-cyber-lab": "Кибер-лаборатория и Экран",
       "tab-apps": "Установить приложение",
       "tab-support": "Поддержка и Терминал",
-      "tab-cyber-features-matrix": "100 Кибер-матрица"
+      "tab-cyber-features-matrix": "100 Кибер-матрица",
+      "tab-nextgen-suite": "Кибер-пакет Next-Gen"
     },
     "modals": {
       "selectLanguage": "Выберите предпочитаемый язык",
@@ -682,9 +717,11 @@ export const UI_TRANSLATIONS = {
       "help": "Aiuto"
     },
     "settingsTabs": {
+      "tab-profile": "Profilo e Identità",
       "tab-stealth-sensors": "Stealth e Sensori",
       "tab-privacy": "Privacy e Sicurezza",
       "tab-tokens": "Cassaforte Token",
+      "tab-ai": "ChronEX IA Studio",
       "tab-cloud": "Motore Realtime",
       "tab-mesh": "Protocolli Mesh Neurali",
       "tab-chats": "Chat e Fumetti",
@@ -692,10 +729,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Suoni e Avvisi",
       "tab-language": "Lingue e Input",
       "tab-storage": "Archiviazione e Dati",
+      "tab-stickers": "Sticker (WA / TG)",
       "tab-devices": "Dispositivi Collegati",
+      "tab-cyber-lab": "Cyber Lab e Schermo",
       "tab-apps": "Installa App",
       "tab-support": "Supporto e Terminale",
-      "tab-cyber-features-matrix": "Matrice Cyber 100"
+      "tab-cyber-features-matrix": "Matrice Cyber 100",
+      "tab-nextgen-suite": "Suite Cyber Next-Gen"
     },
     "modals": {
       "selectLanguage": "Seleziona la tua lingua preferita",
@@ -768,9 +808,11 @@ export const UI_TRANSLATIONS = {
       "help": "المساعدة"
     },
     "settingsTabs": {
+      "tab-profile": "الملف الشخصي والهوية",
       "tab-stealth-sensors": "التخفي والمستشعرات",
       "tab-privacy": "الخصوصية والأمان",
       "tab-tokens": "خزنة الرموز",
+      "tab-ai": "استوديو ChronEX الذكي",
       "tab-cloud": "محرك الوقت الفعلي",
       "tab-mesh": "بروتوكولات الشبكة العصبية",
       "tab-chats": "المحادثات والفقاعات",
@@ -778,10 +820,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "الأصوات والتنبيهات",
       "tab-language": "اللغات والإدخال",
       "tab-storage": "البيانات والتخزين",
+      "tab-stickers": "الملصقات (WA / TG)",
       "tab-devices": "الأجهزة المرتبطة",
+      "tab-cyber-lab": "المختبر السايبر والعرض",
       "tab-apps": "تثبيت التطبيق",
       "tab-support": "الدعم والطرفية",
-      "tab-cyber-features-matrix": "مصفوفة سايبر 100"
+      "tab-cyber-features-matrix": "مصفوفة سايبر 100",
+      "tab-nextgen-suite": "حزمة سايبر الجيل القادم"
     },
     "modals": {
       "selectLanguage": "اختر لغتك المفضلة",
@@ -854,9 +899,11 @@ export const UI_TRANSLATIONS = {
       "help": "सहायता"
     },
     "settingsTabs": {
+      "tab-profile": "प्रोफ़ाइल और पहचान",
       "tab-stealth-sensors": "स्टील्थ और सेंसर",
       "tab-privacy": "गोपनीयता और सुरक्षा",
       "tab-tokens": "टोकन वॉल्ट",
+      "tab-ai": "ChronEX AI स्टूडियो",
       "tab-cloud": "रीयलटाइम इंजन",
       "tab-mesh": "न्यूरल प्रोटोकॉल व मेश",
       "tab-chats": "चैट व बबल्स",
@@ -864,10 +911,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "ध्वनि व अलर्ट्स",
       "tab-language": "भाषा और इनपुट",
       "tab-storage": "डेटा व स्टोरेज",
+      "tab-stickers": "स्टिकर्स (WA / TG)",
       "tab-devices": "लिंक्ड डिवाइसेस",
+      "tab-cyber-lab": "साइबर लैब व डिस्प्ले",
       "tab-apps": "ऐप इंस्टॉल करें",
       "tab-support": "सपोर्ट व टर्मिनल",
-      "tab-cyber-features-matrix": "100 साइबर मैट्रिक्स"
+      "tab-cyber-features-matrix": "100 साइबर मैट्रिक्स",
+      "tab-nextgen-suite": "नेक्स्ट-जेन साइबर सूट"
     },
     "modals": {
       "selectLanguage": "अपनी पसंदीदा भाषा चुनें",
@@ -940,9 +990,11 @@ export const UI_TRANSLATIONS = {
       "help": "Yardım"
     },
     "settingsTabs": {
+      "tab-profile": "Profil ve Kimlik",
       "tab-stealth-sensors": "Gizlilik ve Sensörler",
       "tab-privacy": "Gizlilik ve Güvenlik",
       "tab-tokens": "Token Kasası",
+      "tab-ai": "ChronEX AI Stüdyo",
       "tab-cloud": "Gerçek Zamanlı Motor",
       "tab-mesh": "Nöral Protokoller & Mesh",
       "tab-chats": "Sohbet ve Balonlar",
@@ -950,10 +1002,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sesler ve Uyarılar",
       "tab-language": "Diller ve Giriş",
       "tab-storage": "Depolama ve Veri",
+      "tab-stickers": "Çıkartmalar (WA / TG)",
       "tab-devices": "Bağlı Cihazlar",
+      "tab-cyber-lab": "Siber Lab ve Ekran",
       "tab-apps": "Uygulamayı Yükle",
       "tab-support": "Destek ve Terminal",
-      "tab-cyber-features-matrix": "100 Siber Matris"
+      "tab-cyber-features-matrix": "100 Siber Matris",
+      "tab-nextgen-suite": "Yeni Nesil Siber Paket"
     },
     "modals": {
       "selectLanguage": "Tercih Ettiğiniz Dili Seçin",
@@ -1026,9 +1081,11 @@ export const UI_TRANSLATIONS = {
       "help": "Msaada"
     },
     "settingsTabs": {
+      "tab-profile": "Wasifu na Utambulisho",
       "tab-stealth-sensors": "Usiri na Vihisi",
       "tab-privacy": "Faragha na Usalama",
       "tab-tokens": "Kikasha cha Ishara",
+      "tab-ai": "Studio ya ChronEX AI",
       "tab-cloud": "Injini ya Wakati Halisi",
       "tab-mesh": "Itifaki za Mesh",
       "tab-chats": "Soga na Viputo",
@@ -1036,10 +1093,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Sauti na Arifa",
       "tab-language": "Lugha na Uingizaji",
       "tab-storage": "Hifadhi na Data",
+      "tab-stickers": "Stika (WA / TG)",
       "tab-devices": "Vifaa Vilivyounganishwa",
+      "tab-cyber-lab": "Maabara ya Mtandao",
       "tab-apps": "Sakinisha Programu",
       "tab-support": "Msaada na Terminal",
-      "tab-cyber-features-matrix": "Matrix 100 ya Mtandao"
+      "tab-cyber-features-matrix": "Matrix 100 ya Mtandao",
+      "tab-nextgen-suite": "Suite ya Kisasa ya Mtandao"
     },
     "modals": {
       "selectLanguage": "Chagua Lugha Yako",
@@ -1112,9 +1172,11 @@ export const UI_TRANSLATIONS = {
       "help": "Tulong"
     },
     "settingsTabs": {
+      "tab-profile": "Profile at Pagkakakilanlan",
       "tab-stealth-sensors": "Stealth at Mga Sensor",
       "tab-privacy": "Privacy at Seguridad",
       "tab-tokens": "Vault ng Token",
+      "tab-ai": "ChronEX AI Studio",
       "tab-cloud": "Realtime Engine",
       "tab-mesh": "Mga Neural Protocol & Mesh",
       "tab-chats": "Chat at Mga Bubble",
@@ -1122,10 +1184,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Mga Tunog at Alerto",
       "tab-language": "Mga Wika at Pag-input",
       "tab-storage": "Imbakan at Data",
+      "tab-stickers": "Mga Sticker (WA / TG)",
       "tab-devices": "Mga Nakakonektang Device",
+      "tab-cyber-lab": "Cyber Lab at Display",
       "tab-apps": "I-install ang App",
       "tab-support": "Suporta at Terminal",
-      "tab-cyber-features-matrix": "100 Cyber Matrix"
+      "tab-cyber-features-matrix": "100 Cyber Matrix",
+      "tab-nextgen-suite": "Next-Gen Cyber Suite"
     },
     "modals": {
       "selectLanguage": "Piliin ang Iyong Wika",
@@ -1198,9 +1263,11 @@ export const UI_TRANSLATIONS = {
       "help": "Bantuan"
     },
     "settingsTabs": {
+      "tab-profile": "Profil & Identitas",
       "tab-stealth-sensors": "Mode Senyap & Sensor",
       "tab-privacy": "Privasi & Keamanan",
       "tab-tokens": "Kubah Token",
+      "tab-ai": "Studio ChronEX AI",
       "tab-cloud": "Mesin Realtime",
       "tab-mesh": "Protokol Neural & Mesh",
       "tab-chats": "Obrolan & Balon Pesan",
@@ -1208,10 +1275,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "Suara & Peringatan",
       "tab-language": "Bahasa & Masukan",
       "tab-storage": "Penyimpanan & Data",
+      "tab-stickers": "Stiker (WA / TG)",
       "tab-devices": "Perangkat Tertaut",
+      "tab-cyber-lab": "Lab Siber & Tampilan",
       "tab-apps": "Pasang Aplikasi",
       "tab-support": "Bantuan & Terminal",
-      "tab-cyber-features-matrix": "100 Matriks Siber"
+      "tab-cyber-features-matrix": "100 Matriks Siber",
+      "tab-nextgen-suite": "Suite Siber Next-Gen"
     },
     "modals": {
       "selectLanguage": "Pilih Bahasa Pilihan Anda",
@@ -1284,9 +1354,11 @@ export const UI_TRANSLATIONS = {
       "help": "帮助与支持"
     },
     "settingsTabs": {
+      "tab-profile": "个人资料与身份",
       "tab-stealth-sensors": "隐秘模式与传感器",
       "tab-privacy": "隐私与高强度安全",
       "tab-tokens": "量子代币金库",
+      "tab-ai": "ChronEX AI 工作室",
       "tab-cloud": "毫秒级实时引擎",
       "tab-mesh": "去中心化 Mesh 协议",
       "tab-chats": "对话视窗与气泡",
@@ -1294,10 +1366,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "声音与战术提示音",
       "tab-language": "全球语言与输入智能",
       "tab-storage": "存储空间与数据清理",
+      "tab-stickers": "贴纸 (WA / TG)",
       "tab-devices": "多端已登录设备",
+      "tab-cyber-lab": "赛博实验室与显示",
       "tab-apps": "安装原生客户端",
       "tab-support": "服务台与黑客终端",
-      "tab-cyber-features-matrix": "100 项赛博功能矩阵"
+      "tab-cyber-features-matrix": "100 项赛博功能矩阵",
+      "tab-nextgen-suite": "次世代赛博套件"
     },
     "modals": {
       "selectLanguage": "选择您的默认沟通语言",
@@ -1370,9 +1445,11 @@ export const UI_TRANSLATIONS = {
       "help": "ヘルプ"
     },
     "settingsTabs": {
+      "tab-profile": "プロフィールとID",
       "tab-stealth-sensors": "ステルスとセンサー",
       "tab-privacy": "プライバシーとセキュリティ",
       "tab-tokens": "トークン保管庫",
+      "tab-ai": "ChronEX AI スタジオ",
       "tab-cloud": "リアルタイムエンジン",
       "tab-mesh": "ニューラルプロトコル & Mesh",
       "tab-chats": "トークと吹き出し",
@@ -1380,10 +1457,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "サウンドとアラート",
       "tab-language": "言語と入力",
       "tab-storage": "ストレージとデータ",
+      "tab-stickers": "スタンプ (WA / TG)",
       "tab-devices": "接続済みデバイス",
+      "tab-cyber-lab": "サイバーラボと表示",
       "tab-apps": "アプリをインストール",
       "tab-support": "サポートとターミナル",
-      "tab-cyber-features-matrix": "100 サイバーマトリクス"
+      "tab-cyber-features-matrix": "100 サイバーマトリクス",
+      "tab-nextgen-suite": "次世代サイバースイート"
     },
     "modals": {
       "selectLanguage": "ご希望の言語を選択してください",
@@ -1456,9 +1536,11 @@ export const UI_TRANSLATIONS = {
       "help": "도움말"
     },
     "settingsTabs": {
+      "tab-profile": "프로필 및 신원",
       "tab-stealth-sensors": "스텔스 및 센서",
       "tab-privacy": "개인정보 보호 및 보안",
       "tab-tokens": "토큰 보관함",
+      "tab-ai": "ChronEX AI 스튜디오",
       "tab-cloud": "실시간 엔진",
       "tab-mesh": "뉴럴 프로토콜 및 메시",
       "tab-chats": "채팅 및 말풍선",
@@ -1466,10 +1548,13 @@ export const UI_TRANSLATIONS = {
       "tab-sounds": "소리 및 알림음",
       "tab-language": "언어 및 입력 설정",
       "tab-storage": "저장공간 및 데이터",
+      "tab-stickers": "스티커 (WA / TG)",
       "tab-devices": "연결된 기기",
+      "tab-cyber-lab": "사이버 랩 및 디스플레이",
       "tab-apps": "앱 설치",
       "tab-support": "고객지원 및 터미널",
-      "tab-cyber-features-matrix": "100 사이버 매트릭스"
+      "tab-cyber-features-matrix": "100 사이버 매트릭스",
+      "tab-nextgen-suite": "차세대 사이버 스위트"
     },
     "modals": {
       "selectLanguage": "선호하는 언어를 선택하세요",
@@ -1621,15 +1706,27 @@ export function applyUiTranslations(targetLang) {
   }
 
   // 8. Settings Navigation Tabs
-  if (dict.settingsTabs) {
-    Object.entries(dict.settingsTabs).forEach(([tabId, labelText]) => {
-      const tabBtn = document.querySelector(`.settings-nav-tab[data-tab="${tabId}"]`);
-      if (tabBtn) {
-        const textSpan = tabBtn.querySelector('span:first-of-type');
-        if (textSpan && !textSpan.classList.contains('settings-tab-microbadge')) {
-          textSpan.textContent = labelText;
+  const mergedSettingsTabs = Object.assign(
+    {},
+    (UI_TRANSLATIONS.en && UI_TRANSLATIONS.en.settingsTabs) || {},
+    dict.settingsTabs || {}
+  );
+  if (Object.keys(mergedSettingsTabs).length > 0) {
+    Object.entries(mergedSettingsTabs).forEach(([tabId, labelText]) => {
+      document.querySelectorAll(`.settings-nav-tab[data-tab="${tabId}"]`).forEach((tabBtn) => {
+        const titleEl =
+          tabBtn.querySelector('.settings-row-title') ||
+          Array.from(tabBtn.querySelectorAll('span')).find(
+            (el) =>
+              !el.classList.contains('settings-tab-microbadge') &&
+              !el.classList.contains('settings-row-value') &&
+              !el.closest('.settings-row-icon') &&
+              !el.closest('.settings-row-trailing')
+          );
+        if (titleEl) {
+          titleEl.textContent = labelText;
         }
-      }
+      });
     });
   }
 

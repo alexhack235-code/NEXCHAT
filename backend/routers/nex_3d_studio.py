@@ -9,6 +9,7 @@ Powers the 3D Animated Website Generator AI with Rust-accelerated pipelines:
   - POST /api/export & /api/3d/export -> exports as Next.js 14 or Vite project
 """
 
+from collections import OrderedDict
 import re
 import json
 import time
@@ -28,9 +29,17 @@ except ImportError:
 logger = logging.getLogger("nexium.3d_studio")
 router = APIRouter()
 
-# Global memory cache for generated 3D scenes and active SSE streams
-SCENE_STORE: Dict[str, Dict[str, Any]] = {}
-STEP_QUEUES: Dict[str, asyncio.Queue] = {}
+# Bounded global memory cache for generated 3D scenes and active SSE streams
+MAX_SCENE_CACHE = 200
+SCENE_STORE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+STEP_QUEUES: "OrderedDict[str, asyncio.Queue]" = OrderedDict()
+
+
+def _cache_scene(gen_id: str, data: Dict[str, Any]) -> None:
+    SCENE_STORE[gen_id] = data
+    SCENE_STORE.move_to_end(gen_id)
+    while len(SCENE_STORE) > MAX_SCENE_CACHE:
+        SCENE_STORE.popitem(last=False)
 
 # System prompt as specified by user
 SYSTEM_PROMPT_3D = (
@@ -631,7 +640,7 @@ async def generate_3d_website(req: Generate3DRequest):
         "rust_accelerated": rust_core.is_native,
     }
 
-    SCENE_STORE[gen_id] = res
+    _cache_scene(gen_id, res)
     return res
 
 @router.get("/3d/status/{gen_id}")

@@ -48,7 +48,7 @@ const PRIVATE_TOKENS = {
 };
 
 const REELS_VAULT_TOKENS = {
-  0: readBlobToken('BLOB_READ_WRITE_TOKEN_REELS_VAULT_0', ''),
+  0: readBlobToken('BLOB_READ_WRITE_TOKEN_REELS_VAULT_0', readBlobToken('BLOB_READ_WRITE_TOKEN_PUBLIC_1', readBlobToken('BLOB_READ_WRITE_TOKEN'))),
   1: readBlobToken('BLOB_READ_WRITE_TOKEN_REELS_VAULT_1', ''),
   2: readBlobToken('BLOB_READ_WRITE_TOKEN_REELS_VAULT_2', ''),
   3: readBlobToken('BLOB_READ_WRITE_TOKEN_REELS_VAULT_3', ''),
@@ -174,7 +174,9 @@ export default async function handler(req, res) {
   } else if (type === 'reels') {
     if (vaultStr === '0') {
       // Strictly isolate public Reels vault 0 from private vaults 1..5
-      token = REELS_VAULT_TOKENS[0] || '';
+      token = REELS_VAULT_TOKENS[0]
+        || readBlobToken('BLOB_READ_WRITE_TOKEN_REELS_VAULT_0', readBlobToken('BLOB_READ_WRITE_TOKEN_PUBLIC_1', readBlobToken('BLOB_READ_WRITE_TOKEN')))
+        || '';
       candidateTokens = [token].filter(Boolean);
     } else {
       const vIdx = parseInt(vaultParam || '1', 10);

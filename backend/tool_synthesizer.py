@@ -27,9 +27,18 @@ logger = logging.getLogger("nexium.tool_synthesizer")
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 TOOLS_CATALOG_FILE = os.path.join(DATA_DIR, "synthesized_tools_catalog.json")
 
-# Forbidden AST nodes to ensure dynamic tools cannot execute hostile exploits
-DANGEROUS_ATTRIBUTES = {
-    "system", "popen", "spawn", "kill", "remove", "rmdir", "unlink"
+# Forbidden AST names/constructs to ensure dynamic tools cannot execute hostile exploits
+BANNED_NAMES = {
+    "__import__", "getattr", "setattr", "delattr", "hasattr",
+    "eval", "exec", "compile", "open", "globals", "locals", "vars",
+    "dir", "breakpoint", "input", "memoryview", "type", "object", "super",
+}
+BUILTIN_STATIC_TOOLS = {
+    "compile_and_verify", "symbol_search", "patch_file", "run_tests",
+    "project_memory", "ast_map", "git_diff", "ue5_validator",
+    "calculate", "code_doctor", "heavy_code", "solve_equation",
+    "calculus", "simplify_expression", "number_theory", "statistics",
+    "get_time", "string_distance", "device_task",
 }
 
 class ToolSynthesizer:
@@ -163,10 +172,14 @@ class ToolSynthesizer:
 
     def validate_code_safety(self, code_str: str) -> Dict[str, Any]:
         """Perform static AST and guardrail inspection of synthesized code."""
+        if not code_str or not isinstance(code_str, str):
+            return {"safe": False, "reason": "Code must be a non-empty string"}
+
         # Rust guardrails scan
-        safety_scan = rust_core.safety_scan(code_str)
-        if not safety_scan.get("safe", True):
-            return {"safe": False, "reason": "Rust guardrail scan flagged code as unsafe", "flags": safety_scan.get("flags")}
+        if rust_core is not None:
+            safety_scan = rust_core.safety_scan(code_str)
+            if not safety_scan.get("safe", True):
+                return {"safe": False, "reason": "Rust guardrail scan flagged code as unsafe", "flags": safety_scan.get("flags")}
 
         # AST Parse & walk
         try:
@@ -175,9 +188,18 @@ class ToolSynthesizer:
             return {"safe": False, "reason": f"Syntax error in synthesized tool: {syn_err}"}
 
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                return {"safe": False, "reason": "Prohibited import statement in synthesized tool"}
             if isinstance(node, ast.Attribute):
-                if node.attr in DANGEROUS_ATTRIBUTES:
-                    return {"safe": False, "reason": f"Prohibited dangerous attribute call: '{node.attr}'"}
+                return {"safe": False, "reason": f"Prohibited attribute access in synthesized tool: '{node.attr}'"}
+            if isinstance(node, ast.Name):
+                if node.id.startswith("_") or node.id in BANNED_NAMES:
+                    return {"safe": False, "reason": f"Prohibited identifier in synthesized tool: '{node.id}'"}
+            if isinstance(node, ast.Call):
+                if not isinstance(node.func, ast.Name):
+                    return {"safe": False, "reason": "Only direct function calls are permitted in synthesized tools"}
+                if node.func.id.startswith("_") or node.func.id in BANNED_NAMES:
+                    return {"safe": False, "reason": f"Prohibited function call in synthesized tool: '{node.func.id}'"}
 
         return {"safe": True}
 
@@ -195,20 +217,48 @@ class ToolSynthesizer:
         """
         t0 = time.perf_counter()
 
+        if not name or not name.isidentifier() or name.startswith("_") or name in BUILTIN_STATIC_TOOLS:
+            return {"success": False, "error": f"Invalid or reserved tool name: '{name}'"}
+        if not entry_func_name or not entry_func_name.isidentifier() or entry_func_name.startswith("_"):
+            return {"success": False, "error": f"Invalid entry function name: '{entry_func_name}'"}
+
         # 1. Safety validation
         safety = self.validate_code_safety(code_str)
         if not safety["safe"]:
             return {"success": False, "error": safety["reason"]}
 
-        # 2. Compilation in isolated scope
-        compiled_scope: Dict[str, Any] = {}
+        # 2. Compilation in isolated scope with restricted empty __builtins__
+        # Provide only safe pure value constructors/math helpers for annotations and iteration,
+        # while keeping __builtins__ strictly empty and AST attribute/dunder access banned.
+        compiled_scope: Dict[str, Any] = {
+            "__builtins__": {},
+            "int": int,
+            "float": float,
+            "str": str,
+            "bool": bool,
+            "list": list,
+            "dict": dict,
+            "tuple": tuple,
+            "set": set,
+            "len": len,
+            "range": range,
+            "min": min,
+            "max": max,
+            "abs": abs,
+            "round": round,
+            "sum": sum,
+            "enumerate": enumerate,
+            "zip": zip,
+            "sorted": sorted,
+        }
         try:
-            exec(code_str, compiled_scope)
+            code_obj = compile(code_str, f"<synthesized:{name}>", "exec")
+            exec(code_obj, compiled_scope, compiled_scope)
         except Exception as e:
             return {"success": False, "error": f"Failed to compile tool module: {str(e)}"}
 
-        if entry_func_name not in compiled_scope:
-            return {"success": False, "error": f"Entry point function '{entry_func_name}' not defined in code."}
+        if entry_func_name not in compiled_scope or not callable(compiled_scope[entry_func_name]):
+            return {"success": False, "error": f"Entry point function '{entry_func_name}' not defined or not callable in code."}
 
         target_func = compiled_scope[entry_func_name]
 

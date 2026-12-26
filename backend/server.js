@@ -76,7 +76,7 @@ try {
         throw new Error('invalid algorithm');
       }
       const expectedSig = crypto.createHmac('sha256', secret).update(`${headerB64}.${payloadB64}`).digest('base64url');
-      if (sigB64 !== expectedSig) throw new Error('invalid signature');
+      if (!internalAuth.timingSafeStringEqual(sigB64, expectedSig)) throw new Error('invalid signature');
       try {
         payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
       } catch (_) { throw new Error('invalid payload'); }
@@ -161,27 +161,7 @@ if (app) {
   // ============================================================================
   // LAYER 4: INGRESS AIR-GAP & ORIGIN GATEKEEPER
   // ============================================================================
-  const DEFENDER_SECRET = process.env.DEFENDER_ORIGIN_SECRET || 'nexchat_super_secure_origin_secret_2026';
-  const INTERNAL_SECRET = process.env.INTERNAL_SECRET || 'd0caa6a4b13a2c24c4d7267d2a99a39f3d6e9b9a9506199f545d4043b8e975b4';
-
-  app.use((req, res, next) => {
-    // Whitelisted health checks for Render/Kubernetes
-    if (req.path === '/health' || req.path === '/ping' || req.path === '/api/health') {
-      return next();
-    }
-    if (req.method === 'OPTIONS') {
-      return next();
-    }
-
-    const incomingSecret = req.headers['x-defender-origin-secret'] || req.headers['x-internal-auth'];
-    if (!incomingSecret || (incomingSecret !== DEFENDER_SECRET && incomingSecret !== INTERNAL_SECRET)) {
-      return res.status(403).json({
-        error: 'ACCESS_DENIED_DIRECT_BACKEND_FORBIDDEN',
-        message: 'Direct backend connection rejected. Traffic must route exclusively through Fortress Defender.'
-      });
-    }
-    next();
-  });
+  app.use(internalAuth);
 
   // ============================================================================
   // LAYER 5: RATE LIMITING PROTOCOL (PROTOCOL 2)
@@ -335,13 +315,31 @@ if (app) {
 // LAYER 8: CRYPTOGRAPHIC JWT HARDENING SERVICE (PROTOCOL 5)
 // ============================================================================
 const DEFAULT_WEAK_SECRETS = new Set(['secret', 'jwt_secret', 'changeme', 'password', '123456', 'nexchat_default_secret']);
-const JWT_SECRET = process.env.JWT_SECRET || '9f8b4c2a1e7d6f5a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a';
+const RAW_JWT_SECRET = (process.env.JWT_SECRET || '').trim();
+const DEV_EPHEMERAL = process.env.NEXIUM_DEV_EPHEMERAL === '1';
+let JWT_SECRET;
+let JWT_SECRET_CONFIGURED = false;
 
-if (JWT_SECRET.length < 32 || DEFAULT_WEAK_SECRETS.has(JWT_SECRET.toLowerCase())) {
-  throw new Error('[SECURITY FATAL] JWT_SECRET must be at least 32 characters long and not a default value.');
+if (RAW_JWT_SECRET) {
+  if (RAW_JWT_SECRET.length < 32 || DEFAULT_WEAK_SECRETS.has(RAW_JWT_SECRET.toLowerCase())) {
+    throw new Error('[SECURITY FATAL] JWT_SECRET must be at least 32 characters long and not a default value.');
+  }
+  JWT_SECRET = RAW_JWT_SECRET;
+  JWT_SECRET_CONFIGURED = true;
+} else if (DEV_EPHEMERAL) {
+  JWT_SECRET = crypto.randomBytes(32).toString('hex');
+  JWT_SECRET_CONFIGURED = true;
+  console.warn('[SECURITY WARN] JWT_SECRET is unset; using ephemeral CSPRNG secret (NEXIUM_DEV_EPHEMERAL=1).');
+} else {
+  JWT_SECRET = crypto.randomBytes(32).toString('hex');
+  JWT_SECRET_CONFIGURED = false;
+  console.error('[SECURITY ERROR] JWT_SECRET is not configured. Cross-process JWT verification will fail closed unless NEXIUM_DEV_EPHEMERAL=1.');
 }
 
 function verifyJwtToken(token) {
+  if (!JWT_SECRET_CONFIGURED) {
+    throw new Error('JWT verification disabled: JWT_SECRET not configured');
+  }
   if (!token || typeof token !== 'string') {
     throw new Error('Token missing or invalid format');
   }
@@ -477,21 +475,74 @@ if (app) {
     res.json({ status: 'AUTHORIZED', user: req.user });
   });
 
+  function loadConfiguredUsers() {
+    const raw = (process.env.AUTH_USERS_JSON || '').trim();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch (err) {
+      console.error('[SECURITY ERROR] Invalid AUTH_USERS_JSON configuration:', err.message);
+      return null;
+    }
+  }
+
+  function verifyScryptPassword(password, storedHash) {
+    if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
+    const parts = storedHash.split(':');
+    if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+    const [, salt, expectedHex] = parts;
+    if (!salt || !expectedHex) return false;
+    const derived = crypto.scryptSync(password, salt, expectedHex.length / 2);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+
   // Protocol 3: Username Enumeration Prevention on Auth Routes
   app.post('/api/auth/login', (req, res) => {
-    const { email, username, password } = req.body || {};
-    const identifier = email || username;
+    const configuredUsers = loadConfiguredUsers();
+    if (!JWT_SECRET_CONFIGURED || !configuredUsers || configuredUsers.length === 0) {
+      return res.status(501).json({
+        error: 'Authentication backend not configured',
+        code: 'AUTH_BACKEND_REQUIRED'
+      });
+    }
 
-    if (!identifier || !password) {
+    const { email, username, password } = req.body || {};
+    const identifier = typeof (email || username) === 'string' ? (email || username).trim() : '';
+
+    if (!identifier || typeof password !== 'string' || !password) {
       return res.status(401).json({
         error: 'Invalid email or password',
         code: 'AUTH_FAILED'
       });
     }
 
-    // Issue hardened token
+    const matchedUser = configuredUsers.find((u) => {
+      if (!u || typeof u !== 'object') return false;
+      const userMatch = u.email && internalAuth.timingSafeStringEqual(identifier.toLowerCase(), String(u.email).toLowerCase());
+      const nameMatch = u.username && internalAuth.timingSafeStringEqual(identifier.toLowerCase(), String(u.username).toLowerCase());
+      return Boolean(userMatch || nameMatch);
+    });
+
+    // Always run scrypt verification to equalize response timing even for unknown users
+    const dummyHash = 'scrypt:nexchat_dummy_salt_2026:0000000000000000000000000000000000000000000000000000000000000000';
+    const passwordOk = verifyScryptPassword(password, matchedUser?.passwordHash || dummyHash);
+
+    if (!matchedUser || !passwordOk) {
+      return res.status(401).json({
+        error: 'Invalid email or password',
+        code: 'AUTH_FAILED'
+      });
+    }
+
     const token = jwt.sign(
-      { sub: 'usr_' + Buffer.from(identifier).toString('hex').slice(0, 12), username: identifier, role: 'user' },
+      {
+        sub: matchedUser.id || ('usr_' + crypto.createHash('sha256').update(identifier).digest('hex').slice(0, 12)),
+        username: matchedUser.username || matchedUser.email || identifier,
+        role: matchedUser.role || 'user'
+      },
       JWT_SECRET,
       { algorithm: 'HS256', expiresIn: '1h' }
     );

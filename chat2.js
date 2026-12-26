@@ -914,17 +914,6 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
     return;
   }
 
-  if (!box) {
-    box = document.createElement('div');
-    box.className = 'nex-translated-box';
-    const timeSpan = bubbleEl.querySelector('.message-time-row, .message-timestamp-row, div[style*="font-size: 11px"], div[style*="font-size: 10.5px"]');
-    if (timeSpan) {
-      bubbleEl.insertBefore(box, timeSpan);
-    } else {
-      bubbleEl.appendChild(box);
-    }
-  }
-
   let preferred = window.nexPreferredLang || localStorage.getItem('nex_auto_translate_target_lang') || localStorage.getItem('nex_preferred_lang');
   let targetLang = requestedTarget || preferred;
   if (!targetLang) {
@@ -932,50 +921,95 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
     const isCommonSpanish = /^(hola|buenos|buenas|cómo estás|como estas|qué tal|que tal|gracias|de nada|por favor|adiós|chao|sí|si)\b/.test(lower);
     targetLang = isCommonSpanish ? 'English' : 'Spanish';
   }
-  const cacheKey = `${targetLang.toLowerCase()}:${rawText}`;
+  const cleanRawLower = rawText.trim().toLowerCase();
+  const normLangKey = String(targetLang).trim().toLowerCase();
+  const cacheKey = `${normLangKey}:${rawText}`;
 
-  // Tier 0: 0ms Instant Memory & Permanent Storage Cache (< 0.05ms)
+  const ensureTranslationBox = () => {
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'nex-translated-box';
+      const timeSpan = bubbleEl.querySelector('.message-time-row, .message-timestamp-row, .nex-msg-meta, div[style*="font-size: 11px"], div[style*="font-size: 10.5px"]');
+      if (timeSpan) {
+        bubbleEl.insertBefore(box, timeSpan);
+      } else {
+        bubbleEl.appendChild(box);
+      }
+    }
+    return box;
+  };
+
+  // Tier 0: 0ms Instant Memory & Permanent Storage Cache (< 0.05ms) BEFORE any spinner
   if (clientTranslationCache.has(cacheKey)) {
     const hit = clientTranslationCache.get(cacheKey);
-    savePersistentTranslation({ docId, rawText, translated: hit.translated, detected: hit.detected, target: hit.target, auto: false });
-    renderTranslationBox(box, bubbleEl, hit.translated, hit.detected, hit.target);
-    return;
+    if (hit && hit.translated && hit.translated.trim().toLowerCase() !== cleanRawLower) {
+      savePersistentTranslation({ docId, rawText, translated: hit.translated, detected: hit.detected, target: hit.target, auto: false });
+      renderTranslationBox(ensureTranslationBox(), bubbleEl, hit.translated, hit.detected, hit.target);
+      return;
+    }
   }
   const persistedHit = getSavedTranslation(docId, rawText, targetLang);
-  if (persistedHit && persistedHit.translated) {
+  if (persistedHit && persistedHit.translated && persistedHit.translated.trim().toLowerCase() !== cleanRawLower) {
     clientTranslationCache.set(cacheKey, persistedHit);
-    renderTranslationBox(box, bubbleEl, persistedHit.translated, persistedHit.detected || 'NEX', persistedHit.target || targetLang);
+    renderTranslationBox(ensureTranslationBox(), bubbleEl, persistedHit.translated, persistedHit.detected || 'NEX', persistedHit.target || targetLang);
     return;
+  }
+  if (typeof window !== 'undefined' && window.translationLRU?.get) {
+    const lruHit = window.translationLRU.get(`${normLangKey}:${cleanRawLower}`)
+      || window.translationLRU.get(`${targetLang}:${cleanRawLower}`);
+    if (typeof lruHit === 'string' && lruHit.trim() && lruHit.trim().toLowerCase() !== cleanRawLower) {
+      const cleanLru = lruHit.trim();
+      clientTranslationCache.set(cacheKey, { translated: cleanLru, detected: 'NEX', target: targetLang });
+      savePersistentTranslation({ docId, rawText, translated: cleanLru, detected: 'NEX', target: targetLang, auto: false });
+      renderTranslationBox(ensureTranslationBox(), bubbleEl, cleanLru, 'NEX', targetLang);
+      return;
+    }
   }
 
   // Tier 1: 0ms Synchronous Phrase Dictionary & Lexicon Match (< 0.1ms)
   if (typeof window !== 'undefined' && typeof window.fastTranslateSync === 'function') {
     const syncHit = window.fastTranslateSync(rawText, targetLang);
-    if (syncHit) {
+    if (syncHit && syncHit.trim().toLowerCase() !== cleanRawLower) {
       clientTranslationCache.set(cacheKey, { translated: syncHit, detected: 'NEX', target: targetLang });
       savePersistentTranslation({ docId, rawText, translated: syncHit, detected: 'NEX', target: targetLang, auto: false });
-      renderTranslationBox(box, bubbleEl, syncHit, 'NEX', targetLang);
+      renderTranslationBox(ensureTranslationBox(), bubbleEl, syncHit, 'NEX', targetLang);
       return;
     }
   }
+
+  const targetBox = ensureTranslationBox();
+  const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+  let settled = false;
+  const spinnerTimer = setTimeout(() => {
+    if (!settled && !isOffline) {
+      targetBox.innerHTML = `<span class="nex-trans-label"><i class="fa-solid fa-spinner fa-spin" style="font-size: 7px;"></i> NEX Engine...</span>`;
+    }
+  }, 150);
 
   // Tier 2: Speculative Client-Side Fast Translation (< 150ms via NEX Engine)
   if (typeof window !== 'undefined' && typeof window.fastTranslateAsync === 'function') {
     try {
       const fastResult = await window.fastTranslateAsync(rawText, targetLang);
-      if (fastResult && fastResult.trim() && fastResult.trim().toLowerCase() !== rawText.toLowerCase()) {
+      if (fastResult && fastResult.trim() && fastResult.trim().toLowerCase() !== cleanRawLower) {
+        settled = true;
+        clearTimeout(spinnerTimer);
         const cleanFast = fastResult.trim();
         clientTranslationCache.set(cacheKey, { translated: cleanFast, detected: 'NEX', target: targetLang });
         savePersistentTranslation({ docId, rawText, translated: cleanFast, detected: 'NEX', target: targetLang, auto: false });
-        renderTranslationBox(box, bubbleEl, cleanFast, 'NEX', targetLang);
+        renderTranslationBox(targetBox, bubbleEl, cleanFast, 'NEX', targetLang);
         return;
       }
     } catch (_) {}
   }
 
-  // Tier 3: Sub-Second Server Fallback (/api/translate - NEX Translation Engine)
-  box.innerHTML = `<span class="nex-trans-label"><i class="fa-solid fa-spinner fa-spin"></i> NEX Engine...</span>`;
+  if (isOffline) {
+    settled = true;
+    clearTimeout(spinnerTimer);
+    renderTranslationBox(targetBox, bubbleEl, rawText, 'OFFLINE', targetLang);
+    return;
+  }
 
+  // Tier 3: Server Fallback (/api/translate - NEX Translation Engine)
   try {
     const headers = await getChat2ApiHeaders();
     const res = await fetch('/api/translate', {
@@ -987,17 +1021,24 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
         sourceLang: 'auto'
       })
     });
+    settled = true;
+    clearTimeout(spinnerTimer);
 
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     let translated = data.translatedText || data.result || data.response || rawText;
     let detected = data.detectedLang || 'NEX';
     let target = data.targetLang || targetLang;
 
-    clientTranslationCache.set(cacheKey, { translated, detected, target });
-    savePersistentTranslation({ docId, rawText, translated, detected, target, auto: false });
-    renderTranslationBox(box, bubbleEl, translated, detected, target);
+    if (translated && String(translated).trim().toLowerCase() !== cleanRawLower) {
+      clientTranslationCache.set(cacheKey, { translated, detected, target });
+      savePersistentTranslation({ docId, rawText, translated, detected, target, auto: false });
+    }
+    renderTranslationBox(targetBox, bubbleEl, translated, detected, target);
   } catch (err) {
-    box.innerHTML = `<span style="color: #ff4d4d; font-size: 11px;"><i class="fa-solid fa-triangle-exclamation"></i> NEX Translation failed</span>`;
+    settled = true;
+    clearTimeout(spinnerTimer);
+    targetBox.innerHTML = `<span style="color: #ff4d4d; font-size: 8px;"><i class="fa-solid fa-triangle-exclamation"></i> NEX Translation failed</span>`;
   }
 }
 
@@ -1007,7 +1048,9 @@ export async function translateMessageElement(bubbleEl, requestedTarget = null) 
 export function injectTranslateButtons(targetRoot = null) {
   const scope = targetRoot && targetRoot.querySelectorAll ? targetRoot : document.getElementById('messages-area');
   if (!scope) return;
-  const bubbles = scope.classList?.contains('message-bubble') ? [scope] : scope.querySelectorAll('.message-bubble');
+  const bubbles = (scope.matches && scope.matches('.message-bubble, .nex-msg-bubble'))
+    ? [scope]
+    : scope.querySelectorAll('.message-bubble, .nex-msg-bubble');
   bubbles.forEach(b => {
     if (b.dataset.transInjected === 'true' || b.querySelector('.nex-msg-translate-btn')) {
       b.dataset.transInjected = 'true';
@@ -1151,7 +1194,7 @@ export function initChat2() {
     injectTranslateButtons();
   }
 
-  // Watch ONLY direct childList additions (zero subtree/countdown thrashing)
+  // Watch childList + subtree additions (rAF-throttled) so Group VirtualScroller recycling preserves persisted translation cards
   const messagesArea = document.getElementById('messages-area') || document.querySelector('.chat-messages');
   if (messagesArea && window.MutationObserver) {
     const pendingNodes = [];
@@ -1160,7 +1203,16 @@ export function initChat2() {
       for (let i = 0; i < mutations.length; i++) {
         const added = mutations[i].addedNodes;
         for (let j = 0; j < added.length; j++) {
-          if (added[j].nodeType === 1) pendingNodes.push(added[j]);
+          const n = added[j];
+          if (
+            n &&
+            n.nodeType === 1 &&
+            !n.classList?.contains('nex-translated-box') &&
+            !n.classList?.contains('nex-msg-translate-btn') &&
+            !n.classList?.contains('inline-msg-translation-card')
+          ) {
+            pendingNodes.push(n);
+          }
         }
       }
       if (pendingNodes.length && !translateScheduled) {
@@ -1174,7 +1226,7 @@ export function initChat2() {
         });
       }
     });
-    msgObserver.observe(messagesArea, { childList: true });
+    msgObserver.observe(messagesArea, { childList: true, subtree: true });
   }
 
   // React to local chats change via custom event
@@ -4827,6 +4879,8 @@ if (typeof window !== 'undefined') {
   if (typeof setupSentinelMailerSettings === 'function') window.setupSentinelMailerSettings = setupSentinelMailerSettings;
   if (typeof setupAiDefenseListeners === 'function') window.setupAiDefenseListeners = setupAiDefenseListeners;
   if (typeof setupGlobalDropNavigation === 'function') window.setupGlobalDropNavigation = setupGlobalDropNavigation;
+  if (typeof injectTranslateButtons === 'function') window.injectTranslateButtons = injectTranslateButtons;
+  if (typeof translateMessageElement === 'function') window.translateMessageElement = translateMessageElement;
   if (typeof window.hideGlobalDrop !== 'function') {
     window.hideGlobalDrop = () => {
       const gd = document.getElementById('globalDropContainer');

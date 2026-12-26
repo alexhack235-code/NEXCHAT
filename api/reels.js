@@ -1,4 +1,4 @@
-import { enforceRateLimit, applySecurityHeaders, verifyFirebaseIdToken, handleCors } from './_security.js';
+import { enforceRateLimit, applySecurityHeaders, verifyFirebaseIdToken, handleCors, validateSafeUrl } from './_security.js';
 import { firebaseConfig } from '../firebase-public-config.js';
 
 const CANONICAL_ADMIN_UIDS = new Set([
@@ -209,12 +209,42 @@ export default async function handler(req, res) {
         sourceResolution = null,
       } = body;
 
-      if (!videoUrl) {
+      if (!videoUrl || typeof videoUrl !== 'string' || !validateSafeUrl(videoUrl.trim()).safe) {
         return res.status(400).json({
-          error: 'Missing required field: videoUrl',
-          code: 'MISSING_VIDEO_URL',
+          error: !videoUrl ? 'Missing required field: videoUrl' : 'Invalid or unsafe videoUrl',
+          code: !videoUrl ? 'MISSING_VIDEO_URL' : 'INVALID_VIDEO_URL',
         });
       }
+
+      const optionalUrls = [
+        ['thumbnailUrl', thumbnailUrl],
+        ['audioUrl', audioUrl],
+        ['rawBlobUrl', rawBlobUrl],
+      ];
+      for (const [field, val] of optionalUrls) {
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          if (typeof val !== 'string' || !validateSafeUrl(val.trim()).safe) {
+            return res.status(400).json({
+              error: `Invalid or unsafe ${field}`,
+              code: 'INVALID_MEDIA_URL',
+            });
+          }
+        }
+      }
+
+      const trimmedAuthorPic = typeof authorPic === 'string' ? authorPic.trim() : '';
+      if (trimmedAuthorPic && trimmedAuthorPic !== 'favicon.png' && !validateSafeUrl(trimmedAuthorPic).safe) {
+        return res.status(400).json({
+          error: 'Invalid or unsafe authorPic URL',
+          code: 'INVALID_AUTHOR_PIC_URL',
+        });
+      }
+
+      const safeVideoUrl = videoUrl.trim();
+      const safeThumbnailUrl = typeof thumbnailUrl === 'string' ? thumbnailUrl.trim() : '';
+      const safeRawBlobUrl = (typeof rawBlobUrl === 'string' && rawBlobUrl.trim()) ? rawBlobUrl.trim() : safeVideoUrl;
+      const safeAudioUrl = typeof audioUrl === 'string' ? audioUrl.trim() : '';
+      const safeAuthorPic = trimmedAuthorPic || 'favicon.png';
 
       const safePublishingIdentity = (publishingIdentity && ['primary', 'creator', 'general', 'custom'].includes(publishingIdentity))
         ? (publishingIdentity === 'creator' || publishingIdentity === 'custom' ? 'creator' : 'primary')
@@ -228,9 +258,9 @@ export default async function handler(req, res) {
 
       const reelRecord = {
         id: reelId,
-        videoUrl,
-        thumbnailUrl: thumbnailUrl || '',
-        rawBlobUrl: rawBlobUrl || videoUrl,
+        videoUrl: safeVideoUrl,
+        thumbnailUrl: safeThumbnailUrl,
+        rawBlobUrl: safeRawBlobUrl,
         pathname: pathname || '',
         vault,
         vaultIndex: Number(vaultIndex) || 0,
@@ -239,10 +269,10 @@ export default async function handler(req, res) {
         qualityMode,
         caption: (caption || '').trim(),
         sound: sound || `Original Audio — @${effectiveAuthorName}`,
-        audioUrl: audioUrl || '',
+        audioUrl: safeAudioUrl,
         authorId: effectiveAuthorId,
         authorName: effectiveAuthorName,
-        authorPic: authorPic || 'favicon.png',
+        authorPic: safeAuthorPic,
         publishingIdentity: safePublishingIdentity,
         sourceResolution: sourceResolution ? {
           width: Number(sourceResolution.width) || 0,

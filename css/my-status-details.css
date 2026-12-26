@@ -34,6 +34,13 @@
   display: flex;
 }
 
+.nex-msd-overlay.is-morph-underlay {
+  display: flex;
+  z-index: 99985;
+  opacity: 1;
+  pointer-events: none;
+}
+
 /* Top Bar (#1A1E22 charcoal with notch safe area) */
 .nex-msd-topbar {
   background: #1A1E22;
@@ -101,6 +108,7 @@
   overflow-x: auto;
   padding: 4px 16px 14px 16px;
   scroll-snap-type: x mandatory;
+  touch-action: pan-x;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -132,8 +140,18 @@
   padding: 0;
   opacity: 0.72;
   transform: scale(0.97);
+  touch-action: pan-x;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   transition: opacity 0.22s ease, transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
   box-sizing: border-box;
+}
+
+.nex-msd-card.is-morph-target-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
 }
 
 .nex-msd-card.is-selected {
@@ -292,6 +310,7 @@
   cursor: pointer;
   padding: 10px;
   color: #ffffff;
+  touch-action: pan-x;
   transition: border-color 0.18s ease, background-color 0.18s ease;
   box-sizing: border-box;
 }

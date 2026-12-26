@@ -274,15 +274,25 @@ class ChronexBriefEngine {
       let detectedLang = 'auto';
 
       if (!translated) {
-        // Attempt translation via fast neural GTX endpoint
-        const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(rawText)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data) && Array.isArray(data[0])) {
-            translated = data[0].map(item => item[0]).filter(Boolean).join('').trim();
-            if (data[2]) {
-              detectedLang = data[2];
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (!isOffline) {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timer = controller ? setTimeout(() => controller.abort(), 2400) : null;
+          try {
+            const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(rawText)}`, {
+              signal: controller?.signal
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (Array.isArray(data) && Array.isArray(data[0])) {
+                translated = data[0].map(item => item[0]).filter(Boolean).join('').trim();
+                if (data[2]) {
+                  detectedLang = data[2];
+                }
+              }
             }
+          } catch (_) {} finally {
+            if (timer) clearTimeout(timer);
           }
         }
       }
@@ -359,13 +369,26 @@ class ChronexBriefEngine {
       let detectedLang = 'en';
 
       if (initialTranscript) {
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
         try {
-          const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(initialTranscript)}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data) && Array.isArray(data[0])) {
-              translatedTranscript = data[0].map(item => item[0]).filter(Boolean).join('').trim();
-              if (data[2]) detectedLang = data[2];
+          if (!isOffline) {
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 2400) : null;
+            try {
+              const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(initialTranscript)}`, {
+                signal: controller?.signal
+              });
+              if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data) && Array.isArray(data[0])) {
+                  translatedTranscript = data[0].map(item => item[0]).filter(Boolean).join('').trim();
+                  if (data[2]) detectedLang = data[2];
+                }
+              } else {
+                translatedTranscript = await fastTranslateAsync(initialTranscript, targetLang);
+              }
+            } finally {
+              if (timer) clearTimeout(timer);
             }
           } else {
             translatedTranscript = await fastTranslateAsync(initialTranscript, targetLang);
@@ -622,9 +645,24 @@ Group Conversation Transcript (${preparedLines.length} messages):
 ${preparedLines.map(p => p.line).join('\n')}`;
 
       let summaryText = '';
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const isLocalNoApi = (() => {
+        if (typeof window === 'undefined') return true;
+        if (window.NEX_API_ORIGIN) return false;
+        if (window.Capacitor?.isNativePlatform?.()) return true;
+        const loc = window.location;
+        if (!loc) return true;
+        const proto = String(loc.protocol || '').toLowerCase();
+        if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:') return true;
+        const host = String(loc.hostname || '').toLowerCase();
+        const port = String(loc.port || '');
+        if ((host === 'localhost' || host === '127.0.0.1') && port !== '5173' && port !== '4173') return true;
+        if (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com')) return true;
+        return false;
+      })();
 
-      // 1. Try Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai) first
-      if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
+      // 1. Try Backend Serverless Gateway (/api/chat, /api/gemini, /api/ai) first (skip offline / Capacitor local)
+      if (!isOffline && !isLocalNoApi && typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
         const headers = { 'Content-Type': 'application/json' };
         try {
           const authObj = window.auth || window.firebaseAuth;
@@ -639,16 +677,15 @@ ${preparedLines.map(p => p.line).join('\n')}`;
         } catch (_) {}
         const timeoutMs = preparedLines.length > 200 ? 12000 : 6000;
         for (const endpoint of ['/api/chat', '/api/gemini', '/api/ai']) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
           try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
             const serverRes = await fetch(endpoint, {
               method: 'POST',
               headers,
               body: JSON.stringify({ message: prompt, prompt }),
               signal: controller.signal
             });
-            clearTimeout(timer);
             if (serverRes.ok) {
               const data = await serverRes.json();
               const text = data?.reply || data?.response || data?.text;
@@ -657,12 +694,14 @@ ${preparedLines.map(p => p.line).join('\n')}`;
                 break;
               }
             }
-          } catch (_) {}
+          } catch (_) {} finally {
+            clearTimeout(timer);
+          }
         }
       }
 
-      // 2. Client-side Multi-Key Pool Fallback (BYOK only when keys exist)
-      if (!summaryText) {
+      // 2. Client-side Multi-Key Pool Fallback (BYOK only when keys exist and online)
+      if (!summaryText && !isOffline) {
         const pool = geminiKeyPool;
         const totalKeys = pool ? pool.getTotalKeys() : 0;
         const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
@@ -675,9 +714,9 @@ ${preparedLines.map(p => p.line).join('\n')}`;
 
           let success = false;
           for (const model of models) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), fallbackTimeoutMs);
             try {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), fallbackTimeoutMs);
               const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
               const res = await fetch(endpoint, {
                 method: 'POST',
@@ -692,7 +731,6 @@ ${preparedLines.map(p => p.line).join('\n')}`;
                 }),
                 signal: controller.signal
               });
-              clearTimeout(timer);
 
               if (res.ok) {
                 const data = await res.json();
@@ -707,7 +745,9 @@ ${preparedLines.map(p => p.line).join('\n')}`;
                 pool?.markCooldown?.(apiKey, 60000);
                 break;
               }
-            } catch (_) {}
+            } catch (_) {} finally {
+              clearTimeout(timer);
+            }
           }
           if (success) break;
         }

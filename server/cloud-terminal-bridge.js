@@ -11,9 +11,59 @@
  */
 
 const http = require('http');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const os = require('os');
 const path = require('path');
+
+function timingSafeSecretEqual(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) {
+    return false;
+  }
+  const providedHash = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const expectedHash = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
+}
+
+function extractClientToken(req) {
+  const authHeader = String(req.headers['authorization'] || '');
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (bearerMatch && bearerMatch[1].trim()) {
+    return { token: bearerMatch[1].trim(), source: 'authorization' };
+  }
+
+  const wsProtoHeader = req.headers['sec-websocket-protocol'];
+  if (wsProtoHeader) {
+    const protocols = String(wsProtoHeader)
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    for (const proto of protocols) {
+      if (/^bearer\./i.test(proto)) {
+        const stripped = proto.slice(7).trim();
+        if (stripped) return { token: stripped, source: 'sec-websocket-protocol' };
+      }
+      if (proto !== 'nexchat-terminal' && proto !== 'terminal' && proto.length >= 16) {
+        return { token: proto, source: 'sec-websocket-protocol' };
+      }
+    }
+  }
+
+  try {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const queryToken = url.searchParams.get('token');
+    if (queryToken) {
+      if (process.env.NODE_ENV === 'production' && process.env.ALLOW_WS_QUERY_TOKEN !== 'true') {
+        console.warn(`[NEX-TERMINAL] Rejected ?token= query string authentication in production from ${req.socket?.remoteAddress}`);
+        return { token: '', source: 'rejected-query' };
+      }
+      console.warn(`[NEX-TERMINAL] Deprecated ?token= query string authentication used from ${req.socket?.remoteAddress}; use Authorization or Sec-WebSocket-Protocol header instead.`);
+      return { token: queryToken, source: 'query' };
+    }
+  } catch (_) {}
+
+  return { token: '', source: 'none' };
+}
 
 const PORT = process.env.PORT || 7070;
 const AUTH_SECRET = process.env.TERMINAL_SECRET;
@@ -45,14 +95,23 @@ const server = http.createServer((req, res) => {
   }));
 });
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+  server,
+  handleProtocols(protocols) {
+    if (protocols.has('nexchat-terminal')) return 'nexchat-terminal';
+    if (protocols.has('terminal')) return 'terminal';
+    for (const proto of protocols) {
+      return proto;
+    }
+    return false;
+  }
+});
 
 wss.on('connection', (ws, req) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  const clientToken = url.searchParams.get('token');
+  const { token: clientToken } = extractClientToken(req);
 
-  // Verify authorization token
-  if (clientToken !== AUTH_SECRET) {
+  // Verify authorization token in constant time over SHA-256 digests
+  if (!timingSafeSecretEqual(clientToken, AUTH_SECRET)) {
     console.warn(`[NEX-TERMINAL] Unauthorized connection attempt from ${req.socket.remoteAddress}`);
     ws.send('\r\n\x1b[31;1m[SECURITY ALERT] Unauthorized Access: Invalid or missing token.\x1b[0m\r\n');
     ws.close(1008, 'Unauthorized');
@@ -140,6 +199,6 @@ server.listen(PORT, () => {
   console.log(`[NEXCHAT] Real Cloud Terminal Bridge Listening on :${PORT}`);
   console.log(`Linode Host: ${os.hostname()} (${os.platform()} ${os.arch()})`);
   console.log(`Default Shell: ${DEFAULT_SHELL}`);
-  console.log(`Endpoint: ws://YOUR_LINODE_IP:${PORT}?token=SECRET`);
+  console.log(`Endpoint: ws://YOUR_LINODE_IP:${PORT} (Authorization: Bearer <TERMINAL_SECRET> or Sec-WebSocket-Protocol)`);
   console.log(`===================================================`);
 });

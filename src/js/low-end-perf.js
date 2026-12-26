@@ -9,6 +9,8 @@ const STORAGE_LOW_END = 'nex_low_end_mode';
 const STORAGE_LIQUID_GLASS = 'nex_liquid_glass_fx';
 const STORAGE_GLASS_PRESET = 'nex_glass_preset';
 const STORAGE_MOTION_120HZ = 'nex_120hz_motion';
+const STORAGE_ZERO_ANIMATIONS = 'nex_zero_animations';
+const STORAGE_REDUCED_MOTION = 'nex_reduced_motion';
 const STORAGE_SNOW = 'nex_christmas_snow_enabled';
 const STORAGE_AUTOCORRECT = 'nex_autocorrect_enabled';
 const STORAGE_HEAVY_SUITES = 'nex_heavy_suites_enabled';
@@ -17,6 +19,9 @@ const SESSION_PROBE_KEY = 'nex_low_end_probe_hit';
 
 let _lastTierState = {
   active: true,
+  fxLiteActive: true,
+  motionReducedActive: false,
+  cpuTier: 'low',
   reason: 'default-lightweight',
   glassActive: false,
   motion120Active: false,
@@ -73,6 +78,21 @@ export function detectLowHardware(options = {}) {
   return { active: true, reason: 'default-lightweight' };
 }
 
+export function detectMotionReduced() {
+  try {
+    if (safeGetLocal(STORAGE_ZERO_ANIMATIONS) === 'true' || safeGetLocal(STORAGE_REDUCED_MOTION) === 'true') {
+      return true;
+    }
+    if (typeof document !== 'undefined' && document.getElementById('chkZeroAnimations')?.checked) {
+      return true;
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+  } catch (_) {}
+  return false;
+}
+
 export function isFeatureOptedIn(storageKey) {
   return safeGetLocal(storageKey) === 'true';
 }
@@ -91,6 +111,10 @@ export function syncPerformanceCheckboxes(state) {
     const chk120 = document.getElementById('chk120HzProMotion');
     if (chk120 && chk120.checked !== Boolean(state.motion120Active)) {
       chk120.checked = Boolean(state.motion120Active);
+    }
+    const chkZeroAnim = document.getElementById('chkZeroAnimations');
+    if (chkZeroAnim && chkZeroAnim.checked !== Boolean(state.motionReducedActive)) {
+      chkZeroAnim.checked = Boolean(state.motionReducedActive);
     }
     const selGlassPreset = document.getElementById('selLiquidGlassPreset');
     if (selGlassPreset && state.glassPreset && selGlassPreset.value !== state.glassPreset) {
@@ -137,23 +161,39 @@ function bindSettingsCheckboxesFallback() {
       }
     });
   }
+  const chkZeroAnim = document.getElementById('chkZeroAnimations');
+  if (chkZeroAnim && !chkZeroAnim.dataset.bound && !chkZeroAnim.dataset.perfFallbackBound) {
+    chkZeroAnim.dataset.perfFallbackBound = 'true';
+    chkZeroAnim.addEventListener('change', () => {
+      if (chkZeroAnim.dataset.bound) return;
+      setZeroAnimationsPreference(chkZeroAnim.checked);
+    });
+  }
 }
 
 export function applyLowEndTierClasses() {
   const detection = detectLowHardware();
   const glassPreset = safeGetLocal(STORAGE_GLASS_PRESET) || 'material';
   const lowEndActive = Boolean(detection.active);
+  const fxLiteActive = lowEndActive;
+  const motionReducedActive = detectMotionReduced();
+  const cpuProfileTier = (typeof window !== 'undefined' && window.__NEX_CPU_PROFILE?.tier) || null;
+  const cpuTier = cpuProfileTier || (lowEndActive ? 'low' : 'flagship');
   // Opt-in only: require explicit 'true' AND !lowEndActive
   const glassActive = !lowEndActive && (safeGetLocal(STORAGE_LIQUID_GLASS) === 'true');
-  const motion120Active = !lowEndActive && (safeGetLocal(STORAGE_MOTION_120HZ) === 'true');
+  const motion120Active = !lowEndActive && !motionReducedActive && (safeGetLocal(STORAGE_MOTION_120HZ) === 'true');
 
   if (typeof document !== 'undefined') {
     if (document.documentElement) {
       document.documentElement.classList.toggle('nex-low-end', lowEndActive);
+      document.documentElement.classList.toggle('nex-fx-lite', fxLiteActive);
+      document.documentElement.classList.toggle('nex-motion-reduced', motionReducedActive);
       document.documentElement.dataset.lowEndReason = detection.reason;
     }
     if (document.body) {
       document.body.classList.toggle('nex-low-end', lowEndActive);
+      document.body.classList.toggle('nex-fx-lite', fxLiteActive);
+      document.body.classList.toggle('nex-motion-reduced', motionReducedActive);
       document.body.classList.toggle('nex-liquid-glass', glassActive);
       document.body.classList.toggle('motion-120hz', motion120Active);
       document.body.dataset.glassPreset = glassPreset;
@@ -163,12 +203,18 @@ export function applyLowEndTierClasses() {
 
   const changed =
     _lastTierState.active !== lowEndActive ||
+    _lastTierState.fxLiteActive !== fxLiteActive ||
+    _lastTierState.motionReducedActive !== motionReducedActive ||
+    _lastTierState.cpuTier !== cpuTier ||
     _lastTierState.reason !== detection.reason ||
     _lastTierState.glassActive !== glassActive ||
     _lastTierState.motion120Active !== motion120Active;
 
   _lastTierState = {
     active: lowEndActive,
+    fxLiteActive,
+    motionReducedActive,
+    cpuTier,
     reason: detection.reason,
     glassActive,
     motion120Active,
@@ -180,6 +226,9 @@ export function applyLowEndTierClasses() {
       window.__NEX_PREPAINT_STATE__ = {};
     }
     window.__NEX_PREPAINT_STATE__.isLowEnd = lowEndActive;
+    window.__NEX_PREPAINT_STATE__.fxLiteActive = fxLiteActive;
+    window.__NEX_PREPAINT_STATE__.motionReducedActive = motionReducedActive;
+    window.__NEX_PREPAINT_STATE__.cpuTier = cpuTier;
     window.__NEX_PREPAINT_STATE__.lowEndReason = detection.reason;
     window.__NEX_PREPAINT_STATE__.glassActive = glassActive;
     window.__NEX_PREPAINT_STATE__.motion120Active = motion120Active;
@@ -195,6 +244,22 @@ export function applyLowEndTierClasses() {
   }
 
   return { ..._lastTierState, lowEndActive };
+}
+
+export function setZeroAnimationsPreference(enabled) {
+  if (enabled === null || enabled === 'auto') {
+    safeSetLocal(STORAGE_ZERO_ANIMATIONS, null);
+    safeSetLocal(STORAGE_REDUCED_MOTION, null);
+  } else {
+    const flag = (enabled === 'off' || enabled === 'false') ? false : Boolean(enabled);
+    safeSetLocal(STORAGE_ZERO_ANIMATIONS, flag ? 'true' : 'false');
+    if (flag) {
+      safeSetLocal(STORAGE_MOTION_120HZ, 'false');
+    } else {
+      safeSetLocal(STORAGE_REDUCED_MOTION, null);
+    }
+  }
+  return applyLowEndTierClasses();
 }
 
 export function setLowEndPreference(enabled) {
@@ -220,6 +285,22 @@ export function isLowEndMode() {
     if (document.documentElement?.classList.contains('nex-low-end')) return true;
   }
   return Boolean(_lastTierState.active);
+}
+
+export function isFxLite() {
+  if (typeof document !== 'undefined') {
+    if (document.body?.classList.contains('nex-fx-lite')) return true;
+    if (document.documentElement?.classList.contains('nex-fx-lite')) return true;
+  }
+  return Boolean(_lastTierState.fxLiteActive);
+}
+
+export function isMotionReduced() {
+  if (typeof document !== 'undefined') {
+    if (document.body?.classList.contains('nex-motion-reduced')) return true;
+    if (document.documentElement?.classList.contains('nex-motion-reduced')) return true;
+  }
+  return Boolean(_lastTierState.motionReducedActive);
 }
 
 export function isSnowEnabled() {
@@ -325,6 +406,17 @@ export function startSlowFrameProbe() {
 
 // Apply synchronously on load (before first paint / before DOM renders)
 const initialState = applyLowEndTierClasses();
+if (typeof window !== 'undefined') {
+  try {
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    if (mq) {
+      const onMotionChange = () => applyLowEndTierClasses();
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMotionChange);
+      else if (typeof mq.addListener === 'function') mq.addListener(onMotionChange);
+    }
+    window.addEventListener('nex:cpu-profile', () => applyLowEndTierClasses());
+  } catch (_) {}
+}
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading' || !document.body) {
     document.addEventListener('DOMContentLoaded', () => {
@@ -338,9 +430,13 @@ if (typeof document !== 'undefined') {
 
 const NexLowEndPerf = {
   detectLowHardware,
+  detectMotionReduced,
   applyLowEndTierClasses,
   setLowEndPreference,
+  setZeroAnimationsPreference,
   isLowEndMode,
+  isFxLite,
+  isMotionReduced,
   isFeatureOptedIn,
   isSnowEnabled,
   isAutocorrectEnabled,

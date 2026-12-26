@@ -1609,25 +1609,71 @@
   // ---------------------------------------------------------------------------
   // SETTINGS TAB AUTO-INJECTION (TAB-NEXTGEN-SUITE)
   // ---------------------------------------------------------------------------
+  function findSuiteSectionCard(listGroups) {
+    const explicit = listGroups.querySelector(
+      '[data-settings-section="suite"], [data-section="suite"], #settingsSuiteSection'
+    );
+    if (explicit) {
+      return explicit.querySelector('.settings-list-card') || explicit;
+    }
+
+    const sections = Array.from(listGroups.querySelectorAll('.settings-list-section'));
+    const matchingSection = sections.find((sec) => {
+      const label = sec.querySelector('.settings-section-label');
+      return label && /nexchat\s*suite|cyber\s*suite|\bsuite\b/i.test(label.textContent || '');
+    });
+    if (matchingSection) {
+      return matchingSection.querySelector('.settings-list-card') || matchingSection;
+    }
+
+    if (sections.length > 0) {
+      const section = document.createElement('div');
+      section.className = 'settings-list-section';
+      section.dataset.settingsSection = 'suite';
+      section.innerHTML = `
+        <div class="settings-section-label">NEXCHAT Suite</div>
+        <div class="settings-list-card"></div>
+      `;
+      listGroups.appendChild(section);
+      return section.querySelector('.settings-list-card');
+    }
+
+    return listGroups;
+  }
+
   function injectSettingsTab() {
+    const listGroups = document.getElementById('settingsListGroups');
     const sidebar = document.getElementById('settingsSidebar');
+    const navRoot = listGroups || sidebar;
     const paneContainer = document.getElementById('settingsPaneContainer');
 
-    if (!sidebar || !paneContainer || document.getElementById('tab-nextgen-suite')) return;
+    if (!navRoot || !paneContainer || document.getElementById('tab-nextgen-suite')) return;
+    if (navRoot.querySelector('.settings-nav-tab[data-tab="tab-nextgen-suite"]')) return;
 
-    // 1. Add Navigation Button
-    const navGroup = sidebar.querySelector('.settings-nav-group:last-of-type') || sidebar;
+    // 1. Add Navigation Row
+    const targetContainer = listGroups
+      ? findSuiteSectionCard(listGroups)
+      : (sidebar.querySelector('.settings-nav-group:last-of-type') || sidebar);
+
     const navBtn = document.createElement('button');
     navBtn.type = 'button';
     navBtn.className = 'settings-nav-tab';
     navBtn.dataset.tab = 'tab-nextgen-suite';
     navBtn.innerHTML = `
-      <i class="fa-solid fa-atom" style="color: #00ff88;"></i>
-      <span>Next-Gen Cyber Suite</span>
-      <span class="settings-tab-microbadge" style="background: rgba(0,255,136,0.15); color: #00ff88; border: 1px solid rgba(0,255,136,0.4);">8 PRO</span>
+      <div class="settings-row-icon" style="background: rgba(0, 230, 118, 0.16); color: #00e676;">
+        <i class="fa-solid fa-atom"></i>
+      </div>
+      <div class="settings-row-content">
+        <span class="settings-row-title">Next-Gen Cyber Suite</span>
+        <p class="settings-row-subtitle">Voice DSP, @Chronex AI, P2P Mesh &amp; Spatial Lounge</p>
+      </div>
+      <div class="settings-row-trailing">
+        <span class="settings-row-value">8 Pro</span>
+        <i class="fa-solid fa-chevron-right"></i>
+      </div>
     `;
 
-    navGroup.appendChild(navBtn);
+    targetContainer.appendChild(navBtn);
 
     // 2. Add Settings Pane
     const pane = document.createElement('div');
@@ -1857,10 +1903,23 @@
 
     // Bind navigation tab switching
     navBtn.addEventListener('click', () => {
-      sidebar.querySelectorAll('.settings-nav-tab').forEach(t => t.classList.remove('active'));
+      if (typeof window.openSettingsSubpage === 'function') {
+        window.openSettingsSubpage('tab-nextgen-suite', 'Next-Gen Cyber Suite');
+        return;
+      }
+      navRoot.querySelectorAll('.settings-nav-tab').forEach(t => t.classList.remove('active'));
       paneContainer.querySelectorAll('.settings-tab-pane').forEach(p => p.classList.remove('active'));
       navBtn.classList.add('active');
       pane.classList.add('active');
+      const modal = document.getElementById('settingsModal');
+      if (modal && modal.hasAttribute('data-settings-view')) {
+        modal.setAttribute('data-settings-view', 'subpage');
+      }
+      const headerTitle = document.getElementById('settingsHeaderTitle');
+      if (headerTitle) {
+        headerTitle.textContent = 'Next-Gen Cyber Suite';
+      }
+      paneContainer.scrollTop = 0;
     });
 
     // Bind individual toggles

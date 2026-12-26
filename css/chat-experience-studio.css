@@ -654,9 +654,10 @@ body.light-theme .nex-typing-indicator {
 }
 .nex-typing-wave-bars span {
   width: 3px;
-  height: 6px;
+  height: 12px;
   border-radius: 3px;
   background: linear-gradient(180deg, #00ff88, #00d4ff);
+  transform-origin: center;
   animation: nexTypingWaveBar 0.85s ease-in-out infinite;
 }
 .nex-typing-wave-bars span:nth-child(2) { animation-delay: 0.14s; }
@@ -664,8 +665,8 @@ body.light-theme .nex-typing-indicator {
 .nex-typing-wave-bars span:nth-child(4) { animation-delay: 0.42s; }
 
 @keyframes nexTypingWaveBar {
-  0%, 100% { height: 4px; opacity: 0.5; }
-  50% { height: 13px; opacity: 1; }
+  0%, 100% { transform: scaleY(0.34); opacity: 0.5; }
+  50% { transform: scaleY(1); opacity: 1; }
 }
 
 .nex-typing-avatars-stack {
@@ -744,7 +745,7 @@ body.light-theme .nex-typing-indicator {
   animation: nexSendLaunchPulse 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Reduced motion & low-end device guard */
+/* Reduced motion & FX-lite orthogonal capability guards */
 @media (prefers-reduced-motion: reduce) {
   .nex-msg-enter, .nex-msg-scroll-reveal, .nex-typing-wave-bars span, .nex-typing-name-shimmer, .nex-keystroke-spark {
     animation: none !important;
@@ -753,9 +754,33 @@ body.light-theme .nex-typing-indicator {
     transform: none !important;
   }
 }
-body.nex-low-end .nex-msg-wrapper,
-body.nex-low-end .message-wrapper {
+html.nex-motion-reduced .nex-msg-enter,
+html.nex-motion-reduced .nex-msg-scroll-reveal,
+html.nex-motion-reduced .nex-typing-wave-bars span,
+html.nex-motion-reduced .nex-typing-name-shimmer,
+html.nex-motion-reduced .nex-keystroke-spark,
+body.nex-motion-reduced .nex-msg-enter,
+body.nex-motion-reduced .nex-msg-scroll-reveal,
+body.nex-motion-reduced .nex-typing-wave-bars span,
+body.nex-motion-reduced .nex-typing-name-shimmer,
+body.nex-motion-reduced .nex-keystroke-spark {
+  animation: none !important;
+}
+html.nex-motion-reduced .nex-msg-wrapper,
+html.nex-motion-reduced .message-wrapper,
+body.nex-motion-reduced .nex-msg-wrapper,
+body.nex-motion-reduced .message-wrapper {
   transform: none !important;
+}
+html.nex-fx-lite .nex-typing-name-shimmer,
+body.nex-fx-lite .nex-typing-name-shimmer {
+  animation: none !important;
+  background: none !important;
+  color: #00ff88 !important;
+}
+html.nex-fx-lite .nex-keystroke-spark,
+body.nex-fx-lite .nex-keystroke-spark {
+  display: none !important;
 }
 
 /* ── WhatsApp-Style Animated Video & Audio Stickers ── */

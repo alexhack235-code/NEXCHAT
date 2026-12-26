@@ -329,7 +329,7 @@ export function upgradePollDataMessage(wrapper, textEl, bubble) {
             const pct = total === 0 ? 0 : Math.round((votes / total) * 100);
             return `
               <div class="nex-poll-option-row ${opt.userVoted ? 'voted' : ''}" data-opt-id="${escapeHtml(String(opt.id ?? ''))}">
-                <div class="nex-poll-bar-fill" style="width: ${pct}%;"></div>
+                <div class="nex-poll-bar-fill" style="width: ${pct}%; --poll-fill: ${Math.max(0, Math.min(1, pct / 100))};"></div>
                 <span class="nex-poll-option-text">${escapeHtml(opt.text)}</span>
                 <span class="nex-poll-option-pct">${pct}%</span>
               </div>

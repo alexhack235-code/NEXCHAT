@@ -22,7 +22,10 @@
       return 'low';
     })(),
     menuOpen: false,
-    viewersBySlideId: {}
+    viewersBySlideId: {},
+    isMorphing: false,
+    pendingViewerRender: false,
+    fetchGen: 0
   };
 
   function safeStr(v, fallback) {
@@ -92,15 +95,246 @@
     }
   }
 
+  function resolveViewerContext(slide, fallbackIdx) {
+    var stories = Array.isArray(global.activeStoriesList)
+      ? global.activeStoriesList
+      : (typeof global.getActiveStoriesList === 'function' ? global.getActiveStoriesList() : []);
+    var uid = (typeof global.getEffectiveMyStatusUid === 'function' ? global.getEffectiveMyStatusUid() : '') ||
+      global.myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '';
+    var myIdx = stories.findIndex(function (g) {
+      return g && (g.isOwn || (uid && g.userId === uid));
+    });
+    var myGrp = myIdx !== -1 ? stories[myIdx] : null;
+    var targetSlideIdx = fallbackIdx;
+    if (myGrp && Array.isArray(myGrp.slides) && slide && slide.id) {
+      var foundSlideIdx = myGrp.slides.findIndex(function (s) { return s && s.id === slide.id; });
+      if (foundSlideIdx !== -1) targetSlideIdx = foundSlideIdx;
+    }
+    return { myIdx: myIdx, targetSlideIdx: targetSlideIdx };
+  }
+
+  function centerCarouselSlot(carousel, slotEl) {
+    if (!carousel || !slotEl) return;
+    var targetLeft = slotEl.offsetLeft - Math.max(0, (carousel.clientWidth - slotEl.offsetWidth) / 2);
+    var maxScroll = Math.max(0, carousel.scrollWidth - carousel.clientWidth);
+    var clamped = Math.max(0, Math.min(maxScroll, targetLeft));
+    var prevBehavior = carousel.style.scrollBehavior;
+    carousel.style.scrollBehavior = 'auto';
+    carousel.scrollLeft = clamped;
+    carousel.style.scrollBehavior = prevBehavior;
+  }
+
+  function clearMorphClasses(el) {
+    if (!el) return;
+    el.classList.remove('is-morph-underlay');
+    var hiddenCards = el.querySelectorAll('.nex-msd-card.is-morph-target-hidden');
+    for (var i = 0; i < hiddenCards.length; i++) {
+      hiddenCards[i].classList.remove('is-morph-target-hidden');
+    }
+  }
+
+  function showOverlayElement(el, asUnderlay) {
+    if (!el) return;
+    el.hidden = false;
+    el.removeAttribute('hidden');
+    el.inert = false;
+    el.removeAttribute('inert');
+    el.removeAttribute('data-nex-modal-closed');
+    el.setAttribute('aria-hidden', 'false');
+    el.style.display = 'flex';
+    el.style.opacity = '';
+    el.style.pointerEvents = '';
+    el.classList.add('is-open', 'open');
+    if (asUnderlay) {
+      el.classList.add('is-morph-underlay');
+    } else {
+      el.classList.remove('is-morph-underlay');
+    }
+  }
+
+  function enterReverseUnderlay(targetCardEl) {
+    var el = ensureOverlayEl();
+    clearMorphClasses(el);
+    _state.isMorphing = true;
+    el.setAttribute('data-nex-morphing', 'true');
+    showOverlayElement(el, true);
+    if (targetCardEl) {
+      targetCardEl.classList.add('is-morph-target-hidden');
+    }
+    return el;
+  }
+
+  function wireCardReverseGesture(card, slide, index, onSelect) {
+    var gesture = {
+      active: false,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      startTime: 0,
+      mode: 'idle',
+      suppressClickUntil: 0,
+      captured: false
+    };
+
+    function releaseCapture() {
+      if (gesture.captured && gesture.pointerId !== null) {
+        try {
+          if (!card.hasPointerCapture || card.hasPointerCapture(gesture.pointerId)) {
+            card.releasePointerCapture(gesture.pointerId);
+          }
+        } catch (_) {}
+      }
+      gesture.captured = false;
+    }
+
+    function resetGesture() {
+      releaseCapture();
+      gesture.active = false;
+      gesture.pointerId = null;
+      gesture.mode = 'idle';
+    }
+
+    function cleanupInterruptedDrag() {
+      if (gesture.mode === 'vertical') {
+        gesture.mode = 'done';
+        gesture.active = false;
+        gesture.suppressClickUntil = Date.now() + 400;
+        releaseCapture();
+        gesture.pointerId = null;
+        var host = global.NexStatusViewerMorphHost;
+        if (host && typeof host.snapReverseMorphToDetails === 'function') {
+          host.snapReverseMorphToDetails();
+        } else {
+          settleMorphToDetails();
+        }
+        return;
+      }
+      resetGesture();
+    }
+
+    card.addEventListener('pointerdown', function (e) {
+      if (e.button && e.button !== 0) return;
+      gesture.active = true;
+      gesture.pointerId = e.pointerId;
+      gesture.startX = e.clientX;
+      gesture.startY = e.clientY;
+      gesture.startTime = Date.now();
+      gesture.mode = 'pending';
+      gesture.captured = false;
+    });
+
+    card.addEventListener('pointermove', function (e) {
+      if (!gesture.active || e.pointerId !== gesture.pointerId) return;
+      var dx = e.clientX - gesture.startX;
+      var dy = e.clientY - gesture.startY;
+
+      if (gesture.mode === 'pending') {
+        if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy)) {
+          gesture.mode = 'horizontal';
+          gesture.active = false;
+          gesture.suppressClickUntil = Date.now() + 300;
+          return;
+        }
+        if (dy > 10 && Math.abs(dy) > Math.abs(dx)) {
+          var host = global.NexStatusViewerMorphHost;
+          if (!host || typeof host.startReverseMorphFromDetails !== 'function') {
+            gesture.active = false;
+            gesture.mode = 'idle';
+            return;
+          }
+          gesture.mode = 'vertical';
+          gesture.suppressClickUntil = Date.now() + 450;
+          try {
+            card.setPointerCapture(e.pointerId);
+            gesture.captured = true;
+          } catch (_) {}
+          var cardRect = card.getBoundingClientRect();
+          var targetSlideIdx = resolveViewerContext(slide, index).targetSlideIdx;
+          enterReverseUnderlay(card);
+          var started = host.startReverseMorphFromDetails(targetSlideIdx, cardRect);
+          if (started === false) {
+            gesture.mode = 'done';
+            resetGesture();
+            settleMorphToDetails();
+            return;
+          }
+        }
+      }
+
+      if (gesture.mode === 'vertical') {
+        var dragDy = Math.max(0, dy);
+        var progress = Math.max(0, Math.min(1, dragDy / 220));
+        if (global.NexStatusViewerMorphHost && typeof global.NexStatusViewerMorphHost.updateReverseMorph === 'function') {
+          global.NexStatusViewerMorphHost.updateReverseMorph(progress, dragDy);
+        }
+      }
+    });
+
+    card.addEventListener('pointerup', function (e) {
+      if (e.pointerId !== gesture.pointerId) return;
+      if (gesture.mode === 'vertical') {
+        gesture.mode = 'done';
+        gesture.active = false;
+        gesture.suppressClickUntil = Date.now() + 400;
+        releaseCapture();
+        gesture.pointerId = null;
+        var finalDy = Math.max(0, (typeof e.clientY === 'number' ? e.clientY : gesture.startY) - gesture.startY);
+        var velocityY = finalDy / Math.max(1, Date.now() - gesture.startTime);
+        var shouldExpand = finalDy > 85 || (finalDy > 32 && velocityY > 0.45);
+        var host = global.NexStatusViewerMorphHost;
+        if (shouldExpand) {
+          if (host && typeof host.finishReverseMorphToViewer === 'function') {
+            host.finishReverseMorphToViewer();
+          } else {
+            cancelMorphBackToViewer({ resumeViewer: true });
+          }
+        } else {
+          if (host && typeof host.snapReverseMorphToDetails === 'function') {
+            host.snapReverseMorphToDetails();
+          } else {
+            settleMorphToDetails();
+          }
+        }
+        return;
+      }
+      resetGesture();
+    });
+
+    card.addEventListener('pointercancel', cleanupInterruptedDrag);
+    card.addEventListener('lostpointercapture', cleanupInterruptedDrag);
+
+    card.addEventListener('click', function (e) {
+      if (Date.now() < gesture.suppressClickUntil || gesture.mode === 'vertical') {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      var targetSlideIdx = resolveViewerContext(slide, index).targetSlideIdx;
+      var cardRect = card.getBoundingClientRect();
+      var host = global.NexStatusViewerMorphHost;
+      if (host && typeof host.expandFromDetailsCard === 'function') {
+        enterReverseUnderlay(card);
+        var expanded = host.expandFromDetailsCard(targetSlideIdx, cardRect);
+        if (expanded !== false) return;
+        settleMorphToDetails();
+      }
+      if (typeof onSelect === 'function') onSelect(index);
+    });
+  }
+
   // Reusable Component 1: StatusCard (110x180px, 16px radius)
   function createStatusCard(slide, index, isSelected, onSelect) {
     var slot = document.createElement('div');
     slot.className = 'nex-msd-card-slot' + (isSelected ? ' is-selected' : '');
+    slot.setAttribute('data-slide-index', String(index));
+    if (slide && slide.id) slot.setAttribute('data-slide-id', String(slide.id));
 
     var exp = getExpiryStats(slide);
     var card = document.createElement('button');
     card.type = 'button';
     card.className = 'nex-msd-card' + (isSelected ? ' is-selected' : '') + (exp.expired ? ' is-expired' : '');
+    card.setAttribute('data-slide-index', String(index));
+    if (slide && slide.id) card.setAttribute('data-slide-id', String(slide.id));
     card.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
     card.title = slide.caption || slide.content || 'Status update';
 
@@ -189,9 +423,7 @@
     }
     card.appendChild(bottom);
 
-    card.addEventListener('click', function () {
-      if (typeof onSelect === 'function') onSelect(index);
-    });
+    wireCardReverseGesture(card, slide, index, onSelect);
 
     var pointer = document.createElement('div');
     pointer.className = 'nex-msd-card-pointer';
@@ -506,10 +738,12 @@
     return el;
   }
 
-  function render() {
+  function render(options) {
     var el = ensureOverlayEl();
     var carousel = el.querySelector('#nexMsdCarousel');
     var middle = el.querySelector('#nexMsdMiddle');
+    var preserveScroll = Boolean(options && options.preserveScroll);
+    var savedScrollLeft = (preserveScroll && carousel) ? carousel.scrollLeft : null;
     carousel.innerHTML = '';
     middle.innerHTML = '';
 
@@ -519,23 +753,10 @@
     slides.forEach(function (sl, idx) {
       var cardSlot = createStatusCard(sl, idx, idx === _state.selectedIdx, function (pickedIdx) {
         _state.selectedIdx = pickedIdx;
-        var stories = Array.isArray(global.activeStoriesList)
-          ? global.activeStoriesList
-          : (typeof global.getActiveStoriesList === 'function' ? global.getActiveStoriesList() : []);
-        var uid = (typeof global.getEffectiveMyStatusUid === 'function' ? global.getEffectiveMyStatusUid() : '') ||
-          global.myUID || localStorage.getItem('auth_uid') || localStorage.getItem('myUID') || '';
-        var myIdx = stories.findIndex(function (g) {
-          return g && (g.isOwn || (uid && g.userId === uid));
-        });
-        var myGrp = myIdx !== -1 ? stories[myIdx] : null;
-        var targetSlideIdx = pickedIdx;
-        if (myGrp && Array.isArray(myGrp.slides) && sl && sl.id) {
-          var foundSlideIdx = myGrp.slides.findIndex(function (s) { return s && s.id === sl.id; });
-          if (foundSlideIdx !== -1) targetSlideIdx = foundSlideIdx;
-        }
-        if (myIdx !== -1 && typeof global.viewStatusGroup === 'function') {
+        var ctx = resolveViewerContext(sl, pickedIdx);
+        if (ctx.myIdx !== -1 && typeof global.viewStatusGroup === 'function') {
           closeModal({ resumeViewer: false });
-          global.viewStatusGroup(myIdx, targetSlideIdx);
+          global.viewStatusGroup(ctx.myIdx, ctx.targetSlideIdx);
         } else {
           render();
         }
@@ -547,6 +768,13 @@
     carousel.appendChild(createAddStatusCard(myPic, function () {
       if (typeof global.openCreateStatusModal === 'function') global.openCreateStatusModal('media');
     }));
+
+    if (savedScrollLeft !== null) {
+      var prevBehavior = carousel.style.scrollBehavior;
+      carousel.style.scrollBehavior = 'auto';
+      carousel.scrollLeft = savedScrollLeft;
+      carousel.style.scrollBehavior = prevBehavior;
+    }
 
     var activeSlide = slides[_state.selectedIdx] || null;
     var privacyRow = createPrivacyPill(formatPrivacyLabel(activeSlide && activeSlide.privacyMode), {
@@ -645,6 +873,97 @@
     }
   }
 
+  function scheduleViewerFetches(el) {
+    if (typeof global.fetchStatusSlideViewers !== 'function') return;
+    var gen = ++_state.fetchGen;
+    _state.slides.forEach(function (sl) {
+      if (!sl || !sl.id) return;
+      global.fetchStatusSlideViewers(sl.id).then(function (rows) {
+        if (gen !== _state.fetchGen) return;
+        if (Array.isArray(rows) && rows.length > 0) {
+          _state.viewersBySlideId[sl.id] = rows;
+          if (_state.isMorphing || (el && el.getAttribute('data-nex-morphing') === 'true')) {
+            _state.pendingViewerRender = true;
+          } else if (el && el.classList.contains('is-open')) {
+            render({ preserveScroll: true });
+          }
+        }
+      }).catch(function () {});
+    });
+  }
+
+  function prepareForMorph(slideId) {
+    var slides = resolveMyStatusSlides();
+    _state.slides = slides;
+    _state.selectedIdx = 0;
+    var targetSlideId = slideId || (global.currentStatusSlide && global.currentStatusSlide.id) || null;
+    if (targetSlideId && _state.slides.length > 0) {
+      var idx = _state.slides.findIndex(function (s) { return s && s.id === targetSlideId; });
+      if (idx !== -1) _state.selectedIdx = idx;
+    }
+
+    var el = ensureOverlayEl();
+    clearMorphClasses(el);
+    _state.isMorphing = true;
+    _state.pendingViewerRender = false;
+    el.setAttribute('data-nex-morphing', 'true');
+    showOverlayElement(el, true);
+
+    render({ preserveScroll: false });
+
+    var carousel = el.querySelector('#nexMsdCarousel');
+    var targetSlotEl = carousel ? carousel.querySelector('.nex-msd-card-slot[data-slide-index="' + _state.selectedIdx + '"]') : null;
+    var targetCardEl = targetSlotEl ? targetSlotEl.querySelector('.nex-msd-card') : null;
+    if (carousel && targetSlotEl) {
+      centerCarouselSlot(carousel, targetSlotEl);
+    }
+
+    var targetRect = targetCardEl ? targetCardEl.getBoundingClientRect() : null;
+    if (targetCardEl) {
+      targetCardEl.classList.add('is-morph-target-hidden');
+    }
+
+    scheduleViewerFetches(el);
+
+    var activeSlide = _state.slides[_state.selectedIdx] || null;
+    return {
+      overlayEl: el,
+      targetCardEl: targetCardEl,
+      targetRect: targetRect,
+      slideIndex: _state.selectedIdx,
+      slideId: activeSlide ? activeSlide.id : (targetSlideId || null)
+    };
+  }
+
+  function settleMorphToDetails() {
+    _state.isMorphing = false;
+    var el = document.getElementById(OVERLAY_ID);
+    if (el) {
+      clearMorphClasses(el);
+      el.removeAttribute('data-nex-morphing');
+      showOverlayElement(el, false);
+      if (_state.pendingViewerRender) {
+        _state.pendingViewerRender = false;
+        render({ preserveScroll: true });
+      }
+    } else {
+      _state.pendingViewerRender = false;
+    }
+  }
+
+  function cancelMorphBackToViewer(options) {
+    _state.isMorphing = false;
+    _state.pendingViewerRender = false;
+    var el = document.getElementById(OVERLAY_ID);
+    if (el) {
+      clearMorphClasses(el);
+      el.removeAttribute('data-nex-morphing');
+      el.style.pointerEvents = '';
+      el.style.opacity = '';
+    }
+    closeModal({ resumeViewer: !options || options.resumeViewer !== false });
+  }
+
   function openModal(mySlides, selectedSlideId) {
     _state.slides = Array.isArray(mySlides) ? mySlides : [];
     _state.selectedIdx = 0;
@@ -653,26 +972,18 @@
       if (idx !== -1) _state.selectedIdx = idx;
     }
     var el = ensureOverlayEl();
-    render();
-    el.hidden = false;
-    el.removeAttribute('hidden');
-    el.inert = false;
-    el.removeAttribute('inert');
-    el.removeAttribute('data-nex-modal-closed');
-    el.setAttribute('aria-hidden', 'false');
-    el.style.display = 'flex';
-    el.classList.add('is-open', 'open');
-    if (typeof global.fetchStatusSlideViewers === 'function') {
-      _state.slides.forEach(function (sl) {
-        if (!sl || !sl.id) return;
-        global.fetchStatusSlideViewers(sl.id).then(function (rows) {
-          if (Array.isArray(rows) && rows.length > 0) {
-            _state.viewersBySlideId[sl.id] = rows;
-            if (el.classList.contains('is-open')) render();
-          }
-        }).catch(function () {});
-      });
+    clearMorphClasses(el);
+    el.removeAttribute('data-nex-morphing');
+    _state.isMorphing = false;
+    _state.pendingViewerRender = false;
+    render({ preserveScroll: false });
+    showOverlayElement(el, false);
+    var carousel = el.querySelector('#nexMsdCarousel');
+    var targetSlotEl = carousel ? carousel.querySelector('.nex-msd-card-slot[data-slide-index="' + _state.selectedIdx + '"]') : null;
+    if (carousel && targetSlotEl) {
+      centerCarouselSlot(carousel, targetSlotEl);
     }
+    scheduleViewerFetches(el);
   }
 
   function closeUnderlyingViewer() {
@@ -691,14 +1002,23 @@
 
   function closeModal(options) {
     var shouldResume = !options || options.resumeViewer !== false;
+    _state.isMorphing = false;
+    _state.pendingViewerRender = false;
     var el = document.getElementById(OVERLAY_ID);
     if (el) {
       if (el.classList.contains('is-open') || el.classList.contains('open') || el.style.display === 'flex') {
         global.__nexMsdLastClosedAt = Date.now();
       }
+      clearMorphClasses(el);
+      el.removeAttribute('data-nex-morphing');
+      el.style.pointerEvents = '';
+      el.style.opacity = '';
       el.classList.remove('is-open', 'open');
       el.style.display = 'none';
       el.setAttribute('aria-hidden', 'true');
+      el.inert = true;
+      el.setAttribute('inert', '');
+      el.setAttribute('data-nex-modal-closed', 'true');
     }
     if (shouldResume && typeof global.setStoryPaused === 'function') {
       var viewerModal = document.getElementById('statusViewerModal');
@@ -721,6 +1041,9 @@
   global.NexMyStatusDetails = {
     open: openModal,
     close: closeModal,
+    prepareForMorph: prepareForMorph,
+    settleMorphToDetails: settleMorphToDetails,
+    cancelMorphBackToViewer: cancelMorphBackToViewer,
     StatusCard: createStatusCard,
     AddStatusCard: createAddStatusCard,
     PrivacyPill: createPrivacyPill,

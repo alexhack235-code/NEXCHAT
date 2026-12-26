@@ -1735,6 +1735,13 @@
   z-index: 1;
 }
 
+.nex-poll-bar-fill[style*="--poll-fill"] {
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--poll-fill, 0));
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .nex-poll-option-text {
   position: relative;
   z-index: 2;
@@ -2519,39 +2526,33 @@
    37. GPU HARDWARE-ACCELERATED 120 FPS BUTTERY DIRECT CHAT ENGINE
    -------------------------------------------------------------------------- */
 .messages-area {
-  scroll-behavior: smooth !important;
   overscroll-behavior-y: contain !important;
   -webkit-overflow-scrolling: touch !important;
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
-  will-change: scroll-position;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  perspective: 1000px;
-  -webkit-perspective: 1000px;
 }
 
-/* Isolated GPU Layering for Direct Messages (Zero Layout Recalculation) */
+/* Isolated Layout Containment for Direct Messages (promote GPU layers only on active interactions) */
 .message-wrapper {
   contain: layout style;
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  will-change: transform, opacity;
 }
 
 .message-bubble {
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
   word-break: break-word;
   transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.14s ease, border-radius 0.15s ease;
 }
 
+.message-wrapper.is-swiping,
+.message-bubble.is-swiping,
+.nex-msg-bubble.is-swiping,
+.nex-conv-slide-in,
+.nex-tab-dragging {
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
 /* Optimistic Instant Send Animation (120 FPS Smooth Ingestion) */
 .message-wrapper.optimistic {
+  will-change: transform, opacity;
   animation: nexSmoothOptimisticIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -2930,15 +2931,33 @@ body.privacy-shield-active .chat-header {
 }
 
 /* ==========================================================================
-   LOW-END PERFORMANCE MODE OVERRIDES (chat-professional-suite.css)
+   FX-LITE & REDUCED-MOTION OVERRIDES (chat-professional-suite.css)
    ========================================================================== */
-body.nex-low-end .nex-typing-dots-wave span,
-body.nex-low-end .nex-drag-drop-icon,
-body.nex-low-end .nex-call-status-dot,
-body.nex-low-end .nex-typing-pulse-dots span {
+html.nex-motion-reduced .nex-typing-dots-wave span,
+html.nex-motion-reduced .nex-drag-drop-icon,
+html.nex-motion-reduced .nex-call-status-dot,
+html.nex-motion-reduced .nex-typing-pulse-dots span,
+body.nex-motion-reduced .nex-typing-dots-wave span,
+body.nex-motion-reduced .nex-drag-drop-icon,
+body.nex-motion-reduced .nex-call-status-dot,
+body.nex-motion-reduced .nex-typing-pulse-dots span {
   animation: none !important;
 }
 
+body.nex-fx-lite .nex-chat-telemetry-bar,
+body.nex-fx-lite .nex-header-hub-menu,
+body.nex-fx-lite .nex-chat-pinned-bar,
+body.nex-fx-lite .nex-msg-hover-dock,
+body.nex-fx-lite .nex-prof-modal-backdrop,
+body.nex-fx-lite .nex-typing-bubble,
+body.nex-fx-lite .nex-shared-media-drawer,
+body.nex-fx-lite .nex-mention-popup,
+body.nex-fx-lite .nex-drag-drop-overlay,
+body.nex-fx-lite .nex-call-pip-bar,
+body.nex-fx-lite .nex-notif-menu,
+body.nex-fx-lite .messages-area::before,
+body.nex-fx-lite .nex-ghost-autocomplete-pill,
+body.nex-fx-lite .nex-review-modal-window,
 body.nex-low-end .nex-chat-telemetry-bar,
 body.nex-low-end .nex-header-hub-menu,
 body.nex-low-end .nex-chat-pinned-bar,
@@ -2958,6 +2977,10 @@ body.nex-low-end .nex-review-modal-window {
   box-shadow: none !important;
 }
 
+body.nex-fx-lite:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-header-hub-menu,
+body.nex-fx-lite:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-chat-pinned-bar,
+body.nex-fx-lite:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-msg-hover-dock,
+body.nex-fx-lite:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-typing-bubble,
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-header-hub-menu,
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-chat-pinned-bar,
 body.nex-low-end:not(.light-mode):not(.light-theme):not([class*="light-theme-"]) .nex-msg-hover-dock,

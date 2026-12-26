@@ -147,8 +147,8 @@ class CodeDoctor:
         # Apply targeted patches
         if lang == "python":
             # Patch 1: Replace bare 'except:' with 'except Exception:'
-            if "except:" in repaired:
-                repaired = re.sub(r"except\s*:", "except Exception:", repaired)
+            if re.search(r"^[ \t]*except\s*:", repaired, re.MULTILINE):
+                repaired = re.sub(r"^([ \t]*)except\s*:", r"\1except Exception:", repaired, flags=re.MULTILINE)
                 patches_applied.append("Replaced bare 'except:' with 'except Exception:' to prevent swallowing critical signals")
 
             # Patch 2: Fix unclosed open() calls
@@ -165,25 +165,84 @@ class CodeDoctor:
                 )
                 patches_applied.append("Refactored unclosed file handle into safe 'with open(...) as f:' block")
 
-            # Patch 3: Fix division by zero literal if present
-            if "/ 0" in repaired:
-                repaired = repaired.replace("/ 0", "/ 1  # [Auto-Repaired: Prevented Division by Zero]")
+            # Patch 3: Fix division by zero literal without corrupting decimals like '/ 0.5' or inline subexpressions
+            div_zero_pattern = re.compile(r"((?<!/)//?\s*)0(?:\.0+)?(?![0-9.xXbBoO])")
+            new_lines = []
+            div_patched = False
+            for line in repaired.splitlines():
+                if not line.lstrip().startswith("#") and div_zero_pattern.search(line):
+                    updated_line = div_zero_pattern.sub(r"\g<1>1", line)
+                    if "#" not in updated_line:
+                        updated_line = f"{updated_line}  # [Auto-Repaired: Prevented Division by Zero]"
+                    new_lines.append(updated_line)
+                    div_patched = True
+                else:
+                    new_lines.append(line)
+            if div_patched:
+                repaired = "\n".join(new_lines)
                 patches_applied.append("Guarded against division by zero literal")
 
-            # Patch 4: Fix missing colons on def/class/if/while/for statements
-            lines = repaired.splitlines()
-            fixed_lines = []
-            for line in lines:
-                stripped = line.strip()
-                if (stripped.startswith(("def ", "class ", "if ", "elif ", "else", "for ", "while ", "try", "with "))
-                        and not stripped.endswith(":")
-                        and not stripped.endswith("\\")
-                        and not stripped.endswith(",")):
-                    fixed_lines.append(line + ":")
-                    patches_applied.append(f"Appended missing colon to control header: '{stripped}'")
-                else:
-                    fixed_lines.append(line)
-            repaired = "\n".join(fixed_lines)
+            # Patch 4: Fix missing colons on single-line control headers only when syntax fails,
+            # preserving multi-line headers (unclosed parens/brackets) and inline comments
+            try:
+                ast.parse(repaired)
+                needs_header_colon_repair = False
+            except SyntaxError:
+                needs_header_colon_repair = True
+
+            if needs_header_colon_repair:
+                header_re = re.compile(
+                    r"^\s*(?:(?:async\s+)?def\s+\w+|class\s+\w+|(?:if|elif|for|while|with)\s+.+|(?:else|try)(?:\s*(?:#.*)?$))"
+                )
+                lines = repaired.splitlines()
+                fixed_lines = []
+                paren_depth = 0
+                in_multiline_str = None
+
+                for line in lines:
+                    # Track multiline string state
+                    for delim in ('"""', "'''"):
+                        count = line.count(delim)
+                        if count % 2 == 1:
+                            if in_multiline_str == delim:
+                                in_multiline_str = None
+                            elif in_multiline_str is None:
+                                in_multiline_str = delim
+
+                    prev_depth = paren_depth
+                    # Split code from inline comment (outside quotes best-effort)
+                    code_part = line
+                    comment_part = ""
+                    in_q = None
+                    for idx_c, ch in enumerate(line):
+                        if ch in ('"', "'") and (idx_c == 0 or line[idx_c - 1] != "\\"):
+                            if in_q == ch:
+                                in_q = None
+                            elif in_q is None:
+                                in_q = ch
+                        elif ch == "#" and in_q is None:
+                            code_part = line[:idx_c].rstrip()
+                            comment_part = "  " + line[idx_c:]
+                            break
+                        elif in_q is None:
+                            if ch in "([{":
+                                paren_depth += 1
+                            elif ch in ")]}":
+                                paren_depth = max(0, paren_depth - 1)
+
+                    stripped_code = code_part.strip()
+                    if (
+                        in_multiline_str is None
+                        and prev_depth == 0
+                        and paren_depth == 0
+                        and header_re.match(stripped_code)
+                        and not stripped_code.endswith((":", "\\", ",", "(", "[", "{", " and", " or"))
+                    ):
+                        fixed_lines.append(f"{code_part}:{comment_part}")
+                        patches_applied.append(f"Appended missing colon to control header: '{stripped_code}'")
+                    else:
+                        fixed_lines.append(line)
+                repaired = "\n".join(fixed_lines)
 
             # Patch 5: Lock acquisition without release
             if "lock.acquire()" in repaired and "with lock" not in repaired:

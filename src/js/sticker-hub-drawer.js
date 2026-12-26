@@ -241,7 +241,11 @@
     style.id = 'nexStickerHubPhysicsStyle';
     style.textContent = `
       .nex-sticker-hub-drawer {
-        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+      html.nex-motion-reduced .nex-sticker-hub-drawer,
+      body.nex-motion-reduced .nex-sticker-hub-drawer {
+        transition: none !important;
       }
       .nex-sticker-hub-drawer.is-dragging {
         transition: none !important;
@@ -1441,6 +1445,10 @@
     blurComposerKeyboard(state.targetInput);
     mountDrawerInWorkspace(drawer, opts.container || null);
 
+    const reducedMotion = document.documentElement.classList.contains('nex-motion-reduced');
+    if (!reducedMotion) {
+      drawer.style.transform = 'translate3d(0, 24px, 0)';
+    }
     drawer.style.display = 'flex';
     state.isOpen = true;
     document.documentElement.classList.add('nex-sticker-hub-open');
@@ -1460,6 +1468,7 @@
     anchorMessagesToBottom();
     requestAnimationFrame(() => {
       if (state.isOpen) {
+        drawer.style.transform = 'translate3d(0, 0, 0)';
         updateDesktopPosition(drawer);
         applyDrawerHeight(drawer);
         anchorMessagesToBottom();

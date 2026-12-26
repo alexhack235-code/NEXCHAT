@@ -591,18 +591,35 @@ class NativeCloudShield {
     if (!Buffer.isBuffer(frameBuf)) {
       return { valid: false, flags: 0, blocked: false, payloadLen: 0, unmaskedPreview: "", native: false };
     }
-    if (this.nativeLoaded && typeof this.addon.wsInspectFrame === "function") {
-      return { ...this.addon.wsInspectFrame(frameBuf), native: true };
-    }
+    const MAX_WS_FRAME_BYTES = 16 * 1024 * 1024;
     if (frameBuf.length < 6) {
       return { valid: false, flags: 0x01, blocked: true, payloadLen: 0, unmaskedPreview: "", native: false };
     }
+    const rawLen7 = frameBuf[1] & 0x7f;
+    if (rawLen7 === 127) {
+      if (frameBuf.length < 10) {
+        return { valid: false, flags: 0x01, blocked: true, payloadLen: 0, unmaskedPreview: "", native: false };
+      }
+      const bigLen = frameBuf.readBigUInt64BE(2);
+      if (bigLen > BigInt(MAX_WS_FRAME_BYTES)) {
+        return { valid: false, flags: 0x04, blocked: true, payloadLen: MAX_WS_FRAME_BYTES + 1, unmaskedPreview: "", native: false };
+      }
+    }
+    if (this.nativeLoaded && typeof this.addon.wsInspectFrame === "function") {
+      return { ...this.addon.wsInspectFrame(frameBuf), native: true };
+    }
     const masked = (frameBuf[1] & 0x80) !== 0;
-    let payloadLen = frameBuf[1] & 0x7f;
+    let payloadLen = rawLen7;
     let offset = 2;
-    if (payloadLen === 126 && frameBuf.length >= 4) {
+    if (payloadLen === 126) {
       payloadLen = frameBuf.readUInt16BE(2);
       offset = 4;
+    } else if (payloadLen === 127) {
+      payloadLen = Number(frameBuf.readBigUInt64BE(2));
+      offset = 10;
+    }
+    if (payloadLen > MAX_WS_FRAME_BYTES) {
+      return { valid: false, flags: 0x04, blocked: true, payloadLen, unmaskedPreview: "", native: false };
     }
     if (!masked || frameBuf.length < offset + 4) {
       return { valid: false, flags: 0x02, blocked: true, payloadLen, unmaskedPreview: "", native: false };

@@ -452,12 +452,16 @@ export async function stickerTrieQuery(prefix, offset = 0, limit = 30) {
 function applyCpuProfileAttrs(profile) {
   if (!profile || typeof window === 'undefined') return;
   window.__NEX_CPU_PROFILE = profile;
+  const tier = (profile.tier === 'low' || profile.tier === 'mid' || profile.tier === 'flagship')
+    ? profile.tier
+    : (profile.recommendedLowEnd === false ? 'mid' : 'low');
   try {
-    if (localStorage.getItem('nex_low_end_fast_mode') === null && profile.recommendedLowEnd === false && profile.tier === 'flagship') {
+    if (localStorage.getItem('nex_low_end_mode') === null && profile.recommendedLowEnd === false && tier === 'flagship') {
       document.documentElement?.setAttribute('data-nex-cpu-tier', 'flagship');
-    } else if (profile.tier) {
-      document.documentElement?.setAttribute('data-nex-cpu-tier', String(profile.tier));
+    } else if (tier) {
+      document.documentElement?.setAttribute('data-nex-cpu-tier', String(tier));
     }
+    window.dispatchEvent(new CustomEvent('nex:cpu-profile', { detail: { ...profile, tier } }));
   } catch (_) {}
 }
 

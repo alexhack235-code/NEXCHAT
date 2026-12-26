@@ -96,9 +96,23 @@ service cloud.firestore {
     // HELPER FUNCTIONS (Shared + Exclusive)
     // ===============================================================
 
-    // Authenticated User Check
-    function isAuthenticated() {
+    // Secondary Anonymous Session Check (ONLY for explicitly delegated nexo-tech-2402c modules)
+    function isSecondarySessionAuth() {
       return request.auth != null && request.auth.uid != null;
+    }
+
+    // Authenticated Non-Anonymous User Check (excludes anonymous auth from sensitive collections)
+    function isAuthenticated() {
+      return isSecondarySessionAuth() && (
+        !('firebase' in request.auth.token) ||
+        !(request.auth.token.firebase is map) ||
+        request.auth.token.firebase.get('sign_in_provider', '') != 'anonymous'
+      );
+    }
+
+    // Secondary Session Owner Check (for group_farms/{groupId}/contributors/{uid})
+    function isSecondaryOwner(userId) {
+      return isSecondarySessionAuth() && request.auth.uid == userId;
     }
 
     // Resource Owner Check by User ID
@@ -198,16 +212,6 @@ service cloud.firestore {
       return !(field in d) || d[field] == null || (d[field] is string && d[field].size() <= maxLen);
     }
 
-    function optZeroNum(field) {
-      let d = request.resource.data;
-      return !(field in d) || d[field] == null || d[field] == 0;
-    }
-
-    function optEmptyList(field) {
-      let d = request.resource.data;
-      return !(field in d) || d[field] == null || d[field] == [];
-    }
-
     function isValidUrl(url) {
       return url is string && (
         (url.size() <= 2048 && (
@@ -252,10 +256,6 @@ service cloud.firestore {
     function oN0(d, k) {
       let v = d.get(k, null);
       return v == null || (v is number && v >= 0);
-    }
-    function oB(d, k) {
-      let v = d.get(k, null);
-      return v == null || v is bool;
     }
     function oL(d, k, m) {
       let v = d.get(k, null);
@@ -508,7 +508,7 @@ service cloud.firestore {
 
     // Group/chat membership check for group_vibes/{chatId}
     function isGroupOrChatMemberOrOpen(chatId) {
-      return isAuthenticated() && (
+      return isSecondarySessionAuth() && (
         isChatIdMatchedUser(chatId) ||
         isGroupMember(chatId) ||
         isChatParticipant(chatId) ||
@@ -1204,7 +1204,7 @@ service cloud.firestore {
 
     function isValidStatusCreate(d) {
       return isValidStatusStoryFields(d) && (
-        !d.keys().hasAny(['views', 'viewCount', 'viewsCount', 'viewers', 'viewersList', 'likedBy', 'likes', 'likesCount', 'replyCount']) || (
+        !d.keys().hasAny(['views', 'viewCount', 'viewsCount', 'viewers', 'viewersList', 'likedBy', 'likes', 'likesCount', 'reactions', 'replyCount']) || (
           d.get('views', null) in [null, 0, 1, []] &&
           d.get('viewCount', null) in [null, 0, 1] &&
           d.get('viewsCount', null) in [null, 0, 1] &&
@@ -1213,6 +1213,7 @@ service cloud.firestore {
           d.get('likedBy', null) in [null, []] &&
           d.get('likes', null) in [null, 0, []] &&
           d.get('likesCount', null) in [null, 0] &&
+          d.get('reactions', null) in [null, [], {}] &&
           d.get('replyCount', null) in [null, 0]
         )
       );
@@ -1250,10 +1251,63 @@ service cloud.firestore {
       );
     }
 
+    function isValidStatusReactionMapItem(m, requireUid) {
+      let uid = request.auth.uid;
+      let u = m.get('uid', null);
+      let usr = m.get('userId', null);
+      return m is map &&
+             m.size() <= 13 &&
+             m.keys().hasOnly([
+               'uid', 'userId', 'reaction', 'emoji', 'type',
+               'username', 'userName', 'avatarUrl', 'profilePic',
+               'viewedAt', 'timestamp', 'createdAt', 'updatedAt'
+             ]) &&
+             (!requireUid || u == uid || usr == uid) &&
+             (u == null || u == uid) &&
+             (usr == null || usr == uid) &&
+             oS(m, 'reaction', 50) && oS(m, 'emoji', 32) && oS(m, 'type', 50) &&
+             oS(m, 'username', 100) && oS(m, 'userName', 100) &&
+             oUrl(m, 'avatarUrl', 300000) && oUrl(m, 'profilePic', 300000) &&
+             oTs(m, 'viewedAt') && oTs(m, 'timestamp') && oTs(m, 'createdAt') && oTs(m, 'updatedAt');
+    }
+
+    function isValidStatusReactionMapUpdate() {
+      let uid = request.auth.uid;
+      let prevR = resource.data.get('reactions', null);
+      let nextR = request.resource.data.get('reactions', null);
+      return nextR is map &&
+             nextR.size() <= 100 &&
+             (
+               (prevR == null && nextR.keys().hasOnly([uid])) ||
+               (prevR is map && nextR.diff(prevR).affectedKeys().hasOnly([uid]))
+             ) &&
+             (
+               !(uid in nextR) ||
+               (nextR[uid] is string && nextR[uid].size() >= 1 && nextR[uid].size() <= 50) ||
+               isValidStatusReactionMapItem(nextR[uid], false)
+             );
+    }
+
+    function isValidStatusReactionListUpdate() {
+      let uid = request.auth.uid;
+      let prevR = resource.data.get('reactions', null);
+      let nextR = request.resource.data.get('reactions', null);
+      return nextR is list &&
+             nextR.size() <= 100 &&
+             (
+               (prevR == null && (nextR.size() == 0 || (nextR.size() == 1 && isValidStatusReactionMapItem(nextR[0], true)))) ||
+               (prevR is list && (
+                 (nextR.size() == prevR.size() + 1 &&
+                  (prevR.size() == 0 || nextR[0:prevR.size()] == prevR) &&
+                  isValidStatusReactionMapItem(nextR[prevR.size()], true)) ||
+                 (prevR.size() == 1 && nextR.size() == 0 && prevR[0] is map &&
+                  (prevR[0].get('uid', null) == uid || prevR[0].get('userId', null) == uid))
+               ))
+             );
+    }
+
     function isValidStatusNonOwnerUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
-      let nextR = request.resource.data.get('reactions', null);
-      let prevR = resource.data.get('reactions', null);
       return affected.hasOnly([
         'views', 'viewCount', 'viewsCount', 'viewers', 'pollData', 'poll',
         'likedBy', 'likes', 'likesCount', 'reactions', 'replyCount'
@@ -1272,13 +1326,7 @@ service cloud.firestore {
        isStatusCounterPlusMinusOne('likes', affected) ||
        isSelfListToggle(resource.data, request.resource.data, 'likes', 10000)) &&
       isStatusCounterPlusMinusOne('likesCount', affected) &&
-      (!affected.hasAny(['reactions']) || (
-        (nextR == null || ((nextR is list || nextR is map) && nextR.size() <= 100)) &&
-        (prevR == null || (
-          ((prevR is list && nextR is list) || (prevR is map && nextR is map)) &&
-          nextR.size() >= prevR.size() - 1 && nextR.size() <= prevR.size() + 1
-        ))
-      ));
+      (!affected.hasAny(['reactions']) || isValidStatusReactionMapUpdate() || isValidStatusReactionListUpdate());
     }
 
     function isValidStatusUpdate() {
@@ -2394,9 +2442,9 @@ service cloud.firestore {
     // 22. INTERACTIVE CHAT & STATUS VIBES (Clashes, Beat Chains, Meme Rounds, Moods)
     // ===============================================================
     match /vibe_clashes/{clashId} {
-      allow read: if isAuthenticated();
+      allow read: if isSecondarySessionAuth();
 
-      allow create, update: if isAuthenticated() && isValidVibeClash(request.resource.data) && (
+      allow create, update: if isSecondarySessionAuth() && isValidVibeClash(request.resource.data) && (
         (
           resource == null &&
           request.resource.data.left.uid == request.auth.uid &&
@@ -2493,15 +2541,15 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAuthenticated() &&
+      allow delete: if isSecondarySessionAuth() &&
                        resource != null &&
                        resource.data.left.uid == request.auth.uid;
     }
 
     match /beat_chains/{chainId} {
-      allow read: if isAuthenticated();
+      allow read: if isSecondarySessionAuth();
 
-      allow create, update: if isAuthenticated() && isValidBeatChain(request.resource.data) && (
+      allow create, update: if isSecondarySessionAuth() && isValidBeatChain(request.resource.data) && (
         (
           resource == null &&
           request.resource.data.creatorUid == request.auth.uid &&
@@ -2553,15 +2601,15 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAuthenticated() &&
+      allow delete: if isSecondarySessionAuth() &&
                        resource != null &&
                        resource.data.creatorUid == request.auth.uid;
     }
 
     match /meme_rounds/{roundId} {
-      allow read: if isAuthenticated();
+      allow read: if isSecondarySessionAuth();
 
-      allow create, update: if isAuthenticated() && isValidMemeRound(request.resource.data) && (
+      allow create, update: if isSecondarySessionAuth() && isValidMemeRound(request.resource.data) && (
         (
           resource == null &&
           request.resource.data.hostUid == request.auth.uid &&
@@ -2633,27 +2681,27 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAuthenticated() &&
+      allow delete: if isSecondarySessionAuth() &&
                        resource != null &&
                        resource.data.hostUid == request.auth.uid;
     }
 
     match /status_moods/{statusId} {
       function isMoodOwner(data) {
-        return isAuthenticated() && data != null && data.get('userId', '') == request.auth.uid;
+        return isSecondarySessionAuth() && data != null && data.get('userId', '') == request.auth.uid;
       }
 
-      allow read: if isSuperAdmin() || isAuthenticated();
+      allow read: if isSuperAdmin() || isSecondarySessionAuth();
 
       allow create: if isSuperAdmin() || (
-        isAuthenticated() &&
+        isSecondarySessionAuth() &&
         request.resource.data.get('vibeReplies', null) in [null, []] &&
         (request.resource.data.get('statusId', null) == null || (request.resource.data.statusId is string && request.resource.data.statusId == statusId)) &&
         (request.resource.data.get('id', null) == null || (request.resource.data.id is string && request.resource.data.id == statusId)) &&
         isValidStatusMood(request.resource.data)
       );
 
-      allow update: if isSuperAdmin() || (isAuthenticated() && resource != null && (
+      allow update: if isSuperAdmin() || (isSecondarySessionAuth() && resource != null && (
         (
           isMoodOwner(resource.data) &&
           areImmutableFieldsUnchanged(['userId', 'statusId', 'id', 'createdAt', 'createdAtMs', 'vibeReplies']) &&
@@ -2697,9 +2745,9 @@ service cloud.firestore {
     // 22a-2. GROUP FARMING SYSTEM & GROUP LEADERBOARD (nexo-tech-2402c)
     // ===============================================================
     match /group_farms/{groupId} {
-      allow read: if isAuthenticated();
+      allow read: if isSecondarySessionAuth();
 
-      allow create, update: if isAuthenticated() && isValidGroupFarm(request.resource.data, groupId) && (
+      allow create, update: if isSecondarySessionAuth() && isValidGroupFarm(request.resource.data, groupId) && (
         (
           resource == null &&
           request.resource.data.createdBy == request.auth.uid &&
@@ -2720,15 +2768,15 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAuthenticated() &&
+      allow delete: if isSecondarySessionAuth() &&
                        resource != null &&
                        resource.data.createdBy == request.auth.uid &&
                        resource.data.harvestCount == 0;
 
       match /contributors/{uid} {
-        allow read: if isAuthenticated();
+        allow read: if isSecondarySessionAuth();
 
-        allow create, update: if isOwner(uid) && isValidGroupFarmContributor(request.resource.data, uid) && (
+        allow create, update: if isSecondaryOwner(uid) && isValidGroupFarmContributor(request.resource.data, uid) && (
           (
             resource == null &&
             request.resource.data.waterCount <= 1 &&
@@ -2746,14 +2794,14 @@ service cloud.firestore {
           )
         );
 
-        allow delete: if isOwner(uid);
+        allow delete: if isSecondaryOwner(uid);
       }
     }
 
     match /group_leaderboard/{groupId} {
-      allow read: if isAuthenticated();
+      allow read: if isSecondarySessionAuth();
 
-      allow create, update: if isAuthenticated() && isValidGroupLeaderboardEntry(request.resource.data, groupId) && (
+      allow create, update: if isSecondarySessionAuth() && isValidGroupLeaderboardEntry(request.resource.data, groupId) && (
         (
           resource == null &&
           request.resource.data.farmXp <= 100 &&
@@ -2854,7 +2902,7 @@ service cloud.firestore {
 
       allow read: if true;
 
-      allow create: if isSuperAdmin() || (isAuthenticated() && isValidGlobalDropCreate(request.resource.data));
+      allow create: if isSuperAdmin() || (isSecondarySessionAuth() && isValidGlobalDropCreate(request.resource.data));
 
       allow update: if isSuperAdmin() || (isAuthenticated() && resource != null && (
         (
@@ -3015,7 +3063,14 @@ service cloud.firestore {
     // 22c. USERS & STATUSES (Fallback / Secondary Profile & Status Support)
     // ===============================================================
     match /users/{uid} {
-      allow read: if isAuthenticated();
+      allow get: if isAuthenticated() || isSuperAdmin();
+      allow list: if (
+        isAuthenticated() &&
+        request.query.limit is int &&
+        request.query.limit > 0 &&
+        request.query.limit <= 300 &&
+        (request.query.offset == null || request.query.offset == 0)
+      ) || isSuperAdmin();
       allow create: if isOwner(uid) &&
                        isValidUserCreate(request.resource.data) &&
                        (

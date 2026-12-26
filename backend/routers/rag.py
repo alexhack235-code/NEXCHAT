@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import uuid
 import logging
 from typing import List, Dict, Any, Optional
@@ -34,13 +36,17 @@ def load_local_store() -> List[Dict[str, Any]]:
 def save_local_store(docs: List[Dict[str, Any]]):
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
-        with open(STORE_FILE, "w", encoding="utf-8") as f:
+        tmp_file = STORE_FILE + ".tmp"
+        with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(docs, f, ensure_ascii=False)
+        os.replace(tmp_file, STORE_FILE)
     except Exception as e:
         logger.warning(f"Failed to persist knowledge store: {e}")
 
 # Fast Persistent Local Document Store
-_IN_MEMORY_DOCS: List[Dict[str, Any]] = load_local_store()
+MAX_IN_MEMORY_DOCS = 5000
+_DOCS_LOCK = threading.Lock()
+_IN_MEMORY_DOCS: List[Dict[str, Any]] = load_local_store()[-MAX_IN_MEMORY_DOCS:]
 
 class IngestRequest(BaseModel):
     document: str = Field(..., description="Document text to ingest")
@@ -75,6 +81,7 @@ async def ingest_document(req: IngestRequest):
 
         # 3. Store in Supabase or In-Memory Store
         stored_ids = []
+        new_docs = []
         for i, (chunk, emb) in enumerate(zip(raw_chunks, embeddings)):
             chunk_id = str(uuid.uuid4())
             metadata = {
@@ -85,16 +92,23 @@ async def ingest_document(req: IngestRequest):
             }
             if supabase is not None:
                 try:
-                    upsert_embedding("documents", chunk_id, emb, metadata)
+                    await asyncio.to_thread(upsert_embedding, "documents", chunk_id, emb, metadata)
                 except Exception as e:
                     logger.warning(f"Supabase upsert failed ({e}), storing in in-memory index")
-                    _IN_MEMORY_DOCS.append({"id": chunk_id, "text": chunk["text"], "embedding": emb, "metadata": metadata})
+                    new_docs.append({"id": chunk_id, "text": chunk["text"], "embedding": emb, "metadata": metadata})
             else:
-                _IN_MEMORY_DOCS.append({"id": chunk_id, "text": chunk["text"], "embedding": emb, "metadata": metadata})
+                new_docs.append({"id": chunk_id, "text": chunk["text"], "embedding": emb, "metadata": metadata})
 
             stored_ids.append(chunk_id)
 
-        save_local_store(_IN_MEMORY_DOCS)
+        with _DOCS_LOCK:
+            if new_docs:
+                _IN_MEMORY_DOCS.extend(new_docs)
+                if len(_IN_MEMORY_DOCS) > MAX_IN_MEMORY_DOCS:
+                    del _IN_MEMORY_DOCS[:len(_IN_MEMORY_DOCS) - MAX_IN_MEMORY_DOCS]
+            docs_snapshot = list(_IN_MEMORY_DOCS)
+
+        await asyncio.to_thread(save_local_store, docs_snapshot)
 
         return {
             "status": "success",
@@ -131,7 +145,9 @@ async def query_rag(req: QueryRequest):
                     candidate_embeddings.append(row.get("embedding", []))
             except Exception as e:
                 logger.warning(f"Supabase query failed ({e}), falling back to in-memory store")
-                for doc in _IN_MEMORY_DOCS:
+                with _DOCS_LOCK:
+                    docs_snapshot = list(_IN_MEMORY_DOCS)
+                for doc in docs_snapshot:
                     txt = doc.get("text") or doc.get("content") or ""
                     if not txt:
                         continue
@@ -141,7 +157,9 @@ async def query_rag(req: QueryRequest):
                     candidate_texts.append(txt)
                     candidate_embeddings.append(emb)
         else:
-            for doc in _IN_MEMORY_DOCS:
+            with _DOCS_LOCK:
+                docs_snapshot = list(_IN_MEMORY_DOCS)
+            for doc in docs_snapshot:
                 txt = doc.get("text") or doc.get("content") or ""
                 if not txt:
                     continue

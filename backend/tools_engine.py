@@ -109,22 +109,57 @@ def safe_eval_math(expr: str) -> float:
     tree = ast.parse(clean_expr, mode="eval")
     return _eval(tree.body)
 
+def _validate_sympy_ast(expr: str) -> None:
+    """Ensure expression only contains safe mathematical AST nodes before symbolic parsing."""
+    tree = ast.parse(expr, mode="eval")
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Expression, ast.BinOp, ast.UnaryOp)):
+            continue
+        if isinstance(node, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.USub, ast.UAdd)):
+            continue
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (int, float)):
+                continue
+            raise ValueError(f"Unsupported constant in symbolic expression: {type(node.value).__name__}")
+        if isinstance(node, ast.Name):
+            if node.id.startswith("_"):
+                raise ValueError(f"Disallowed identifier: {node.id}")
+            continue
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and not node.func.id.startswith("_") and not node.keywords:
+                continue
+            raise ValueError("Unsupported function call in symbolic expression")
+        raise ValueError(f"Unsupported symbolic syntax: {type(node).__name__}")
+
+
+def _safe_sympy_parse(expr: str):
+    clean = expr.strip().replace("^", "**")
+    _validate_sympy_ast(clean)
+    return sympify(clean)
+
+
+def resolve_workspace_path(raw_path: str, base_dir: Optional[str] = None) -> str:
+    """Resolve raw_path strictly within base_dir (defaults to project root) using os.path.commonpath."""
+    if not raw_path or not isinstance(raw_path, str):
+        raise ValueError("Path must be a non-empty string")
+    root_dir = os.path.realpath(base_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    candidate = raw_path.strip()
+    if os.path.isabs(candidate):
+        target = os.path.realpath(candidate)
+    else:
+        target = os.path.realpath(os.path.join(root_dir, candidate))
+    if os.path.commonpath([root_dir, target]) != root_dir:
+        raise ValueError("Path escapes workspace root")
+    return target
+
+
 def tool_calculate(expression: str) -> Dict[str, Any]:
     """Calculate exact arithmetic or numeric expression."""
     clean_expr = expression.strip()
-    # Try AST-based safe eval first
     try:
         res = safe_eval_math(clean_expr)
         return {"success": True, "result": res, "expression": clean_expr}
     except Exception as ast_err:
-        # If AST fails and SymPy is available, try SymPy numeric eval
-        if HAS_SYMPY:
-            try:
-                sym_expr = sympify(clean_expr.replace("^", "**"))
-                num_val = float(sym_expr.evalf())
-                return {"success": True, "result": num_val, "symbolic": str(sym_expr), "expression": clean_expr}
-            except Exception as se:
-                return {"success": False, "error": f"{ast_err}; SymPy: {se}", "expression": clean_expr}
         return {"success": False, "error": str(ast_err), "expression": clean_expr}
 
 def tool_solve_equation(equation: str, variable: str = "x") -> Dict[str, Any]:
@@ -133,15 +168,20 @@ def tool_solve_equation(equation: str, variable: str = "x") -> Dict[str, Any]:
         return {"success": False, "error": "SymPy is required for symbolic equation solving"}
     try:
         clean_eq = equation.strip().replace("^", "**")
-        var = symbols(variable.strip() or "x")
+        var_name = (variable.strip() or "x")
+        if not var_name.isidentifier() or var_name.startswith("_"):
+            return {"success": False, "error": "Invalid variable name", "equation": equation}
+        var = symbols(var_name)
         if "=" in clean_eq:
             parts = clean_eq.split("=")
-            lhs = sympify(parts[0].strip())
-            rhs = sympify(parts[1].strip())
+            if len(parts) != 2:
+                return {"success": False, "error": "Equation must contain exactly one '='", "equation": equation}
+            lhs = _safe_sympy_parse(parts[0])
+            rhs = _safe_sympy_parse(parts[1])
             eq_obj = Eq(lhs, rhs)
             solutions = solve(eq_obj, var)
         else:
-            expr = sympify(clean_eq)
+            expr = _safe_sympy_parse(clean_eq)
             solutions = solve(expr, var)
 
         sol_strs = [str(s) for s in solutions]
@@ -168,9 +208,11 @@ def tool_calculus(operation: str, expression: str, variable: str = "x", lower_li
     if not HAS_SYMPY:
         return {"success": False, "error": "SymPy is required for calculus"}
     try:
-        clean_expr = expression.strip().replace("^", "**")
-        var = symbols(variable.strip() or "x")
-        expr_obj = sympify(clean_expr)
+        var_name = (variable.strip() or "x")
+        if not var_name.isidentifier() or var_name.startswith("_"):
+            return {"success": False, "error": "Invalid variable name", "expression": expression}
+        var = symbols(var_name)
+        expr_obj = _safe_sympy_parse(expression)
         op = operation.lower().strip()
 
         if op in ("diff", "derivative", "differentiate"):
@@ -186,8 +228,8 @@ def tool_calculus(operation: str, expression: str, variable: str = "x", lower_li
             }
         elif op in ("integrate", "integral", "antiderivative"):
             if lower_limit is not None and upper_limit is not None:
-                a = sympify(lower_limit)
-                b = sympify(upper_limit)
+                a = _safe_sympy_parse(str(lower_limit))
+                b = _safe_sympy_parse(str(upper_limit))
                 result_obj = integrate(expr_obj, (var, a, b))
                 return {
                     "success": True,
@@ -208,7 +250,7 @@ def tool_calculus(operation: str, expression: str, variable: str = "x", lower_li
                     "latex": sympy.latex(result_obj)
                 }
         elif op in ("limit", "lim"):
-            point = sympify(lower_limit) if lower_limit is not None else 0
+            point = _safe_sympy_parse(str(lower_limit)) if lower_limit is not None else 0
             result_obj = limit(expr_obj, var, point)
             return {
                 "success": True,
@@ -237,7 +279,7 @@ def tool_simplify_expression(expression: str, mode: str = "simplify") -> Dict[st
     if not HAS_SYMPY:
         return {"success": False, "error": "SymPy is required for expression simplification"}
     try:
-        expr = sympify(expression.strip().replace("^", "**"))
+        expr = _safe_sympy_parse(expression)
         mode = mode.lower().strip()
         if mode == "expand":
             res = expand(expr)
@@ -437,7 +479,14 @@ def tool_compile_and_verify(code: str, language: str = "python", file_path: Opti
 def tool_symbol_search(query: str, root_dir: Optional[str] = None, max_results: int = 25) -> Dict[str, Any]:
     """Fast symbol search across project workspace for class, def, function, interface, type, struct."""
     import re
-    search_dir = root_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    project_root = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if root_dir:
+        try:
+            search_dir = resolve_workspace_path(root_dir, base_dir=project_root)
+        except ValueError as err:
+            return {"success": False, "error": str(err), "total_found": 0, "symbols": []}
+    else:
+        search_dir = project_root
     results = []
     pattern = re.compile(rf"\b(class|def|async\s+def|interface|type|struct|enum|fn)\s+([A-Za-z0-9_]*{re.escape(query)}[A-Za-z0-9_]*)", re.IGNORECASE)
     
@@ -504,8 +553,14 @@ def tool_patch_file(file_path: str, target_chunk: str, replacement_chunk: str) -
 
 def tool_run_tests(test_target: Optional[str] = None) -> Dict[str, Any]:
     """Runs test suite and returns parsed results."""
-    target = test_target or "backend/tests"
-    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root_dir = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    raw_target = (test_target or "backend/tests").strip()
+    if raw_target.startswith("-"):
+        return {"success": False, "error": "Invalid test target"}
+    try:
+        target = resolve_workspace_path(raw_target, base_dir=root_dir)
+    except ValueError as err:
+        return {"success": False, "error": str(err)}
     venv_py = os.path.join(root_dir, ".venv", "Scripts", "python.exe")
     cmd = [venv_py if os.path.exists(venv_py) else sys.executable, "-m", "pytest", target, "-q"]
 
@@ -558,8 +613,11 @@ def tool_project_memory(action: str, key: Optional[str] = None, value: Optional[
 
 def tool_ast_map(file_path: str) -> Dict[str, Any]:
     """Generates a structured AST outline of a file without reading all content."""
-    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    full_path = file_path if os.path.isabs(file_path) else os.path.join(root_dir, file_path)
+    root_dir = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        full_path = resolve_workspace_path(file_path, base_dir=root_dir)
+    except ValueError as err:
+        return {"success": False, "error": str(err)}
     if not os.path.exists(full_path):
         return {"success": False, "error": f"File '{file_path}' does not exist"}
 

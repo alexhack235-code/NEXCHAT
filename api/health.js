@@ -1,5 +1,6 @@
 import { checkHealth } from '../lib/translator.js';
 import { applySecurityHeaders, handleCors, getClientIp, authenticateRequest } from './_security.js';
+import { verifyReelsAdmin } from './reels.js';
 import handleRegisterGuardRequest from './_register-guard.js';
 import { createRequire } from 'module';
 
@@ -37,10 +38,14 @@ export default async function handler(req, res) {
 
     const isLocal = rawIp === '::1' || rawIp === '127.0.0.1' || rawIp === '::ffff:127.0.0.1' || rawIp.startsWith('192.168.') || rawIp.startsWith('10.');
 
-    const detectedCountryCode = (req.headers['x-vercel-ip-country'] || (isLocal ? 'NG' : 'US')).toUpperCase();
-    const city = req.headers['x-vercel-ip-city'] || (detectedCountryCode === 'NG' ? 'Lagos' : 'New York');
-    const region = req.headers['x-vercel-ip-country-region'] || (detectedCountryCode === 'NG' ? 'Lagos State' : 'New York');
-    const timezone = req.headers['x-vercel-ip-timezone'] || (detectedCountryCode === 'NG' ? 'Africa/Lagos' : 'America/New_York');
+    const vercelCountry = req.headers['x-vercel-ip-country'];
+    const hasEdgeCountry = Boolean(vercelCountry && String(vercelCountry).trim());
+    const detectedCountryCode = hasEdgeCountry
+      ? String(vercelCountry).trim().toUpperCase()
+      : (isLocal ? 'LOCAL' : 'US');
+    const city = req.headers['x-vercel-ip-city'] || (isLocal && !hasEdgeCountry ? 'Localhost' : (detectedCountryCode === 'NG' ? 'Lagos' : 'New York'));
+    const region = req.headers['x-vercel-ip-country-region'] || (isLocal && !hasEdgeCountry ? 'Local Loopback' : (detectedCountryCode === 'NG' ? 'Lagos State' : 'New York'));
+    const timezone = req.headers['x-vercel-ip-timezone'] || (isLocal && !hasEdgeCountry ? 'UTC' : (detectedCountryCode === 'NG' ? 'Africa/Lagos' : 'America/New_York'));
 
     const countryNames = {
       'NG': 'Nigeria', 'US': 'United States', 'GB': 'United Kingdom',
@@ -63,19 +68,21 @@ export default async function handler(req, res) {
       'AU': { id: 'oc-south-sydney-10', name: 'OC-South (Sydney Edge 10)', region: 'Oceania', latency: 15 }
     };
 
-    const cdnNode = cdnMap[detectedCountryCode] || cdnMap['US'];
+    const cdnNode = (isLocal && !hasEdgeCountry)
+      ? { id: 'local-loopback', name: 'Local Loopback', region: 'Local Network', latency: 1 }
+      : (cdnMap[detectedCountryCode] || cdnMap['US']);
 
     return res.status(200).json({
-      ip: isLocal ? '102.89.33.142' : rawIp,
+      ip: rawIp,
       isLocalhost: isLocal,
-      country: countryNames[detectedCountryCode] || 'United States',
+      country: (isLocal && !hasEdgeCountry) ? 'Local Loopback' : (countryNames[detectedCountryCode] || 'United States'),
       countryCode: detectedCountryCode,
       flag: `[${detectedCountryCode}]`,
       city: city,
       region: region,
       timezone: timezone,
-      isp: 'Broadband Fiber Network (Edge Mesh Gateway)',
-      asn: 'AS37148 (Edge Provider)',
+      isp: (isLocal && !hasEdgeCountry) ? 'Local Loopback Interface' : 'Broadband Fiber Network (Edge Mesh Gateway)',
+      asn: (isLocal && !hasEdgeCountry) ? 'LOCAL' : 'AS37148 (Edge Provider)',
       isDatacenter: false,
       vpnRiskScore: 0,
       cdnNode: cdnNode,
@@ -95,26 +102,32 @@ export default async function handler(req, res) {
     });
   }
 
-  // 3. Email Alert & Dispatcher Gateway Health (auth-gated)
+  // 3. Email Alert & Dispatcher Gateway Health (auth-gated; sender addresses admin-only)
   if (isEmail) {
-    const { authenticated } = await authenticateRequest(req);
+    const { authenticated, hasValidSecret } = await authenticateRequest(req);
     if (!authenticated) {
       return res.status(401).json({ error: 'Unauthorized', code: 'AUTH_REQUIRED' });
     }
+    const adminUser = hasValidSecret ? { uid: 'internal' } : await verifyReelsAdmin(req);
     const summary = getEmailerHealthSummary();
-    return res.status(200).json({
+    const configuredSenderCount = [summary.primarySender, summary.nexchatLabSender].filter(Boolean).length;
+    const responsePayload = {
       configured: summary.configured,
       dualSendersReady: summary.dualSendersReady,
       serviceReady: summary.configured,
+      configuredSenderCount,
       provider: 'gmail_smtp',
-      user: summary.primarySender,
-      primarySender: summary.primarySender,
-      nexchatLabSender: summary.nexchatLabSender,
       resendConfigured: summary.resendConfigured,
       server: summary.server,
       senderName: 'NEXCHAT Sentinel & Official Gateway',
       timestamp: Date.now()
-    });
+    };
+    if (adminUser) {
+      responsePayload.user = summary.primarySender;
+      responsePayload.primarySender = summary.primarySender;
+      responsePayload.nexchatLabSender = summary.nexchatLabSender;
+    }
+    return res.status(200).json(responsePayload);
   }
 
   // 4. Core System & AI Cluster Health Check

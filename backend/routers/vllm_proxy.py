@@ -1,3 +1,4 @@
+import os
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import httpx
@@ -9,12 +10,12 @@ class VLLMRequest(BaseModel):
     prompt: str
     max_tokens: int = 256
 
-VLLM_URL = "http://127.0.0.1:8001/v1/completions"
+VLLM_URL = os.getenv("VLLM_URL", "http://127.0.0.1:8000/v1/completions")
 
 
 @router.post("/local_chat")
 async def local_chat(req: VLLMRequest):
-    payload = {"model": req.model, "input": req.prompt, "max_tokens": req.max_tokens}
+    payload = {"model": req.model, "prompt": req.prompt, "max_tokens": req.max_tokens}
     try:
         async with httpx.AsyncClient(timeout=120) as client:
             r = await client.post(VLLM_URL, json=payload)

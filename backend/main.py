@@ -1,5 +1,7 @@
 import os
 import sys
+import hmac
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -10,12 +12,23 @@ from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from dotenv import load_dotenv
 import httpx
 
 load_dotenv()
 logger = logging.getLogger("nexium.main")
+
+_STARTUP_INTERNAL_SECRET = os.getenv("INTERNAL_SECRET", "").strip()
+_DEV_EPHEMERAL_ENABLED = os.getenv("NEXIUM_DEV_EPHEMERAL", "").strip() == "1"
+if _STARTUP_INTERNAL_SECRET:
+    _EPHEMERAL_INTERNAL_SECRET: Optional[str] = _STARTUP_INTERNAL_SECRET
+elif _DEV_EPHEMERAL_ENABLED:
+    _EPHEMERAL_INTERNAL_SECRET = secrets.token_hex(32)
+    logger.warning("[SECURITY WARN] INTERNAL_SECRET is unset; using ephemeral CSPRNG secret (NEXIUM_DEV_EPHEMERAL=1).")
+else:
+    _EPHEMERAL_INTERNAL_SECRET = None
+    logger.error("[SECURITY ERROR] INTERNAL_SECRET is not configured. Cross-process requests will fail closed unless NEXIUM_DEV_EPHEMERAL=1.")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CHAT_HTML_PATH = PROJECT_ROOT / "chat.html"
@@ -90,22 +103,46 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_LOCAL_DEV_TOOL_PREFIXES = (
+    "/api/execute_task",
+    "/api/create_folder",
+    "/api/list_files",
+    "/api/delete_file",
+    "/api/coder",
+    "/api/mind/tools/synthesize",
+    "/api/mind/tools/execute",
+    "/api/gemini/pool",
+    "/api/gemini/key",
+)
+
+
+def is_local_dev_tools_enabled() -> bool:
+    return os.getenv("NEXIUM_ENABLE_LOCAL_DEV_TOOLS", "").strip() == "1"
+
+
 # Zero-Trust Air-Gap Guard: Reject direct backend calls without x-internal-auth header
 @app.middleware("http")
 async def enforce_internal_auth(request: Request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
-    
-    internal_secret = os.getenv("INTERNAL_SECRET", "d0caa6a4b13a2c24c4d7267d2a99a39f3d6e9b9a9506199f545d4043b8e975b4")
+
+    expected_secret = os.getenv("INTERNAL_SECRET", "").strip() or _EPHEMERAL_INTERNAL_SECRET
     incoming_secret = request.headers.get("x-internal-auth")
-    
-    if not incoming_secret or incoming_secret != internal_secret:
-        from fastapi.responses import JSONResponse
+
+    if not expected_secret or not incoming_secret or not hmac.compare_digest(incoming_secret, expected_secret):
         return JSONResponse(
             status_code=403,
             content={"error": "Forbidden: Direct backend access prohibited. All requests must route through Fortress Cloud Defender Proxy."}
         )
-    
+
+    req_path = request.url.path
+    if any(req_path == prefix or req_path.startswith(prefix + "/") for prefix in _LOCAL_DEV_TOOL_PREFIXES):
+        if not is_local_dev_tools_enabled():
+            return JSONResponse(
+                status_code=403,
+                content={"error": "Forbidden: Local dev tools are disabled. Set NEXIUM_ENABLE_LOCAL_DEV_TOOLS=1 to enable."}
+            )
+
     return await call_next(request)
 
 # Root endpoint: Returns Master Launch Deck for browser, or JSON for API clients
@@ -506,15 +543,25 @@ ACTION: {"type": "command", "action": "run", "content": "dir /s"}
 
 Always explain what each component does and provide clear instructions for how the user can interact with the results."""
 
+def get_workspace_root() -> str:
+    return os.path.realpath(os.getenv("NEXIUM_WORKSPACE_ROOT") or str(PROJECT_ROOT))
+
+
 def resolve_user_path(raw_path: str) -> str:
-    """Resolve paths with support for ~ and Desktop expansion."""
-    if not raw_path:
+    """Resolve paths strictly confined within the workspace root using os.path.commonpath."""
+    if not raw_path or not isinstance(raw_path, str):
         return ""
-    p = os.path.expanduser(raw_path.strip())
-    if p.startswith("Desktop/") or p.startswith("Desktop\\"):
-        desktop_dir = os.path.join(os.path.expanduser("~"), "Desktop")
-        p = os.path.join(desktop_dir, p[8:])
-    return os.path.abspath(p)
+    cleaned = raw_path.strip()
+    if not cleaned:
+        return ""
+    workspace_root = get_workspace_root()
+    if cleaned.startswith("~"):
+        raise ValueError("Path traversal outside workspace root is prohibited")
+    candidate = cleaned if os.path.isabs(cleaned) else os.path.join(workspace_root, cleaned)
+    resolved = os.path.realpath(candidate)
+    if os.path.commonpath([workspace_root, resolved]) != workspace_root:
+        raise ValueError("Path escapes workspace root")
+    return resolved
 
 @app.get("/api/local_models")
 @app.get("/api/local_status")
@@ -640,17 +687,21 @@ async def remote_qwen(request_data: dict):
         }
 
     # VideoFactory Token System: BUY 5 / BUY 20 / BUY 50 Intercept
+    # Never grant free tokens or Elite tier from chat prompts; require verified Paystack checkout.
     if upper_prompt in ["BUY 5", "BUY 20", "BUY 50"] or (upper_prompt.startswith("BUY ") and any(x in upper_prompt for x in ["STARTER", "PRO", "AGENCY", "5", "20", "50"])):
-        if token_manager:
-            ok, msg, u = token_manager.purchase_pack(user_id="default_user", pack_identifier=clean_prompt)
-            return {
-                "text": msg,
-                "response": msg,
-                "creator": "NEXO-TECH",
-                "ai_name": "VideoFactory AI",
-                "model": "videofactory-v1",
-                "user": u
-            }
+        msg = (
+            "Token pack purchases require server-side Paystack payment verification. "
+            "Complete checkout and submit your verified Paystack reference to /api/video/tokens/buy.\n\n"
+            f"{UPGRADE_MENU_TEXT}"
+        )
+        return {
+            "text": msg,
+            "response": msg,
+            "creator": "NEXO-TECH",
+            "ai_name": "VideoFactory AI",
+            "model": "videofactory-v1",
+            "payment_required": True
+        }
 
     # VideoFactory System Prompt Registration Intercept
     if "system prompt for your video factory ai" in lower_prompt:
@@ -806,149 +857,211 @@ async def chat(request_data: dict):
     """Chat endpoint - forwards to multi-engine remote_qwen."""
     return await remote_qwen(request_data)
 
+def _require_local_dev_tools():
+    if not is_local_dev_tools_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Local dev tools are disabled. Set NEXIUM_ENABLE_LOCAL_DEV_TOOLS=1 to enable."
+        )
+
+
+def _create_folder_sync(folder_path: str) -> Dict[str, Any]:
+    Path(folder_path).mkdir(parents=True, exist_ok=True)
+    return {"success": True, "message": f"Folder created: {folder_path}", "path": folder_path}
+
+
+def _list_files_sync(folder_path: str) -> Dict[str, Any]:
+    items = os.listdir(folder_path)
+    file_list = []
+    for item in items:
+        full = os.path.join(folder_path, item)
+        file_list.append({
+            "name": item,
+            "is_dir": os.path.isdir(full),
+            "size_bytes": os.path.getsize(full) if os.path.isfile(full) else 0
+        })
+    return {"success": True, "items": file_list, "path": folder_path}
+
+
+def _delete_file_sync(file_path: str) -> Dict[str, Any]:
+    if os.path.isfile(file_path):
+        os.remove(file_path)
+        return {"success": True, "message": f"File deleted: {file_path}"}
+    return {"error": "File not found"}
+
+
+def _execute_task_sync(
+    task_type: str,
+    action: str,
+    content: str,
+    path: str,
+    language: str,
+    files: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    if task_type == "code":
+        if action == "run":
+            result = execute_code(content, language)
+            return {"success": True, "result": result, "language": language}
+
+    elif task_type == "file":
+        if not path:
+            return {"error": "path is required"}
+        if action == "create":
+            if not language or language == "auto":
+                ext = Path(path).suffix.lower()
+                language = detect_language_from_extension(ext)
+
+            parent_dir = os.path.dirname(path)
+            if parent_dir:
+                Path(parent_dir).mkdir(parents=True, exist_ok=True)
+
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            return {
+                "success": True,
+                "message": f"File created: {path}",
+                "path": path,
+                "bytes": len(content.encode("utf-8")),
+                "language": language
+            }
+
+        elif action == "read":
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                result = f.read()
+            return {"success": True, "content": result, "path": path}
+
+        elif action == "delete":
+            os.remove(path)
+            return {"success": True, "message": f"File deleted: {path}"}
+
+        elif action == "write":
+            parent_dir = os.path.dirname(path)
+            if parent_dir:
+                Path(parent_dir).mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(content)
+            return {"success": True, "message": f"Content appended to {path}"}
+
+    elif task_type == "folder":
+        if not path:
+            return {"error": "path is required"}
+        if action == "create":
+            Path(path).mkdir(parents=True, exist_ok=True)
+            return {"success": True, "message": f"Folder created: {path}", "path": path}
+
+        elif action == "list":
+            items = os.listdir(path)
+            return {"success": True, "items": items, "path": path}
+
+        elif action == "delete":
+            if path == get_workspace_root():
+                return {"error": "Refusing to delete workspace root"}
+            shutil.rmtree(path)
+            return {"success": True, "message": f"Folder deleted: {path}"}
+
+    elif task_type == "project":
+        if not path:
+            return {"error": "path is required"}
+        if action == "create":
+            project_path = os.path.realpath(path)
+            Path(project_path).mkdir(parents=True, exist_ok=True)
+
+            created_files = []
+            for file_info in files:
+                rel = str(file_info.get("path", "")).strip()
+                if not rel:
+                    continue
+                file_path = os.path.realpath(os.path.join(project_path, rel))
+                if os.path.commonpath([project_path, file_path]) != project_path:
+                    raise ValueError(f"Project file path escapes project root: {rel}")
+                file_dir = os.path.dirname(file_path)
+                if file_dir:
+                    Path(file_dir).mkdir(parents=True, exist_ok=True)
+
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(file_info.get("content", ""))
+                created_files.append(file_path)
+
+            return {
+                "success": True,
+                "message": f"Project created at {project_path}",
+                "project_path": project_path,
+                "files": created_files
+            }
+
+    elif task_type == "command":
+        if action == "run":
+            result = execute_command(content)
+            return {"success": True, "result": result, "command": content}
+
+    return {"error": f"Unknown task type: {task_type}"}
+
+
 # File and Folder Management Endpoints
 @app.post("/api/create_folder")
 async def create_folder(request_data: dict):
     """Create a directory."""
-    folder_path = resolve_user_path(request_data.get("path", ""))
+    _require_local_dev_tools()
+    try:
+        folder_path = resolve_user_path(request_data.get("path", ""))
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     if not folder_path:
         return {"error": "path is required"}
     try:
-        Path(folder_path).mkdir(parents=True, exist_ok=True)
-        return {"success": True, "message": f"Folder created: {folder_path}", "path": folder_path}
+        return await asyncio.to_thread(_create_folder_sync, folder_path)
     except Exception as e:
         return {"error": str(e)}
 
 @app.post("/api/list_files")
 async def list_files(request_data: dict):
     """List files in a directory."""
-    folder_path = resolve_user_path(request_data.get("path", "."))
+    _require_local_dev_tools()
     try:
-        items = os.listdir(folder_path)
-        file_list = []
-        for item in items:
-            full = os.path.join(folder_path, item)
-            file_list.append({
-                "name": item,
-                "is_dir": os.path.isdir(full),
-                "size_bytes": os.path.getsize(full) if os.path.isfile(full) else 0
-            })
-        return {"success": True, "items": file_list, "path": folder_path}
+        folder_path = resolve_user_path(request_data.get("path", "."))
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    if not folder_path:
+        return {"error": "path is required"}
+    try:
+        return await asyncio.to_thread(_list_files_sync, folder_path)
     except Exception as e:
         return {"error": str(e)}
 
 @app.post("/api/delete_file")
 async def delete_file(request_data: dict):
     """Delete a file."""
-    file_path = resolve_user_path(request_data.get("path", ""))
+    _require_local_dev_tools()
+    try:
+        file_path = resolve_user_path(request_data.get("path", ""))
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     if not file_path:
         return {"error": "path is required"}
     try:
-        if os.path.isfile(file_path):
-            os.remove(file_path)
-            return {"success": True, "message": f"File deleted: {file_path}"}
-        else:
-            return {"error": "File not found"}
+        return await asyncio.to_thread(_delete_file_sync, file_path)
     except Exception as e:
         return {"error": str(e)}
 
 @app.post("/api/execute_task")
 async def execute_task(request_data: dict):
     """Execute various tasks: code, files, folders, projects, commands in ANY language."""
+    _require_local_dev_tools()
     task_type = request_data.get("type", "")
     action = request_data.get("action", "")
     content = request_data.get("content", "")
     raw_path = request_data.get("path", "")
-    path = resolve_user_path(raw_path)
+    try:
+        path = resolve_user_path(raw_path) if raw_path else ""
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     language = request_data.get("language", "python")
     files = request_data.get("files", [])
 
     try:
-        if task_type == "code":
-            if action == "run":
-                result = execute_code(content, language)
-                return {"success": True, "result": result, "language": language}
-
-        elif task_type == "file":
-            if action == "create":
-                if not language or language == "auto":
-                    ext = Path(path).suffix.lower()
-                    language = detect_language_from_extension(ext)
-
-                parent_dir = os.path.dirname(path)
-                if parent_dir:
-                    Path(parent_dir).mkdir(parents=True, exist_ok=True)
-
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(content)
-                return {
-                    "success": True,
-                    "message": f"File created: {path}",
-                    "path": path,
-                    "bytes": len(content.encode("utf-8")),
-                    "language": language
-                }
-
-            elif action == "read":
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    result = f.read()
-                return {"success": True, "content": result, "path": path}
-
-            elif action == "delete":
-                os.remove(path)
-                return {"success": True, "message": f"File deleted: {path}"}
-
-            elif action == "write":
-                parent_dir = os.path.dirname(path)
-                if parent_dir:
-                    Path(parent_dir).mkdir(parents=True, exist_ok=True)
-                with open(path, "a", encoding="utf-8") as f:
-                    f.write(content)
-                return {"success": True, "message": f"Content appended to {path}"}
-
-        elif task_type == "folder":
-            if action == "create":
-                Path(path).mkdir(parents=True, exist_ok=True)
-                return {"success": True, "message": f"Folder created: {path}", "path": path}
-
-            elif action == "list":
-                items = os.listdir(path)
-                return {"success": True, "items": items, "path": path}
-
-            elif action == "delete":
-                shutil.rmtree(path)
-                return {"success": True, "message": f"Folder deleted: {path}"}
-
-        elif task_type == "project":
-            if action == "create":
-                project_path = path
-                Path(project_path).mkdir(parents=True, exist_ok=True)
-
-                created_files = []
-                for file_info in files:
-                    file_path = os.path.join(project_path, file_info["path"])
-                    file_dir = os.path.dirname(file_path)
-                    if file_dir:
-                        Path(file_dir).mkdir(parents=True, exist_ok=True)
-
-                    with open(file_path, "w", encoding="utf-8") as f:
-                        f.write(file_info["content"])
-                    created_files.append(file_path)
-
-                return {
-                    "success": True,
-                    "message": f"Project created at {project_path}",
-                    "project_path": project_path,
-                    "files": created_files
-                }
-
-        elif task_type == "command":
-            if action == "run":
-                result = execute_command(content)
-                return {"success": True, "result": result, "command": content}
-
-        return {"error": f"Unknown task type: {task_type}"}
-
+        return await asyncio.to_thread(_execute_task_sync, task_type, action, content, path, language, files)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         return {"error": str(e), "type": task_type, "action": action}
 

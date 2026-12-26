@@ -220,6 +220,40 @@ JSON ONLY:"""
                     pass
             return False
 
+    def _write_bytes_sync(self, path: str, data: bytes):
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def _write_text_sync(self, path: str, text: str):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def _run_native_sapi_tts(self, script: str, temp_wav: str, audio_path: str) -> bool:
+        safe_script = script.replace("'", "''").replace('"', '""').replace("\n", " ")
+        ps_cmd = f"""
+Add-Type -AssemblyName System.Speech
+$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Male)
+$synth.Rate = 0
+$synth.SetOutputToWaveFile('{temp_wav}')
+$synth.Speak('{safe_script}')
+$synth.Dispose()
+"""
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=25)
+        if os.path.exists(temp_wav) and os.path.getsize(temp_wav) > 1000:
+            self._master_audio_track(temp_wav, audio_path)
+            if os.path.exists(temp_wav):
+                os.remove(temp_wav)
+            return True
+        return False
+
+    def _run_silent_audio_fallback(self, audio_path: str):
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "10", "-q:a", "9", "-acodec", "libmp3lame", audio_path],
+            capture_output=True,
+            timeout=20,
+        )
+
     async def step2_generate_voice(self, script: str, job_id: str, elevenlabs_key: Optional[str] = None) -> Dict[str, Any]:
         """
         STEP 2 - VOICE:
@@ -258,11 +292,10 @@ JSON ONLY:"""
                     resp = await client.post(url, headers=headers, json=payload)
                     if resp.status_code == 200:
                         raw_temp = os.path.join(self.output_dir, f"raw_el_{job_id}.mp3")
-                        with open(raw_temp, "wb") as f:
-                            f.write(resp.content)
-                        self._master_audio_track(raw_temp, audio_path)
+                        await asyncio.to_thread(self._write_bytes_sync, raw_temp, resp.content)
+                        await asyncio.to_thread(self._master_audio_track, raw_temp, audio_path)
                         try:
-                            os.remove(raw_temp)
+                            await asyncio.to_thread(os.remove, raw_temp)
                         except Exception:
                             pass
                         logger.info(f"[VideoFactory] ElevenLabs voiceover mastered & saved: {audio_path}")
@@ -287,9 +320,9 @@ JSON ONLY:"""
             await comm.save(raw_neural)
 
             if os.path.exists(raw_neural) and os.path.getsize(raw_neural) > 1000:
-                mastered = self._master_audio_track(raw_neural, audio_path)
+                mastered = await asyncio.to_thread(self._master_audio_track, raw_neural, audio_path)
                 try:
-                    os.remove(raw_neural)
+                    await asyncio.to_thread(os.remove, raw_neural)
                 except Exception:
                     pass
                 if mastered:
@@ -306,22 +339,9 @@ JSON ONLY:"""
         # 3. Native SAPI Synth Fallback
         logger.info("[VideoFactory] Activating native sovereign TTS synthesizer fallback...")
         temp_wav = os.path.join(self.output_dir, f"temp_{job_id}.wav")
-        safe_script = script.replace("'", "''").replace('"', '""').replace("\n", " ")
-        ps_cmd = f"""
-Add-Type -AssemblyName System.Speech
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Male)
-$synth.Rate = 0
-$synth.SetOutputToWaveFile('{temp_wav}')
-$synth.Speak('{safe_script}')
-$synth.Dispose()
-"""
         try:
-            p = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=25)
-            if os.path.exists(temp_wav) and os.path.getsize(temp_wav) > 1000:
-                self._master_audio_track(temp_wav, audio_path)
-                if os.path.exists(temp_wav):
-                    os.remove(temp_wav)
+            sapi_ok = await asyncio.to_thread(self._run_native_sapi_tts, script, temp_wav, audio_path)
+            if sapi_ok:
                 return {
                     "engine": "Native Sovereign SAPI Synth (Male)",
                     "path": audio_path,
@@ -332,7 +352,7 @@ $synth.Dispose()
             logger.error(f"[VideoFactory] Native TTS failed: {e}")
 
         # Silent audio fallback if everything else fails
-        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "10", "-q:a", "9", "-acodec", "libmp3lame", audio_path], capture_output=True)
+        await asyncio.to_thread(self._run_silent_audio_fallback, audio_path)
         return {
             "engine": "Emergency Audio Buffer",
             "path": audio_path,
@@ -460,8 +480,7 @@ $synth.Dispose()
                 async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
                     res = await client.get(url)
                     if res.status_code == 200 and len(res.content) > 10000:
-                        with open(dest_img, "wb") as f:
-                            f.write(res.content)
+                        await asyncio.to_thread(self._write_bytes_sync, dest_img, res.content)
                         scene_paths.append(dest_img)
                         online_count += 1
                         downloaded = True
@@ -470,15 +489,16 @@ $synth.Dispose()
                 pass
 
             if not downloaded:
-                panel = self._make_local_manhwa_panel(
-                    scene_idx=idx,
-                    theme_name=sc["theme"],
-                    primary_col=sc["primary"],
-                    accent_col=sc["accent"],
-                    headline=sc["headline"],
-                    subtext=sc["subtext"],
-                    keywords=keywords,
-                    job_id=job_id
+                panel = await asyncio.to_thread(
+                    self._make_local_manhwa_panel,
+                    idx,
+                    sc["theme"],
+                    sc["primary"],
+                    sc["accent"],
+                    sc["headline"],
+                    sc["subtext"],
+                    keywords,
+                    job_id,
                 )
                 scene_paths.append(panel)
 
@@ -527,7 +547,7 @@ $synth.Dispose()
         video_filename = f"short_{job_id}.mp4"
         video_path = os.path.join(self.output_dir, video_filename)
 
-        duration = self._get_audio_duration(audio_path)
+        duration = await asyncio.to_thread(self._get_audio_duration, audio_path)
         valid_scenes = [p for p in (scene_paths or [image_path]) if os.path.exists(p)]
         if not valid_scenes:
             valid_scenes = [image_path]
@@ -608,8 +628,7 @@ Style: Default,Anton,44,&H00FFFFFF,&H000000FF,&H00FFF000,&H80000000,-1,0,0,0,100
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 {chr(10).join(dialogue_lines)}
 """
-        with open(ass_path, "w", encoding="utf-8") as f:
-            f.write(ass_content)
+        await asyncio.to_thread(self._write_text_sync, ass_path, ass_content)
 
         clean_ass = ass_path.replace('\\', '/').replace(':', '\\:')
         fps = 30
@@ -664,7 +683,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             ]
 
         logger.info(f"[VideoFactory] Dispatching dynamic motion render...")
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        res = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=90)
 
         if res.returncode != 0:
             logger.warning(f"[VideoFactory] Complex motion failed ({res.stderr[:200]}), falling back to linear motion...")
@@ -681,7 +700,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 "-t", str(duration),
                 video_path
             ]
-            subprocess.run(cmd_fallback, capture_output=True, timeout=60)
+            await asyncio.to_thread(subprocess.run, cmd_fallback, capture_output=True, timeout=60)
 
         # Cleanup subtitle temp
         if os.path.exists(ass_path):
@@ -814,7 +833,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         }
 
         self.jobs[job_id] = job_meta
-        self._save_jobs()
+        await asyncio.to_thread(self._save_jobs)
 
         logger.info(f"[VideoFactory] Job {job_id} completed in {total_elapsed}s for {user_id}! MP4: {mp4_url}")
         return job_meta

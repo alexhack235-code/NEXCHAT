@@ -40,13 +40,19 @@ async def remote_model(req: RemoteModelRequest):
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             ollama_url = os.environ.get('OLLAMA_URL', 'http://localhost:11434/api/generate')
-            payload = {"model": req.model, "prompt": req.prompt, "max_tokens": req.max_tokens}
+            payload = {
+                "model": req.model,
+                "prompt": req.prompt,
+                "stream": False,
+                "options": {"num_predict": req.max_tokens},
+            }
             r = await client.post(ollama_url, json=payload)
             r.raise_for_status()
             data = r.json()
-            # Ollama returns streaming endpoints normally; adapt if necessary
-            if isinstance(data, dict) and data.get('output'):
-                return {"source": "ollama", "text": data.get('output'), "raw": data}
+            if isinstance(data, dict):
+                text = data.get('response') or data.get('output')
+                if text is not None:
+                    return {"source": "ollama", "text": text, "raw": data}
             return {"source": "ollama", "raw": data}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

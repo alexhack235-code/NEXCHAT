@@ -13,7 +13,12 @@ const REPO_ROOT = fs.existsSync(path.resolve(__dirname, "..", "..", "package.jso
   ? path.resolve(__dirname, "..", "..")
   : path.resolve(process.cwd());
 
-const GO_BINARY_PATH = path.resolve(REPO_ROOT, "native", "fortress_go_guard.exe");
+const IS_WINDOWS = process.platform === "win32";
+const GO_BINARY_PATH = path.resolve(
+  REPO_ROOT,
+  "native",
+  IS_WINDOWS ? "fortress_go_guard.exe" : "fortress_go_guard"
+);
 const JAVA_BUILD_DIR = path.resolve(REPO_ROOT, "java", "fortress_enterprise_guard", "build");
 const JAVA_CLASS_PATH = path.join(JAVA_BUILD_DIR, "FortressEnterpriseVerifier.class");
 
@@ -60,9 +65,10 @@ class Layers59To66Engine {
     this.goPending = new Map();
     this.goSeq = 0;
 
-    this.javaAvailable = fs.existsSync(JAVA_CLASS_PATH);
-    this.goBinaryAvailable = fs.existsSync(GO_BINARY_PATH);
+    this.javaAvailable = this._hasBinary(JAVA_CLASS_PATH);
+    this.goBinaryAvailable = this._hasBinary(GO_BINARY_PATH);
     this.baselineMerkleRoot = null;
+    this.fileHashCache = new Map();
 
     this.metrics = {
       l59TlsChecks: 0,
@@ -87,6 +93,8 @@ class Layers59To66Engine {
   }
 
   _hasBinary(file) {
+    if (!file) return false;
+    if (!IS_WINDOWS && /\.(?:exe|dll)$/i.test(file)) return false;
     return fs.existsSync(file);
   }
 
@@ -420,14 +428,25 @@ class Layers59To66Engine {
     const validFiles = [];
     const violations = [];
 
-    for (const rel of rawList.slice(0, 64)) {
-      const confined = resolveConfinedPath(rel);
-      if (!confined) {
-        violations.push(`PATH_CONFINEMENT_VIOLATION:${rel}`);
-        continue;
-      }
-      if (fs.existsSync(confined)) {
-        validFiles.push(confined);
+    const checks = await Promise.all(
+      rawList.slice(0, 64).map(async (rel) => {
+        const confined = resolveConfinedPath(rel);
+        if (!confined) {
+          return { violation: `PATH_CONFINEMENT_VIOLATION:${rel}`, path: null, stat: null };
+        }
+        try {
+          const st = await fs.promises.stat(confined);
+          if (st.isFile()) return { violation: null, path: confined, stat: st };
+        } catch (_) {}
+        return { violation: null, path: null, stat: null };
+      })
+    );
+    const statMap = new Map();
+    for (const item of checks) {
+      if (item.violation) violations.push(item.violation);
+      if (item.path) {
+        validFiles.push(item.path);
+        statMap.set(item.path, item.stat);
       }
     }
 
@@ -443,12 +462,24 @@ class Layers59To66Engine {
     } else {
       const rootHasher = crypto.createHash("sha256");
       const root = path.resolve(REPO_ROOT);
-      const rows = validFiles
-        .map((fp) => ({
-          rel: path.relative(root, fp).replace(/\\/g, "/"),
-          hex: crypto.createHash("sha256").update(fs.readFileSync(fp)).digest("hex"),
-        }))
-        .sort((a, b) => (a.rel < b.rel ? -1 : 1));
+      const rows = (
+        await Promise.all(
+          validFiles.map(async (fp) => {
+            const rel = path.relative(root, fp).replace(/\\/g, "/");
+            const st = statMap.get(fp);
+            const cached = this.fileHashCache.get(fp);
+            if (cached && st && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+              return { rel, hex: cached.hex };
+            }
+            const buf = await fs.promises.readFile(fp);
+            const hex = crypto.createHash("sha256").update(buf).digest("hex");
+            if (st) {
+              this.fileHashCache.set(fp, { mtimeMs: st.mtimeMs, size: st.size, hex });
+            }
+            return { rel, hex };
+          })
+        )
+      ).sort((a, b) => (a.rel < b.rel ? -1 : 1));
       for (const r of rows) {
         rootHasher.update(`${r.rel}:${r.hex}\n`);
       }
@@ -458,7 +489,8 @@ class Layers59To66Engine {
     // Java 17 JCA spot-check on primary native addon if present
     let javaCheckHex = null;
     const addonAbs = path.resolve(REPO_ROOT, "native", "fortress_cloud_shield.node");
-    if (this._hasBinary(JAVA_CLASS_PATH) && fs.existsSync(addonAbs)) {
+    const addonExists = await fs.promises.access(addonAbs).then(() => true, () => false);
+    if (this._hasBinary(JAVA_CLASS_PATH) && addonExists) {
       try {
         this.metrics.javaCalls++;
         const { stdout } = await execFileAsync(

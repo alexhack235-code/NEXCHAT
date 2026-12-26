@@ -17,6 +17,13 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null && request.auth.uid != null;
     }
+    function isNonAnonymousAuth() {
+      return isAuthenticated() && (
+        !('firebase' in request.auth.token) ||
+        !(request.auth.token.firebase is map) ||
+        request.auth.token.firebase.get('sign_in_provider', '') != 'anonymous'
+      );
+    }
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
@@ -54,10 +61,6 @@ service cloud.firestore {
     function oN0(d, k) {
       let v = d.get(k, null);
       return v == null || (v is number && v >= 0);
-    }
-    function oB(d, k) {
-      let v = d.get(k, null);
-      return v == null || v is bool;
     }
     function oL(d, k, m) {
       let v = d.get(k, null);
@@ -261,10 +264,6 @@ service cloud.firestore {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || d[field] == 0;
     }
-    function optEmptyList(field) {
-      let d = request.resource.data;
-      return !(field in d) || d[field] == null || d[field] == [];
-    }
     function isValidUrl(url) {
       return url is string && (
         (url.size() <= 2048 && (
@@ -280,12 +279,6 @@ service cloud.firestore {
     function isValidOptionalUrl(field) {
       let d = request.resource.data;
       return !(field in d) || d[field] == null || isValidUrl(d[field]);
-    }
-    function isValidStatusMedia(val) {
-      return val == null || (val is string && val.size() <= 1500000);
-    }
-    function isValidStatusAvatar(val) {
-      return val == null || (val is string && val.size() <= 300000);
     }
     function isValidList(val, maxSize) {
       return val is list && val.size() <= maxSize;
@@ -359,12 +352,6 @@ service cloud.firestore {
                data.isDeveloper == true &&
                hasGithubAuth(data)
              );
-    }
-    function isOptionalMapStr(m, k, maxLen) {
-      return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= maxLen);
-    }
-    function isOptionalMapNum(m, k, maxV) {
-      return !(k in m) || m[k] == null || (m[k] is number && m[k] >= 0 && m[k] <= maxV);
     }
     function isValidGithubStats(stats) {
       return stats == null || (
@@ -798,7 +785,7 @@ service cloud.firestore {
     }
     function isValidStatusCreate(d) {
       return isValidStatusStoryFields(d) && (
-        !d.keys().hasAny(['views', 'viewCount', 'viewsCount', 'viewers', 'viewersList', 'likedBy', 'likes', 'likesCount', 'replyCount']) || (
+        !d.keys().hasAny(['views', 'viewCount', 'viewsCount', 'viewers', 'viewersList', 'likedBy', 'likes', 'likesCount', 'reactions', 'replyCount']) || (
           d.get('views', null) in [null, 0, 1, []] &&
           d.get('viewCount', null) in [null, 0, 1] &&
           d.get('viewsCount', null) in [null, 0, 1] &&
@@ -807,6 +794,7 @@ service cloud.firestore {
           d.get('likedBy', null) in [null, []] &&
           d.get('likes', null) in [null, 0, []] &&
           d.get('likesCount', null) in [null, 0] &&
+          d.get('reactions', null) in [null, [], {}] &&
           d.get('replyCount', null) in [null, 0]
         )
       );
@@ -862,10 +850,60 @@ service cloud.firestore {
         )
       );
     }
+    function isValidStatusReactionMapItem(m, requireUid) {
+      let uid = request.auth.uid;
+      let u = m.get('uid', null);
+      let usr = m.get('userId', null);
+      return m is map &&
+             m.size() <= 13 &&
+             m.keys().hasOnly([
+               'uid', 'userId', 'reaction', 'emoji', 'type',
+               'username', 'userName', 'avatarUrl', 'profilePic',
+               'viewedAt', 'timestamp', 'createdAt', 'updatedAt'
+             ]) &&
+             (!requireUid || u == uid || usr == uid) &&
+             (u == null || u == uid) &&
+             (usr == null || usr == uid) &&
+             oS(m, 'reaction', 50) && oS(m, 'emoji', 32) && oS(m, 'type', 50) &&
+             oS(m, 'username', 100) && oS(m, 'userName', 100) &&
+             oUrl(m, 'avatarUrl', 300000) && oUrl(m, 'profilePic', 300000) &&
+             oTs(m, 'viewedAt') && oTs(m, 'timestamp') && oTs(m, 'createdAt') && oTs(m, 'updatedAt');
+    }
+    function isValidStatusReactionMapUpdate() {
+      let uid = request.auth.uid;
+      let prevR = resource.data.get('reactions', null);
+      let nextR = request.resource.data.get('reactions', null);
+      return nextR is map &&
+             nextR.size() <= 100 &&
+             (
+               (prevR == null && nextR.keys().hasOnly([uid])) ||
+               (prevR is map && nextR.diff(prevR).affectedKeys().hasOnly([uid]))
+             ) &&
+             (
+               !(uid in nextR) ||
+               (nextR[uid] is string && nextR[uid].size() >= 1 && nextR[uid].size() <= 50) ||
+               isValidStatusReactionMapItem(nextR[uid], false)
+             );
+    }
+    function isValidStatusReactionListUpdate() {
+      let uid = request.auth.uid;
+      let prevR = resource.data.get('reactions', null);
+      let nextR = request.resource.data.get('reactions', null);
+      return nextR is list &&
+             nextR.size() <= 100 &&
+             (
+               (prevR == null && (nextR.size() == 0 || (nextR.size() == 1 && isValidStatusReactionMapItem(nextR[0], true)))) ||
+               (prevR is list && (
+                 (nextR.size() == prevR.size() + 1 &&
+                  (prevR.size() == 0 || nextR[0:prevR.size()] == prevR) &&
+                  isValidStatusReactionMapItem(nextR[prevR.size()], true)) ||
+                 (prevR.size() == 1 && nextR.size() == 0 && prevR[0] is map &&
+                  (prevR[0].get('uid', null) == uid || prevR[0].get('userId', null) == uid))
+               ))
+             );
+    }
     function isValidStatusNonOwnerUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
-      let nextR = request.resource.data.get('reactions', null);
-      let prevR = resource.data.get('reactions', null);
       return affected.hasOnly([
         'views', 'viewCount', 'viewsCount', 'viewers', 'pollData', 'poll',
         'likedBy', 'likes', 'likesCount', 'reactions', 'replyCount'
@@ -884,13 +922,7 @@ service cloud.firestore {
        isStatusCounterPlusMinusOne('likes', affected) ||
        isSelfListToggle(resource.data, request.resource.data, 'likes', 10000)) &&
       isStatusCounterPlusMinusOne('likesCount', affected) &&
-      (!affected.hasAny(['reactions']) || (
-        (nextR == null || ((nextR is list || nextR is map) && nextR.size() <= 100)) &&
-        (prevR == null || (
-          ((prevR is list && nextR is list) || (prevR is map && nextR is map)) &&
-          nextR.size() >= prevR.size() - 1 && nextR.size() <= prevR.size() + 1
-        ))
-      ));
+      (!affected.hasAny(['reactions']) || isValidStatusReactionMapUpdate() || isValidStatusReactionListUpdate());
     }
     function isValidStatusUpdate() {
       let d = request.resource.data;
@@ -1404,8 +1436,16 @@ service cloud.firestore {
       );
     }
     match /users/{uid} {
-      allow read: if isAuthenticated();
-      allow create: if isOwner(uid) &&
+      allow get: if isNonAnonymousAuth() || isSuperAdmin();
+      allow list: if (
+        isNonAnonymousAuth() &&
+        request.query.limit is int &&
+        request.query.limit > 0 &&
+        request.query.limit <= 300 &&
+        (request.query.offset == null || request.query.offset == 0)
+      ) || isSuperAdmin();
+      allow create: if isNonAnonymousAuth() &&
+                       isOwner(uid) &&
                        isValidUserCreate(request.resource.data) &&
                        (
                          !('ipHash' in request.resource.data) ||
@@ -1415,8 +1455,10 @@ service cloud.firestore {
                            isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash)
                          )
                        );
-      allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
-                       isValidUserPeerToggleUpdate(uid);
+      allow update: if isNonAnonymousAuth() && (
+                       (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
+                       isValidUserPeerToggleUpdate(uid)
+                     );
       match /{devColl}/{deviceId} {
         allow read: if devColl in ['linkedDevices', 'devices'] && isOwner(uid);
         allow write: if devColl in ['linkedDevices', 'devices'] && isOwner(uid) && (

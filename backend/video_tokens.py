@@ -20,9 +20,12 @@ import json
 import time
 import logging
 import asyncio
+import threading
+import urllib.parse
 from datetime import datetime, timedelta
-from typing import Dict, Any, Tuple, Optional, List
+from typing import Dict, Any, Tuple, Optional, List, Set
 from zoneinfo import ZoneInfo
+import httpx
 
 logger = logging.getLogger("nexium.video_tokens")
 
@@ -76,7 +79,9 @@ Reply BUY 5, BUY 20, or BUY 50 to pay via Paystack"""
 class VideoTokenManager:
     def __init__(self, data_file: str = USERS_FILE):
         self.data_file = data_file
+        self._lock = threading.RLock()
         self.users: Dict[str, Dict[str, Any]] = {}
+        self._used_refs: Set[str] = set()
         self._load_users()
 
     def get_wat_now(self) -> datetime:
@@ -97,12 +102,21 @@ class VideoTokenManager:
                 self.users = {}
         else:
             self.users = {}
+        self._used_refs = set()
+        for user in self.users.values():
+            for tx in user.get("transactions", []):
+                ref = tx.get("paystack_ref")
+                if ref:
+                    self._used_refs.add(str(ref).strip())
 
     def _save_users(self):
         try:
-            os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
-            with open(self.data_file, "w", encoding="utf-8") as f:
-                json.dump(self.users, f, indent=2)
+            with self._lock:
+                os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
+                tmp_file = self.data_file + ".tmp"
+                with open(tmp_file, "w", encoding="utf-8") as f:
+                    json.dump(self.users, f, indent=2)
+                os.replace(tmp_file, self.data_file)
         except Exception as e:
             logger.error(f"[VideoTokenManager] Failed to save users file: {e}")
 
@@ -211,47 +225,146 @@ class VideoTokenManager:
 
         return True, "Video completed.", user
 
-    def purchase_pack(self, user_id: str, pack_identifier: str, paystack_ref: Optional[str] = None) -> Tuple[bool, str, Dict[str, Any]]:
+    def _resolve_pack(self, pack_identifier: str) -> Optional[Dict[str, Any]]:
+        clean_id = (pack_identifier or "").upper().strip()
+        if "50" in clean_id or "AGENCY" in clean_id:
+            return TOKEN_PACKS["agency"]
+        if "20" in clean_id or "PRO" in clean_id:
+            return TOKEN_PACKS["pro"]
+        if "5" in clean_id or "STARTER" in clean_id:
+            return TOKEN_PACKS["starter"]
+        return None
+
+    def purchase_pack(
+        self,
+        user_id: str,
+        pack_identifier: str,
+        paystack_ref: Optional[str] = None,
+        verified: bool = False,
+    ) -> Tuple[bool, str, Dict[str, Any]]:
         """
-        Processes token pack purchase:
+        Processes token pack purchase strictly after server-side Paystack verification.
         BUY 5 -> Starter ($5 = 100 tokens)
         BUY 20 -> Pro ($20 = 500 tokens)
         BUY 50 -> Agency ($50 = 1500 tokens)
         """
-        user = self.get_or_create_user(user_id)
-        clean_id = pack_identifier.upper().strip()
+        with self._lock:
+            user = self.get_or_create_user(user_id)
+            pack = self._resolve_pack(pack_identifier)
+            if not pack:
+                return False, f"Invalid token pack. Available packs:\n{UPGRADE_MENU_TEXT}", user
 
-        pack = None
-        if "50" in clean_id or "AGENCY" in clean_id:
-            pack = TOKEN_PACKS["agency"]
-        elif "20" in clean_id or "PRO" in clean_id:
-            pack = TOKEN_PACKS["pro"]
-        elif "5" in clean_id or "STARTER" in clean_id:
-            pack = TOKEN_PACKS["starter"]
+            clean_ref = (paystack_ref or "").strip()
+            if not verified or not clean_ref:
+                return False, "Server-side Paystack verification and a valid paystack_ref are required.", user
 
+            if clean_ref in self._used_refs:
+                return False, "Paystack transaction reference has already been redeemed.", user
+
+            # Upgrade user to elite and add tokens
+            user["tier"] = "elite"
+            user["tokens"] = user.get("tokens", 0) + pack["tokens"]
+            tx = {
+                "pack": pack["key"],
+                "amount_usd": pack["price_usd"],
+                "tokens_added": pack["tokens"],
+                "timestamp": time.time(),
+                "paystack_ref": clean_ref,
+                "verified": True,
+            }
+            user.setdefault("transactions", []).append(tx)
+            self._used_refs.add(clean_ref)
+            self._save_users()
+
+            approx_videos = user["tokens"] // 35
+            msg = (
+                f"Successfully activated {pack['name']} Pack (+{pack['tokens']} tokens).\n"
+                f"Current Balance: {user['tokens']} tokens (Approximately {approx_videos} videos).\n"
+                f"Tier: ELITE (Paystack Ref: {clean_ref})"
+            )
+            return True, msg, user
+
+    async def verify_and_purchase_pack(
+        self,
+        user_id: str,
+        pack_identifier: str,
+        paystack_ref: Optional[str],
+    ) -> Tuple[bool, str, Dict[str, Any], int]:
+        """Verify Paystack transaction via Paystack API before crediting tokens."""
+        pack = self._resolve_pack(pack_identifier)
         if not pack:
-            return False, f"Invalid token pack. Available packs:\n{UPGRADE_MENU_TEXT}", user
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, f"Invalid token pack. Available packs:\n{UPGRADE_MENU_TEXT}", user, 400
 
-        # Upgrade user to elite and add tokens
-        user["tier"] = "elite"
-        user["tokens"] = user.get("tokens", 0) + pack["tokens"]
-        tx = {
-            "pack": pack["key"],
-            "amount_usd": pack["price_usd"],
-            "tokens_added": pack["tokens"],
-            "timestamp": time.time(),
-            "paystack_ref": paystack_ref or f"pstk_{uuid_hex()[:10]}"
-        }
-        user.setdefault("transactions", []).append(tx)
-        self._save_users()
+        clean_ref = (paystack_ref or "").strip()
+        if not clean_ref:
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "A valid Paystack transaction reference (paystack_ref) is required.", user, 400
 
-        approx_videos = user["tokens"] // 35
-        msg = (
-            f"Successfully activated {pack['name']} Pack (+{pack['tokens']} tokens).\n"
-            f"Current Balance: {user['tokens']} tokens (Approximately {approx_videos} videos).\n"
-            f"Tier: ELITE (Paystack Ref: {tx['paystack_ref']})"
+        with self._lock:
+            if clean_ref in self._used_refs:
+                user = self.get_or_create_user(user_id)
+                return False, "Paystack transaction reference has already been redeemed.", user, 409
+
+        secret_key = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+        if not secret_key:
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Paystack verification unavailable: PAYSTACK_SECRET_KEY is not configured.", user, 503
+
+        verify_url = f"https://api.paystack.co/transaction/verify/{urllib.parse.quote(clean_ref, safe='')}"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(
+                    verify_url,
+                    headers={"Authorization": f"Bearer {secret_key}"},
+                )
+        except Exception as e:
+            logger.error(f"[VideoTokenManager] Paystack verification request failed: {e}")
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Failed to verify Paystack transaction.", user, 502
+
+        if resp.status_code != 200:
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Paystack transaction could not be verified.", user, 402
+
+        try:
+            payload = resp.json()
+        except Exception:
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Invalid response from Paystack verification endpoint.", user, 502
+
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or payload.get("status") is not True or not isinstance(data, dict):
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Paystack verification failed.", user, 402
+
+        if str(data.get("status", "")).lower() != "success":
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Paystack transaction has not succeeded.", user, 402
+
+        paid_amount = int(data.get("amount") or 0)
+        currency = str(data.get("currency") or "").upper()
+        if currency == "USD":
+            min_minor = int(pack["price_usd"] * 100)
+        elif currency == "NGN":
+            ngn_rate = float(os.getenv("PAYSTACK_USD_TO_NGN_RATE", "1500"))
+            min_minor = int(pack["price_usd"] * ngn_rate * 100)
+        else:
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, f"Unsupported Paystack payment currency: {currency or 'UNKNOWN'}", user, 402
+
+        if paid_amount < min_minor:
+            user = await asyncio.to_thread(self.get_or_create_user, user_id)
+            return False, "Verified payment amount is less than the selected token pack price.", user, 402
+
+        ok, msg, user = await asyncio.to_thread(
+            self.purchase_pack,
+            user_id,
+            pack_identifier,
+            clean_ref,
+            True,
         )
-        return True, msg, user
+        return ok, msg, user, (200 if ok else 400)
 
     def get_user_status(self, user_id: str = "default_user") -> Dict[str, Any]:
         """Returns complete user quota, tier, and reset countdown."""

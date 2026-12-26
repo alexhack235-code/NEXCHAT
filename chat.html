@@ -126,7 +126,11 @@
   <script>
     (function() {
       const p = new URLSearchParams(window.location.search);
-      if (p.get('test_auth') === 'true' || p.get('preview') === 'true') {
+      const h = (window.location && window.location.hostname) || '';
+      const isLoopbackOrigin = (h === '127.0.0.1' || h === 'localhost') &&
+        window.location.protocol !== 'capacitor:' &&
+        !(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+      if (isLoopbackOrigin && (p.get('test_auth') === 'true' || p.get('preview') === 'true')) {
         window.authRedirectDisabled = true;
         try { sessionStorage.setItem('disable_auth_redirect', 'true'); } catch (_) {}
         const testUid = p.get('uid') || 'hLbqt1sBP3aS5DZnwJaW1Hrpiko2';
@@ -829,7 +833,7 @@
           </button>
           <button id="locationDiscoveryBtnHeader" class="header-icon-btn cyber-sub-tool" title="Location Discovery &amp; People In Your Location" onclick="window.CyberFeatures.geoDiscovery?.show()"><i class="fa-solid fa-location-crosshairs" style="color: #00C896;"></i></button>
           <button id="radarBtnHeader" class="header-icon-btn cyber-sub-tool" title="Neural Radar Scanner"><i class="fa-solid fa-satellite-dish"></i></button>
-          <button id="nexbotStudioBtnHeader" class="header-icon-btn cyber-sub-tool" title="NEXBOT Studio &amp; WhatsApp Architect"><i class="fa-solid fa-robot"></i></button>
+          <button id="nexbotStudioBtnHeader" class="header-icon-btn cyber-sub-tool" title="NEXBOT Studio &amp; Bot Architect"><i class="fa-solid fa-robot"></i></button>
           <button id="vipVaultBtnHeader" class="header-icon-btn cyber-sub-tool" title="VIP Token Vault &amp; Licenses"><i class="fa-solid fa-crown"></i></button>
           <button id="cyberStreakBtnHeader" class="header-icon-btn cyber-sub-tool" title="Daily Cyber Streak Matrix"><i class="fa-solid fa-bolt" style="color: #ffd700;"></i></button>
           <button id="audioSpacesBtnHeader" class="header-icon-btn cyber-sub-tool" title="Live Neural Audio Spaces"><i class="fa-solid fa-podcast"></i></button>
@@ -3365,7 +3369,7 @@
 
           <div style="background: rgba(255, 215, 0, 0.08); border: 1px solid rgba(255, 215, 0, 0.2); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 12px; color: #cbd5e1; line-height: 1.45;">
             <i class="fa-solid fa-circle-info" style="color: #ffd700; margin-right: 6px;"></i>
-            <span>Choose a new owner from the list below. As former owner, <strong>you will keep your Admin rights</strong> (WhatsApp style). Ownership cannot be revoked unless transferred back.</span>
+            <span>Choose a new owner from the list below. As former owner, <strong>you will keep your Admin rights</strong> (retaining prior Admin access). Ownership cannot be revoked unless transferred back.</span>
           </div>
 
           <!-- Search Bar -->
@@ -3634,144 +3638,935 @@
       </main>
 
       <!-- LUXURY CONTROL CENTER & SETTINGS SUITE -->
-      <div id="settingsModal" class="modal settings-modal" style="display: none;">
+      <div id="settingsModal" class="modal settings-modal" data-settings-view="list" data-search-active="false" style="display: none;">
+        <style id="nexSettingsReorgFallbackStyle">
+          /* Telegram + WhatsApp Settings Two-Tier Layout & Compact Row System */
+          #settingsModal {
+            overflow-x: hidden;
+          }
+          #settingsModal .settings-modal-content {
+            max-width: 720px;
+            width: 100%;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+          }
+          #settingsTopHeader {
+            position: sticky;
+            top: 0;
+            z-index: 25;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 16px;
+            min-height: 58px;
+            background: rgba(10, 15, 13, 0.96);
+            backdrop-filter: blur(18px);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            flex-shrink: 0;
+          }
+          #settingsTopHeader .settings-back-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(255, 255, 255, 0.05);
+            color: #f1f5f9;
+            cursor: pointer;
+            flex-shrink: 0;
+            font-size: 15px;
+            transition: background 0.16s ease, transform 0.12s ease;
+          }
+          #settingsTopHeader .settings-back-btn:hover {
+            background: rgba(0, 230, 118, 0.14);
+            color: #00e676;
+          }
+          #settingsTopHeader .settings-header-left {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            align-items: center;
+          }
+          #settingsHeaderTitle {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            color: #f8fafc;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          #settingsTopHeader .settings-search-toggle-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.05);
+            color: #e2e8f0;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background 0.16s ease, color 0.16s ease;
+          }
+          #settingsTopHeader .settings-search-toggle-btn:hover,
+          #settingsModal[data-search-active="true"] #settingsSearchToggleBtn {
+            background: rgba(0, 230, 118, 0.14);
+            border-color: rgba(0, 230, 118, 0.35);
+            color: #00e676;
+          }
+          #settingsSearchBarWrap {
+            display: none;
+            align-items: center;
+            flex: 1;
+            min-width: 0;
+            position: relative;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(0, 230, 118, 0.32);
+            border-radius: 12px;
+            padding: 0 10px;
+            height: 38px;
+          }
+          #settingsModal[data-search-active="true"] #settingsSearchBarWrap {
+            display: flex;
+          }
+          #settingsModal[data-search-active="true"] #settingsTopHeader .settings-header-left,
+          #settingsModal[data-search-active="true"] #settingsSearchToggleBtn {
+            display: none;
+          }
+          #settingsSearchBarWrap .search-bar-icon {
+            color: #00e676;
+            font-size: 13px;
+            margin-right: 8px;
+            flex-shrink: 0;
+          }
+          #settingsSearchBarWrap .settings-search-input {
+            width: 100%;
+            min-width: 0;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: #f8fafc;
+            font-size: 14px;
+            padding: 0;
+          }
+          #settingsSearchBarWrap .settings-search-clear-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: none;
+            color: #cbd5e1;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            margin-left: 6px;
+            flex-shrink: 0;
+          }
+          #settingsModal .settings-layout {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 0%;
+            min-height: 0;
+            overflow: hidden;
+            background: #0a0f0d;
+            padding: 0;
+          }
+          html body #settingsModal #settingsProfileHero,
+          html body #settingsModal #settingsSidebar,
+          html body #settingsModal #settingsSearchResultsPanel,
+          html body #settingsModal .settings-list-footer {
+            flex-shrink: 0 !important;
+          }
+          html body #settingsModal #settingsProfileHero {
+            overflow: visible !important;
+            height: auto !important;
+            min-height: fit-content !important;
+          }
+          html body #settingsModal .settings-hero-corner-actions {
+            position: absolute !important;
+            top: 12px !important;
+            right: 12px !important;
+            display: flex !important;
+            align-items: center !important;
+            gap: 6px !important;
+            z-index: 4 !important;
+          }
+          html body #settingsModal .settings-row-icon {
+            background: var(--row-icon-bg, rgba(0, 230, 118, 0.16)) !important;
+            color: var(--row-icon-color, #00e676) !important;
+          }
+          #settingsModal[data-settings-view="list"] #settingsMainListView {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            padding: 14px 14px 28px;
+            width: 100%;
+            max-width: 100%;
+            box-sizing: border-box;
+            overflow-x: hidden;
+          }
+          #settingsModal[data-settings-view="list"] #settingsPaneContainer {
+            display: none;
+          }
+          #settingsModal[data-settings-view="subpage"] #settingsMainListView {
+            display: none;
+          }
+          #settingsModal[data-settings-view="subpage"] #settingsPaneContainer {
+            display: block;
+            flex: 1 1 0%;
+            min-height: 0;
+            width: 100%;
+            max-width: 100%;
+            padding: 14px 14px 32px;
+            box-sizing: border-box;
+            overflow-y: auto;
+            overflow-x: hidden;
+          }
+          #settingsModal[data-settings-view="subpage"] #settingsPaneContainer .settings-tab-pane {
+            display: none;
+            max-width: 100%;
+            overflow-x: hidden;
+          }
+          #settingsModal[data-settings-view="subpage"] #settingsPaneContainer .settings-tab-pane.active {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            flex: 0 0 auto;
+            flex-shrink: 0;
+            height: auto;
+            max-height: none;
+          }
+          /* WhatsApp Centered Profile Hero */
+          #settingsProfileHero {
+            position: relative;
+            background: #111715;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 18px;
+            padding: 18px 16px 16px;
+            text-align: center;
+          }
+          .settings-hero-top-actions {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            z-index: 2;
+          }
+          .settings-hero-icon-btn {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            background: rgba(255, 255, 255, 0.04);
+            color: #00e676;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.16s ease;
+          }
+          .settings-hero-icon-btn:hover {
+            background: rgba(0, 230, 118, 0.16);
+          }
+          #settingsProfileHeroCard {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            cursor: pointer;
+            outline: none;
+            padding-top: 4px;
+          }
+          #settingsHeroAvatar {
+            width: 84px;
+            height: 84px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 2px solid rgba(0, 230, 118, 0.45);
+            background: #16201c;
+            margin-bottom: 10px;
+          }
+          .settings-hero-name-row {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            max-width: 100%;
+          }
+          #settingsHeroName {
+            font-size: 19px;
+            font-weight: 700;
+            color: #f8fafc;
+            line-height: 1.25;
+            word-break: break-word;
+          }
+          .settings-hero-meta {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 3px;
+            font-size: 13px;
+            color: #94a3b8;
+          }
+          #settingsHeroHandle {
+            color: #00e676;
+            font-weight: 600;
+          }
+          #settingsHeroBio {
+            margin: 6px 0 0;
+            font-size: 12.5px;
+            color: #8b949e;
+            max-width: 440px;
+            line-height: 1.35;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+          }
+          #settingsHeroQrCard {
+            margin-top: 14px;
+            padding-top: 14px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+          }
+          #settingsHeroQrCard[hidden] {
+            display: none !important;
+          }
+          .settings-hero-qr-matrix {
+            width: 136px;
+            height: 136px;
+            padding: 10px;
+            border-radius: 14px;
+            background: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+          }
+          .settings-hero-qr-actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            justify-content: center;
+            margin-top: 4px;
+          }
+          /* Vertical Telegram Grouped List */
+          .settings-sidebar-list-wrap {
+            width: 100%;
+            display: block;
+            margin: 0;
+            padding: 0;
+          }
+          #settingsListGroups {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            width: 100%;
+          }
+          .settings-list-section {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+          }
+          .settings-section-label {
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #00e676;
+            padding: 0 6px;
+          }
+          .settings-list-card {
+            background: #111715;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 16px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+          }
+          .settings-list-card .settings-nav-tab {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            width: 100%;
+            padding: 11px 14px;
+            border: none;
+            border-radius: 0;
+            background: transparent;
+            color: #f1f5f9;
+            text-align: left;
+            cursor: pointer;
+            position: relative;
+            transition: background 0.14s ease;
+            margin: 0;
+            box-shadow: none;
+          }
+          .settings-list-card .settings-nav-tab + .settings-nav-tab {
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+          }
+          .settings-list-card .settings-nav-tab:hover,
+          .settings-list-card .settings-nav-tab:active {
+            background: rgba(255, 255, 255, 0.05);
+          }
+          .settings-row-icon {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            flex-shrink: 0;
+            background: var(--row-icon-bg, rgba(0, 230, 118, 0.14));
+            color: var(--row-icon-color, #00e676);
+          }
+          .settings-row-content {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+          }
+          .settings-row-title {
+            font-size: 14.5px;
+            font-weight: 600;
+            color: #f8fafc;
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .settings-row-subtitle {
+            margin: 0;
+            font-size: 12px;
+            color: #8b949e;
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .settings-row-trailing {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+            margin-left: 4px;
+          }
+          .settings-row-value {
+            font-size: 12px;
+            font-weight: 600;
+            color: #00e676;
+            max-width: 110px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .settings-row-chevron {
+            font-size: 12px;
+            color: #64748b;
+          }
+          .settings-list-card .settings-nav-tab.logout-tab .settings-row-title {
+            color: #f87171;
+          }
+          #settingsAppVersionFooter {
+            text-align: center;
+            padding: 8px 12px 16px;
+            font-size: 12px;
+            color: #64748b;
+            letter-spacing: 0.02em;
+          }
+          /* Cross-Subpage Search Results */
+          #settingsSearchResultsPanel {
+            display: none;
+            flex-direction: column;
+            gap: 8px;
+          }
+          #settingsModal[data-search-active="true"] #settingsSearchResultsPanel.has-query {
+            display: flex;
+          }
+          #settingsModal[data-search-active="true"] #settingsSearchResultsPanel.has-query ~ #settingsProfileHero,
+          #settingsModal[data-search-active="true"] #settingsSearchResultsPanel.has-query ~ #settingsSidebar {
+            display: none;
+          }
+          .nex-search-results-meta {
+            font-size: 12px;
+            font-weight: 600;
+            color: #8b949e;
+            padding: 2px 6px;
+          }
+          .nex-search-result-list {
+            background: #111715;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 16px;
+            overflow: hidden;
+          }
+          .nex-search-result-item {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 11px 14px;
+            background: transparent;
+            border: none;
+            color: #f8fafc;
+            text-align: left;
+            cursor: pointer;
+          }
+          .nex-search-result-item + .nex-search-result-item {
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+          }
+          .nex-search-result-item:hover {
+            background: rgba(0, 230, 118, 0.08);
+          }
+          .nex-search-result-main {
+            flex: 1;
+            min-width: 0;
+          }
+          .nex-search-result-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: #f8fafc;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .nex-search-result-sub {
+            font-size: 12px;
+            color: #8b949e;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            margin-top: 2px;
+          }
+          .nex-search-result-cat {
+            font-size: 11px;
+            font-weight: 600;
+            color: #00e676;
+            background: rgba(0, 230, 118, 0.12);
+            border: 1px solid rgba(0, 230, 118, 0.25);
+            padding: 3px 8px;
+            border-radius: 999px;
+            white-space: nowrap;
+            flex-shrink: 0;
+          }
+          @keyframes nexSettingPulseHighlight {
+            0% { box-shadow: 0 0 0 0 rgba(0, 230, 118, 0.65); background: rgba(0, 230, 118, 0.14); }
+            50% { box-shadow: 0 0 0 6px rgba(0, 230, 118, 0.15); background: rgba(0, 230, 118, 0.1); }
+            100% { box-shadow: 0 0 0 0 rgba(0, 230, 118, 0); }
+          }
+          .nex-setting-search-highlight {
+            outline: 2px solid #00e676 !important;
+            outline-offset: 2px;
+            border-radius: 14px;
+            animation: nexSettingPulseHighlight 1.6s ease 2;
+          }
+          /* Subpage Compact Polish & Zero Horizontal Scroll */
+          #settingsPaneContainer .settings-pane-header {
+            margin-bottom: 12px;
+            padding: 4px 2px 10px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+          }
+          #settingsPaneContainer .settings-pane-header h3 {
+            font-size: 16px;
+            margin: 0 0 4px 0;
+            color: #00e676;
+          }
+          #settingsPaneContainer .settings-card {
+            background: #111715;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 14px;
+            padding: 13px 14px;
+            margin-bottom: 10px;
+            max-width: 100%;
+            flex: 0 0 auto;
+            flex-shrink: 0;
+            height: auto;
+            max-height: none;
+            overflow-x: hidden;
+            overflow-y: visible;
+            box-sizing: border-box;
+          }
+          /* Light Mode Support */
+          body.light-mode #settingsTopHeader,
+          body.light-theme #settingsTopHeader,
+          html.light-theme #settingsTopHeader {
+            background: rgba(248, 250, 252, 0.96);
+            border-bottom-color: rgba(15, 23, 42, 0.09);
+          }
+          body.light-mode #settingsHeaderTitle,
+          body.light-theme #settingsHeaderTitle,
+          html.light-theme #settingsHeaderTitle,
+          body.light-mode #settingsHeroName,
+          body.light-theme #settingsHeroName,
+          html.light-theme #settingsHeroName,
+          body.light-mode .settings-row-title,
+          body.light-theme .settings-row-title,
+          html.light-theme .settings-row-title,
+          body.light-mode .nex-search-result-title,
+          body.light-theme .nex-search-result-title {
+            color: #0f172a;
+          }
+          body.light-mode #settingsModal .settings-layout,
+          body.light-theme #settingsModal .settings-layout,
+          html.light-theme #settingsModal .settings-layout {
+            background: #f1f5f9;
+          }
+          body.light-mode #settingsProfileHero,
+          body.light-theme #settingsProfileHero,
+          body.light-mode .settings-list-card,
+          body.light-theme .settings-list-card,
+          body.light-mode .nex-search-result-list,
+          body.light-theme .nex-search-result-list,
+          body.light-mode #settingsPaneContainer .settings-card,
+          body.light-theme #settingsPaneContainer .settings-card {
+            background: #ffffff;
+            border-color: rgba(15, 23, 42, 0.09);
+          }
+          body.light-mode .settings-list-card .settings-nav-tab + .settings-nav-tab,
+          body.light-theme .settings-list-card .settings-nav-tab + .settings-nav-tab {
+            border-top-color: rgba(15, 23, 42, 0.07);
+          }
+          body.light-mode #settingsTopHeader .settings-back-btn,
+          body.light-theme #settingsTopHeader .settings-back-btn,
+          body.light-mode #settingsTopHeader .settings-search-toggle-btn,
+          body.light-theme #settingsTopHeader .settings-search-toggle-btn {
+            background: rgba(15, 23, 42, 0.05);
+            border-color: rgba(15, 23, 42, 0.1);
+            color: #0f172a;
+          }
+          body.light-mode #settingsSearchBarWrap,
+          body.light-theme #settingsSearchBarWrap {
+            background: rgba(15, 23, 42, 0.05);
+          }
+          body.light-mode #settingsSearchBarWrap .settings-search-input,
+          body.light-theme #settingsSearchBarWrap .settings-search-input {
+            color: #0f172a;
+          }
+        </style>
         <div class="settings-modal-content luxury-settings-suite">
-          <div class="settings-header">
-            <button id="settingsBackNavBtn" class="settings-back-btn mobile-only" title="Back to Chats"><i class="fa-solid fa-arrow-left"></i></button>
+          <div class="settings-header" id="settingsTopHeader">
+            <button type="button" id="settingsBackNavBtn" class="settings-back-btn" title="Back" aria-label="Back"><i class="fa-solid fa-arrow-left"></i></button>
             <div class="settings-header-left">
-              <h2><i class="fa-solid fa-sliders" style="color: #00ff66;"></i> <span class="settings-title-desktop">Control Center &amp; </span>Settings</h2>
-              <span class="settings-subtitle">Supercharged with Supabase Realtime & Phoenix WebSockets</span>
+              <h2 id="settingsHeaderTitle">Settings</h2>
             </div>
-            <!-- Live Fast-Filter Search Bar -->
-            <div class="settings-search-bar-wrap">
+            <!-- Live Cross-Subpage Search Bar (Toggled by Header Search Icon) -->
+            <div class="settings-search-bar-wrap" id="settingsSearchBarWrap">
               <i class="fa-solid fa-magnifying-glass search-bar-icon"></i>
-              <input type="text" id="settingsSearchInput" class="settings-search-input" placeholder="Quick search settings..." autocomplete="off">
+              <input type="text" id="settingsSearchInput" class="settings-search-input" placeholder="Search all settings..." autocomplete="off">
               <button type="button" id="clearSettingsSearchBtn" class="settings-search-clear-btn" style="display: none;" title="Clear"><i class="fa-solid fa-xmark"></i></button>
             </div>
+            <button type="button" id="settingsSearchToggleBtn" class="header-icon-btn settings-search-toggle-btn" title="Search Settings" aria-label="Search Settings">
+              <i class="fa-solid fa-magnifying-glass"></i>
+            </button>
             <!-- Quick Dark / Light Mode Header Toggle -->
             <button type="button" id="settingsQuickThemeToggle" class="header-icon-btn settings-quick-theme-btn" title="Quick Toggle Dark / Light Mode" aria-label="Toggle Dark / Light Mode" onclick="window.switchDarkMode &amp;&amp; window.switchDarkMode()" style="border: 1px solid rgba(255, 255, 255, 0.15); background: rgba(255, 255, 255, 0.05); color: #ffd700; width: 36px; height: 36px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s;">
               <i class="fa-solid fa-moon" id="settingsQuickThemeIcon"></i>
             </button>
-            <button id="closeSettingsBtn" class="close-btn" title="Close"><i class="fa-solid fa-xmark"></i></button>
+            <button type="button" id="closeSettingsBtn" class="close-btn" title="Close"><i class="fa-solid fa-xmark"></i></button>
           </div>
 
           <div class="settings-layout">
-            <!-- Sidebar Navigation Tabs -->
-            <nav class="settings-sidebar" id="settingsSidebar">
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">STEALTH &amp; SECURITY</span>
-                <button type="button" class="settings-nav-tab" data-tab="tab-stealth-sensors">
-                  <i class="fa-solid fa-user-secret" style="color: #00f2fe;"></i>
-                  <span>Stealth &amp; Sensors</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(0, 242, 254, 0.15); color: #00f2fe; border: 1px solid rgba(0, 242, 254, 0.4);">ENCLAVE</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-privacy">
-                  <i class="fa-solid fa-shield-halved" style="color: #00ff66;"></i>
-                  <span>Privacy &amp; Security</span>
-                </button>
+            <!-- Main Telegram + WhatsApp Vertical Settings List View -->
+            <div id="settingsMainListView">
+              <!-- Live Cross-Subpage Search Jump Results -->
+              <div id="settingsSearchResultsPanel" aria-live="polite"></div>
+
+              <!-- Centered WhatsApp-Style Profile Hero Card -->
+              <div id="settingsProfileHero">
+                <div class="settings-hero-corner-actions">
+                  <button type="button" id="settingsHeroQrBtn" class="settings-hero-icon-btn" title="Profile QR &amp; Share" aria-label="Profile QR"><i class="fa-solid fa-qrcode"></i></button>
+                  <button type="button" id="settingsHeroEditBtn" class="settings-hero-icon-btn" title="Edit Profile" aria-label="Edit Profile"><i class="fa-solid fa-pen"></i></button>
+                </div>
+                <div id="settingsProfileHeroCard" role="button" tabindex="0" aria-label="Open Account and Profile settings">
+                  <img id="settingsHeroAvatar" class="settings-profile-avatar" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="Profile" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E';">
+                  <div class="settings-hero-name-row">
+                    <span class="settings-profile-name" id="settingsHeroName">NEX Operative</span>
+                    <span class="tg-verified-badge" id="settingsHeroVerifiedTick" title="Verification Status" style="display: none;"><i class="fa-solid fa-circle-check" style="color: #10b981;"></i></span>
+                  </div>
+                  <div class="settings-hero-meta">
+                    <span class="settings-profile-handle" id="settingsHeroHandle">@nexchat_user</span>
+                    <span aria-hidden="true">&bull;</span>
+                    <span id="settingsHeroUidPreview">UID: ...</span>
+                  </div>
+                  <p id="settingsHeroBio" class="settings-hero-bio">Tap to edit profile photo, name, bio &amp; identity</p>
+                </div>
+
+                <!-- Compact Profile QR & Share Drawer -->
+                <div id="settingsHeroQrCard" hidden>
+                  <div id="settingsHeroQrMatrix" class="settings-hero-qr-matrix" aria-label="Profile QR Code"></div>
+                  <div style="font-size: 13px; font-weight: 700; color: #f8fafc;" id="settingsHeroQrHandle">@nexchat_user</div>
+                  <div style="font-size: 11.5px; color: #8b949e; font-family: monospace;" id="settingsHeroQrUid">UID: ...</div>
+                  <div class="settings-hero-qr-actions">
+                    <button type="button" id="settingsHeroCopyUidBtn" class="btn-secondary" style="font-size: 12px; padding: 6px 12px;"><i class="fa-solid fa-copy"></i> Copy UID</button>
+                    <button type="button" id="settingsHeroCopyLinkBtn" class="btn-primary" style="font-size: 12px; padding: 6px 12px;"><i class="fa-solid fa-share-nodes"></i> Copy Profile Link</button>
+                  </div>
+                </div>
               </div>
 
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">IDENTITY &amp; ASSETS</span>
-                <button type="button" class="settings-nav-tab active" data-tab="tab-profile">
-                  <i class="fa-solid fa-user-astronaut"></i>
-                  <span>Profile &amp; Identity</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-tokens">
-                  <i class="fa-solid fa-coins" style="color: #ffd700;"></i>
-                  <span>Token Vault</span>
-                  <span class="settings-tab-microbadge token-badge">Tokens</span>
-                </button>
-              </div>
+              <!-- Vertical Grouped Navigation List -->
+              <nav class="settings-sidebar-list-wrap" id="settingsSidebar" aria-label="Settings Categories">
+                <div id="settingsListGroups">
+                  <!-- SECTION 1: ACCOUNT -->
+                  <div class="settings-list-section" data-settings-section="account">
+                    <div class="settings-section-label">Account</div>
+                    <div class="settings-list-card">
+                      <button type="button" class="settings-nav-tab active" data-tab="tab-profile">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(0, 230, 118, 0.16); --row-icon-color: #00e676;"><i class="fa-solid fa-user-astronaut"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Account &amp; Profile</span>
+                          <p class="settings-row-subtitle">Photo, username, bio, verification, UID, password</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValProfile"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-privacy">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(34, 197, 94, 0.16); --row-icon-color: #22c55e;"><i class="fa-solid fa-shield-halved"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Privacy &amp; Security</span>
+                          <p class="settings-row-subtitle">Biometric lock, PIN, auto-lock, direct chats, blocked users</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValPrivacy"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-stealth-sensors">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(0, 242, 254, 0.16); --row-icon-color: #00f2fe;"><i class="fa-solid fa-user-secret"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Stealth &amp; Sensors</span>
+                          <p class="settings-row-subtitle">Chat vanish, knuckle knock, pocket blackout, cipher vault</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValStealth">Enclave</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-devices">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(59, 130, 246, 0.16); --row-icon-color: #60a5fa;"><i class="fa-solid fa-laptop-code"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Linked Devices</span>
+                          <p class="settings-row-subtitle">QR &amp; code pairing, remote sessions, auto-logout</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValDevices"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
 
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">NEURAL INTELLIGENCE</span>
-                <button type="button" class="settings-nav-tab ai-featured-tab" data-tab="tab-ai">
-                  <i class="fa-solid fa-robot" style="color: #67e8f9;"></i>
-                  <span>ChronEX AI Studio</span>
-                  <span class="settings-tab-microbadge ai-badge">60 FPS</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-cloud">
-                  <i class="fa-solid fa-bolt" style="color: #00ff66;"></i>
-                  <span>Realtime Engine</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-mesh">
-                  <i class="fa-solid fa-network-wired" style="color: #c084fc;"></i>
-                  <span>Neural Protocols &amp; Mesh</span>
-                  <span class="settings-tab-microbadge token-badge" style="background: rgba(168,85,247,0.15); color: #c084fc; border: 1px solid rgba(168,85,247,0.3);">MESH</span>
-                </button>
-              </div>
+                  <!-- SECTION 2: CHATS & APPEARANCE -->
+                  <div class="settings-list-section" data-settings-section="chats">
+                    <div class="settings-section-label">Chats &amp; Experience</div>
+                    <div class="settings-list-card">
+                      <button type="button" class="settings-nav-tab" data-tab="tab-chats">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(16, 185, 129, 0.16); --row-icon-color: #10b981;"><i class="fa-solid fa-comments"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Chats</span>
+                          <p class="settings-row-subtitle">Bubbles, font size, enter to send, media visibility, archive</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValChats"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-appearance">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(236, 72, 153, 0.16); --row-icon-color: #f472b6;"><i class="fa-solid fa-palette"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Appearance</span>
+                          <p class="settings-row-subtitle">Dark &amp; light mode, 20 themes, wallpapers, glassmorphism</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValAppearance"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-sounds">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(245, 158, 11, 0.16); --row-icon-color: #fbbf24;"><i class="fa-solid fa-bell"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Notifications &amp; Alerts</span>
+                          <p class="settings-row-subtitle">Pop-ups, floating banners, push alerts, previews, chimes</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValSounds"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-storage">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(20, 184, 166, 0.16); --row-icon-color: #2dd4bf;"><i class="fa-solid fa-hard-drive"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Storage &amp; Data</span>
+                          <p class="settings-row-subtitle">Cache clearing, mobile/Wi-Fi/roaming media, call quality</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValStorage"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-stickers">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(34, 211, 238, 0.16); --row-icon-color: #22d3ee;"><i class="fa-solid fa-icons"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Stickers (WA / TG)</span>
+                          <p class="settings-row-subtitle">WhatsApp &amp; Telegram sticker importer, sticker library</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValStickers">Import</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-language">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(56, 189, 248, 0.16); --row-icon-color: #38bdf8;"><i class="fa-solid fa-language"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Language</span>
+                          <p class="settings-row-subtitle">17 interface languages, input &amp; typing controls</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValLanguage">17 Langs</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
 
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">EXPERIENCE &amp; MEDIA</span>
-                <button type="button" class="settings-nav-tab" data-tab="tab-chats">
-                  <i class="fa-solid fa-comments"></i>
-                  <span>Chat &amp; Bubbles</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-appearance">
-                  <i class="fa-solid fa-palette"></i>
-                  <span>Themes &amp; Wallpapers</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-sounds">
-                  <i class="fa-solid fa-bell"></i>
-                  <span>Notifications &amp; Alerts</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(0, 242, 254, 0.15); color: #00f2fe; border: 1px solid rgba(0, 242, 254, 0.4);">POPUPS &amp; FX</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-language">
-                  <i class="fa-solid fa-language" style="color: #38bdf8;"></i>
-                  <span>Languages &amp; Input</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(56,189,248,0.15); color: #38bdf8; border: 1px solid rgba(56,189,248,0.3);">17 LANGS</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-storage">
-                  <i class="fa-solid fa-hard-drive" style="color: #10b981;"></i>
-                  <span>Storage &amp; Data</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.3);">CACHE &amp; NET</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-stickers">
-                  <i class="fa-solid fa-icons" style="color: #22d3ee;"></i>
-                  <span>Stickers (WA / TG)</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(34,211,238,0.15); color: #22d3ee; border: 1px solid rgba(34,211,238,0.3);">IMPORT</span>
-                </button>
-              </div>
+                  <!-- SECTION 3: INTELLIGENCE & MESH -->
+                  <div class="settings-list-section" data-settings-section="intelligence">
+                    <div class="settings-section-label">Intelligence &amp; Mesh</div>
+                    <div class="settings-list-card">
+                      <button type="button" class="settings-nav-tab" data-tab="tab-tokens">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(234, 179, 8, 0.16); --row-icon-color: #ffd700;"><i class="fa-solid fa-coins"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Token Vault</span>
+                          <p class="settings-row-subtitle">Invite &amp; earn, peer token transfer, verified rewards</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValTokens"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab ai-featured-tab" data-tab="tab-ai">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(103, 232, 249, 0.16); --row-icon-color: #67e8f9;"><i class="fa-solid fa-robot"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">ChronEX AI Studio</span>
+                          <p class="settings-row-subtitle">AI model architecture switcher, pipeline latency, persona</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValAi">60 FPS</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-mesh">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(168, 85, 247, 0.16); --row-icon-color: #c084fc;"><i class="fa-solid fa-network-wired"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Neural Protocols &amp; Mesh</span>
+                          <p class="settings-row-subtitle">Dual-engine resilience, anti-reload, CyberDrop, enclave</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValMesh">Mesh</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-cloud">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(0, 230, 118, 0.16); --row-icon-color: #00e676;"><i class="fa-solid fa-bolt"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Realtime Engine</span>
+                          <p class="settings-row-subtitle">Presence telemetry, auto-reconnect, latency diagnostics</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValCloud">Live</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
 
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">HARDWARE &amp; DEVICES</span>
-                <button type="button" class="settings-nav-tab" data-tab="tab-devices">
-                  <i class="fa-solid fa-laptop-code"></i>
-                  <span>Linked Devices</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-cyber-lab">
-                  <i class="fa-solid fa-flask-vial" style="color: #a855f7;"></i>
-                  <span>Cyber Lab &amp; Display</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(168,85,247,0.18); color: #c084fc; border: 1px solid rgba(168,85,247,0.4);">NEXT-GEN</span>
-                </button>
-              </div>
+                  <!-- SECTION 4: NEXCHAT SUITE (Also Anchor for nextgen-eight-suite.js) -->
+                  <div class="settings-list-section" data-settings-section="suite">
+                    <div class="settings-section-label">Cyber Suite &amp; Display</div>
+                    <div class="settings-list-card">
+                      <button type="button" class="settings-nav-tab" data-tab="tab-cyber-lab">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(168, 85, 247, 0.16); --row-icon-color: #c084fc;"><i class="fa-solid fa-flask-vial"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Cyber Lab &amp; Display</span>
+                          <p class="settings-row-subtitle">Sticker blur shield, vanish effects, depth optics</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValCyberLab">Next-Gen</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-cyber-features-matrix">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(0, 243, 255, 0.16); --row-icon-color: #00f3ff;"><i class="fa-solid fa-sliders"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">100 Cyber Matrix</span>
+                          <p class="settings-row-subtitle">100 modular tactical and privacy feature flags</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValMatrix">100 Flags</span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
 
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">ECOSYSTEM</span>
-                <button type="button" class="settings-nav-tab" data-tab="tab-apps">
-                  <i class="fa-solid fa-mobile-screen-button"></i>
-                  <span>Install App</span>
-                </button>
-                <button type="button" class="settings-nav-tab" data-tab="tab-support">
-                  <i class="fa-solid fa-headset"></i>
-                  <span>Support &amp; Terminal</span>
-                </button>
-              </div>
-              <div class="settings-nav-group">
-                <span class="settings-nav-group-title">ADVANCED ARCHITECTURE</span>
-                <button type="button" class="settings-nav-tab" data-tab="tab-cyber-features-matrix">
-                  <i class="fa-solid fa-sliders" style="color: #00f3ff;"></i>
-                  <span>100 Cyber Matrix</span>
-                  <span class="settings-tab-microbadge" style="background: rgba(0,243,255,0.15); color: #00f3ff; border: 1px solid rgba(0,243,255,0.4);">100 FLAGS</span>
-                </button>
-              </div>
+                  <!-- SECTION 5: HELP & APP -->
+                  <div class="settings-list-section" data-settings-section="help">
+                    <div class="settings-section-label">Help &amp; App</div>
+                    <div class="settings-list-card">
+                      <button type="button" class="settings-nav-tab" data-tab="tab-apps">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(34, 197, 94, 0.16); --row-icon-color: #22c55e;"><i class="fa-solid fa-mobile-screen-button"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Install App</span>
+                          <p class="settings-row-subtitle">Desktop PWA, Android APK, offline mobile installation</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValApps"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                      <button type="button" class="settings-nav-tab" data-tab="tab-support">
+                        <div class="settings-row-icon" style="--row-icon-bg: rgba(148, 163, 184, 0.16); --row-icon-color: #94a3b8;"><i class="fa-solid fa-headset"></i></div>
+                        <div class="settings-row-content">
+                          <span class="settings-row-title">Support &amp; Terminal</span>
+                          <p class="settings-row-subtitle">Feedback, privacy policy, terms, FPS benchmark, diagnostics</p>
+                        </div>
+                        <div class="settings-row-trailing">
+                          <span class="settings-row-value" id="settingsRowValSupport"></span>
+                          <i class="fa-solid fa-chevron-right settings-row-chevron"></i>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
 
-              <div class="settings-sidebar-spacer"></div>
-              <button type="button" id="logoutSettingsBtn" class="settings-nav-tab logout-tab"><i class="fa-solid fa-right-from-bracket"></i> <span>Logout</span></button>
-            </nav>
+                </div>
 
-            <!-- Main Scrollable Pane for Selected Tab -->
+                <div class="settings-list-footer">
+                  <button type="button" id="logoutSettingsBtn" class="settings-nav-tab logout-tab">
+                    <i class="fa-solid fa-right-from-bracket"></i>
+                    <span class="settings-row-title">Log Out</span>
+                  </button>
+                  <div id="settingsAppVersionFooter">NEXCHAT v1.0.0 &bull; Engine v3.4.0</div>
+                </div>
+              </nav>
+            </div>
+
+            <!-- Main Scrollable Pane for Selected Subpage -->
             <div class="settings-pane-container" id="settingsPaneContainer">
               
               <!-- TAB 1: PROFILE & IDENTITY -->
@@ -3796,7 +4591,7 @@
                     <div class="settings-profile-info">
                       <div class="settings-profile-name-row">
                         <span class="settings-profile-name" id="tabProfileName">NEX Operative</span>
-                        <span class="tg-verified-badge" id="settingsHeroVerifiedTick" title="Verification Status" style="display: none;"><i class="fa-solid fa-circle-check" style="color: #10b981;"></i></span>
+                        <span class="tg-verified-badge" id="tabProfileVerifiedTick" title="Verification Status" style="display: none;"><i class="fa-solid fa-circle-check" style="color: #10b981;"></i></span>
                         <button type="button" class="settings-profile-edit-name-btn" id="btnToggleEditUsername" title="Edit username" aria-label="Edit username">
                           <i class="fa-solid fa-pen-to-square"></i>
                         </button>
@@ -3874,37 +4669,22 @@
                   <button id="copyUIDBtn" class="btn-primary" style="width: 100%; margin-top: 6px;"><i class="fa-solid fa-copy"></i> Copy UID</button>
                 </div>
 
+                <div class="settings-card">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+                    <label for="settingsProfileBioInput" style="margin: 0;"><strong>Profile Bio</strong></label>
+                    <span id="settingsProfileBioCount" style="font-size: 11px; color: #8b949e; font-family: monospace;">0 / 160</span>
+                  </div>
+                  <textarea id="settingsProfileBioInput" class="settings-input" rows="2" maxlength="160" placeholder="Add a few words about yourself..." style="width: 100%; resize: vertical; padding: 9px 11px; border-radius: 10px; box-sizing: border-box;"></textarea>
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px;">
+                    <span id="settingsProfileBioStatus" style="font-size: 11.5px; color: #8b949e;">Synced to your profile card</span>
+                    <button type="button" id="btnSaveProfileBio" class="btn-primary" style="padding: 7px 14px; font-size: 12px;"><i class="fa-solid fa-check"></i> Save Bio</button>
+                  </div>
+                </div>
+
                 <div class="settings-card" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
                   <button id="changePasswordBtn" class="btn-secondary"><i class="fa-solid fa-key"></i> Change Password</button>
                   <button id="clearCacheBtn" class="btn-secondary"><i class="fa-solid fa-broom"></i> Clear Cache</button>
                   <button id="clearDataBtn" class="btn-secondary"><i class="fa-solid fa-trash-can"></i> Clear Data</button>
-                </div>
-
-                <div class="settings-card">
-                  <div class="luxury-toggle-row">
-                    <div>
-                      <strong>Open Direct Chats</strong>
-                      <p>Allow anyone to start a direct message with you without a prior approval request.</p>
-                    </div>
-                    <label class="luxury-switch">
-                      <input type="checkbox" id="directChatAutoAccept">
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-
-                <div class="settings-card">
-                  <div class="luxury-toggle-row">
-                    <div>
-                      <strong>Anti-Reload Protection</strong>
-                      <p>Confirm before reloading to prevent accidental disconnection during voice notes or calls.</p>
-                    </div>
-                    <label class="luxury-switch">
-                      <input type="checkbox" id="antiReloadToggle">
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                  <button id="refreshPageBtn" class="btn-secondary" style="width: 100%; margin-top: 10px;"><i class="fa-solid fa-arrows-rotate"></i> Refresh Page Safely</button>
                 </div>
               </div>
 
@@ -3932,7 +4712,7 @@
                   </div>
 
                   <select id="bubbleStyleSelect" class="settings-select" style="margin-top: 4px;">
-                    <option value="telegram-glass">1. Telegram High Glassmorphism (Frosted Translucent)</option>
+                    <option value="telegram-glass">1. Obsidian High Glassmorphism (Frosted Translucent)</option>
                     <option value="liquid-crystal">2. Liquid Crystal Glass (Sapphire Specular Rim)</option>
                     <option value="midnight-obsidian">3. Midnight Obsidian Glass (Dark Smoked Edge)</option>
                     <option value="glass-frost">4. Emerald Aurora Frost Glass (Green Mist Blur)</option>
@@ -3975,7 +4755,7 @@
                     <div class="luxury-toggle-row">
                       <div>
                         <strong>Specular Glass Edge Highlights</strong>
-                        <p style="font-size:11.5px;color:#94a3b8;margin:2px 0 0 0;">Adds crisp iOS/Telegram top rim reflections onto glass bubbles.</p>
+                        <p style="font-size:11.5px;color:#94a3b8;margin:2px 0 0 0;">Adds crisp optical top rim reflections onto glass bubbles.</p>
                       </div>
                       <label class="luxury-switch">
                         <input type="checkbox" id="chkBubbleSpecularRim" checked>
@@ -4110,7 +4890,7 @@
 
                   <select id="chatListStyleSelect" class="settings-select" style="margin-top:4px;">
                     <option value="none">Default Clean List (Classic)</option>
-                    <option value="telegram-glass">1. Telegram High Glassmorphism</option>
+                    <option value="telegram-glass">1. Obsidian High Glassmorphism</option>
                     <option value="liquid-crystal">2. Liquid Crystal Glass</option>
                     <option value="midnight-obsidian">3. Midnight Obsidian Glass</option>
                     <option value="glass-frost">4. Pure Glass Frost</option>
@@ -4219,9 +4999,9 @@
                   <div style="margin-top: 12px;">
                     <label><strong>Text Alignment</strong></label>
                     <div style="display: flex; gap: 8px; margin-top: 6px;">
-                      <button id="alignLeft" class="btn-secondary" type="button" style="flex: 1;"><i class="fa-solid fa-align-left"></i> Left</button>
-                      <button id="alignCenter" class="btn-secondary" type="button" style="flex: 1;"><i class="fa-solid fa-align-center"></i> Center</button>
-                      <button id="alignRight" class="btn-secondary" type="button" style="flex: 1;"><i class="fa-solid fa-align-right"></i> Right</button>
+                      <button id="alignLeft" class="btn-secondary text-align-btn" type="button" style="flex: 1;"><i class="fa-solid fa-align-left"></i> Left</button>
+                      <button id="alignCenter" class="btn-secondary text-align-btn" type="button" style="flex: 1;"><i class="fa-solid fa-align-center"></i> Center</button>
+                      <button id="alignRight" class="btn-secondary text-align-btn" type="button" style="flex: 1;"><i class="fa-solid fa-align-right"></i> Right</button>
                     </div>
                   </div>
                 </div>
@@ -4405,6 +5185,30 @@
                     <button type="button" id="exportChatJsonBtn" class="btn-secondary" style="flex: 1; font-size: 12px; padding: 7px 12px;">
                       <i class="fa-solid fa-file-export"></i> Export Chat Logs (.JSON)
                     </button>
+                  </div>
+                </div>
+
+                <!-- MEDIA VISIBILITY & ARCHIVE BEHAVIOR -->
+                <div class="settings-card">
+                  <div class="luxury-toggle-row">
+                    <div>
+                      <strong>Media Visibility in Gallery</strong>
+                      <p>Show newly downloaded chat photos and videos in your device media gallery.</p>
+                    </div>
+                    <label class="luxury-switch">
+                      <input type="checkbox" id="mediaVisibilityGalleryToggle" checked>
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                  <div class="luxury-toggle-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.06);">
+                    <div>
+                      <strong>Keep Chats Archived</strong>
+                      <p>Archived chats stay archived even when you receive a new message in them.</p>
+                    </div>
+                    <label class="luxury-switch">
+                      <input type="checkbox" id="keepChatsArchivedToggle">
+                      <span class="slider"></span>
+                    </label>
                   </div>
                 </div>
 
@@ -4932,13 +5736,13 @@
                       <option value="es">Spanish (Español)</option>
                       <option value="fr">French (Français)</option>
                       <option value="de">German (Deutsch)</option>
-                      <option value="ja">Japanese ()</option>
-                      <option value="zh">Chinese ()</option>
+                      <option value="ja">Japanese (JA)</option>
+                      <option value="zh">Chinese (ZH)</option>
                       <option value="ru">Russian (Russkiy)</option>
                       <option value="ar">Arabic (Al-Arabiyyah)</option>
                       <option value="it">Italian (Italiano)</option>
                       <option value="pt">Portuguese (Português)</option>
-                      <option value="ko">Korean ()</option>
+                      <option value="ko">Korean (KO)</option>
                       <option value="hi">Hindi (Hindi)</option>
                       <option value="bn">Bengali (বাংলা)</option>
                       <option value="tr">Turkish (Türkçe)</option>
@@ -5854,7 +6658,7 @@
                   <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                     <div style="display: flex; align-items: center; gap: 8px;">
                       <i class="fa-solid fa-circle-notch" style="color: #00ff88; font-size: 16px;"></i>
-                      <strong style="color: #00ff88; font-size: 13.5px;">Status Privacy Protocol (WhatsApp Architecture)</strong>
+                      <strong style="color: #00ff88; font-size: 13.5px;">Status Privacy Protocol (End-to-End Architecture)</strong>
                     </div>
                     <span id="statusPrivacyModeBadge" style="font-size: 10.5px; padding: 2px 8px; border-radius: 12px; background: rgba(0, 255, 136, 0.15); color: #00ff88; font-weight: 700; border: 1px solid rgba(0, 255, 136, 0.3);">
                       My Contacts
@@ -6072,6 +6876,19 @@
                     <option value="contacts">Direct Contacts Only</option>
                     <option value="nobody">Stealth Enclave (Hidden from Everyone)</option>
                   </select>
+                </div>
+
+                <div class="settings-card">
+                  <div class="luxury-toggle-row">
+                    <div>
+                      <strong>Open Direct Chats</strong>
+                      <p>Allow anyone to start a direct message with you without a prior approval request.</p>
+                    </div>
+                    <label class="luxury-switch">
+                      <input type="checkbox" id="directChatAutoAccept">
+                      <span class="slider"></span>
+                    </label>
+                  </div>
                 </div>
 
               </div>
@@ -6896,6 +7713,21 @@
                     </label>
                   </div>
                 </div>
+
+                <!-- Anti-Reload Protection & Safe Refresh -->
+                <div class="settings-card">
+                  <div class="luxury-toggle-row">
+                    <div>
+                      <strong>Anti-Reload Protection</strong>
+                      <p>Confirm before reloading to prevent accidental disconnection during voice notes or calls.</p>
+                    </div>
+                    <label class="luxury-switch">
+                      <input type="checkbox" id="antiReloadToggle">
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+                  <button id="refreshPageBtn" class="btn-secondary" style="width: 100%; margin-top: 10px;"><i class="fa-solid fa-arrows-rotate"></i> Refresh Page Safely</button>
+                </div>
               </div>
 
               <!-- TAB 8: TOKEN VAULT & GRANTS -->
@@ -7016,7 +7848,7 @@
                       </button>
                     </div>
                   </div>
-                </div></div>
+                </div>
               </div>
 
               <!-- TAB: CYBER LAB & NEXT-GEN DISPLAY -->
@@ -7280,6 +8112,7 @@
             </div>
           </div>
         </div>
+      </div>
 
       <!-- LINK DEVICE MODAL -->
       <div id="linkDeviceModal" class="modal" style="display: none;">
@@ -8475,7 +9308,7 @@
           <div class="nexbot-header-icon"><i class="fa-solid fa-robot"></i></div>
           <div>
             <h2 class="nexbot-header-title">NEXBOT STUDIO</h2>
-            <div class="nexbot-header-subtitle">WHATSAPP BOT ARCHITECT • AUTONOMOUS AI ENGINE</div>
+            <div class="nexbot-header-subtitle">AUTONOMOUS BOT ARCHITECT • CLOUD WEBHOOK ENGINE</div>
           </div>
         </div>
         <div class="nexbot-header-right">
@@ -9840,13 +10673,13 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
                       <option value="es">Spanish (Español)</option>
                       <option value="fr">French (Français)</option>
                       <option value="de">German (Deutsch)</option>
-                      <option value="ja">Japanese ()</option>
-                      <option value="zh">Chinese ()</option>
+                      <option value="ja">Japanese (JA)</option>
+                      <option value="zh">Chinese (ZH)</option>
                       <option value="ru">Russian (Russkiy)</option>
                       <option value="ar">Arabic (Al-Arabiyyah)</option>
                       <option value="it">Italian (Italiano)</option>
                       <option value="pt">Portuguese (Português)</option>
-                      <option value="ko">Korean ()</option>
+                      <option value="ko">Korean (KO)</option>
                       <option value="hi">Hindi (Hindi)</option>
                       <option value="bn">Bengali (বাংলা)</option>
                       <option value="tr">Turkish (Türkçe)</option>

@@ -439,7 +439,12 @@ function synthesizeViaHttpsWs({ text, voice, rate }, allowRetry = true) {
             offset = 4;
           } else if (payloadLen === 127) {
             if (rawBuf.length < 10) return;
-            payloadLen = Number(rawBuf.readBigUInt64BE(2));
+            const bigLen = rawBuf.readBigUInt64BE(2);
+            if (bigLen > 16777216n) {
+              finish(new Error('Edge TTS WebSocket frame exceeds max allowed size'));
+              return;
+            }
+            payloadLen = Number(bigLen);
             offset = 10;
           }
           if (masked) offset += 4;
@@ -584,7 +589,7 @@ export default async function handler(req, res) {
           voice,
           voiceId,
           persona,
-          rate: 1.0,
+          rate,
           modelId
         });
         provider = 'elevenlabs';

@@ -2231,41 +2231,33 @@ class NexTranslator {
       ? window.normalizeLangCode(targetLang)
       : (targetLang || 'es').toLowerCase();
     const cacheKey = `${normLang}:${lower}`;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
     // Tier 0: In-Memory Fast LRU Cache (< 0.001 ms)
     if (this.lruCache && (this.lruCache.has(cacheKey) || this.lruCache.has(`${targetLang}:${lower}`))) {
-      return this.lruCache.get(cacheKey) || this.lruCache.get(`${targetLang}:${lower}`);
+      const hit = this.lruCache.get(cacheKey) || this.lruCache.get(`${targetLang}:${lower}`);
+      if (hit && hit.trim().toLowerCase() !== lower) return hit;
     }
 
     // Tier 1: Fast Sync Lexicon (0ms Local Match)
     if (typeof window !== 'undefined' && typeof window.fastTranslateSync === 'function') {
       const fastMatch = window.fastTranslateSync(clean, targetLang);
-      if (fastMatch) {
+      if (fastMatch && fastMatch.trim().toLowerCase() !== lower) {
         this.cacheTranslation(cacheKey, fastMatch);
         return fastMatch;
       }
     }
 
-    // Delegate directly to FastTranslator Matrix (unified cache + in-flight deduplication)
-    if (typeof window !== 'undefined' && typeof window.fastTranslateAsync === 'function') {
-      try {
-        const fastRes = await window.fastTranslateAsync(clean, targetLang);
-        if (fastRes && fastRes.toLowerCase() !== lower) {
-          this.cacheTranslation(cacheKey, fastRes);
-          return fastRes;
-        }
-      } catch (_) {}
-    }
-
     // Tier 1b: Local Lexicon & Compound Clause match (0ms instant local resolution)
     const stripped = lower.replace(/[¡!¿?.,]/g, '').trim();
-    if (this.dictionary[targetLang]) {
-      const dict = this.dictionary[targetLang];
-      if (dict[lower]) {
+    const localDictKey = this.dictionary[targetLang] ? targetLang : (this.dictionary[normLang] ? normLang : (normLang === 'pcm' && this.dictionary['pidgin'] ? 'pidgin' : null));
+    if (localDictKey && this.dictionary[localDictKey]) {
+      const dict = this.dictionary[localDictKey];
+      if (dict[lower] && dict[lower].toLowerCase() !== lower) {
         this.cacheTranslation(cacheKey, dict[lower]);
         return dict[lower];
       }
-      if (dict[stripped]) {
+      if (dict[stripped] && dict[stripped].toLowerCase() !== lower) {
         this.cacheTranslation(cacheKey, dict[stripped]);
         return dict[stripped];
       }
@@ -2274,11 +2266,11 @@ class NexTranslator {
       let substituted = lower;
       let replacedAny = false;
       if (!this.cachedSortedKeys) this.cachedSortedKeys = {};
-      if (!this.cachedSortedKeys[targetLang]) {
-        this.cachedSortedKeys[targetLang] = Object.keys(dict).sort((a, b) => b.length - a.length);
+      if (!this.cachedSortedKeys[localDictKey]) {
+        this.cachedSortedKeys[localDictKey] = Object.keys(dict).sort((a, b) => b.length - a.length);
       }
 
-      for (const k of this.cachedSortedKeys[targetLang]) {
+      for (const k of this.cachedSortedKeys[localDictKey]) {
         if (k.length > 2 && substituted.includes(k)) {
           substituted = substituted.split(k).join(dict[k]);
           replacedAny = true;
@@ -2291,18 +2283,47 @@ class NexTranslator {
       }
     }
 
+    // Delegate directly to FastTranslator Matrix (loads single-language chunk & short-circuits offline in <1ms)
+    if (typeof window !== 'undefined' && typeof window.fastTranslateAsync === 'function') {
+      try {
+        const fastRes = await window.fastTranslateAsync(clean, targetLang);
+        if (fastRes && fastRes.trim().toLowerCase() !== lower) {
+          this.cacheTranslation(cacheKey, fastRes);
+          return fastRes;
+        }
+      } catch (_) {}
+    }
+
+    // Offline Short-Circuit: never wait for network timeouts when offline
+    if (isOffline) {
+      return clean;
+    }
+
     // Tier 2: Speculative Parallel Racing (Fast Google GTX vs ChronEX AI vs Edge MT)
-    const langName = this.languageNames[targetLang] || targetLang;
+    const langName = this.languageNames[targetLang] || this.languageNames[normLang] || targetLang;
+    const isLocalNoApi = (() => {
+      if (typeof window === 'undefined') return true;
+      if (window.NEX_TRANSLATE_API_ORIGIN || window.NEX_API_ORIGIN) return false;
+      if (window.Capacitor?.isNativePlatform?.()) return true;
+      const loc = window.location;
+      if (!loc) return true;
+      const proto = String(loc.protocol || '').toLowerCase();
+      if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:') return true;
+      const host = String(loc.hostname || '').toLowerCase();
+      const port = String(loc.port || '');
+      if ((host === 'localhost' || host === '127.0.0.1') && port !== '5173' && port !== '4173') return true;
+      if (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com')) return true;
+      return false;
+    })();
 
     const gtxPromise = (async () => {
-      if (typeof fetch === 'function') {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3500);
+      if (typeof fetch === 'function' && normLang !== 'pcm' && targetLang !== 'pidgin') {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 2400) : null;
         try {
-          const apiTarget = targetLang === 'en' ? 'en' : targetLang;
+          const apiTarget = normLang === 'en' ? 'en' : (normLang === 'zh' ? 'zh-CN' : normLang);
           const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(apiTarget)}&dt=t&q=${encodeURIComponent(clean)}`;
-          const res = await fetch(url, { signal: controller.signal });
-          clearTimeout(timer);
+          const res = await fetch(url, { signal: controller?.signal });
           if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data) && Array.isArray(data[0])) {
@@ -2312,45 +2333,56 @@ class NexTranslator {
               }
             }
           }
-        } catch (_) {}
+        } catch (_) {} finally {
+          if (timer) clearTimeout(timer);
+        }
       }
       throw new Error('GTX_FAILED');
     })();
 
     const edgeMtPromise = (async () => {
-      if (typeof fetch === 'function' && typeof AbortController !== 'undefined') {
+      const apiTarget = normLang === 'en' ? 'en' : (normLang === 'zh' ? 'zh-CN' : normLang);
+      const detectedSrc = typeof window !== 'undefined' && typeof window.detectSourceLangCode === 'function'
+        ? window.detectSourceLangCode(clean)
+        : null;
+      const srcLang = detectedSrc || (apiTarget !== 'en' && /^[\x20-\x7E]+$/.test(clean) ? 'en' : null);
+      if (typeof fetch === 'function' && typeof AbortController !== 'undefined' && normLang !== 'pcm' && targetLang !== 'pidgin' && srcLang && srcLang !== 'auto' && srcLang !== apiTarget) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3000);
+        const timer = setTimeout(() => controller.abort(), 2400);
         try {
-          const apiTarget = targetLang === 'en' ? 'en' : targetLang;
-          const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=autodetect|${apiTarget}`, {
+          const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=${encodeURIComponent(srcLang)}|${encodeURIComponent(apiTarget)}`, {
             signal: controller.signal
           });
-          clearTimeout(timer);
           if (res.ok) {
             const data = await res.json();
             if (data && data.responseData && data.responseData.translatedText) {
               const trans = data.responseData.translatedText.trim();
-              if (trans && !trans.toUpperCase().includes('MYMEMORY WARNING') && trans.toLowerCase() !== lower) {
+              const upper = trans.toUpperCase();
+              if (trans && !upper.includes('MYMEMORY WARNING') && !upper.includes('PLEASE SELECT TWO DISTINCT') && !upper.includes('INVALID LANGPAIR') && trans.toLowerCase() !== lower) {
                 return trans;
               }
             }
           }
-        } catch (_) {}
+        } catch (_) {} finally {
+          clearTimeout(timer);
+        }
       }
       throw new Error('EDGE_MT_FAILED');
     })();
 
     const aiPromise = (async () => {
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && !isOffline) {
         try {
           if (window.chronexAI && typeof window.chronexAI.translateText === 'function') {
-            const aiTranslation = await window.chronexAI.translateText(clean, targetLang || langName);
-            if (aiTranslation && aiTranslation.trim().length > 0) {
+            const aiTranslation = await Promise.race([
+              window.chronexAI.translateText(clean, targetLang || langName),
+              new Promise((resolve) => setTimeout(() => resolve(''), 2400))
+            ]);
+            if (aiTranslation && aiTranslation.trim().length > 0 && aiTranslation.trim().toLowerCase() !== lower) {
               return aiTranslation.trim().replace(/^["']|["']$/g, '');
             }
           }
-          if (typeof fetch === 'function') {
+          if (typeof fetch === 'function' && !isLocalNoApi) {
             const headers = { 'Content-Type': 'application/json' };
             try {
               const authObj = window.auth || window.firebaseAuth;
@@ -2363,15 +2395,24 @@ class NexTranslator {
               const token = await authObj?.currentUser?.getIdToken?.();
               if (token) headers['Authorization'] = `Bearer ${token}`;
             } catch (_) {}
-            const transResp = await fetch('/api/translate', {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ text: clean, targetLang: targetLang || langName })
-            });
-            if (transResp.ok) {
-              const data = await transResp.json();
-              const res = (data.result || data.response || '').trim();
-              if (res) return res.replace(/^["']|["']$/g, '');
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 2400) : null;
+            try {
+              const apiOrigin = window.NEX_TRANSLATE_API_ORIGIN || window.NEX_API_ORIGIN || '';
+              const apiUrl = apiOrigin ? `${String(apiOrigin).replace(/\/+$/, '')}/api/translate` : '/api/translate';
+              const transResp = await fetch(apiUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ text: clean, targetLang: targetLang || langName }),
+                signal: controller?.signal
+              });
+              if (transResp.ok) {
+                const data = await transResp.json();
+                const res = (data.translatedText || data.result || data.response || '').trim();
+                if (res && res.toLowerCase() !== lower) return res.replace(/^["']|["']$/g, '');
+              }
+            } finally {
+              if (timer) clearTimeout(timer);
             }
           }
         } catch (_) {}
@@ -2381,7 +2422,7 @@ class NexTranslator {
 
     try {
       const winningResult = await Promise.any([gtxPromise, edgeMtPromise, aiPromise]);
-      if (winningResult) {
+      if (winningResult && winningResult.trim().toLowerCase() !== lower) {
         this.cacheTranslation(cacheKey, winningResult);
         return winningResult;
       }
@@ -2432,10 +2473,25 @@ class NexTranslator {
     if (!txt) return;
 
     const lang = this.targetLangSelect ? this.targetLangSelect.value : 'es';
-    this.outputText.value = "Translating via NEX Translation Engine...";
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const syncHit = typeof window !== 'undefined' && typeof window.fastTranslateSync === 'function'
+      ? window.fastTranslateSync(txt, lang)
+      : null;
+    if (syncHit && syncHit.trim().toLowerCase() !== txt.toLowerCase()) {
+      this.outputText.value = syncHit;
+      return;
+    }
 
-    const translated = await this.translateText(txt, lang);
-    this.outputText.value = translated;
+    if (!isOffline) {
+      this.outputText.value = "Translating via NEX Translation Engine...";
+    }
+
+    try {
+      const translated = await this.translateText(txt, lang);
+      this.outputText.value = translated || txt;
+    } catch (_) {
+      this.outputText.value = txt;
+    }
   }
 }
 

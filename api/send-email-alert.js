@@ -51,6 +51,21 @@ const ADMIN_ONLY_EMAIL_TYPES = new Set([
   'reels_reserve_unlocked',
 ]);
 
+const SELF_SERVICE_EMAIL_TYPES = new Set([
+  'extension_consent',
+  'verification_pass',
+  'extension_consent_approved',
+  'extension_consent_denied',
+  'password_reset',
+  'welcome_account',
+  'badge_awarded',
+  'email_verified_confirm',
+  'reels_waitlist_reserve',
+  'test_email',
+  'device_linked',
+  'early_access_registration',
+]);
+
 function stripHeaderControls(val, maxLen = 200) {
   return String(val || '').replace(/[\r\n\x00]/g, ' ').trim().slice(0, maxLen);
 }
@@ -167,34 +182,37 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Valid recipient email is required.' });
     }
 
-    // Security Gate: Non-reset alerts require auth or app secret; admin-only alerts require verified Admin
+    // Security Gate: All email dispatches require verified Firebase ID token or app secret
     const { user: authUser, hasValidSecret } = await authenticateRequest(req);
     const isAuthorizedCaller = Boolean(authUser || hasValidSecret);
-    if (type !== 'password_reset' && !isAuthorizedCaller) {
+    if (!isAuthorizedCaller) {
       return res.status(401).json({
         success: false,
-        error: 'Unauthorized. Authentication or app signature required to dispatch this email alert type.',
+        error: 'Unauthorized. Authentication or app signature required to dispatch email alerts.',
         code: 'AUTH_REQUIRED'
       });
     }
 
-    const requiresAdmin = ADMIN_ONLY_EMAIL_TYPES.has(type) ||
-      (type === 'badge_awarded' && !hasValidSecret && toEmail !== String(authUser?.email || '').toLowerCase().trim());
+    const authEmail = String(authUser?.email || '').toLowerCase().trim();
+    const isSelfServiceMismatch = SELF_SERVICE_EMAIL_TYPES.has(type) && !hasValidSecret && (!authEmail || toEmail !== authEmail);
+    const requiresAdmin = ADMIN_ONLY_EMAIL_TYPES.has(type) || isSelfServiceMismatch;
 
     if (requiresAdmin && !hasValidSecret) {
       const adminUser = await verifyReelsAdmin(req);
       if (!adminUser) {
         return res.status(403).json({
           success: false,
-          error: 'Forbidden. Verified SuperAdmin / Admin privilege required for this alert type.',
-          code: 'ADMIN_REQUIRED'
+          error: isSelfServiceMismatch
+            ? 'Forbidden. Non-admin users may only dispatch self-service emails to their own verified account email.'
+            : 'Forbidden. Verified SuperAdmin / Admin privilege required for this alert type.',
+          code: isSelfServiceMismatch ? 'SELF_EMAIL_MISMATCH' : 'ADMIN_REQUIRED'
         });
       }
     }
 
     const clientIp = getClientIp(req);
 
-    // Extra anti-abuse / phishing gate for unauthenticated password_reset requests
+    // Extra anti-abuse / phishing gate for password_reset requests
     if (type === 'password_reset') {
       if (data.resetUrl !== undefined && data.resetUrl !== null && String(data.resetUrl).trim() !== '' && String(data.resetUrl).trim() !== '#') {
         if (!isAllowedAppUrl(String(data.resetUrl))) {
@@ -205,7 +223,7 @@ export default async function handler(req, res) {
           });
         }
       }
-      if (!isAuthorizedCaller && !checkResetIpAbuse(clientIp, toEmail)) {
+      if (!hasValidSecret && !checkResetIpAbuse(clientIp, toEmail)) {
         return res.status(429).json({
           success: false,
           error: 'Too many password reset dispatches from this network. Please retry later.',

@@ -7,9 +7,10 @@ and real-time key health verification.
 
 from typing import Optional, Dict, Any, List
 import asyncio
+import os
 import time
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 try:
@@ -44,12 +45,20 @@ async def get_gemini_status():
     pool_info["masked_key"] = f"{gemini_engine.api_key[:6]}...{gemini_engine.api_key[-4:]}" if gemini_engine.is_configured() else None
     return pool_info
 
-@router.get("/gemini/pool")
+def require_local_dev_tools():
+    if os.getenv("NEXIUM_ENABLE_LOCAL_DEV_TOOLS", "").strip() != "1":
+        raise HTTPException(
+            status_code=403,
+            detail="Local dev tools are disabled. Set NEXIUM_ENABLE_LOCAL_DEV_TOOLS=1 to enable."
+        )
+
+
+@router.get("/gemini/pool", dependencies=[Depends(require_local_dev_tools)])
 async def get_gemini_pool():
     """Returns detailed status of all keys in rotation pool."""
     return gemini_engine.get_pool_status()
 
-@router.post("/gemini/pool")
+@router.post("/gemini/pool", dependencies=[Depends(require_local_dev_tools)])
 async def set_gemini_key_pool(req: SetKeyPoolRequest):
     """Batch imports 5-7 Gemini API keys for round-robin rotation and failover."""
     count = gemini_engine.set_key_pool(req.keys, persist=req.persist)
@@ -60,7 +69,7 @@ async def set_gemini_key_pool(req: SetKeyPoolRequest):
         "pool": gemini_engine.get_pool_status()
     }
 
-@router.post("/gemini/key")
+@router.post("/gemini/key", dependencies=[Depends(require_local_dev_tools)])
 async def set_gemini_api_key(req: SetApiKeyRequest):
     """Save or update active primary Google Gemini API key."""
     success = gemini_engine.set_api_key(req.api_key, persist=req.persist)
@@ -71,7 +80,7 @@ async def set_gemini_api_key(req: SetApiKeyRequest):
         "pool": gemini_engine.get_pool_status()
     }
 
-@router.post("/gemini/pool/verify")
+@router.post("/gemini/pool/verify", dependencies=[Depends(require_local_dev_tools)])
 async def verify_key_pool():
     """
     Concurrently tests all keys in the pool against Google Gemini API.

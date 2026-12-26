@@ -81,7 +81,10 @@ const MODAL_ROOT_SELECTOR = [
   '.mobile-more-sheet',
   '#mobileMoreSheet',
   '.fab-action-sheet-overlay',
-  '#fabActionSheet'
+  '#fabActionSheet',
+  '#nexGroupFarmModal',
+  '#nexMyStatusDetailsOverlay',
+  '#statusViewerModal'
 ].join(', ');
 
 const NON_MODAL_TAGS = new Set([
@@ -415,6 +418,15 @@ class NexMobileAuditRuntimeController {
   // ---------------------------------------------------------------------------
   // 1. MUTATION OBSERVER & SINGLE-MODAL STACKING COORDINATOR
   // ---------------------------------------------------------------------------
+  isMorphingUnderlay(el) {
+    return Boolean(
+      el && (
+        el.getAttribute?.('data-nex-morphing') === 'true' ||
+        el.classList?.contains('is-morph-underlay')
+      )
+    );
+  }
+
   isClassDrivenSheet(el) {
     return Boolean(
       el && (
@@ -533,9 +545,13 @@ class NexMobileAuditRuntimeController {
   isModalVisuallyOpen(el) {
     if (!el || !el.isConnected) return false;
 
+    const inlineDisplay = (el.style.display || '').toLowerCase();
+    if (this.isMorphingUnderlay(el)) {
+      return inlineDisplay !== 'none' && !el.hidden && el.getAttribute('hidden') === null;
+    }
+
     const classDriven = this.isClassDrivenSheet(el);
     const hasOpenClass = this.hasModalOpenClass(el);
-    const inlineDisplay = (el.style.display || '').toLowerCase();
 
     if (classDriven && hasOpenClass) {
       return true;
@@ -557,7 +573,12 @@ class NexMobileAuditRuntimeController {
     if (el.getAttribute('aria-hidden') === 'true') return false;
 
     // Fast bailout: closed/hidden modals marked by coordinator skip expensive getComputedStyle()
-    if (el.dataset?.nexModalClosed === 'true' || el.getAttribute('aria-hidden') === 'true' || el.inert || el.hidden) {
+    if (el.dataset?.nexModalClosed === 'true' || el.inert) {
+      return false;
+    }
+
+    // Known modal roots without an open class or inline non-'none' display are closed by CSS contract
+    if ((el.id && MODAL_ROOT_IDS.has(el.id)) || el.matches?.(MODAL_ROOT_SELECTOR)) {
       return false;
     }
 
@@ -603,6 +624,7 @@ class NexMobileAuditRuntimeController {
 
   markModalClosed(el) {
     if (!el || !el.isConnected) return;
+    if (this.isMorphingUnderlay(el)) return;
     const activeEl = document.activeElement;
     if (activeEl && el.contains(activeEl)) {
       try { activeEl.blur(); } catch (_) { }
@@ -706,6 +728,7 @@ class NexMobileAuditRuntimeController {
       this.collectModalCandidates(document).forEach((candidate) => {
         if (!this.isModalRoot(candidate) || candidate === activeModal) return;
         if (activeModal.contains(candidate) || candidate.contains(activeModal)) return;
+        if (this.isMorphingUnderlay(candidate)) return;
         if (activeModal.id === 'nexMyStatusDetailsOverlay' && candidate.id === 'statusViewerModal') return;
         if (this.isModalVisuallyOpen(candidate)) {
           this.markModalClosed(candidate);
@@ -738,6 +761,7 @@ class NexMobileAuditRuntimeController {
         }
         openModals.forEach((m) => {
           if (m !== winner && !winner.contains(m) && !m.contains(winner)) {
+            if (this.isMorphingUnderlay(m)) return;
             if (winner.id === 'nexMyStatusDetailsOverlay' && m.id === 'statusViewerModal') return;
             this.markModalClosed(m);
           }
@@ -747,6 +771,9 @@ class NexMobileAuditRuntimeController {
   }
 
   didMutationOpenModal(el, mutation) {
+    if (this.isMorphingUnderlay(el)) {
+      return (el.style.display || '').toLowerCase() !== 'none' && !el.hidden;
+    }
     const inlineDisp = (el.style.display || '').toLowerCase();
     const hasOpenClass = this.hasModalOpenClass(el);
     const wasMarkedClosed = el.dataset?.nexModalClosed === 'true' || !this.openModalOrder.includes(el);
@@ -767,6 +794,9 @@ class NexMobileAuditRuntimeController {
   }
 
   didMutationCloseModal(el, mutation) {
+    if (this.isMorphingUnderlay(el)) {
+      return false;
+    }
     const inlineDisp = (el.style.display || '').toLowerCase();
     const hasOpenClass = this.hasModalOpenClass(el);
     const hasOpenStyle = Boolean(inlineDisp && inlineDisp !== 'none');
@@ -852,8 +882,27 @@ class NexMobileAuditRuntimeController {
     let flushRafId = 0;
     let subtreeDebounceTimer = 0;
 
+    const observedAttrTargets = new WeakSet();
+    const attrObserverConfig = {
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden', 'aria-hidden']
+    };
+    const observeModalRoot = (modalEl) => {
+      if (!this._modalObserver || !modalEl || modalEl.nodeType !== 1 || observedAttrTargets.has(modalEl)) return;
+      observedAttrTargets.add(modalEl);
+      try {
+        this._modalObserver.observe(modalEl, attrObserverConfig);
+      } catch (_) {}
+    };
+
     const handleModalCandidate = (modalEl) => {
-      if (!modalEl || !modalEl.isConnected || this.isModalAlreadyClosed(modalEl) || !this.isModalRoot(modalEl)) return;
+      if (!modalEl || !modalEl.isConnected || !this.isModalRoot(modalEl)) return;
+      observeModalRoot(modalEl);
+      if (this.isMorphingUnderlay(modalEl)) {
+        this.runWithModalCoordination(() => this.clearClosedModalFlags(modalEl, false));
+        return;
+      }
+      if (this.isModalAlreadyClosed(modalEl)) return;
       if (this.isModalVisuallyOpen(modalEl)) {
         this.enforceSingleModalFor(modalEl);
       } else {
@@ -892,7 +941,7 @@ class NexMobileAuditRuntimeController {
             }
             continue;
           }
-          const nested = node.querySelectorAll(MODAL_ROOT_SELECTOR);
+          const nested = node.querySelectorAll(`${MODAL_ROOT_SELECTOR}, [role="dialog"], [aria-modal="true"]`);
           for (let j = 0; j < nested.length; j++) {
             handleModalCandidate(nested[j]);
           }
@@ -905,6 +954,10 @@ class NexMobileAuditRuntimeController {
         for (let i = 0; i < entries.length; i++) {
           const [el, mutation] = entries[i];
           if (!el || !el.isConnected || !this.isModalRoot(el)) continue;
+          if (this.isMorphingUnderlay(el)) {
+            this.runWithModalCoordination(() => this.clearClosedModalFlags(el, false));
+            continue;
+          }
           const classDriven = this.isClassDrivenSheet(el);
           const hasOpenClass = this.hasModalOpenClass(el);
           const inlineDisp = (el.style.display || '').toLowerCase();
@@ -1029,13 +1082,28 @@ class NexMobileAuditRuntimeController {
     });
 
     this._modalObserver = observer;
-    this._modalObserverConfig = {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['style', 'class', 'hidden', 'aria-hidden']
-    };
-    observer.observe(document.body, this._modalObserverConfig);
+    this._modalObserverConfig = attrObserverConfig;
+
+    // Scope attribute observation strictly to modal roots (no body-wide subtree:true attribute loop)
+    this.collectModalCandidates(document).forEach((modalEl) => {
+      if (this.isModalRoot(modalEl)) {
+        observeModalRoot(modalEl);
+      }
+    });
+
+    // Observe childList (subtree: false) only on top-level modal mount containers
+    const childListHosts = new Set([document.body]);
+    const appShell = document.querySelector('.app');
+    if (appShell) childListHosts.add(appShell);
+    const chatMain = document.querySelector('.chat-main');
+    if (chatMain) childListHosts.add(chatMain);
+    childListHosts.forEach((host) => {
+      if (host) {
+        try {
+          observer.observe(host, { childList: true });
+        } catch (_) {}
+      }
+    });
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
@@ -1057,7 +1125,9 @@ class NexMobileAuditRuntimeController {
         this.isModalVisuallyOpen(detailsOverlay) &&
         (!topModal || topModal.id === 'nexMyStatusDetailsOverlay' || topModal.id === 'statusViewerModal')
       ) {
-        if (typeof window.closeMyStatusDetailsModal === 'function') {
+        if (this.isMorphingUnderlay(detailsOverlay) && window.NexMyStatusDetails && typeof window.NexMyStatusDetails.cancelMorphBackToViewer === 'function') {
+          window.NexMyStatusDetails.cancelMorphBackToViewer({ resumeViewer: true });
+        } else if (typeof window.closeMyStatusDetailsModal === 'function') {
           window.closeMyStatusDetailsModal();
         } else if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.close === 'function') {
           window.NexMyStatusDetails.close({ resumeViewer: true });
@@ -1104,129 +1174,11 @@ class NexMobileAuditRuntimeController {
   }
 
   // ---------------------------------------------------------------------------
-  // 2. FIRST-TAP RELIABILITY (<8px MOVE ON NAV, CHAT ROWS & MENU ITEMS)
+  // 2. NATIVE IMMEDIATE-VSYNC TAP DISPATCH (ZERO SYNTHETIC DELAY / CAPTURE OVERHEAD)
   // ---------------------------------------------------------------------------
   installFirstTapCoordinator() {
-    const TARGET_SELECTOR = [
-      '#nav-calls',
-      '.bottom-nav .nav-item',
-      '.chat-item',
-      '.chat-list-item',
-      '#mobileMenuBtn',
-      '.mobile-menu-item',
-      '#dailyStreakDropBtnHeader',
-      '#cyberStreakBtn',
-      '#cyberStreakBtnHeader',
-      '#mobileStreakBtn',
-      '.chat-menu-btn'
-    ].join(', ');
-
-    let activeTap = null;
-    let sawBubbleClickOnTarget = null;
-    let suppressedClickOnTarget = null;
-    let syntheticInProgress = false;
-
-    const getCoords = (e) => {
-      if (e.changedTouches && e.changedTouches[0]) {
-        return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
-      }
-      return { x: e.clientX || 0, y: e.clientY || 0 };
-    };
-
-    const isUnavailableTarget = (el) => Boolean(
-      !el ||
-      !el.isConnected ||
-      el.disabled ||
-      el.getAttribute?.('aria-disabled') === 'true' ||
-      el.closest?.('[inert]')
-    );
-
-    const isHoldOrPeekSuppressed = (el) => {
-      if (suppressedClickOnTarget === el) return true;
-      const airGap = window.quantumAirGap || window.NexStealthPrivacy?.AirGap;
-      if (!airGap) return false;
-      if (airGap.isPeeking) return true;
-      const withinWindow = Date.now() < (airGap._suppressNextClickUntil || 0);
-      const matchesTarget = !airGap._suppressClickTarget ||
-        airGap._suppressClickTarget === el ||
-        Boolean(airGap._suppressClickTarget.contains?.(el));
-      if (withinWindow && matchesTarget) return true;
-      return Boolean(
-        airGap._lastSuppressedClickTarget === el &&
-        Date.now() - (airGap._lastSuppressedClickAt || 0) < 300
-      );
-    };
-
-    const startTap = (e) => {
-      if (e.defaultPrevented || (e.button && e.button !== 0)) return;
-      const el = e.target?.closest?.(TARGET_SELECTOR);
-      if (isUnavailableTarget(el)) return;
-      const pt = getCoords(e);
-      activeTap = { el, x: pt.x, y: pt.y, startedAt: Date.now() };
-      sawBubbleClickOnTarget = null;
-      suppressedClickOnTarget = null;
-    };
-
-    const cancelTap = () => {
-      activeTap = null;
-    };
-
-    const finishTap = (e) => {
-      if (!activeTap) return;
-      const tap = activeTap;
-      activeTap = null;
-      if (e.defaultPrevented) return;
-      const pt = getCoords(e);
-      const dist = Math.hypot(pt.x - tap.x, pt.y - tap.y);
-      const elapsed = Date.now() - tap.startedAt;
-      if (dist >= 8 || elapsed > 650 || isUnavailableTarget(tap.el) || isHoldOrPeekSuppressed(tap.el)) return;
-
-      // Lift AirGap / swipe suppression flags if a genuine tap landed
-      window._nexLastCleanTapAt = Date.now();
-
-      setTimeout(() => {
-        if (isUnavailableTarget(tap.el)) return;
-        if (sawBubbleClickOnTarget === tap.el || isHoldOrPeekSuppressed(tap.el)) return;
-        if (syntheticInProgress) return;
-        syntheticInProgress = true;
-        try {
-          tap.el.dispatchEvent(new MouseEvent('click', {
-            bubbles: true,
-            cancelable: true,
-            view: window
-          }));
-        } finally {
-          syntheticInProgress = false;
-        }
-      }, 95);
-    };
-
-    window.addEventListener('pointerdown', startTap, { capture: true, passive: true });
-    window.addEventListener('touchstart', startTap, { capture: true, passive: true });
-    window.addEventListener('pointerup', finishTap, { capture: true, passive: true });
-    window.addEventListener('touchend', finishTap, { capture: true, passive: true });
-    window.addEventListener('pointercancel', cancelTap, { capture: true, passive: true });
-    window.addEventListener('touchcancel', cancelTap, { capture: true, passive: true });
-    window.addEventListener('scroll', cancelTap, { capture: true, passive: true });
-
-    // Capture phase ensures genuine clicks that call e.stopPropagation() (like #mobileMenuBtn)
-    // still cancel the 95ms fallback tap instead of double-toggling the button closed.
-    document.addEventListener('click', (e) => {
-      const matched = e.target?.closest?.(TARGET_SELECTOR);
-      if (!matched) return;
-      if (e.defaultPrevented) {
-        suppressedClickOnTarget = matched;
-      } else {
-        sawBubbleClickOnTarget = matched;
-      }
-    }, true);
-    document.addEventListener('click', (e) => {
-      if (!e.defaultPrevented) return;
-      const matched = e.target?.closest?.(TARGET_SELECTOR);
-      if (matched) {
-        suppressedClickOnTarget = matched;
-      }
-    }, false);
+    // Removed 95ms synthetic click timer and 7 global capture listeners so taps
+    // dispatch natively on the immediate vsync frame.
   }
 
   // ---------------------------------------------------------------------------

@@ -5,11 +5,13 @@ network pings, and workspace file management on the user's device.
 """
 
 import os
+import re
 import sys
 import platform
 import shutil
 import time
 import subprocess
+import urllib.parse
 import webbrowser
 import logging
 from typing import Dict, Any, Optional, List
@@ -108,9 +110,17 @@ class DeviceAgent:
         """
         Safely opens a valid HTTP/HTTPS URL in the user's default browser.
         """
-        clean_url = url.strip()
-        if not clean_url.startswith(("http://", "https://")):
+        clean_url = (url or "").strip()
+        if not clean_url or any(ord(c) < 32 for c in clean_url):
+            return {"status": "error", "error": "Invalid or empty URL"}
+        initial_parsed = urllib.parse.urlparse(clean_url)
+        if initial_parsed.scheme and initial_parsed.scheme.lower() not in ("http", "https"):
+            return {"status": "error", "error": "Only valid http/https URLs are permitted"}
+        if not initial_parsed.scheme:
             clean_url = "https://" + clean_url
+        parsed = urllib.parse.urlparse(clean_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return {"status": "error", "error": "Only valid http/https URLs are permitted"}
 
         try:
             webbrowser.open(clean_url)
@@ -122,11 +132,14 @@ class DeviceAgent:
         """
         Creates a new user document, code snippet, or note inside the safe workspace.
         """
-        safe_name = os.path.basename(filename.strip().replace("..", ""))
-        if not safe_name:
+        safe_name = os.path.basename((filename or "").strip().replace("..", ""))
+        if not safe_name or safe_name in (".", ".."):
             safe_name = f"note_{int(time.time())}.txt"
-        
-        target_path = os.path.join(self.workspace_dir, safe_name)
+
+        workspace_real = os.path.realpath(self.workspace_dir)
+        target_path = os.path.realpath(os.path.join(workspace_real, safe_name))
+        if os.path.commonpath([workspace_real, target_path]) != workspace_real:
+            return {"status": "error", "error": "Invalid workspace filename"}
         try:
             with open(target_path, "w", encoding="utf-8") as f:
                 f.write(content)
@@ -161,7 +174,9 @@ class DeviceAgent:
         """
         Performs a quick diagnostic ping to verify network reachability.
         """
-        safe_host = host.strip().split(" ")[0]
+        safe_host = (host or "").strip().split(" ")[0]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-:]{0,252}", safe_host):
+            return {"host": safe_host, "reachable": False, "error": "Invalid host format"}
         try:
             cmd = ["ping", "-n", "1", "-w", "1000", safe_host]
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3)

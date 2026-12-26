@@ -14,9 +14,148 @@
  */
 
 const https = require('https');
+const crypto = require('crypto');
 
 // Room State: roomId -> Map<socketId, participantData>
 const liveVcRooms = new Map();
+
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'nexchat-47326';
+let cachedFirebaseApiKey = process.env.FIREBASE_API_KEY || '';
+
+async function getFirebaseApiKey() {
+  if (cachedFirebaseApiKey) return cachedFirebaseApiKey;
+  try {
+    const mod = await import('../firebase-public-config.js');
+    if (mod?.firebaseConfig?.apiKey) {
+      cachedFirebaseApiKey = String(mod.firebaseConfig.apiKey);
+      return cachedFirebaseApiKey;
+    }
+  } catch (_) {}
+  return '';
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const ha = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hb = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function verifyHs256Jwt(token) {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  let header, payload;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch (_) {
+    return null;
+  }
+  if (!header || header.alg !== 'HS256') return null;
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${parts[0]}.${parts[1]}`)
+    .digest('base64url');
+  if (!timingSafeEqualStr(parts[2], expectedSig)) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.exp && Number(payload.exp) < nowSec) return null;
+  const uid = String(payload.uid || payload.sub || '').trim();
+  if (!uid) return null;
+  return { uid, email: payload.email || null, claims: payload };
+}
+
+function verifyFirebaseIdTokenString(token) {
+  return new Promise(async (resolve) => {
+    if (typeof token !== 'string' || token.length < 20) return resolve(null);
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return resolve(null);
+    try {
+      const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      const alg = String(header?.alg || '').toLowerCase();
+      if (!alg || alg === 'none' || alg.startsWith('hs')) return resolve(null);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (payload.exp && Number(payload.exp) < nowSec) return resolve(null);
+      if (payload.aud && payload.aud !== FIREBASE_PROJECT_ID) return resolve(null);
+      if (payload.iss && payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return resolve(null);
+      if (payload.sub !== undefined && !String(payload.sub).trim()) return resolve(null);
+    } catch (_) {
+      return resolve(null);
+    }
+
+    const apiKey = await getFirebaseApiKey();
+    if (!apiKey) return resolve(null);
+
+    const body = JSON.stringify({ idToken: token });
+    const req = https.request(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body)
+        },
+        timeout: 5000
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (c) => { raw += c; });
+        res.on('end', () => {
+          if (res.statusCode !== 200) return resolve(null);
+          try {
+            const parsed = JSON.parse(raw);
+            const user = parsed?.users?.[0];
+            if (user?.localId) {
+              return resolve({
+                uid: String(user.localId),
+                email: user.email || null,
+                emailVerified: Boolean(user.emailVerified)
+              });
+            }
+          } catch (_) {}
+          resolve(null);
+        });
+      }
+    );
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.write(body);
+    req.end();
+  });
+}
+
+async function authenticateSocketHandshake(socket) {
+  const preVerifiedUid = socket.data?.uid || socket.userId || socket.user?.uid || socket.user?.sub;
+  if (preVerifiedUid) {
+    return {
+      uid: String(preVerifiedUid),
+      user: socket.user || { uid: String(preVerifiedUid) }
+    };
+  }
+
+  const authHeader = String(socket.handshake?.headers?.authorization || '');
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = String(
+    socket.handshake?.auth?.token ||
+    (bearerMatch ? bearerMatch[1] : '')
+  ).trim();
+
+  if (!token) return null;
+
+  const jwtSession = verifyHs256Jwt(token);
+  if (jwtSession) {
+    return { uid: jwtSession.uid, user: jwtSession.claims };
+  }
+
+  const fbSession = await verifyFirebaseIdTokenString(token);
+  if (fbSession) {
+    return { uid: fbSession.uid, user: fbSession };
+  }
+
+  return null;
+}
 
 /**
  * Fast server-side translation helper via GTX endpoint (sub-150ms)
@@ -47,27 +186,56 @@ async function translateText(text, targetLang) {
 function registerLiveVcSocketHandlers(io) {
   if (!io) return;
 
+  if (typeof io.use === 'function') {
+    io.use(async (socket, next) => {
+      try {
+        const session = await authenticateSocketHandshake(socket);
+        if (!session || !session.uid) {
+          return next(new Error('Authentication required for Live VC'));
+        }
+        socket.data = socket.data || {};
+        socket.data.uid = session.uid;
+        socket.userId = session.uid;
+        socket.user = session.user;
+        return next();
+      } catch (_) {
+        return next(new Error('Unauthorized Live VC session'));
+      }
+    });
+  }
+
   io.on('connection', (socket) => {
-    console.log(`[ChronEX Live VC] Peer connected: ${socket.id}`);
+    const verifiedUid = socket.data?.uid || socket.userId || socket.user?.uid || socket.user?.sub;
+    if (!verifiedUid) {
+      socket.emit('live-vc-error', { code: 'AUTH_REQUIRED', error: 'Authentication required' });
+      socket.disconnect(true);
+      return;
+    }
+    socket.data = socket.data || {};
+    socket.data.uid = String(verifiedUid);
 
-    // 1. Join Live VC Room
-    socket.on('join-live-vc', ({ roomId, uid, username, avatar, speakLang = 'en', hearLang = 'en' }) => {
-      if (!roomId) return;
+    console.log(`[ChronEX Live VC] Authenticated peer connected: ${socket.id} (uid=${socket.data.uid})`);
 
-      socket.join(roomId);
+    // 1. Join Live VC Room (uid strictly bound to verified session socket.data.uid)
+    socket.on('join-live-vc', ({ roomId, username, avatar, speakLang = 'en', hearLang = 'en' } = {}) => {
+      if (!socket.data?.uid) return;
+      if (typeof roomId !== 'string' || !roomId.trim() || roomId.length > 128) return;
+      const cleanRoomId = roomId.trim();
 
-      if (!liveVcRooms.has(roomId)) {
-        liveVcRooms.set(roomId, new Map());
+      socket.join(cleanRoomId);
+
+      if (!liveVcRooms.has(cleanRoomId)) {
+        liveVcRooms.set(cleanRoomId, new Map());
       }
 
-      const roomMap = liveVcRooms.get(roomId);
+      const roomMap = liveVcRooms.get(cleanRoomId);
       const participant = {
         socketId: socket.id,
-        uid: uid || socket.id,
-        username: username || 'User',
-        avatar: avatar || 'logo.jpg',
-        speakLang,
-        hearLang,
+        uid: socket.data.uid,
+        username: (typeof username === 'string' && username.trim()) ? username.trim().slice(0, 64) : 'User',
+        avatar: (typeof avatar === 'string' && avatar.trim()) ? avatar.trim().slice(0, 512) : 'logo.jpg',
+        speakLang: (typeof speakLang === 'string' && speakLang.trim()) ? speakLang.trim().slice(0, 16) : 'en',
+        hearLang: (typeof hearLang === 'string' && hearLang.trim()) ? hearLang.trim().slice(0, 16) : 'en',
         isSpeaking: false,
         joinedAt: Date.now()
       };
@@ -76,27 +244,30 @@ function registerLiveVcSocketHandlers(io) {
 
       // Broadcast updated participant roster to room
       const participantsList = Array.from(roomMap.values());
-      io.to(roomId).emit('live-vc-roster', {
-        roomId,
+      io.to(cleanRoomId).emit('live-vc-roster', {
+        roomId: cleanRoomId,
         participants: participantsList
       });
 
-      console.log(`[ChronEX Live VC] User ${participant.username} (${participant.speakLang}->${participant.hearLang}) joined room ${roomId}`);
+      console.log(`[ChronEX Live VC] User ${participant.username} (${participant.speakLang}->${participant.hearLang}) joined room ${cleanRoomId}`);
     });
 
     // 2. Client Speaks: Receives 'voice-chunk' -> Relays 'translated-voice'
     socket.on('voice-chunk', async (data) => {
+      if (!socket.data?.uid) return;
       const { roomId, text, speakLang } = data || {};
-      if (!roomId || !text) return;
+      if (typeof roomId !== 'string' || !roomId.trim() || typeof text !== 'string' || !text.trim()) return;
+      const cleanRoomId = roomId.trim();
 
-      const roomMap = liveVcRooms.get(roomId);
-      if (!roomMap) return;
+      const roomMap = liveVcRooms.get(cleanRoomId);
+      if (!roomMap || !roomMap.has(socket.id)) return;
 
-      const sender = roomMap.get(socket.id) || { username: 'Speaker', uid: socket.id, speakLang: speakLang || 'en' };
+      const sender = roomMap.get(socket.id);
+      const senderUid = socket.data.uid;
 
       // Broadcast speaking status to show visualizer ring
-      socket.to(roomId).emit('peer-speaking-state', {
-        uid: sender.uid,
+      socket.to(cleanRoomId).emit('peer-speaking-state', {
+        uid: senderUid,
         socketId: socket.id,
         isSpeaking: true
       });
@@ -113,7 +284,7 @@ function registerLiveVcSocketHandlers(io) {
         }
 
         io.to(peerSocketId).emit('translated-voice', {
-          senderId: sender.uid,
+          senderId: senderUid,
           senderName: sender.username,
           originalText: text,
           speakLang: sender.speakLang || speakLang || 'en',
@@ -124,8 +295,8 @@ function registerLiveVcSocketHandlers(io) {
       }
 
       setTimeout(() => {
-        socket.to(roomId).emit('peer-speaking-state', {
-          uid: sender.uid,
+        socket.to(cleanRoomId).emit('peer-speaking-state', {
+          uid: senderUid,
           socketId: socket.id,
           isSpeaking: false
         });
@@ -133,29 +304,40 @@ function registerLiveVcSocketHandlers(io) {
     });
 
     // 3. WebRTC Direct P2P Signaling (Offer, Answer, ICE Candidate)
-    socket.on('webrtc-signal', ({ roomId, targetSocketId, signalData }) => {
+    socket.on('webrtc-signal', ({ roomId, targetSocketId, signalData } = {}) => {
+      if (!socket.data?.uid) return;
+      if (typeof roomId !== 'string' || !roomId.trim()) return;
+      const cleanRoomId = roomId.trim();
+      const roomMap = liveVcRooms.get(cleanRoomId);
+      if (!roomMap || !roomMap.has(socket.id)) return;
+
       if (targetSocketId) {
+        if (!roomMap.has(targetSocketId)) return;
         io.to(targetSocketId).emit('webrtc-signal', {
           fromSocketId: socket.id,
+          fromUid: socket.data.uid,
           signalData
         });
-      } else if (roomId) {
-        socket.to(roomId).emit('webrtc-signal', {
+      } else {
+        socket.to(cleanRoomId).emit('webrtc-signal', {
           fromSocketId: socket.id,
+          fromUid: socket.data.uid,
           signalData
         });
       }
     });
 
     // 4. Update Language Preferences
-    socket.on('update-live-vc-lang', ({ roomId, speakLang, hearLang }) => {
-      const roomMap = liveVcRooms.get(roomId);
+    socket.on('update-live-vc-lang', ({ roomId, speakLang, hearLang } = {}) => {
+      if (!socket.data?.uid || typeof roomId !== 'string' || !roomId.trim()) return;
+      const cleanRoomId = roomId.trim();
+      const roomMap = liveVcRooms.get(cleanRoomId);
       if (roomMap && roomMap.has(socket.id)) {
         const participant = roomMap.get(socket.id);
-        if (speakLang) participant.speakLang = speakLang;
-        if (hearLang) participant.hearLang = hearLang;
-        io.to(roomId).emit('live-vc-roster', {
-          roomId,
+        if (typeof speakLang === 'string' && speakLang.trim()) participant.speakLang = speakLang.trim().slice(0, 16);
+        if (typeof hearLang === 'string' && hearLang.trim()) participant.hearLang = hearLang.trim().slice(0, 16);
+        io.to(cleanRoomId).emit('live-vc-roster', {
+          roomId: cleanRoomId,
           participants: Array.from(roomMap.values())
         });
       }

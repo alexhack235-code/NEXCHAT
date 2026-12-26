@@ -235,9 +235,6 @@
         autoBtn.addEventListener('click', (e) => {
           e.preventDefault();
           this.translateAllAnnouncementsInFeed(this.currentLang);
-          if (window.showNotif) {
-            window.showNotif('Translating dispatches...', 'info', 2000);
-          }
         });
       }
 
@@ -441,25 +438,47 @@
         return this.translationCache.get(cacheKey);
       }
 
-      // 1. Try Google Translate REST proxy with 1200ms abort controller
-      try {
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      // 0. Check fast local NEX dictionary first (<1ms)
+      if (typeof window.fastTranslateSync === 'function') {
+        const localFast = window.fastTranslateSync(text, targetLang);
+        if (localFast && localFast.trim().toLowerCase() !== text.trim().toLowerCase()) {
+          this.translationCache.set(cacheKey, localFast);
+          return localFast;
+        }
+      }
+
+      // 1. Try Google Translate REST proxy with 1200ms abort controller (only when online)
+      if (!isOffline) {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), 1200) : null;
-        const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(text);
-        const res = await fetch(url, controller ? { signal: controller.signal } : {});
-        if (timer) clearTimeout(timer);
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json) && Array.isArray(json[0])) {
-            const translated = json[0].map(item => item[0]).join('');
-            if (translated && translated.trim() && translated.trim().toLowerCase() !== text.trim().toLowerCase()) {
-              this.translationCache.set(cacheKey, translated);
-              return translated;
+        try {
+          const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(text);
+          const res = await fetch(url, controller ? { signal: controller.signal } : {});
+          if (res.ok) {
+            const json = await res.json();
+            if (Array.isArray(json) && Array.isArray(json[0])) {
+              const translated = json[0].map(item => item[0]).join('');
+              if (translated && translated.trim() && translated.trim().toLowerCase() !== text.trim().toLowerCase()) {
+                this.translationCache.set(cacheKey, translated);
+                return translated;
+              }
             }
           }
+        } catch (err) {
+          console.warn('[TRANSLATOR] Online translation notice:', err.message);
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-      } catch (err) {
-        console.warn('[TRANSLATOR] Online translation notice:', err.message);
+      } else if (typeof window.fastTranslateAsync === 'function') {
+        try {
+          const offlineChunkHit = await window.fastTranslateAsync(text, targetLang);
+          if (offlineChunkHit && offlineChunkHit.trim().toLowerCase() !== text.trim().toLowerCase()) {
+            this.translationCache.set(cacheKey, offlineChunkHit);
+            return offlineChunkHit;
+          }
+        } catch (_) {}
       }
 
       // 2. Fallback to dictionary match
@@ -511,11 +530,15 @@
         return;
       }
 
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       if (translateBtn) {
         translateBtn.disabled = true;
-        translateBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Translating...';
+        if (!isOffline) {
+          translateBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Translating...';
+        }
       }
 
+      let failed = false;
       try {
         const [transTitle, transContent] = await Promise.all([
           this.translateText(origTitle, targetLang),
@@ -536,16 +559,15 @@
         }
         const langName = SUPPORTED_LANGUAGES[targetLang] || targetLang.toUpperCase();
         badge.innerHTML = '<i class="fa-solid fa-globe"></i> ' + langName;
-
-        if (translateBtn) {
-          translateBtn.disabled = false;
-          translateBtn.innerHTML = '<i class="fa-solid fa-rotate-left"></i> Original';
-        }
       } catch (err) {
+        failed = true;
         console.error('[TRANSLATOR] Card translation error:', err);
+      } finally {
         if (translateBtn) {
           translateBtn.disabled = false;
-          translateBtn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Retry';
+          translateBtn.innerHTML = failed
+            ? '<i class="fa-solid fa-triangle-exclamation"></i> Retry'
+            : '<i class="fa-solid fa-rotate-left"></i> Original';
         }
       }
     }

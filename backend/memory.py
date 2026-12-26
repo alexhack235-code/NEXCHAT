@@ -77,9 +77,12 @@ PERSONA_SYSTEM_PROMPTS = {
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 LOCAL_SESSIONS_FILE = os.path.join(DATA_DIR, "active_sessions.json")
+MAX_MESSAGES_PER_SESSION = 200
+MAX_SESSIONS = 500
+
 
 class ConversationSession:
-    def __init__(self, session_id: str, persona: str = "general"):
+    def __init__(self, session_id: str, persona: str = "general", on_change=None):
         self.session_id = session_id
         self.persona = persona if persona in PERSONA_SYSTEM_PROMPTS else "general"
         self.system_prompt = PERSONA_SYSTEM_PROMPTS[self.persona]
@@ -88,6 +91,7 @@ class ConversationSession:
         ]
         self.created_at = time.time()
         self.last_active = time.time()
+        self._on_change = on_change
 
     def add_message(self, role: str, content: str, thinking: Optional[str] = None):
         self.last_active = time.time()
@@ -100,7 +104,17 @@ class ConversationSession:
             msg["thinking"] = thinking
         self.messages.append(msg)
 
-        # Asynchronously store episodic memory in Supabase if configured
+        # Bound per-session message history while preserving the leading system prompt
+        if len(self.messages) > MAX_MESSAGES_PER_SESSION:
+            self.messages = [self.messages[0]] + self.messages[-(MAX_MESSAGES_PER_SESSION - 1):]
+
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception as e:
+                logger.warning(f"Session persistence callback failed: {e}")
+
+        # Store episodic memory in Supabase if configured
         if is_supabase_configured() and role in ("user", "assistant"):
             try:
                 store_memory(
@@ -143,12 +157,13 @@ class ConversationSession:
             "message_count": len(self.messages),
             "created_at": self.created_at,
             "last_active": self.last_active,
-            "messages": self.messages,
+            "messages": list(self.messages),
         }
+
 
 class SessionManager:
     _instance = None
-    _lock = threading.Lock()
+    _lock = threading.RLock()
 
     def __init__(self):
         self._sessions: Dict[str, ConversationSession] = {}
@@ -159,36 +174,59 @@ class SessionManager:
             try:
                 with open(LOCAL_SESSIONS_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    for sid, sdata in data.items():
-                        sess = ConversationSession(sid, sdata.get("persona", "general"))
-                        sess.messages = sdata.get("messages", sess.messages)
-                        sess.created_at = sdata.get("created_at", time.time())
-                        sess.last_active = sdata.get("last_active", time.time())
-                        self._sessions[sid] = sess
+                    if isinstance(data, dict):
+                        for sid, sdata in data.items():
+                            if not isinstance(sdata, dict):
+                                continue
+                            sess = ConversationSession(
+                                sid,
+                                sdata.get("persona", "general"),
+                                on_change=self._save_local_sessions,
+                            )
+                            msgs = sdata.get("messages")
+                            if isinstance(msgs, list) and msgs:
+                                sess.messages = msgs[-MAX_MESSAGES_PER_SESSION:]
+                            sess.created_at = sdata.get("created_at", time.time())
+                            sess.last_active = sdata.get("last_active", time.time())
+                            self._sessions[sid] = sess
             except Exception as e:
                 logger.debug(f"Local session load notice: {e}")
 
     def _save_local_sessions(self):
         try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            export_data = {k: v.to_dict() for k, v in self._sessions.items()}
-            with open(LOCAL_SESSIONS_FILE, "w", encoding="utf-8") as f:
-                json.dump(export_data, f, ensure_ascii=False)
+            with self._lock:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                export_data = {k: v.to_dict() for k, v in self._sessions.items()}
+                tmp_file = LOCAL_SESSIONS_FILE + ".tmp"
+                with open(tmp_file, "w", encoding="utf-8") as f:
+                    json.dump(export_data, f, ensure_ascii=False)
+                os.replace(tmp_file, LOCAL_SESSIONS_FILE)
         except Exception as e:
             logger.warning(f"Could not persist sessions to disk: {e}")
+
+    def _prune_sessions_locked(self, now: float):
+        stale_keys = [k for k, v in self._sessions.items() if now - v.last_active > 86400 * 7]
+        for k in stale_keys:
+            del self._sessions[k]
+        if len(self._sessions) > MAX_SESSIONS:
+            sorted_ids = sorted(self._sessions.keys(), key=lambda k: self._sessions[k].last_active)
+            for k in sorted_ids[:len(self._sessions) - MAX_SESSIONS]:
+                del self._sessions[k]
 
     def get_or_create(self, session_id: Optional[str] = None, persona: str = "general") -> ConversationSession:
         with self._lock:
             now = time.time()
-            stale_keys = [k for k, v in self._sessions.items() if now - v.last_active > 86400 * 7]
-            for k in stale_keys:
-                del self._sessions[k]
+            self._prune_sessions_locked(now)
 
             if not session_id:
                 session_id = str(uuid.uuid4())
 
             if session_id not in self._sessions:
-                self._sessions[session_id] = ConversationSession(session_id, persona)
+                self._sessions[session_id] = ConversationSession(
+                    session_id,
+                    persona,
+                    on_change=self._save_local_sessions,
+                )
                 self._save_local_sessions()
             return self._sessions[session_id]
 

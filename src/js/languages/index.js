@@ -1,34 +1,38 @@
 /**
  * NEXCHAT Language Registry & Hub
  * Exports modular expanded dictionaries for all supported countries & languages.
+ * Per-language dictionaries load lazily via dynamic import() chunks so boot stays fast.
  */
 import { WORLD_COUNTRIES_DATABASE, resolveCountryToLanguage } from './world-countries-registry.js';
-import { RO_DICTIONARY, metadata as RO_META } from './romania.js';
-import { DE_DICTIONARY, metadata as DE_META } from './germany.js';
-import { ES_DICTIONARY, metadata as ES_META } from './spain.js';
-import { FR_DICTIONARY, metadata as FR_META } from './france.js';
-import { ID_DICTIONARY, metadata as ID_META } from './indonesia.js';
-import { MS_DICTIONARY, metadata as MS_META } from './malaysia.js';
-import { UR_DICTIONARY, metadata as UR_META } from './pakistan-urdu.js';
-import { HI_DICTIONARY, metadata as HI_META } from './india-hindi.js';
-import { AR_DICTIONARY, metadata as AR_META } from './arabia.js';
-import { RU_DICTIONARY, metadata as RU_META } from './russia.js';
-import { PT_DICTIONARY, metadata as PT_META } from './portugal-brazil.js';
-import { IT_DICTIONARY, metadata as IT_META } from './italy.js';
-import { TR_DICTIONARY, metadata as TR_META } from './turkey.js';
-import { JA_DICTIONARY, metadata as JA_META } from './japan.js';
-import { ZH_DICTIONARY, metadata as ZH_META } from './china.js';
-import { KO_DICTIONARY, metadata as KO_META } from './korea.js';
-import { SW_DICTIONARY, metadata as SW_META } from './swahili.js';
-import { TL_DICTIONARY, metadata as TL_META } from './philippines-tagalog.js';
-import { NL_DICTIONARY, metadata as NL_META } from './netherlands.js';
-import { PL_DICTIONARY, metadata as PL_META } from './poland.js';
-import { VI_DICTIONARY, metadata as VI_META } from './vietnam.js';
-import { TH_DICTIONARY, metadata as TH_META } from './thailand.js';
-import { PCM_DICTIONARY, metadata as PCM_META } from './nigeria-pidgin.js';
-import { YO_DICTIONARY, metadata as YO_META } from './nigeria-yoruba.js';
-import { IG_DICTIONARY, metadata as IG_META } from './nigeria-igbo.js';
-import { HA_DICTIONARY, metadata as HA_META } from './nigeria-hausa.js';
+
+export const LANGUAGE_LOADERS = {
+  ro: () => import('./romania.js').then((m) => m.RO_DICTIONARY || m.default || {}),
+  de: () => import('./germany.js').then((m) => m.DE_DICTIONARY || m.default || {}),
+  es: () => import('./spain.js').then((m) => m.ES_DICTIONARY || m.default || {}),
+  fr: () => import('./france.js').then((m) => m.FR_DICTIONARY || m.default || {}),
+  id: () => import('./indonesia.js').then((m) => m.ID_DICTIONARY || m.default || {}),
+  ms: () => import('./malaysia.js').then((m) => m.MS_DICTIONARY || m.default || {}),
+  ur: () => import('./pakistan-urdu.js').then((m) => m.UR_DICTIONARY || m.default || {}),
+  hi: () => import('./india-hindi.js').then((m) => m.HI_DICTIONARY || m.default || {}),
+  ar: () => import('./arabia.js').then((m) => m.AR_DICTIONARY || m.default || {}),
+  ru: () => import('./russia.js').then((m) => m.RU_DICTIONARY || m.default || {}),
+  pt: () => import('./portugal-brazil.js').then((m) => m.PT_DICTIONARY || m.default || {}),
+  it: () => import('./italy.js').then((m) => m.IT_DICTIONARY || m.default || {}),
+  tr: () => import('./turkey.js').then((m) => m.TR_DICTIONARY || m.default || {}),
+  ja: () => import('./japan.js').then((m) => m.JA_DICTIONARY || m.default || {}),
+  zh: () => import('./china.js').then((m) => m.ZH_DICTIONARY || m.default || {}),
+  ko: () => import('./korea.js').then((m) => m.KO_DICTIONARY || m.default || {}),
+  sw: () => import('./swahili.js').then((m) => m.SW_DICTIONARY || m.default || {}),
+  tl: () => import('./philippines-tagalog.js').then((m) => m.TL_DICTIONARY || m.default || {}),
+  nl: () => import('./netherlands.js').then((m) => m.NL_DICTIONARY || m.default || {}),
+  pl: () => import('./poland.js').then((m) => m.PL_DICTIONARY || m.default || {}),
+  vi: () => import('./vietnam.js').then((m) => m.VI_DICTIONARY || m.default || {}),
+  th: () => import('./thailand.js').then((m) => m.TH_DICTIONARY || m.default || {}),
+  pcm: () => import('./nigeria-pidgin.js').then((m) => m.PCM_DICTIONARY || m.default || {}),
+  yo: () => import('./nigeria-yoruba.js').then((m) => m.YO_DICTIONARY || m.default || {}),
+  ig: () => import('./nigeria-igbo.js').then((m) => m.IG_DICTIONARY || m.default || {}),
+  ha: () => import('./nigeria-hausa.js').then((m) => m.HA_DICTIONARY || m.default || {})
+};
 
 export const EN_REVERSE_DICTIONARY = {
   "10": "Ten",
@@ -19790,34 +19794,56 @@ export const EN_REVERSE_DICTIONARY = {
 };
 
 export const ALL_LANGUAGE_MODULES = {
-  "ro": RO_DICTIONARY,
-  "de": DE_DICTIONARY,
-  "es": ES_DICTIONARY,
-  "fr": FR_DICTIONARY,
-  "id": ID_DICTIONARY,
-  "ms": MS_DICTIONARY,
-  "ur": UR_DICTIONARY,
-  "hi": HI_DICTIONARY,
-  "ar": AR_DICTIONARY,
-  "ru": RU_DICTIONARY,
-  "pt": PT_DICTIONARY,
-  "it": IT_DICTIONARY,
-  "tr": TR_DICTIONARY,
-  "ja": JA_DICTIONARY,
-  "zh": ZH_DICTIONARY,
-  "ko": KO_DICTIONARY,
-  "sw": SW_DICTIONARY,
-  "tl": TL_DICTIONARY,
-  "nl": NL_DICTIONARY,
-  "pl": PL_DICTIONARY,
-  "vi": VI_DICTIONARY,
-  "th": TH_DICTIONARY,
-  "pcm": PCM_DICTIONARY,
-  "yo": YO_DICTIONARY,
-  "ig": IG_DICTIONARY,
-  "ha": HA_DICTIONARY,
   "en": EN_REVERSE_DICTIONARY
 };
+
+const _inFlightLanguageLoads = new Map();
+let _allModulesPromise = null;
+
+/**
+ * Lazily loads a single language dictionary chunk on demand.
+ */
+export async function loadLanguageDictionary(code) {
+  const raw = String(code || '').trim().toLowerCase();
+  const norm = raw === 'pidgin' ? 'pcm' : (raw.includes('-') ? raw.split('-')[0] : raw);
+  if (!norm) return null;
+  if (norm === 'en') return EN_REVERSE_DICTIONARY;
+  if (ALL_LANGUAGE_MODULES[norm]) return ALL_LANGUAGE_MODULES[norm];
+  const loader = LANGUAGE_LOADERS[norm];
+  if (!loader) return null;
+  if (!_inFlightLanguageLoads.has(norm)) {
+    const p = loader()
+      .then((dict) => {
+        if (dict && typeof dict === 'object') {
+          ALL_LANGUAGE_MODULES[norm] = dict;
+        }
+        return dict || null;
+      })
+      .finally(() => {
+        _inFlightLanguageLoads.delete(norm);
+      });
+    _inFlightLanguageLoads.set(norm, p);
+  }
+  return _inFlightLanguageLoads.get(norm);
+}
+
+export const loadLanguageModule = loadLanguageDictionary;
+
+/**
+ * Lazily loads all remaining modular language dictionaries on demand.
+ */
+export async function loadAllLanguageModules() {
+  if (_allModulesPromise) return _allModulesPromise;
+  _allModulesPromise = Promise.all(
+    Object.keys(LANGUAGE_LOADERS).map((code) => loadLanguageDictionary(code).catch(() => null))
+  )
+    .then(() => ALL_LANGUAGE_MODULES)
+    .catch((err) => {
+      _allModulesPromise = null;
+      throw err;
+    });
+  return _allModulesPromise;
+}
 
 export const LANGUAGE_REGISTRY = [
   {

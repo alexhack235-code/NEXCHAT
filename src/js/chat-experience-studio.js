@@ -7,7 +7,7 @@
  * - 120Hz Swiping, Scroll Elasticity, & Typing Keystroke FX across Direct & Group Chats
  */
 
-import { isLowEndMode, rafThrottle } from './low-end-perf.js';
+import { isLowEndMode, isFxLite, isMotionReduced, rafThrottle } from './low-end-perf.js';
 
 function ensureChatListTemplatesStylesheet() {
   if (typeof document === 'undefined' || !document.head) return;
@@ -226,7 +226,7 @@ const CHAT_LIST_TEMPLATE_GROUPS = [
 
 const CHATLIST_GLASS_THEMES = [
   { id: 'none', label: 'Default Clean List', swatch: 'linear-gradient(135deg, #111b21, #202c33)', glass: false },
-  { id: 'telegram-glass', label: 'Telegram Frosted Glass', swatch: 'linear-gradient(135deg, rgba(0,168,132,0.62), rgba(5,150,105,0.82))', glass: true },
+  { id: 'telegram-glass', label: 'Obsidian Frosted Glass', swatch: 'linear-gradient(135deg, rgba(0,168,132,0.62), rgba(5,150,105,0.82))', glass: true },
   { id: 'liquid-crystal', label: 'Liquid Crystal', swatch: 'linear-gradient(135deg, rgba(16,185,129,0.58), rgba(6,182,212,0.78))', glass: true },
   { id: 'midnight-obsidian', label: 'Midnight Obsidian Glass', swatch: 'linear-gradient(135deg, rgba(30,41,59,0.78), rgba(15,23,42,0.92))', glass: true },
   { id: 'glass-frost', label: 'Pure Glass Frost', swatch: 'linear-gradient(135deg, rgba(148,163,184,0.48), rgba(226,232,240,0.34))', glass: true },
@@ -863,7 +863,7 @@ export function setTypingFxStyle(style) {
 
 function spawnKeystrokeSpark(inputEl) {
   const style = localStorage.getItem('nex_typing_fx_style') || 'kinetic';
-  if (style === 'stealth' || isLowEndMode()) return;
+  if (style === 'stealth' || isLowEndMode() || isFxLite() || isMotionReduced()) return;
   if (typeof document !== 'undefined' && !document.documentElement.classList.contains('nex-glow-enabled')) return;
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const rect = inputEl.getBoundingClientRect();
@@ -888,133 +888,14 @@ export function triggerMessageSendLaunchFx() {
   }
 }
 
-function bindFilterTabSwipeGestures() {
-  const contactList = document.getElementById('contactList');
-  if (!contactList || contactList.dataset.tabSwipeBound === 'true') return;
-  contactList.dataset.tabSwipeBound = 'true';
-
-  const FILTER_ORDER = ['all', 'syndicates', 'ai-bots', 'market', 'unread'];
-  let sx = 0, sy = 0, tracking = false;
-
-  contactList.addEventListener('touchstart', (e) => {
-    if (!e.touches || e.touches.length !== 1) return;
-    sx = e.touches[0].clientX;
-    sy = e.touches[0].clientY;
-    tracking = true;
-  }, { passive: true });
-
-  contactList.addEventListener('touchend', (e) => {
-    if (!tracking || !e.changedTouches || !e.changedTouches[0]) return;
-    tracking = false;
-    const dx = e.changedTouches[0].clientX - sx;
-    const dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) < 76 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
-
-    const tabs = document.querySelectorAll('#chatFilterTabs .filter-tab[data-filter]');
-    if (!tabs.length) return;
-    const activeTab = document.querySelector('#chatFilterTabs .filter-tab.active[data-filter]');
-    const currentFilter = activeTab?.dataset?.filter || 'all';
-    const curIdx = Math.max(0, FILTER_ORDER.indexOf(currentFilter));
-    const nextIdx = dx < 0
-      ? Math.min(FILTER_ORDER.length - 1, curIdx + 1)
-      : Math.max(0, curIdx - 1);
-    if (nextIdx === curIdx) return;
-
-    const targetFilter = FILTER_ORDER[nextIdx];
-    const targetBtn = document.querySelector(`#chatFilterTabs .filter-tab[data-filter="${targetFilter}"]`);
-    if (targetBtn) {
-      contactList.classList.remove('nex-filter-swipe-left', 'nex-filter-swipe-right');
-      void contactList.offsetWidth;
-      contactList.classList.add(dx < 0 ? 'nex-filter-swipe-left' : 'nex-filter-swipe-right');
-      targetBtn.click();
-    }
-  }, { passive: true });
-}
-
-function bindEdgeSwipeBackAndScrollPhysics() {
-  const detailView = document.getElementById('chatDetailView');
+function bindScrollPhysics() {
   const messagesArea = document.getElementById('messages-area');
-
-  if (detailView && detailView.dataset.edgeSwipeBound !== 'true') {
-    detailView.dataset.edgeSwipeBound = 'true';
-    let startX = 0, startY = 0, trackingEdge = false;
-    let pendingDx = 0;
-    let edgeMoveRaf = 0;
-
-    detailView.addEventListener('touchstart', (e) => {
-      if (!e.touches || e.touches.length !== 1 || isLowEndMode()) return;
-      const touchX = e.touches[0].clientX;
-      if (touchX <= 34 && detailView.style.display !== 'none') {
-        trackingEdge = true;
-        startX = touchX;
-        startY = e.touches[0].clientY;
-        detailView.style.transition = 'none';
-      }
-    }, { passive: true });
-
-    detailView.addEventListener('touchmove', (e) => {
-      if (!trackingEdge || !e.touches || e.touches.length !== 1) return;
-      const dx = Math.max(0, e.touches[0].clientX - startX);
-      const dy = Math.abs(e.touches[0].clientY - startY);
-      if (dy > dx * 1.15 && dx < 24) {
-        trackingEdge = false;
-        if (edgeMoveRaf) {
-          cancelAnimationFrame(edgeMoveRaf);
-          edgeMoveRaf = 0;
-        }
-        detailView.style.transition = '';
-        detailView.style.transform = '';
-        return;
-      }
-      if (dx > 8) {
-        pendingDx = Math.min(dx, window.innerWidth * 0.72);
-        if (!edgeMoveRaf) {
-          edgeMoveRaf = requestAnimationFrame(() => {
-            edgeMoveRaf = 0;
-            if (trackingEdge) {
-              detailView.style.transform = `translate3d(${pendingDx}px, 0, 0)`;
-            }
-          });
-        }
-      }
-    }, { passive: true });
-
-    const finishEdge = (e) => {
-      if (!trackingEdge) return;
-      trackingEdge = false;
-      if (edgeMoveRaf) {
-        cancelAnimationFrame(edgeMoveRaf);
-        edgeMoveRaf = 0;
-      }
-      const dx = e?.changedTouches?.[0] ? (e.changedTouches[0].clientX - startX) : 0;
-      detailView.style.transition = isLowEndMode() ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
-      if (dx >= 96 && typeof window.showChatListView === 'function') {
-        if (isLowEndMode()) {
-          detailView.style.transition = '';
-          detailView.style.transform = '';
-          window.showChatListView();
-        } else {
-          detailView.style.transform = `translate3d(${window.innerWidth}px, 0, 0)`;
-          setTimeout(() => {
-            detailView.style.transition = '';
-            detailView.style.transform = '';
-            window.showChatListView();
-          }, 160);
-        }
-      } else {
-        detailView.style.transform = '';
-        setTimeout(() => { detailView.style.transition = ''; }, 240);
-      }
-    };
-    detailView.addEventListener('touchend', finishEdge, { passive: true });
-    detailView.addEventListener('touchcancel', finishEdge, { passive: true });
-  }
 
   if (messagesArea && messagesArea.dataset.scrollPhysicsBound !== 'true') {
     messagesArea.dataset.scrollPhysicsBound = 'true';
     let lastY = messagesArea.scrollTop;
     let pillHideTimer = null;
-    let lastDatePillCheckAt = 0;
+    let cachedDateLabel = 'Today';
 
     let datePill = document.getElementById('nexFloatingDatePill');
     if (!datePill) {
@@ -1024,18 +905,65 @@ function bindEdgeSwipeBackAndScrollPhysics() {
       document.body.appendChild(datePill);
     }
 
+    const visibleDateEls = new Set();
+    let dateObserver = null;
+    if (typeof IntersectionObserver === 'function') {
+      dateObserver = new IntersectionObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          if (entry.isIntersecting) visibleDateEls.add(entry.target);
+          else visibleDateEls.delete(entry.target);
+        }
+        for (const el of visibleDateEls) {
+          if (!el.isConnected) {
+            visibleDateEls.delete(el);
+            continue;
+          }
+          const lbl = el.dataset?.dateLabel;
+          if (lbl) {
+            cachedDateLabel = lbl;
+            break;
+          }
+        }
+      }, { root: messagesArea, threshold: 0.01 });
+    }
+
+    const syncObservedDateNodes = rafThrottle(() => {
+      if (!dateObserver) return;
+      const nodes = messagesArea.querySelectorAll('[data-date-label]');
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.dataset.nexDateObserved !== '1') {
+          el.dataset.nexDateObserved = '1';
+          dateObserver.observe(el);
+        }
+        if (i === 0 && el.dataset?.dateLabel && visibleDateEls.size === 0) {
+          cachedDateLabel = el.dataset.dateLabel;
+        }
+      }
+    });
+
+    if (typeof MutationObserver === 'function' && dateObserver) {
+      const mo = new MutationObserver((mutations) => {
+        for (let i = 0; i < mutations.length; i++) {
+          if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
+            syncObservedDateNodes();
+            break;
+          }
+        }
+      });
+      mo.observe(messagesArea, { childList: true, subtree: true });
+      syncObservedDateNodes();
+    }
+
     const onScrollFrame = rafThrottle(() => {
       const curY = messagesArea.scrollTop;
       const vel = Math.max(-24, Math.min(24, curY - lastY));
       lastY = curY;
 
-      const lowEnd = isLowEndMode();
-      if (!lowEnd && Math.abs(vel) > 3 && document.body.classList.contains('in-conversation')) {
-        const now = Date.now();
-        if (now - lastDatePillCheckAt > 120) {
-          lastDatePillCheckAt = now;
-          const firstVisible = messagesArea.querySelector('.message-wrapper, .nex-msg-wrapper');
-          datePill.textContent = firstVisible?.dataset?.dateLabel || 'Today';
+      if (!isMotionReduced() && Math.abs(vel) > 3 && document.body.classList.contains('in-conversation')) {
+        if (datePill.textContent !== cachedDateLabel) {
+          datePill.textContent = cachedDateLabel;
         }
         datePill.classList.add('visible');
         clearTimeout(pillHideTimer);
@@ -1596,8 +1524,7 @@ export function initChatExperienceStudio() {
   if (document.documentElement) {
     document.documentElement.classList.remove('nex-prepaint-lock');
   }
-  bindFilterTabSwipeGestures();
-  bindEdgeSwipeBackAndScrollPhysics();
+  bindScrollPhysics();
   bindComposerKeystrokeEffects();
   bindStudioSettingsControls();
   let _studioSettingsRendered = false;

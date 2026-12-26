@@ -111,7 +111,7 @@
           resolvedInput = reqUrl;
         }
       } catch (_) {}
-      if (typeof navigator !== 'undefined' && navigator.onLine === false && typeof reqUrl === 'string' && /^https?:\/\//i.test(reqUrl)) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && typeof reqUrl === 'string' && (/^https?:\/\//i.test(reqUrl) || /^(?:\.?\/)?api(?:\/|\?|$)/i.test(reqUrl))) {
         return Promise.resolve(new Response(JSON.stringify({ offline: true, ok: false }), {
           status: 503,
           statusText: 'Offline',

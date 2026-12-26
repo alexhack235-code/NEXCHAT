@@ -3,10 +3,10 @@ Write-Host "===================================================" -ForegroundColo
 Write-Host "[NEXCHAT] Android APK Build Automation" -ForegroundColor Cyan
 Write-Host "===================================================" -ForegroundColor Cyan
 
-Write-Host "[1/4] Syncing web assets to dist directory..." -ForegroundColor Yellow
-python scripts/prepare_dist.py
+Write-Host "[1/4] Compiling optimized production bundles via npm run build..." -ForegroundColor Yellow
+npm run build
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "[ERROR] Failed to prepare dist directory." -ForegroundColor Red
+    Write-Host "[ERROR] Failed to build production dist directory." -ForegroundColor Red
     exit $LASTEXITCODE
 }
 

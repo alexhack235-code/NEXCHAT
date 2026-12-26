@@ -2299,7 +2299,7 @@ ${text}`;
                 const pct = total === 0 ? 0 : Math.round((votes / total) * 100);
                 return `
                   <div class="nex-poll-option-row ${opt.userVoted ? 'voted' : ''}" data-opt-id="${opt.id}">
-                    <div class="nex-poll-bar-fill" style="width: ${pct}%;"></div>
+                    <div class="nex-poll-bar-fill" style="--poll-fill: ${Math.max(0, Math.min(1, pct / 100))}; transform: scaleX(${Math.max(0, Math.min(1, pct / 100))});"></div>
                     <span class="nex-poll-option-text">${escapeHtml(opt.text)}</span>
                     <span class="nex-poll-option-pct">${pct}%</span>
                   </div>
@@ -3602,14 +3602,14 @@ ${text}`;
         return;
       }
       let toast = document.getElementById('nexProfToast');
-      const isLowEnd = document.body?.classList.contains('nex-low-end');
+      const isFxLite = document.body?.classList.contains('nex-fx-lite') || document.body?.classList.contains('nex-low-end');
       if (!toast) {
         toast = document.createElement('div');
         toast.id = 'nexProfToast';
         toast.style.cssText = 'position: fixed; bottom: 85px; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.92); border: 1px solid rgba(0,242,255,0.4); color: #ffffff; padding: 7px 16px; border-radius: 9999px; font-size: 12px; font-family: sans-serif; z-index: 100000; box-shadow: 0 8px 24px rgba(0,0,0,0.5); transition: opacity 0.2s ease;';
         document.body.appendChild(toast);
       }
-      toast.style.backdropFilter = isLowEnd ? 'none' : 'blur(10px)';
+      toast.style.backdropFilter = isFxLite ? 'none' : 'blur(10px)';
       toast.textContent = message;
       toast.style.opacity = '1';
       setTimeout(() => {
@@ -3621,12 +3621,13 @@ ${text}`;
        37. 120 FPS HARDWARE ACCELERATION & BUTTERY DIRECT CHAT ENGINE
        ------------------------------------------------------------------------ */
     initChatHardwareAcceleration() {
-      // 1. Hardware-Accelerated Smooth Scrolling & Containment (instant 'auto' on low-end)
+      // 1. Hardware-Accelerated Scroll Containment (instant 'auto' on low-end / VirtualScroller)
       const messagesArea = document.getElementById('messages-area');
       const syncScrollMode = () => {
         if (!messagesArea) return;
         const lowEnd = document.body?.classList.contains('nex-low-end');
-        messagesArea.style.scrollBehavior = lowEnd ? 'auto' : 'smooth';
+        const usesVirtual = messagesArea.classList.contains('nex-virtual-scroller');
+        messagesArea.style.scrollBehavior = (lowEnd || usesVirtual) ? 'auto' : 'smooth';
       };
       if (messagesArea) {
         syncScrollMode();
@@ -3680,7 +3681,7 @@ ${text}`;
         else if (glyphType === 'star') glyphHtml = '<i class="fa-solid fa-star" style="color:#ffd700;"></i>';
         else if (glyphType === 'check') glyphHtml = '<i class="fa-solid fa-check" style="color:#00f2ff;"></i>';
 
-        if (!document.body?.classList.contains('nex-low-end')) {
+        if (!document.body?.classList.contains('nex-motion-reduced')) {
           const heart = document.createElement('div');
           heart.className = 'nex-double-tap-heart';
           heart.innerHTML = glyphHtml;
@@ -4025,7 +4026,7 @@ ${text}`;
       };
       if (presetsMap[preset]) {
         messagesArea.style.background = presetsMap[preset];
-        messagesArea.style.backgroundAttachment = 'fixed';
+        messagesArea.style.backgroundAttachment = 'scroll';
       }
     }
 

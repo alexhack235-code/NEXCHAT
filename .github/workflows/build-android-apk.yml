@@ -37,16 +37,11 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-
       - name: Install Node Dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Prepare Dist Folder
-        run: python scripts/prepare_dist.py
+      - name: Build Production Dist (Vite + prepare_dist.js)
+        run: npm run build
 
       - name: Sync Capacitor Android
         run: node ./node_modules/@capacitor/cli/bin/capacitor sync android

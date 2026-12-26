@@ -61,7 +61,7 @@ async def chat_stream(req: ChatRequest):
     Server-Sent Events (SSE) streaming endpoint for instantaneous token delivery.
     """
     prompt = req.prompt
-    if req.redact_pii:
+    if req.redact_pii and rust_core:
         prompt = rust_core.mask_pii(prompt)
 
     async def event_generator():

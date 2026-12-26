@@ -212,6 +212,83 @@ for (const relPath of runtimeSrcPaths) {
 }
 console.log(`[prepare_dist.js] Allowlisted & minified ${copiedRuntimeSrcCount} runtime src files + ${bundledEsmSrcCount} bundled ESM src modules (raw src/ tree withheld).`);
 
+// 3b. Prune any orphaned Vite chunk-*.js files or stale root CSS duplicates not reachable from dist/*.html
+function pruneOrphanedDistArtifacts() {
+  const distEntries = fs.readdirSync(distDir);
+  const visitedJs = new Set();
+  const reachableChunks = new Set();
+  const queue = [];
+
+  for (const htmlName of distHtmlFiles) {
+    const htmlText = fs.readFileSync(path.join(distDir, htmlName), 'utf8');
+    const jsRefRe = /(?:src|href)=["'](?:\.?\/)?([^"'?#]+\.js)(?:[?#][^"']*)?["']/gi;
+    let match;
+    while ((match = jsRefRe.exec(htmlText)) !== null) {
+      if (!/^https?:\/\//i.test(match[1])) queue.push(match[1]);
+    }
+    const inlineChunkRe = /chunk-[A-Za-z0-9_.-]+\.js/g;
+    while ((match = inlineChunkRe.exec(htmlText)) !== null) {
+      queue.push(match[0]);
+    }
+  }
+
+  while (queue.length > 0) {
+    const relJs = queue.shift();
+    if (visitedJs.has(relJs)) continue;
+    visitedJs.add(relJs);
+    const fullJsPath = path.join(distDir, relJs);
+    if (!fs.existsSync(fullJsPath) || fs.statSync(fullJsPath).isDirectory()) continue;
+    const baseName = path.basename(relJs);
+    if (baseName.startsWith('chunk-') && baseName.endsWith('.js')) {
+      reachableChunks.add(baseName);
+    }
+    const jsText = fs.readFileSync(fullJsPath, 'utf8');
+    const chunkMatches = jsText.match(/chunk-[A-Za-z0-9_.-]+\.js/g) || [];
+    for (const chunkName of chunkMatches) {
+      if (!visitedJs.has(chunkName)) queue.push(chunkName);
+    }
+  }
+
+  let prunedChunks = 0;
+  let prunedBytes = 0;
+  for (const entry of distEntries) {
+    if (entry.startsWith('chunk-') && entry.endsWith('.js') && !reachableChunks.has(entry)) {
+      const p = path.join(distDir, entry);
+      try {
+        prunedBytes += fs.statSync(p).size;
+        fs.rmSync(p, { force: true });
+        prunedChunks++;
+      } catch (_) {}
+    }
+  }
+
+  const allDistHtml = distHtmlFiles
+    .map((h) => fs.readFileSync(path.join(distDir, h), 'utf8'))
+    .join('\n');
+  let prunedCss = 0;
+  for (const entry of distEntries) {
+    if (!entry.endsWith('.css')) continue;
+    const existsInProjectRoot = fs.existsSync(path.resolve(entry));
+    const existsInCssDir = fs.existsSync(path.resolve('css', entry));
+    const referencedAtDistRoot =
+      allDistHtml.includes(`./${entry}`) ||
+      allDistHtml.includes(`"${entry}"`) ||
+      allDistHtml.includes(`'${entry}'`);
+    if (!existsInProjectRoot && existsInCssDir && !referencedAtDistRoot) {
+      try {
+        fs.rmSync(path.join(distDir, entry), { force: true });
+        prunedCss++;
+      } catch (_) {}
+    }
+  }
+
+  if (prunedChunks > 0 || prunedCss > 0) {
+    const freedMb = (prunedBytes / (1024 * 1024)).toFixed(2);
+    console.log(`[prepare_dist.js] Pruned ${prunedChunks} orphaned chunk(s) (${freedMb} MB) and ${prunedCss} stale root CSS duplicate(s).`);
+  }
+}
+pruneOrphanedDistArtifacts();
+
 // 4. Stamp a unique per-deploy Build ID across version.json, sw.js, and entry HTMLs, then minify unbundled root JS
 const buildId = `nex_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 fs.writeFileSync(

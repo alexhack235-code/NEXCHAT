@@ -34,25 +34,39 @@ CREATE INDEX IF NOT EXISTS idx_messages_fts ON public.messages USING gin(to_tsve
 ALTER PUBLICATION supabase_realtime ADD TABLE public.messages;
 
 -- 4. Row Level Security (RLS)
+-- NOTE: Never deploy unbounded `TO anon USING (true)` policies in production.
+-- Clients must present a Supabase-authenticated JWT (or Firebase-minted custom JWT
+-- setting `auth.uid()` / `request.jwt.claims`) so every query is scoped to a participant.
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 
--- Allow public reads for messages in valid rooms (or customized with auth.uid())
-CREATE POLICY "Allow public select on messages"
+DROP POLICY IF EXISTS "Allow public select on messages" ON public.messages;
+DROP POLICY IF EXISTS "Allow authenticated participant select on messages" ON public.messages;
+CREATE POLICY "Allow authenticated participant select on messages"
     ON public.messages
     FOR SELECT
-    USING (true);
+    TO authenticated
+    USING (
+        auth.uid()::text = sender_id
+        OR auth.uid()::text = recipient_id
+        OR room_id LIKE '%' || auth.uid()::text || '%'
+    );
 
--- Allow public insert on messages (or verified by authenticated users)
-CREATE POLICY "Allow public insert on messages"
+DROP POLICY IF EXISTS "Allow public insert on messages" ON public.messages;
+DROP POLICY IF EXISTS "Allow authenticated sender insert on messages" ON public.messages;
+CREATE POLICY "Allow authenticated sender insert on messages"
     ON public.messages
     FOR INSERT
-    WITH CHECK (true);
+    TO authenticated
+    WITH CHECK (auth.uid()::text = sender_id);
 
--- Allow message updates for read receipts, reactions, and edits
-CREATE POLICY "Allow public update on messages"
+DROP POLICY IF EXISTS "Allow public update on messages" ON public.messages;
+DROP POLICY IF EXISTS "Allow authenticated participant update on messages" ON public.messages;
+CREATE POLICY "Allow authenticated participant update on messages"
     ON public.messages
     FOR UPDATE
-    USING (true);
+    TO authenticated
+    USING (auth.uid()::text = sender_id OR auth.uid()::text = recipient_id)
+    WITH CHECK (auth.uid()::text = sender_id OR auth.uid()::text = recipient_id);
 
 -- 5. Auto-update updated_at timestamp trigger
 CREATE OR REPLACE FUNCTION public.handle_updated_at()

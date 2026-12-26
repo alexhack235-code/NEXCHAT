@@ -5416,6 +5416,24 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
   pointer-events: none !important;
 }
 
+/* WhatsApp-style interactive swipe-up morph to My Status Details */
+#statusViewerModal.is-morphing-to-details {
+  contain: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+#statusViewerModal.is-morphing-to-details .status-viewer-scrim-top,
+#statusViewerModal.is-morphing-to-details #statusViewerBottomBar,
+#statusViewerModal.is-morphing-to-details #statusViewerMusicStickerBadge,
+#statusViewerModal.is-morphing-to-details #statusViewerUnmutePromptBtn,
+#statusViewerModal.is-morphing-to-details #statusViewerMusicSheet,
+#statusViewerModal.is-morphing-to-details #statusViewerInteractiveContainer {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
 /* 1. Top Scrim & Progress Bars */
 .status-viewer-scrim-top {
   position: absolute;
@@ -5657,13 +5675,14 @@ body:not(.dark-mode) .status-fab-secondary.text-fab-btn:hover {
   text-shadow: none;
 }
 
-/* Tap Zones */
+/* Tap Zones pass pointer gestures through to #statusViewerStage */
 .status-tap-zone {
   position: absolute;
   top: 70px;
   bottom: 120px;
   z-index: 40;
   cursor: pointer;
+  pointer-events: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -6899,48 +6918,69 @@ html.nex-glow-enabled .luxury-settings-suite {
 
 .settings-layout {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  background: #0a0f0d;
 }
 
-/* Sidebar navigation */
-.settings-sidebar {
-  width: 250px;
-  flex-shrink: 0;
-  background: rgba(10, 16, 23, 0.95);
-  border-right: 1px solid var(--border-subtle);
-  padding: 14px 10px;
+#settingsModal[data-settings-view="list"] #settingsMainListView,
+#settingsModal:not([data-settings-view="subpage"]) #settingsMainListView {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#settingsModal[data-settings-view="list"] #settingsPaneContainer,
+#settingsModal:not([data-settings-view="subpage"]) #settingsPaneContainer {
+  display: none;
+}
+
+#settingsModal[data-settings-view="subpage"] #settingsMainListView {
+  display: none;
+}
+
+#settingsModal[data-settings-view="subpage"] #settingsPaneContainer {
+  display: block;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Legacy sidebar fallback (if present without #settingsMainListView) */
+.settings-sidebar {
+  width: 100%;
+  flex-shrink: 0;
+  background: #111715;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
 }
 
 .settings-nav-tab {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   padding: 10px 14px;
   background: transparent;
   border: none;
-  border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), color 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.16s ease, color 0.16s ease;
   width: 100%;
-}
-
-.settings-nav-tab i {
-  font-size: 14px;
-  width: 18px;
-  text-align: center;
-  color: var(--text-muted);
-  transition: color 0.18s ease;
+  box-sizing: border-box;
 }
 
 .settings-nav-tab:hover {
@@ -6948,24 +6988,14 @@ html.nex-glow-enabled .luxury-settings-suite {
   color: #ffffff;
 }
 
-.settings-nav-tab:hover i {
-  color: #00ff66;
-}
-
 .settings-nav-tab.active {
-  background: linear-gradient(135deg, rgba(0, 255, 102, 0.14) 0%, rgba(0, 212, 255, 0.08) 100%);
+  background: rgba(0, 230, 118, 0.08);
   color: #ffffff;
-  border-left: 3px solid #00ff66;
-  font-weight: 700;
-}
-
-.settings-nav-tab.active i {
-  color: #00ff66;
 }
 
 .settings-sidebar-spacer {
   flex: 1;
-  min-height: 20px;
+  min-height: 12px;
 }
 
 .settings-nav-tab.logout-tab {
@@ -6984,66 +7014,92 @@ html.nex-glow-enabled .luxury-settings-suite {
 
 /* Pane Container & Cards */
 .settings-pane-container {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
-  padding: 24px 30px;
-  background: var(--bg-surface);
+  overflow-x: hidden;
+  padding: 14px 16px calc(28px + env(safe-area-inset-bottom, 0px));
+  background: #0a0f0d;
   scrollbar-width: thin;
+  box-sizing: border-box;
 }
 
 .settings-tab-pane {
   display: none;
-  animation: fadeInPane 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  max-width: 680px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  animation: fadeInPane 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .settings-tab-pane.active {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  height: auto;
+  max-height: none;
+  min-height: fit-content;
+  gap: 12px;
+}
+
+.settings-tab-pane.active > * {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  height: auto;
+  max-height: none;
 }
 
 @keyframes fadeInPane {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 .settings-pane-header {
-  margin-bottom: 8px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .settings-pane-header h3 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--text-primary);
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .settings-pane-header p {
   font-size: 12.5px;
   color: var(--text-muted);
-  margin: 4px 0 0 0;
+  margin: 3px 0 0 0;
+  line-height: 1.35;
 }
 
 .settings-card,
 .stealth-enclave-card {
-  background: rgba(15, 23, 42, 0.75);
+  background: #111715;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  padding: 16px 20px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  overflow: hidden;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  border-radius: 14px;
+  padding: 12px 14px;
+  overflow-x: hidden;
+  overflow-y: visible;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  height: auto;
+  max-height: none;
+  min-height: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.18s ease;
 }
 
 .settings-card:hover,
 .stealth-enclave-card:hover {
-  border-color: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .uid-display-card {
@@ -7748,64 +7804,62 @@ html[data-chat-size="extra-large"] .nex-msg-text {
     max-height: 100dvh !important;
     border-radius: 0 !important;
     border: none !important;
-    background: #080d14 !important;
+    background: #0a0f0d !important;
   }
 
   .luxury-settings-suite .settings-header {
-    display: grid !important;
-    grid-template-columns: auto 1fr auto !important;
-    grid-template-areas:
-      "back title close"
-      "search search search" !important;
+    display: flex !important;
     align-items: center !important;
-    gap: 10px 8px !important;
-    padding: 12px 16px !important;
-    background: #0b141a !important;
+    justify-content: flex-start !important;
+    gap: 8px !important;
+    padding: 8px 12px !important;
+    min-height: 56px !important;
+    height: 56px !important;
+    background: #0d1311 !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
 
   #settingsBackNavBtn,
   .settings-back-btn {
-    grid-area: back !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 44px !important;
-    height: 44px !important;
-    min-width: 44px !important;
-    min-height: 44px !important;
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
     border-radius: 50% !important;
-    background: rgba(255, 255, 255, 0.06) !important;
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
-    color: #cbd5e1 !important;
-    font-size: 15px !important;
+    background: transparent !important;
+    border: none !important;
+    color: #f1f5f9 !important;
+    font-size: 16px !important;
     cursor: pointer !important;
-    transition: background 0.2s, color 0.2s !important;
+    transition: background 0.16s, color 0.16s !important;
     flex-shrink: 0 !important;
   }
 
   #settingsBackNavBtn:active,
   .settings-back-btn:active {
-    background: rgba(0, 255, 102, 0.15) !important;
-    color: #00ff66 !important;
+    background: rgba(0, 230, 118, 0.14) !important;
+    color: #00e676 !important;
   }
 
   .settings-header-left {
-    grid-area: title !important;
-    padding-left: 4px !important;
+    flex: 1 1 auto !important;
     min-width: 0 !important;
     overflow: hidden !important;
   }
 
-  .settings-title-desktop {
+  .settings-title-desktop,
+  .settings-subtitle {
     display: none !important;
   }
 
   .settings-header-left h2 {
-    font-size: 16px !important;
-    font-family: 'Space Grotesk', 'Orbitron', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+    font-size: 17px !important;
+    font-family: inherit !important;
     font-weight: 700 !important;
-    color: #fff !important;
+    color: #f1f5f9 !important;
     margin: 0 !important;
     display: flex !important;
     align-items: center !important;
@@ -7815,25 +7869,20 @@ html[data-chat-size="extra-large"] .nex-msg-text {
     text-overflow: ellipsis !important;
   }
 
-  .settings-subtitle {
-    display: none !important;
-  }
-
   #closeSettingsBtn {
-    grid-area: close !important;
     margin-left: 0 !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 44px !important;
-    height: 44px !important;
-    min-width: 44px !important;
-    min-height: 44px !important;
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
     border-radius: 50% !important;
-    background: rgba(255, 255, 255, 0.06) !important;
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    background: transparent !important;
+    border: none !important;
     color: #cbd5e1 !important;
-    font-size: 15px !important;
+    font-size: 16px !important;
     cursor: pointer !important;
     flex-shrink: 0 !important;
   }
@@ -7844,10 +7893,9 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   }
 
   .settings-search-bar-wrap {
-    grid-area: search !important;
-    width: 100% !important;
+    width: auto !important;
     max-width: 100% !important;
-    margin: 2px 0 0 !important;
+    margin: 0 !important;
     box-sizing: border-box !important;
   }
 
@@ -7860,110 +7908,32 @@ html[data-chat-size="extra-large"] .nex-msg-text {
     flex-direction: column !important;
   }
 
-  #settingsSidebar,
-  .settings-sidebar {
-    width: 100% !important;
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    align-items: center !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    -webkit-overflow-scrolling: touch !important;
-    scroll-snap-type: x mandatory !important;
-    padding: 10px 14px !important;
-    gap: 8px !important;
-    flex-shrink: 0 !important;
-    border-right: none !important;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-    background: rgba(10, 16, 23, 0.95) !important;
-    scrollbar-width: none !important;
-  }
-
-  #settingsSidebar::-webkit-scrollbar,
-  .settings-sidebar::-webkit-scrollbar {
-    display: none !important;
-  }
-
-  .settings-nav-group {
-    display: contents !important;
-  }
-
-  .settings-nav-group-title {
-    display: none !important;
-  }
-
-  .settings-nav-tab {
-    flex-shrink: 0 !important;
-    scroll-snap-align: start !important;
-    white-space: nowrap !important;
-    width: auto !important;
-    height: 44px !important;
-    min-height: 44px !important;
-    padding: 0 18px !important;
-    border-radius: 9999px !important;
-    font-size: 12.5px !important;
-    font-weight: 600 !important;
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
-    background: rgba(255, 255, 255, 0.04) !important;
-    color: #cbd5e1 !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    gap: 8px !important;
-    transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease !important;
-    cursor: pointer !important;
-  }
-
-  .settings-nav-tab:active {
-    transform: scale(0.96) !important;
-  }
-
-  .settings-nav-tab.active {
-    border: 1px solid #00e676 !important;
-    border-bottom: 1px solid #00e676 !important;
-    background: rgba(0, 255, 136, 0.12) !important;
-    color: #00e676 !important;
-    font-weight: 700 !important;
-    box-shadow: none !important;
-  }
-
-  html.nex-glow-enabled .settings-nav-tab.active {
-    box-shadow: 0 0 14px rgba(0, 255, 102, 0.22) !important;
-  }
-
-  .settings-nav-tab.active i {
-    color: #00ff66 !important;
-  }
-
-  .settings-tab-microbadge {
-    display: none !important;
-  }
-
-  .settings-sidebar-spacer {
-    display: none !important;
-  }
-
   .settings-pane-container {
-    flex: 1 !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
     overflow-y: auto !important;
-    padding: 16px 14px !important;
-    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
-    background: #080d14 !important;
+    overflow-x: hidden !important;
+    padding: 12px 12px calc(32px + env(safe-area-inset-bottom, 0px)) !important;
+    background: #0a0f0d !important;
     -webkit-overflow-scrolling: touch !important;
     overscroll-behavior-y: contain !important;
   }
 
   .settings-card,
   .stealth-enclave-card {
-    background: rgba(15, 23, 42, 0.75) !important;
+    background: #111715 !important;
     border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    border-radius: 16px !important;
-    padding: 16px !important;
-    overflow: hidden !important;
-    backdrop-filter: blur(12px) !important;
-    -webkit-backdrop-filter: blur(12px) !important;
+    border-radius: 14px !important;
+    padding: 12px 14px !important;
+    overflow-x: hidden !important;
+    overflow-y: visible !important;
+    flex: 0 0 auto !important;
+    flex-shrink: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: fit-content !important;
     box-sizing: border-box !important;
-    margin-bottom: 14px !important;
+    margin-bottom: 12px !important;
   }
 
   .luxury-toggle-row {
@@ -7983,23 +7953,23 @@ html[data-chat-size="extra-large"] .nex-msg-text {
 
   .luxury-switch {
     flex-shrink: 0 !important;
-    width: 48px !important;
-    height: 26px !important;
+    width: 44px !important;
+    height: 24px !important;
     margin-left: 8px !important;
   }
 
   .install-platform-grid {
-    grid-template-columns: repeat(2, 1fr) !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 520px) {
   .settings-card[style*="grid-template-columns"],
   .stealth-enclave-card div[style*="grid-template-columns"],
   .settings-grid-2col,
   .settings-form-row {
     grid-template-columns: 1fr !important;
-    gap: 12px !important;
+    gap: 10px !important;
   }
 
   .radio-pill-group {
@@ -8007,7 +7977,7 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   }
 
   .settings-pane-container {
-    padding: 12px 10px !important;
+    padding: 12px 10px calc(28px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 
@@ -8022,45 +7992,39 @@ html[data-chat-size="extra-large"] .nex-msg-text {
   align-items: center;
   max-width: 320px;
   width: 100%;
-  margin: 0 16px;
+  margin: 0 8px;
 }
 
 .settings-search-bar-wrap .search-bar-icon {
-  position: absolute;
-  left: 12px;
-  font-size: 12px;
+  position: static;
+  font-size: 13px;
   color: var(--text-muted);
   pointer-events: none;
+  flex-shrink: 0;
 }
 
 .settings-search-input {
   width: 100%;
-  padding: 8px 32px 8px 32px;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-pill, 9999px);
+  padding: 6px 4px;
+  background: transparent;
+  border: none;
   color: #fff;
-  font-size: 12px;
+  font-size: 13.5px;
   font-family: inherit;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .settings-search-input:focus {
   outline: none;
-  border-color: #00ff66;
-  box-shadow: 0 0 12px rgba(0, 255, 102, 0.25);
-  background: rgba(0, 0, 0, 0.65);
 }
 
 .settings-search-clear-btn {
-  position: absolute;
-  right: 10px;
   background: none;
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 11px;
-  padding: 2px 4px;
+  font-size: 12px;
+  padding: 4px;
+  flex-shrink: 0;
 }
 
 .settings-search-clear-btn:hover {
@@ -8076,47 +8040,34 @@ html[data-chat-size="extra-large"] .nex-msg-text {
 }
 
 .settings-nav-group-title {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.8px;
-  color: rgba(255, 255, 255, 0.4);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  color: #00e676;
   padding: 6px 14px 2px;
-  font-family: 'Orbitron', monospace;
+  text-transform: uppercase;
 }
 
 .settings-tab-microbadge {
   margin-left: auto;
-  font-size: 9.5px;
-  font-weight: 800;
-  padding: 2px 7px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
   border-radius: 9999px;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
 }
 
 .settings-tab-microbadge.ai-badge {
-  background: rgba(103, 232, 249, 0.15);
-  color: #67e8f9;
-  border: 1px solid rgba(103, 232, 249, 0.3);
+  background: rgba(0, 230, 118, 0.14);
+  color: #00e676;
+  border: 1px solid rgba(0, 230, 118, 0.3);
 }
 
 .settings-tab-microbadge.token-badge {
   background: rgba(255, 215, 0, 0.15);
   color: #ffd700;
   border: 1px solid rgba(255, 215, 0, 0.3);
-}
-
-.settings-nav-tab.ai-featured-tab {
-  background: rgba(103, 232, 249, 0.05);
-  border: 1px solid rgba(103, 232, 249, 0.15);
-}
-
-.settings-nav-tab.ai-featured-tab:hover,
-.settings-nav-tab.ai-featured-tab.active {
-  background: rgba(103, 232, 249, 0.15);
-  border-color: #67e8f9;
-  color: #67e8f9;
-  box-shadow: 0 0 16px rgba(103, 232, 249, 0.2);
 }
 
 /* ── 3. ChronEX Header Controls & Dropdown ── */
@@ -12254,11 +12205,19 @@ html.nex-glow-enabled .search-current-match {
     flex-direction: column;
   }
 
-  /* When conversation is open on mobile, hide the list view completely */
+  /* Keep chat list laid out behind opaque sliding conversation view so edge-swipe reveals at 0-reflow */
   .chat-main[data-layout="conversation"] .chat-list-view,
   .app[data-subview="conversation"] .chat-list-view,
   body.in-conversation .chat-list-view {
-    display: none !important;
+    display: flex !important;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .chat-main[data-layout="conversation"] .chat-list-view.nex-swipe-revealed,
+  .app[data-subview="conversation"] .chat-list-view.nex-swipe-revealed,
+  body.in-conversation .chat-list-view.nex-swipe-revealed {
+    visibility: visible !important;
   }
 
   /* When in list view on mobile, hide the conversation detail view completely */
@@ -12384,12 +12343,24 @@ html.nex-glow-enabled .search-current-match {
 }
 
 
-/* Settings Profile Hero & Avatar Constraints (Profile Tab) */
-.settings-profile-hero {
+/* Settings Profile Hero & Avatar Constraints (Profile Tab & Main List Hero) */
+.settings-profile-hero:not(#settingsProfileHero) {
   display: flex !important;
   align-items: center !important;
   gap: 16px !important;
   padding: 8px 4px 14px 4px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+#settingsProfileHero {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  text-align: center !important;
+  gap: 4px !important;
+  padding: 24px 16px 18px !important;
   width: 100% !important;
   box-sizing: border-box !important;
 }
@@ -12410,8 +12381,8 @@ html.nex-glow-enabled .search-current-match {
   align-items: center !important;
   justify-content: center !important;
   flex-shrink: 0 !important;
-  width: 72px !important;
-  height: 72px !important;
+  width: 88px !important;
+  height: 88px !important;
   cursor: pointer !important;
   margin-bottom: 6px !important;
 }
@@ -12426,14 +12397,14 @@ html.nex-glow-enabled .search-current-match {
 }
 
 .settings-profile-avatar {
-  width: 68px !important;
-  height: 68px !important;
-  max-width: 68px !important;
-  max-height: 68px !important;
+  width: 88px !important;
+  height: 88px !important;
+  max-width: 88px !important;
+  max-height: 88px !important;
   border-radius: 50% !important;
   object-fit: cover !important;
-  border: 2px solid rgba(0, 255, 102, 0.45) !important;
-  box-shadow: 0 0 14px rgba(0, 255, 102, 0.28) !important;
+  border: 2px solid rgba(0, 230, 118, 0.45) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
   display: block !important;
   transition: transform 0.2s ease, filter 0.2s ease !important;
 }
@@ -21112,49 +21083,53 @@ textarea {
   --glass-card-shadow: 0 4px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Settings Modal Backdrop & Dialog Container */
+/* Settings Modal Obsidian Surface Overrides */
 .settings-modal {
-  background: rgba(8, 12, 19, 0.78) !important;
-  backdrop-filter: var(--glass-blur-heavy) !important;
-  -webkit-backdrop-filter: var(--glass-blur-heavy) !important;
+  background: #0a0f0d !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .settings-modal .settings-content,
 .settings-modal .settings-modal-content,
 .settings-modal-dialog,
 .luxury-settings-suite {
-  background: var(--glass-surface) !important;
-  backdrop-filter: var(--glass-blur) !important;
-  -webkit-backdrop-filter: var(--glass-webkit-blur) !important;
-  border: var(--glass-border) !important;
-  border-radius: 20px !important;
-  box-shadow: var(--glass-shadow), var(--glass-inset-highlight) !important;
-  transform: translateZ(0) !important;
-  -webkit-transform: translateZ(0) !important;
+  background: #0a0f0d !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
-/* Grouped Settings Islands (Telegram Card Blocks) */
+/* Grouped Settings Islands (Telegram + WhatsApp Card Blocks) */
 .settings-group,
 .settings-card,
 .settings-section {
-  background: rgba(24, 33, 49, 0.65) !important;
-  backdrop-filter: blur(16px) saturate(160%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(160%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.07) !important;
-  border-radius: 16px !important;
-  box-shadow: var(--glass-card-shadow) !important;
-  margin-bottom: 14px !important;
-  overflow: hidden !important;
+  background: #111715 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+  margin-bottom: 12px !important;
+  overflow-x: hidden !important;
+  overflow-y: visible !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  height: auto !important;
+  max-height: none !important;
+  min-height: fit-content !important;
 }
 
-/* Interactive Items & Glass Separators */
+/* Interactive Items & Hairline Separators */
 .settings-item,
 .settings-row,
 .settings-toggle-row {
   background: transparent !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
-  padding: 12px 16px !important;
-  transition: background 0.18s ease, transform 0.15s ease !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+  padding: 10px 0 !important;
+  transition: background 0.16s ease !important;
 }
 
 .settings-item:last-child,
@@ -21166,27 +21141,26 @@ textarea {
 .settings-item:hover,
 .settings-row:hover,
 .settings-toggle-row:hover {
-  background: var(--glass-surface-hover) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
 }
 
 .settings-item:active,
 .settings-row:active,
 .settings-toggle-row:active {
-  background: var(--glass-surface-active) !important;
+  background: rgba(0, 230, 118, 0.08) !important;
 }
 
-/* Glass Icon Badges (Telegram Rounded Squircle Badges) */
+/* Icon Badges (Telegram Rounded Squircle Badges) */
 .settings-item-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(0, 230, 118, 0.14);
+  border: 1px solid rgba(0, 230, 118, 0.25);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: #00e676;
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -21195,7 +21169,7 @@ textarea {
   .settings-group,
   .settings-card,
   .settings-section {
-    background: rgba(18, 25, 38, 0.96) !important;
+    background: #111715 !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -21650,7 +21624,7 @@ body.nex-liquid-glass[data-glass-preset="obsidian"]:not(.nex-low-end) .whatsapp-
 #callHistoryContainer.nex-tab-enter-right,
 #groupsContainer.nex-tab-enter-right,
 #announcementsContainer.nex-tab-enter-right {
-  animation: nexTabSlideFromRight 250ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  animation: nexTabSlideFromRight 180ms cubic-bezier(0.2, 0, 0, 1) both !important;
   will-change: transform, opacity;
 }
 
@@ -21661,7 +21635,7 @@ body.nex-liquid-glass[data-glass-preset="obsidian"]:not(.nex-low-end) .whatsapp-
 #callHistoryContainer.nex-tab-enter-left,
 #groupsContainer.nex-tab-enter-left,
 #announcementsContainer.nex-tab-enter-left {
-  animation: nexTabSlideFromLeft 250ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  animation: nexTabSlideFromLeft 180ms cubic-bezier(0.2, 0, 0, 1) both !important;
   will-change: transform, opacity;
 }
 
@@ -21680,13 +21654,13 @@ body.nex-liquid-glass[data-glass-preset="obsidian"]:not(.nex-low-end) .whatsapp-
 #statusContainer.nex-tab-spring-reset,
 #globalDropContainer.nex-tab-spring-reset,
 #callHistoryContainer.nex-tab-spring-reset {
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease !important;
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1), opacity 165ms cubic-bezier(0.2, 0, 0, 1) !important;
   transform: translate3d(0, 0, 0) !important;
   opacity: 1 !important;
 }
 
 #chatDetailView.nex-conv-slide-in {
-  animation: nexConvPushEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  animation: nexConvPushEnter 180ms cubic-bezier(0.2, 0, 0, 1) both !important;
   will-change: transform, opacity;
 }
 
@@ -21698,7 +21672,7 @@ body.nex-liquid-glass[data-glass-preset="obsidian"]:not(.nex-low-end) .whatsapp-
 }
 
 #chatDetailView.nex-conv-spring-back {
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1) !important;
   transform: translate3d(0, 0, 0) !important;
 }
 
@@ -21787,11 +21761,24 @@ body.nex-liquid-glass[data-glass-preset="obsidian"]:not(.nex-low-end) .whatsapp-
   }
 }
 
-body.nex-low-end .nex-tab-enter-right,
-body.nex-low-end .nex-tab-enter-left,
-body.nex-low-end #chatDetailView.nex-conv-slide-in,
-body.nex-low-end .music-track-item.nex-track-reveal {
+html.nex-motion-reduced .nex-tab-enter-right,
+html.nex-motion-reduced .nex-tab-enter-left,
+html.nex-motion-reduced #chatDetailView.nex-conv-slide-in,
+html.nex-motion-reduced .music-track-item.nex-track-reveal,
+body.nex-motion-reduced .nex-tab-enter-right,
+body.nex-motion-reduced .nex-tab-enter-left,
+body.nex-motion-reduced #chatDetailView.nex-conv-slide-in,
+body.nex-motion-reduced .music-track-item.nex-track-reveal {
   animation: none !important;
+}
+
+html.nex-motion-reduced .nex-tab-spring-reset,
+html.nex-motion-reduced #chatDetailView.nex-conv-spring-back,
+html.nex-motion-reduced .status-music-picker-sheet,
+body.nex-motion-reduced .nex-tab-spring-reset,
+body.nex-motion-reduced #chatDetailView.nex-conv-spring-back,
+body.nex-motion-reduced .status-music-picker-sheet {
+  transition: none !important;
 }
 
 /* Crisp Sun & Moon visibility inside #darkModeToggle */

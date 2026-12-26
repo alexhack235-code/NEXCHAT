@@ -1371,26 +1371,50 @@ function _computeChatMessageWindow(messages, lastReadMessageId = '', windowSize 
   };
 }
 
-function _persistActiveChatScrollState(chatId = null, force = false) {
+let _activeTouchActionsWrapper = null;
+
+function _isChatMotionReduced() {
+  try {
+    if (document.documentElement?.classList?.contains('nex-motion-reduced') || document.body?.classList?.contains('nex-motion-reduced')) {
+      return true;
+    }
+    if (localStorage.getItem('nex_zero_animations') === 'true' || localStorage.getItem('nex_reduced_motion') === 'true') {
+      return true;
+    }
+    if (document.getElementById('chkZeroAnimations')?.checked) return true;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function _persistActiveChatScrollState(chatId = null, force = false, opts = {}) {
   const targetChatId = chatId || currentChatUser || window.currentChatUser;
   const messagesDiv = document.getElementById('messages-area');
   if (!targetChatId || !messagesDiv || typeof window.saveChatScrollStateSync !== 'function') return;
   if (!force && _shouldSuppressScrollPersist(messagesDiv)) return;
   if (messagesDiv.querySelector('.chat-skeleton-loader')) return;
   const scrollOffset = Math.round(messagesDiv.scrollTop || 0);
-  const distFromBottom = Math.max(0, messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight);
+  const distFromBottom = Math.max(0, messagesDiv.scrollHeight - scrollOffset - messagesDiv.clientHeight);
   const atBottom = distFromBottom <= 80;
-  const lastVisibleId = _findLastVisibleMessageId(messagesDiv);
+  const cachedSig = (_lastSavedScrollSignature.chatId === targetChatId) ? _lastSavedScrollSignature : null;
+  const skipSweep = Boolean(opts?.skipLayoutSweep);
+  const lastVisibleId = skipSweep
+    ? (cachedSig?.lastReadMessageId || '')
+    : _findLastVisibleMessageId(messagesDiv);
   if (
     !force &&
-    _lastSavedScrollSignature.chatId === targetChatId &&
-    _lastSavedScrollSignature.lastReadMessageId === lastVisibleId &&
-    Math.abs(_lastSavedScrollSignature.scrollOffset - scrollOffset) < 12
+    cachedSig &&
+    cachedSig.lastReadMessageId === lastVisibleId &&
+    Math.abs(cachedSig.scrollOffset - scrollOffset) < 12
   ) {
     return;
   }
-  _lastSavedScrollSignature = { chatId: targetChatId, lastReadMessageId: lastVisibleId, scrollOffset };
-  const unreadBelow = _countUnreadMessagesBelowViewport(messagesDiv);
+  const unreadBelow = skipSweep
+    ? (cachedSig?.unreadCount || 0)
+    : _countUnreadMessagesBelowViewport(messagesDiv);
+  _lastSavedScrollSignature = { chatId: targetChatId, lastReadMessageId: lastVisibleId, scrollOffset, unreadCount: unreadBelow };
   window.saveChatScrollStateSync(targetChatId, {
     lastReadMessageId: lastVisibleId,
     scrollOffset,
@@ -1870,9 +1894,17 @@ function _attachDirectBubbleInteractions(wrapper, bubble, m, isOwn, opts = {}) {
       return;
     }
     if (window.innerWidth <= 899 || document.body.classList.contains('mobile-preview')) {
+      if (_activeTouchActionsWrapper && _activeTouchActionsWrapper !== wrapper) {
+        _activeTouchActionsWrapper.classList.remove('active-touch-actions');
+      }
       const wasActive = wrapper.classList.contains('active-touch-actions');
-      document.querySelectorAll('.message-wrapper.active-touch-actions').forEach((el) => el.classList.remove('active-touch-actions'));
-      if (!wasActive) wrapper.classList.add('active-touch-actions');
+      if (wasActive) {
+        wrapper.classList.remove('active-touch-actions');
+        if (_activeTouchActionsWrapper === wrapper) _activeTouchActionsWrapper = null;
+      } else {
+        wrapper.classList.add('active-touch-actions');
+        _activeTouchActionsWrapper = wrapper;
+      }
     }
   });
   bubble.addEventListener('touchstart', (e) => {
@@ -2041,6 +2073,7 @@ ${bodyText ? `<div class="message-text-content"${isPollDataText ? ' style="displ
 </div>
 <div class="message-time-row" style="font-size:10.5px; margin-top:3px; opacity:0.85; display:flex; align-items:center; justify-content:flex-end; gap:4px; align-self:flex-end; position:static;">
 <span class="e2ee-secure-badge nex-sealed-badge" style="display:inline-flex; align-items:center; opacity:0.9; margin-right:auto;" title="NEX Sealed • AES-256-GCM"><i class="fa-solid fa-lock" style="font-size:8px; color:#00FFC6; filter:drop-shadow(0 0 2px rgba(0,255,198,0.5));"></i></span>
+${!(m.attachment && (m.attachment.isSticker || m.attachment.isClip)) && !isDeletedTombstone ? '<button type="button" class="nex-msg-translate-btn" title="Translate via NEX Translation Engine" aria-label="Translate message" style="display:inline-flex; align-items:center; justify-content:center; background:transparent; border:none; padding:0; margin:0; min-width:0; min-height:0; opacity:0.9; cursor:pointer; line-height:1;"><i class="fa-solid fa-language" style="font-size:8px; color:#00FFC6;"></i></button>' : ''}
 <span class="message-time-text" style="display:inline-flex; align-items:center; gap:3px; font-size:10.5px; color:#00FFC6;">
 <span>${escapeHtml(formattedTime)}</span>${checkmarkHtml}
 </span>
@@ -2080,6 +2113,10 @@ messagesDiv.querySelectorAll('.message-wrapper').forEach(wrapper => {
       _attachDirectBubbleInteractions(wrapper, bubble, cachedMsg, isOwnMsg);
     }
   });
+  try {
+    if (typeof window.injectTranslateButtons === 'function') window.injectTranslateButtons(messagesDiv);
+    restorePersistedTranslationsInDom(messagesDiv);
+  } catch (_) {}
 // Hydrate cached waveform audio players with interactive play/pause, scrub, and speed controls (lazy metadata until visible/played)
 messagesDiv.querySelectorAll('.nex-voice-card-wrapper').forEach(card => {
     const audioEl = card.querySelector('audio.nex-raw-audio');
@@ -2250,12 +2287,15 @@ const isOwn = m.from === myUID;
         bodyContentHtml += '<div class="nex-msg-text"' + (isPollDataText ? ' style="display:none;"' : '') + '>' + escape(displayFallback) + '</div>';
       }
     }
+const gDocId = escape(String(m.docId || m.id || m.clientMsgId || ''));
+const gCanTranslate = !(m.attachment && (m.attachment.isSticker || m.attachment.isClip)) && !m.isDeleted && !m.deletedForEveryone;
+const gTransBtnHtml = gCanTranslate ? '<button type="button" class="nex-msg-translate-btn" title="Translate via NEX Translation Engine" aria-label="Translate message" style="display:inline-flex; align-items:center; justify-content:center; background:transparent; border:none; padding:0; margin:0 4px 0 0; min-width:0; min-height:0; opacity:0.9; cursor:pointer; line-height:1;"><i class="fa-solid fa-language" style="font-size:8px; color:#00FFC6;"></i></button>' : '';
 if (isOwn) {
-      html.push('<div class="nex-msg-wrapper sent" data-message-id="' + escape(String(m.id || '')) + '"><div class="nex-msg-content-area"><div class="nex-msg-bubble sent">' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span><span class="nex-msg-tick read-all"><i class="fa-solid fa-check-double"></i></span></div></div></div></div>');
+      html.push('<div class="nex-msg-wrapper sent" data-doc-id="' + gDocId + '" data-message-id="' + gDocId + '"><div class="nex-msg-content-area"><div class="nex-msg-bubble sent" data-doc-id="' + gDocId + '">' + bodyContentHtml + '<div class="nex-msg-meta">' + gTransBtnHtml + '<span class="nex-msg-time">' + escape(timestamp) + '</span><span class="nex-msg-tick read-all"><i class="fa-solid fa-check-double"></i></span></div></div></div></div>');
     } else {
       const senderPhoneOrHandle = m.senderPhone || m.phoneNumber || (m.senderHandle ? '@' + m.senderHandle.replace(/^@/, '') : '');
       const phoneHtml = senderPhoneOrHandle ? '<span class="nex-msg-sender-phone" style="font-size: 11px; color: #8696a0; font-weight: normal; margin-left: auto; flex-shrink: 0;">' + escape(senderPhoneOrHandle) + '</span>' : '';
-html.push('<div class="nex-msg-wrapper received" data-message-id="' + escape(String(m.id || '')) + '"><div class="nex-msg-avatar-wrap"><div class="nex-msg-avatar nex-msg-avatar-fallback" style="background-color: ' + senderColor + ';">' + escape(initialChar) + '</div></div><div class="nex-msg-content-area"><div class="nex-msg-bubble received"><div class="nex-msg-sender" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;"><span class="nex-msg-sender-name" style="color: ' + senderColor + '; font-weight: 600; font-size: 12.5px;">~ ' + escape(cleanSender) + '</span>' + phoneHtml + '</div>' + bodyContentHtml + '<div class="nex-msg-meta"><span class="nex-msg-time">' + escape(timestamp) + '</span></div></div></div></div>');
+html.push('<div class="nex-msg-wrapper received" data-doc-id="' + gDocId + '" data-message-id="' + gDocId + '"><div class="nex-msg-avatar-wrap"><div class="nex-msg-avatar nex-msg-avatar-fallback" style="background-color: ' + senderColor + ';">' + escape(initialChar) + '</div></div><div class="nex-msg-content-area"><div class="nex-msg-bubble received" data-doc-id="' + gDocId + '"><div class="nex-msg-sender" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;"><span class="nex-msg-sender-name" style="color: ' + senderColor + '; font-weight: 600; font-size: 12.5px;">~ ' + escape(cleanSender) + '</span>' + phoneHtml + '</div>' + bodyContentHtml + '<div class="nex-msg-meta">' + gTransBtnHtml + '<span class="nex-msg-time">' + escape(timestamp) + '</span></div></div></div></div>');
     }
   });
 messagesDiv.innerHTML = html.join('');
@@ -2277,6 +2317,10 @@ messagesDiv.querySelectorAll('.nex-msg-wrapper').forEach(wrapper => {
       upgradePollDataMessage(wrapper, textEl, bubble);
     }
   });
+  try {
+    if (typeof window.injectTranslateButtons === 'function') window.injectTranslateButtons(messagesDiv);
+    restorePersistedTranslationsInDom(messagesDiv);
+  } catch (_) {}
 if (!preserveScroll) {
   messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
@@ -3776,15 +3820,25 @@ function initChronexLocalModelSettings() {
   }
 }
 function loadChatApprovalSettings() {
-  directChatAutoAccept = localStorage.getItem('nexchatDirectChatAutoAccept') !== 'false';
+  let savedDirect = localStorage.getItem('nexchatDirectChatAutoAccept');
+  if (savedDirect === null) {
+    try {
+      const s = JSON.parse(localStorage.getItem('nexchat_settings') || '{}');
+      if (typeof s.directChatAutoAccept === 'boolean') savedDirect = String(s.directChatAutoAccept);
+    } catch (_) {}
+  }
+  directChatAutoAccept = savedDirect !== 'false';
   const checkbox = document.getElementById('directChatAutoAccept');
-if (checkbox) {
+  if (checkbox) {
     checkbox.checked = directChatAutoAccept;
-checkbox.onchange = async () => {
-      directChatAutoAccept = checkbox.checked;
-localStorage.setItem('nexchatDirectChatAutoAccept', directChatAutoAccept ? 'true' : 'false');
-showNotif(`Direct Chat ${directChatAutoAccept ? 'enabled' : 'requires requests'}`, 'success');
-    };
+    if (!checkbox.dataset.approvalBound) {
+      checkbox.dataset.approvalBound = 'true';
+      checkbox.addEventListener('change', () => {
+        directChatAutoAccept = checkbox.checked;
+        localStorage.setItem('nexchatDirectChatAutoAccept', directChatAutoAccept ? 'true' : 'false');
+        showNotif(`Direct Chat ${directChatAutoAccept ? 'enabled' : 'requires requests'}`, 'success');
+      });
+    }
   }
 if (!myUID) return;
 getDoc(doc(db, 'users', myUID)).then(snapshot => {
@@ -6875,7 +6929,7 @@ if (typeof window !== 'undefined') {
   window.closeChatOptionsMenu = closeChatOptionsMenu;
 }
 function showChatListView() {
-  _persistActiveChatScrollState();
+  _persistActiveChatScrollState(null, false, { skipLayoutSweep: true });
   try { window.NexGroupVibeSync?.unmount?.(); } catch(e) {}
   try { GroupChat.close(); } catch(e) {}
   // Requirement 7 & 10: Blur active inputs to close keyboard and clear telemetry
@@ -6932,7 +6986,7 @@ if (headerLogoCont) headerLogoCont.style.setProperty('display', 'flex', 'importa
   const actChatHdr = document.getElementById('activeChatHeader');
 if (actChatHdr) actChatHdr.style.setProperty('display', 'none', 'important');
 if (listView) {
-    listView.classList.remove("hidden");
+    listView.classList.remove("hidden", "nex-swipe-revealed");
 listView.style.removeProperty("display");
 listView.style.setProperty("display", "flex", "important");
 listView.style.removeProperty("z-index");
@@ -7206,12 +7260,12 @@ function getSectionSlideElement(section) {
 }
 
 function playSectionEnterAnimation(targetEl, direction) {
-  if (!targetEl || !direction || document.body.classList.contains('nex-low-end')) return;
+  if (!targetEl || !direction || _isChatMotionReduced()) return;
   const cls = direction > 0 ? 'nex-tab-enter-right' : 'nex-tab-enter-left';
   targetEl.classList.remove('nex-tab-enter-right', 'nex-tab-enter-left', 'nex-tab-dragging', 'nex-tab-spring-reset');
   targetEl.style.removeProperty('transform');
   targetEl.style.removeProperty('opacity');
-  _restartAnimationClass(targetEl, cls, 290);
+  _restartAnimationClass(targetEl, cls, 185);
 }
 
 const _nexNavViewStack = ['chats'];
@@ -7226,18 +7280,33 @@ function _pushNexViewHistory(sectionName) {
   }
 }
 const _nexEmbeddedFrameTimers = new Map();
+function _isLoopbackTestAuthAllowed() {
+  try {
+    const h = window.location?.hostname || '';
+    return (h === '127.0.0.1' || h === 'localhost') &&
+      window.location?.protocol !== 'capacitor:' &&
+      !(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+  } catch (_) {
+    return false;
+  }
+}
 function _nexBuildEmbeddedRouteUrl(baseUrl) {
   try {
     const u = new URL(baseUrl, window.location.href);
     u.searchParams.set('embedded', '1');
-    const parentParams = new URLSearchParams(window.location.search);
-    if (parentParams.get('test_auth') === 'true') u.searchParams.set('test_auth', 'true');
-    if (parentParams.get('preview') === 'true') u.searchParams.set('preview', 'true');
+    if (_isLoopbackTestAuthAllowed()) {
+      const parentParams = new URLSearchParams(window.location.search);
+      if (parentParams.get('test_auth') === 'true') u.searchParams.set('test_auth', 'true');
+      if (parentParams.get('preview') === 'true') u.searchParams.set('preview', 'true');
+    }
     return u.pathname + u.search + u.hash;
   } catch (_) {
     const sep = baseUrl.includes('?') ? '&' : '?';
-    const parentParams = new URLSearchParams(window.location.search);
-    const extra = (parentParams.get('test_auth') === 'true' ? '&test_auth=true' : '') + (parentParams.get('preview') === 'true' ? '&preview=true' : '');
+    let extra = '';
+    if (_isLoopbackTestAuthAllowed()) {
+      const parentParams = new URLSearchParams(window.location.search);
+      extra = (parentParams.get('test_auth') === 'true' ? '&test_auth=true' : '') + (parentParams.get('preview') === 'true' ? '&preview=true' : '');
+    }
     return `${baseUrl}${sep}embedded=1${extra}`;
   }
 }
@@ -7737,7 +7806,7 @@ function initWhatsAppTabSwipeNavigation() {
       const viewRef = draggedViewEl;
       draggedViewEl = null;
       viewRef.classList.remove('nex-tab-dragging');
-      if (springBack && !document.body.classList.contains('nex-low-end')) {
+      if (springBack && !_isChatMotionReduced()) {
         viewRef.classList.add('nex-tab-spring-reset');
         viewRef.style.transform = 'translate3d(0, 0, 0)';
         viewRef.style.opacity = '1';
@@ -7745,7 +7814,7 @@ function initWhatsAppTabSwipeNavigation() {
           viewRef.classList.remove('nex-tab-spring-reset');
           viewRef.style.removeProperty('transform');
           viewRef.style.removeProperty('opacity');
-        }, 250);
+        }, 190);
       } else {
         viewRef.classList.remove('nex-tab-spring-reset');
         viewRef.style.removeProperty('transform');
@@ -7796,7 +7865,7 @@ function initWhatsAppTabSwipeNavigation() {
             nav.classList.add('is-swiping');
             nav.style.setProperty('--nex-nav-swipe-x', `${pendingSwipeX.toFixed(1)}px`);
           }
-          if (draggedViewEl && !document.body.classList.contains('nex-low-end')) {
+          if (draggedViewEl && !_isChatMotionReduced()) {
             draggedViewEl.classList.add('nex-tab-dragging');
             draggedViewEl.style.transform = `translate3d(${pendingViewDx.toFixed(1)}px, 0, 0)`;
             draggedViewEl.style.opacity = String(Math.max(0.78, 1 - Math.abs(pendingViewDx) / 520));
@@ -7867,20 +7936,21 @@ function initWhatsAppTabSwipeNavigation() {
     const list = document.getElementById('chatListView');
     if (detail) {
       detail.classList.remove('nex-interactive-drag');
-      if (animateBack && !document.body.classList.contains('nex-low-end')) {
+      if (animateBack && !_isChatMotionReduced()) {
         detail.classList.add('nex-conv-spring-back');
         detail.style.transform = 'translate3d(0, 0, 0)';
         setTimeout(() => {
           detail.classList.remove('nex-conv-spring-back');
           detail.style.removeProperty('transform');
-          if (document.body.classList.contains('in-conversation') && window.innerWidth <= 899 && list) {
-            list.style.setProperty('display', 'none', 'important');
-          }
-        }, 250);
+          if (list) list.classList.remove('nex-swipe-revealed');
+        }, 185);
       } else {
         detail.classList.remove('nex-conv-spring-back');
         detail.style.removeProperty('transform');
+        if (list) list.classList.remove('nex-swipe-revealed');
       }
+    } else if (list) {
+      list.classList.remove('nex-swipe-revealed');
     }
     edgeBackDragging = false;
     edgeBackDx = 0;
@@ -7920,9 +7990,8 @@ function initWhatsAppTabSwipeNavigation() {
           edgeBackRaf = 0;
           const detail = document.getElementById('chatDetailView');
           const list = document.getElementById('chatListView');
-          if (list && document.body.classList.contains('in-conversation')) {
-            list.classList.remove('hidden');
-            list.style.setProperty('display', 'flex', 'important');
+          if (list && document.body.classList.contains('in-conversation') && !list.classList.contains('nex-swipe-revealed')) {
+            list.classList.add('nex-swipe-revealed');
           }
           if (detail) {
             try { window.gsap?.killTweensOf?.(detail); } catch (_) {}
@@ -7949,9 +8018,9 @@ function initWhatsAppTabSwipeNavigation() {
     const detail = document.getElementById('chatDetailView');
     if ((dx > Math.min(100, window.innerWidth * 0.28) || (dx > 40 && velocity > 0.42)) && dx > dy * 1.45) {
       try { if (navigator.vibrate) navigator.vibrate(10); } catch (_) {}
-      if (detail && !document.body.classList.contains('nex-low-end')) {
+      if (detail && !_isChatMotionReduced()) {
         detail.classList.remove('nex-interactive-drag');
-        detail.style.transition = 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)';
+        detail.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)';
         detail.style.transform = 'translate3d(100%, 0, 0)';
         setTimeout(() => {
           detail.style.removeProperty('transition');
@@ -7960,7 +8029,7 @@ function initWhatsAppTabSwipeNavigation() {
           const backBtn = document.getElementById('backToChatListBtn') || document.querySelector('.back-btn');
           if (backBtn) backBtn.click();
           else if (typeof showChatListView === 'function') showChatListView();
-        }, 190);
+        }, 180);
       } else {
         restoreEdgeSwipe(false);
         document.body.classList.remove('in-conversation');
@@ -12150,7 +12219,18 @@ async function handleInlineMessageTranslate(bubble, m) {
 if (card) {
     const hiding = card.style.display !== 'none';
     card.style.display = hiding ? 'none' : 'block';
-    if (hiding && docId) removePersistentMessageTranslation(docId);
+    if (docId) {
+      if (hiding) {
+        removePersistentMessageTranslation(docId);
+      } else {
+        const savedText = card.dataset.translatedText || card.querySelector('.inline-trans-content')?.textContent?.trim() || '';
+        const savedRaw = card.dataset.rawText || '';
+        const savedTarget = card.dataset.targetLang || localStorage.getItem('nex_auto_translate_target_lang') || localStorage.getItem('nex_user_lang') || 'en';
+        if (savedText && savedRaw && savedText.toLowerCase() !== savedRaw.trim().toLowerCase()) {
+          savePersistentTranslation({ docId, rawText: savedRaw, translated: savedText, detected: 'NEX', target: savedTarget, auto: false });
+        }
+      }
+    }
 return;
   }
 const isAudioMsg = (m && m.attachment && (
@@ -12173,15 +12253,39 @@ if (!rawText) {
 return;
     }
   }
+let activeTargetLang = localStorage.getItem('nex_auto_translate_target_lang') || localStorage.getItem('nex_user_lang') || 'en';
+const resolveSyncHit = (target) => {
+  const cleanRawLower = rawText.trim().toLowerCase();
+  const normTarget = String(target || 'en').trim().toLowerCase();
+  const persisted = (window.NexPersistentTranslations?.getSavedTranslation || getSavedTranslation)(docId, rawText, target);
+  if (persisted && persisted.translated && persisted.translated.trim().toLowerCase() !== cleanRawLower) {
+    return persisted.translated;
+  }
+  const lruHit = window.translationLRU?.get?.(`${normTarget}:${cleanRawLower}`)
+    || window.translationLRU?.get?.(`${target}:${cleanRawLower}`)
+    || window.translationLRU?.get?.(`${target}:${rawText.trim()}`);
+  if (typeof lruHit === 'string' && lruHit.trim() && lruHit.trim().toLowerCase() !== cleanRawLower) {
+    return lruHit.trim();
+  }
+  if (typeof window.fastTranslateSync === 'function') {
+    const syncMatch = window.fastTranslateSync(rawText, target);
+    if (syncMatch && syncMatch.trim() && syncMatch.trim().toLowerCase() !== cleanRawLower) {
+      return syncMatch.trim();
+    }
+  }
+  return null;
+};
+const initialSyncHit = resolveSyncHit(activeTargetLang);
 card = document.createElement("div");
 card.className = "inline-msg-translation-card";
+card.dataset.rawText = rawText;
+card.dataset.targetLang = activeTargetLang;
 card.style.cssText = "margin-top: 2px; padding: 2px 5px; background: rgba(0, 242, 255, 0.06); border-left: 1.5px solid #00f2ff; border-radius: 4px; font-size: 7.5px; line-height: 1.2; color: #e2e8f0; max-width: 100%; box-sizing: border-box;";
-let activeTargetLang = localStorage.getItem('nex_auto_translate_target_lang') || localStorage.getItem('nex_user_lang') || 'en';
 card.innerHTML = `
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 1px; font-size: 6.5px; line-height: 1.1; font-weight: 700; color: #00f2ff; text-transform: uppercase;">
 <div style="display: flex; align-items: center; gap: 2px;">
 <i class="fa-solid fa-language" style="font-size: 7px;"></i>
-<span class="inline-trans-label">NEX (${activeTargetLang.toUpperCase()})</span>
+<span class="inline-trans-label">NEX Engine (${activeTargetLang.toUpperCase()})</span>
 </div>
 <div style="display: flex; align-items: center; gap: 2px;">
 <button type="button" class="inline-trans-speak-btn" title="Speak translation" style="background: rgba(0, 242, 255, 0.08); border: 1px solid rgba(0, 242, 255, 0.2); color: #00f2ff; cursor: pointer; min-width: 13px; min-height: 12px; padding: 0 2px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 6.5px; line-height: 1; touch-action: manipulation;">
@@ -12195,9 +12299,7 @@ card.innerHTML = `
 </button>
 </div>
 </div>
-<div class="inline-trans-content" style="font-size: 8px; line-height: 1.2; color: #f8fafc; word-break: normal;">
-<i class="fa-solid fa-spinner fa-spin" style="font-size: 7px;"></i> NEX...
-</div>
+<div class="inline-trans-content" style="font-size: 8px; line-height: 1.2; color: #f8fafc; word-break: normal;">${initialSyncHit ? escapeHtml(sanitizeTranslationResult(initialSyncHit, rawText, activeTargetLang)) : ''}</div>
 <div class="inline-trans-pills" style="margin-top: 2px; display: flex; gap: 2px; flex-wrap: wrap;">
 <button type="button" class="trans-pill ${activeTargetLang === 'en' ? 'active' : ''}" data-lang="en" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">EN</button>
 <button type="button" class="trans-pill ${activeTargetLang === 'es' ? 'active' : ''}" data-lang="es" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; min-height: 12px; min-width: 14px; padding: 0 3px; font-size: 6.5px; line-height: 1.1; font-weight: 700; border-radius: 3px; cursor: pointer; touch-action: manipulation;">ES</button>
@@ -12219,69 +12321,87 @@ let currentTranslatedText = '';
   let activeTranslateReqId = 0;
 const persistAndShow = (target, textVal) => {
     currentTranslatedText = sanitizeTranslationResult(textVal, rawText, target);
+    card.dataset.translatedText = currentTranslatedText;
+    card.dataset.targetLang = target;
     const contentEl = card.querySelector('.inline-trans-content');
     const labelEl = card.querySelector('.inline-trans-label');
     if (labelEl) labelEl.textContent = `NEX Engine (${target.toUpperCase()})`;
     if (contentEl) contentEl.textContent = currentTranslatedText;
-    savePersistentTranslation({ docId, rawText, translated: currentTranslatedText, detected: 'NEX', target, auto: false });
+    if (currentTranslatedText && currentTranslatedText.trim().toLowerCase() !== rawText.trim().toLowerCase()) {
+      savePersistentTranslation({ docId, rawText, translated: currentTranslatedText, detected: 'NEX', target, auto: false });
+    }
   };
 const doTranslate = async (target) => {
     const currentReqId = ++activeTranslateReqId;
-activeTargetLang = target;
+    activeTargetLang = target;
     const contentEl = card.querySelector('.inline-trans-content');
     const labelEl = card.querySelector('.inline-trans-label');
-    const persisted = getSavedTranslation(docId, rawText, target);
-    if (persisted && persisted.translated) {
+    const syncHit = resolveSyncHit(target);
+    if (syncHit) {
       if (currentReqId !== activeTranslateReqId) return;
-      persistAndShow(target, persisted.translated);
+      persistAndShow(target, syncHit);
       return;
     }
-// Tier 1: 0ms Synchronous NEX Translation Lexicon Match (< 0.1ms)
-if (typeof window.fastTranslateSync === 'function') {
-      const syncMatch = window.fastTranslateSync(rawText, target);
-if (syncMatch) {
-        if (currentReqId !== activeTranslateReqId) return;
-        persistAndShow(target, syncMatch);
-return;
-      }
-    }
-if (contentEl) contentEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> NEX Engine...';
-if (labelEl) labelEl.textContent = `NEX Engine (${target.toUpperCase()})`;
-try {
-      // Tier 2: Speculative NEX Client-Side Fast Translation (< 150ms)
-if (typeof window.fastTranslateAsync === 'function') {
+    if (labelEl) labelEl.textContent = `NEX Engine (${target.toUpperCase()})`;
+    const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+    let settled = false;
+    const spinnerTimer = setTimeout(() => {
+      if (settled || currentReqId !== activeTranslateReqId || isOffline) return;
+      if (contentEl) contentEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="font-size: 7px;"></i> NEX Engine...';
+    }, 150);
+    try {
+      // Tier 2: Offline-capable NEX Dictionary & Fast Translation (< 150ms)
+      if (typeof window.fastTranslateAsync === 'function') {
         try {
           const fastRes = await window.fastTranslateAsync(rawText, target);
-if (fastRes && fastRes.trim() && fastRes.trim().toLowerCase() !== rawText.trim().toLowerCase()) {
+          if (fastRes && fastRes.trim() && fastRes.trim().toLowerCase() !== rawText.trim().toLowerCase()) {
+            settled = true;
+            clearTimeout(spinnerTimer);
             if (currentReqId !== activeTranslateReqId) return;
             persistAndShow(target, fastRes.trim());
-return;
+            return;
           }
         } catch (_) {}
       }
-if (window.CyberFeatures && window.CyberFeatures.translator) {
-        currentTranslatedText = await window.CyberFeatures.translator.translateText(rawText, target);
-      } else {
-        const headers = await getNexApiHeaders();
-        const res = await fetch('/api/translate', {
-          method: 'POST',
-headers,
-body: JSON.stringify({ text: rawText, targetLang: target })
-        });
-if (res.ok) {
-          const data = await res.json();
-currentTranslatedText = data.translatedText || data.result || data.response || rawText;
-        } else {
-          currentTranslatedText = rawText;
-        }
+      if (isOffline) {
+        settled = true;
+        clearTimeout(spinnerTimer);
+        if (currentReqId !== activeTranslateReqId) return;
+        currentTranslatedText = rawText;
+        card.dataset.translatedText = rawText;
+        card.dataset.targetLang = target;
+        if (contentEl) contentEl.textContent = rawText;
+        return;
       }
-if (currentReqId !== activeTranslateReqId) return;
-persistAndShow(target, currentTranslatedText);
+      const headers = await getNexApiHeaders();
+      const res = await fetch('/api/translate', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: rawText, targetLang: target })
+      });
+      settled = true;
+      clearTimeout(spinnerTimer);
+      if (res.ok) {
+        const data = await res.json();
+        currentTranslatedText = data.translatedText || data.result || data.response || rawText;
+      } else {
+        currentTranslatedText = rawText;
+      }
+      if (currentReqId !== activeTranslateReqId) return;
+      persistAndShow(target, currentTranslatedText);
     } catch (e) {
-      if (contentEl) contentEl.textContent = "NEX Translation Engine temporarily unavailable.";
+      settled = true;
+      clearTimeout(spinnerTimer);
+      if (currentReqId === activeTranslateReqId && contentEl) {
+        contentEl.textContent = isOffline ? rawText : "NEX Translation Engine temporarily unavailable.";
+      }
     }
   };
-doTranslate(activeTargetLang);
+if (initialSyncHit) {
+    persistAndShow(activeTargetLang, initialSyncHit);
+  } else {
+    doTranslate(activeTargetLang);
+  }
 card.querySelector('.inline-trans-speak-btn')?.addEventListener('click', (ev) => {
     ev.stopPropagation();
 if (currentTranslatedText && window.CyberFeatures && window.CyberFeatures.translator) {
@@ -13347,14 +13467,14 @@ if (typeof window.evictMessageFromCache === 'function') {
 if (bubble.classList.contains('nex-ash-pro')) {
     return;
   }
-// 1. Lock initial height of wrapper for smooth collapse
+// 1. Batch layout reads before DOM writes (avoid forced reflow)
 const startHeight = wrapper.offsetHeight || 60;
+const rect = bubble.getBoundingClientRect();
+// 2. Lock initial height of wrapper and start collapse animation
 wrapper.style.maxHeight = startHeight + 'px';
 wrapper.style.overflow = 'hidden';
-// 2. Add .nex-ash-pro animation to bubble (260ms total duration)
 bubble.classList.add('nex-ash-pro');
 // 3. Create Fixed Overlay Container for Particles (no DOM clipping)
-const rect = bubble.getBoundingClientRect();
   const particleContainer = document.createElement('div');
 particleContainer.className = 'nex-ash-particles-overlay';
 particleContainer.style.cssText = 'position:fixed;pointer-events:none;z-index:999999;left:0;top:0;width:100%;height:100%;';
@@ -13447,12 +13567,12 @@ window.deletedMessageIds.add(String(effectiveId));
   }
 if (bubble.classList.contains('nex-void-dissolve')) return;
 const startHeight = wrapper.offsetHeight || 55;
+const rect = bubble.getBoundingClientRect();
 wrapper.style.maxHeight = startHeight + 'px';
 wrapper.style.overflow = 'hidden';
 // PHASE 1 (0-80ms FOCUS): Bubble scales to 0.98, dims, neon blue ring
 bubble.classList.add('nex-void-dissolve');
 // Spawn 8 tiny blue-white dots converging to center
-const rect = bubble.getBoundingClientRect();
   const centerX = rect.left + rect.width / 2;
   const centerY = rect.top + rect.height / 2;
   const radius = Math.max(rect.width, rect.height) / 2 + 10;
@@ -13820,9 +13940,11 @@ const isDeltaSyncActive = hasCachedMsgs && lastSyncTime > 0 && targetType === 'd
 const effectiveSessionUser = auth?.currentUser || (typeof getAuth === 'function' ? getAuth()?.currentUser : null);
 const loadParams = new URLSearchParams(window.location.search);
 const isTestAuthMode = Boolean(
-  window.authRedirectDisabled ||
-  loadParams.get('test_auth') === 'true' ||
-  loadParams.get('preview') === 'true'
+  _isLoopbackTestAuthAllowed() && (
+    window.authRedirectDisabled ||
+    loadParams.get('test_auth') === 'true' ||
+    loadParams.get('preview') === 'true'
+  )
 );
 if (isNexVaultChatPre) {
   completeChatReloadOverlay();
@@ -15131,7 +15253,7 @@ async function openChat(uid, username, profilePic, chatType = 'direct') {
 
   const prevChatUid = currentChatUser;
   if (prevChatUid && prevChatUid !== uid) {
-    _persistActiveChatScrollState(prevChatUid);
+    _persistActiveChatScrollState(prevChatUid, false, { skipLayoutSweep: true });
   }
   const openGen = ++chatSwitchGen;
   currentChatUser = uid;
@@ -19442,67 +19564,425 @@ grantSucceeded = true;
     if (!grantSucceeded && claimBtn) claimBtn.disabled = false;
   }
 }
+function _normalizeSettingsLabel(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
+}
+
+function _getSettingsNavTitle(tabId) {
+  const row = document.querySelector(`.settings-nav-tab[data-tab="${tabId}"]`);
+  const rowTitle = row?.querySelector('.settings-row-title')?.textContent;
+  if (rowTitle && rowTitle.trim()) return rowTitle.trim();
+  const paneHeading = document.querySelector(`#${tabId} .settings-pane-header h3`)?.textContent;
+  if (paneHeading && paneHeading.trim()) return paneHeading.trim();
+  return 'Settings';
+}
+
+function renderSettingsHeroQrMatrix(seedText) {
+  const container = document.getElementById('settingsHeroQrMatrix');
+  if (!container) return;
+  const seed = String(seedText || 'NEXCHAT').trim();
+  const size = 21;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  const isFinder = (r, c) => {
+    const inCorner = (rr, cc) => rr < 7 && cc < 7;
+    if (inCorner(r, c) || inCorner(r, size - 1 - c) || inCorner(size - 1 - r, c)) {
+      const lr = r < 7 ? r : r - (size - 7);
+      const lc = c < 7 ? c : c - (size - 7);
+      if (lr === 0 || lr === 6 || lc === 0 || lc === 6) return 1;
+      if (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4) return 1;
+      return 0;
+    }
+    if ((r === 7 && c < 8) || (c === 7 && r < 8) || (r === 7 && c >= size - 8) || (c === size - 8 && r < 8) || (r === size - 8 && c < 8) || (c === 7 && r >= size - 8)) {
+      return 0;
+    }
+    return null;
+  };
+  let rects = '';
+  let rng = hash || 1337;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const finder = isFinder(r, c);
+      let dark = false;
+      if (finder !== null) {
+        dark = finder === 1;
+      } else {
+        rng = (Math.imul(rng ^ (r * 31 + c * 17), 1664525) + 1013904223) >>> 0;
+        dark = (rng & 1) === 1;
+      }
+      if (dark) {
+        rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0a0f0d"/>`;
+      }
+    }
+  }
+  container.innerHTML = `<svg viewBox="-1 -1 ${size + 2} ${size + 2}" width="116" height="116" shape-rendering="crispEdges" role="img" aria-label="Profile QR Code">${rects}</svg>`;
+}
+
+function syncSettingsHeroUI() {
+  const currentName = window.myUsername || (window.auth && window.auth.currentUser && window.auth.currentUser.displayName) || localStorage.getItem('myUsername') || localStorage.getItem('auth_username') || localStorage.getItem('username') || 'NEX Operative';
+  const currentPic = window.myProfilePic || (window.auth && window.auth.currentUser && window.auth.currentUser.photoURL) || localStorage.getItem('myProfilePic') || localStorage.getItem('auth_profile_pic') || 'logo.jpg';
+  const currentHandle = '@' + String(currentName).toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  const uidVal = window.myUID || (window.auth && window.auth.currentUser && window.auth.currentUser.uid) || localStorage.getItem('myUID') || 'Pending';
+  const shortUid = uidVal && uidVal.length > 14 ? `${uidVal.slice(0, 6)}...${uidVal.slice(-4)}` : uidVal;
+  const savedBio = (window.currentUserData && typeof window.currentUserData.bio === 'string' ? window.currentUserData.bio : localStorage.getItem('nex_profile_bio')) || '';
+
+  const heroAvatar = document.getElementById('settingsHeroAvatar');
+  const heroName = document.getElementById('settingsHeroName');
+  const heroHandle = document.getElementById('settingsHeroHandle');
+  const heroUid = document.getElementById('settingsHeroUidPreview');
+  const heroBio = document.getElementById('settingsHeroBio');
+  const qrHandle = document.getElementById('settingsHeroQrHandle');
+  const qrUid = document.getElementById('settingsHeroQrUid');
+  const bioInput = document.getElementById('settingsProfileBioInput');
+  const bioCount = document.getElementById('settingsProfileBioCount');
+
+  if (heroAvatar && currentPic) heroAvatar.src = currentPic;
+  if (heroName) heroName.textContent = currentName;
+  if (heroHandle) heroHandle.textContent = currentHandle;
+  if (heroUid) heroUid.textContent = `UID: ${shortUid}`;
+  if (heroBio) heroBio.textContent = savedBio ? savedBio : 'Tap to edit profile photo, name, bio & identity';
+  if (qrHandle) qrHandle.textContent = currentHandle;
+  if (qrUid) qrUid.textContent = `UID: ${uidVal}`;
+  if (bioInput && document.activeElement !== bioInput) {
+    bioInput.value = savedBio;
+  }
+  if (bioCount) {
+    const len = (bioInput ? bioInput.value : savedBio).length;
+    bioCount.textContent = `${len} / 160`;
+  }
+  renderSettingsHeroQrMatrix(`${currentHandle}:${uidVal}`);
+}
+window.syncSettingsHeroUI = syncSettingsHeroUI;
+
+function updateSettingsRowSummaries() {
+  try {
+    const prefs = JSON.parse(localStorage.getItem('nexchat_settings') || '{}') || {};
+    const setVal = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt || '';
+    };
+    const isLight = (prefs.theme === 'light') || document.body.classList.contains('light-mode') || document.body.classList.contains('light-theme');
+    setVal('settingsRowValAppearance', isLight ? 'Light' : 'Dark');
+    const pinOn = localStorage.getItem('nex_enable_chat_passcode_gate') === 'true';
+    setVal('settingsRowValPrivacy', pinOn ? 'PIN On' : (prefs.directChatAutoAccept === false ? 'Filtered' : 'Protected'));
+    const langCode = localStorage.getItem('nexchat_preferred_language') || localStorage.getItem('nex_preferred_lang') || localStorage.getItem('nex_i18n_lang') || localStorage.getItem('nex_language') || 'EN';
+    setVal('settingsRowValLanguage', String(langCode).toUpperCase().slice(0, 6));
+    const sizeLabel = (prefs.chatSize || 'medium').replace(/^./, c => c.toUpperCase());
+    setVal('settingsRowValChats', sizeLabel);
+    setVal('settingsRowValSounds', prefs.sound === false ? 'Muted' : 'Active');
+    const netQuality = localStorage.getItem('nex_call_quality') || document.getElementById('mediaDownloadQualitySelect')?.value || '4K';
+    setVal('settingsRowValStorage', String(netQuality).toUpperCase());
+    const devicesCountBadge = document.getElementById('linkedSessionsCountBadge')?.textContent?.trim();
+    if (devicesCountBadge) setVal('settingsRowValDevices', devicesCountBadge);
+    const tokenBalanceText = document.getElementById('settingsTokenBalance')?.textContent?.trim() || document.getElementById('tokenBalance')?.textContent?.trim();
+    if (tokenBalanceText) setVal('settingsRowValTokens', tokenBalanceText);
+    const aiModel = prefs.aiModel || document.getElementById('aiModelSelect')?.value;
+    if (aiModel) setVal('settingsRowValAi', aiModel === 'nexchat-custom' ? 'ChronEX' : aiModel);
+  } catch (_) {}
+}
+window.updateSettingsRowSummaries = updateSettingsRowSummaries;
+
+let _settingsLazyWarmStarted = false;
+function _warmLazySettingsSearchPanels() {
+  if (_settingsLazyWarmStarted) return;
+  _settingsLazyWarmStarted = true;
+  try {
+    if (typeof window.NexOnDemandLoader?.load === 'function') {
+      Promise.allSettled([
+        window.NexOnDemandLoader.load('presenceAndPrivacy'),
+        window.NexOnDemandLoader.load('decoyVaultSystem'),
+        window.NexOnDemandLoader.load('nexStickerStore'),
+        window.NexOnDemandLoader.load('AIAssistantMode'),
+        window.NexOnDemandLoader.load('nextgenSuite'),
+        window.NexOnDemandLoader.load('./src/js/chat-professional-suite.js')
+      ]).then(() => {
+        try { window.NexChatProfessionalSuite?.ensureBooted?.(); } catch (_) {}
+        try { window.NexChatProfessionalSuite?.initSettingsSupercharger?.(); } catch (_) {}
+        try { window.cyberFeatureMatrix?.renderMatrixIntoContainer?.(document.getElementById('cyberMatrixContentArea')); } catch (_) {}
+      }).catch(() => {});
+    }
+  } catch (_) {}
+}
+
 function setupSettingsSearchFilter() {
   const searchInput = document.getElementById('settingsSearchInput');
   const clearBtn = document.getElementById('clearSettingsSearchBtn');
-if (!searchInput || searchInput.dataset.bound === 'true') return;
-searchInput.dataset.bound = 'true';
-const filterSettings = (query) => {
-    const term = (query || '').trim().toLowerCase();
-if (clearBtn) {
-      clearBtn.style.display = term ? 'flex' : 'none';
-    }
-const tabs = document.querySelectorAll('.settings-nav-tab[data-tab]');
-    const groups = document.querySelectorAll('.settings-nav-group');
-    const panes = document.querySelectorAll('.settings-tab-pane');
-if (!term) {
-      tabs.forEach(t => t.style.display = 'flex');
-groups.forEach(g => g.style.display = 'block');
-panes.forEach(pane => {
-        pane.querySelectorAll('.settings-card, .settings-group-card').forEach(card => {
-          card.style.display = '';
+  const toggleBtn = document.getElementById('settingsSearchToggleBtn');
+  const resultsPanel = document.getElementById('settingsSearchResultsPanel');
+  const modal = document.getElementById('settingsModal');
+  if (!searchInput || searchInput.dataset.bound === 'true') return;
+  searchInput.dataset.bound = 'true';
+
+  const getSettingCategoryLabel = (paneId) => _getSettingsNavTitle(paneId);
+
+  const collectCrossSubpageMatches = (rawTerm) => {
+    const terms = rawTerm.split(/\s+/).filter(Boolean);
+    if (!terms.length) return [];
+    const results = [];
+    const seenKeys = new Set();
+    const panes = document.querySelectorAll('#settingsPaneContainer .settings-tab-pane');
+
+    panes.forEach((pane) => {
+      const paneId = pane.id;
+      if (!paneId) return;
+      const catLabel = getSettingCategoryLabel(paneId);
+
+      // Prefer fine-grained blocks first, then card fallbacks
+      const fineNodes = Array.from(pane.querySelectorAll(
+        '.luxury-toggle-row, .setting-item, .stealth-enclave-card, .matrix-feature-card, .matrix-domain-card, .nextgen-card, .sticker-suggest-card, .ext-sticker-card, .settings-group-card'
+      ));
+      const cardNodes = Array.from(pane.querySelectorAll('.settings-card'));
+      const matchedFineSet = new Set();
+
+      const tryMatchNode = (node, scoreBoost, allowFallbackCard) => {
+        if (!allowFallbackCard && fineNodes.length) {
+          for (const f of matchedFineSet) {
+            if (node.contains(f)) return;
+          }
+        }
+        const headingEl = node.querySelector('strong, h4, h3, label, .nextgen-card-title, .matrix-feature-title, .sticker-pack-title');
+        const descEl = node.querySelector('p, .settings-card-desc, .matrix-feature-desc');
+        const titleText = _normalizeSettingsLabel(headingEl?.textContent || node.querySelector('button')?.textContent || '');
+        const descText = _normalizeSettingsLabel(descEl?.textContent || '');
+        const controlTokens = Array.from(node.querySelectorAll('input, select, button, textarea, [id]'))
+          .map((el) => `${el.id || ''} ${el.getAttribute('placeholder') || ''} ${el.tagName === 'BUTTON' ? el.textContent : ''}`)
+          .join(' ');
+        const fullText = _normalizeSettingsLabel(`${catLabel} ${paneId} ${titleText} ${descText} ${node.textContent || ''} ${controlTokens}`).toLowerCase();
+        if (!terms.every((t) => fullText.includes(t))) return;
+
+        const displayTitle = titleText || _normalizeSettingsLabel((node.textContent || '').slice(0, 64)) || catLabel;
+        const primaryControl = node.querySelector('input[id], select[id], button[id], textarea[id]') || (node.id ? node : null);
+        const controlId = primaryControl?.id || '';
+        const dedupeKey = `${paneId}::${controlId || displayTitle.toLowerCase().slice(0, 48)}`;
+        if (seenKeys.has(dedupeKey)) return;
+        seenKeys.add(dedupeKey);
+        if (allowFallbackCard) matchedFineSet.add(node);
+
+        let score = scoreBoost;
+        const titleLower = displayTitle.toLowerCase();
+        if (terms.every((t) => titleLower.includes(t))) score += 40;
+        if (controlId && terms.some((t) => controlId.toLowerCase().includes(t))) score += 25;
+        results.push({
+          paneId,
+          catLabel,
+          title: displayTitle.length > 72 ? `${displayTitle.slice(0, 69)}...` : displayTitle,
+          snippet: descText.length > 90 ? `${descText.slice(0, 87)}...` : (descText || `${catLabel} setting`),
+          targetEl: node,
+          controlId,
+          score
         });
-      });
-return;
-    }
-let firstMatchingTab = null;
-tabs.forEach(tab => {
-      const tabId = tab.getAttribute('data-tab');
-      const tabText = tab.textContent.toLowerCase();
-      const pane = document.getElementById(tabId);
-      const paneText = pane ? pane.textContent.toLowerCase() : '';
-const isMatch = tabText.includes(term) || paneText.includes(term);
-tab.style.display = isMatch ? 'flex' : 'none';
-if (isMatch && !firstMatchingTab) {
-        firstMatchingTab = tab;
-      }
-if (pane) {
-        const cards = pane.querySelectorAll('.settings-card, .settings-group-card');
-if (cards.length > 0) {
-          cards.forEach(card => {
-            const cardText = card.textContent.toLowerCase();
-card.style.display = (!tabText.includes(term) && !cardText.includes(term)) ? 'none' : '';
+      };
+
+      fineNodes.forEach((n) => tryMatchNode(n, 20, true));
+      cardNodes.forEach((n) => tryMatchNode(n, 10, false));
+    });
+
+    // Also include category rows directly so category-name queries always match cleanly
+    document.querySelectorAll('.settings-nav-tab[data-tab]').forEach((tabBtn) => {
+      const paneId = tabBtn.getAttribute('data-tab');
+      if (!paneId) return;
+      const title = _getSettingsNavTitle(paneId);
+      const sub = _normalizeSettingsLabel(tabBtn.querySelector('.settings-row-subtitle')?.textContent || '');
+      const hay = `${title} ${sub} ${paneId}`.toLowerCase();
+      if (terms.every((t) => hay.includes(t))) {
+        const dedupeKey = `${paneId}::__category__`;
+        if (!seenKeys.has(dedupeKey)) {
+          seenKeys.add(dedupeKey);
+          results.push({
+            paneId,
+            catLabel: 'Category',
+            title,
+            snippet: sub || `Open ${title}`,
+            targetEl: document.querySelector(`#${paneId} .settings-pane-header`) || document.getElementById(paneId),
+            controlId: '',
+            score: terms.every((t) => title.toLowerCase().includes(t)) ? 55 : 15
           });
         }
       }
     });
-groups.forEach(group => {
-      const visibleTabs = group.querySelectorAll('.settings-nav-tab[data-tab]:not([style*="display: none"])');
-group.style.display = visibleTabs.length > 0 ? 'block' : 'none';
+
+    // Lightweight keyword fallback for dynamic lazy panels if not rendered yet
+    const lazyHints = [
+      { paneId: 'tab-cyber-features-matrix', catLabel: '100 Cyber Matrix', title: '100 Cyber Matrix Feature Flags', snippet: 'Inspect and toggle 100 modular tactical and privacy flags', keywords: ['matrix', 'flag', 'flags', '100', 'cyber'] },
+      { paneId: 'tab-nextgen-suite', catLabel: 'Next-Gen Cyber Suite', title: 'Next-Gen Cyber Suite', snippet: '8 experimental AI, cipher, and mesh telemetry engines', keywords: ['nextgen', 'suite', 'eight', 'spatial', 'quantum'] },
+      { paneId: 'tab-stickers', catLabel: 'Stickers (WA / TG)', title: 'WhatsApp & Telegram Sticker Importer', snippet: 'Import external WhatsApp & Telegram sticker packs', keywords: ['whatsapp', 'telegram', 'sticker', 'import', 'tgs', 'webp'] }
+    ];
+    lazyHints.forEach((hint) => {
+      const hay = `${hint.title} ${hint.snippet} ${hint.keywords.join(' ')}`.toLowerCase();
+      if (terms.every((t) => hay.includes(t)) && !seenKeys.has(`${hint.paneId}::__hint__`)) {
+        const alreadyHasPane = results.some((r) => r.paneId === hint.paneId);
+        if (!alreadyHasPane) {
+          seenKeys.add(`${hint.paneId}::__hint__`);
+          results.push({
+            paneId: hint.paneId,
+            catLabel: hint.catLabel,
+            title: hint.title,
+            snippet: hint.snippet,
+            targetEl: document.getElementById(hint.paneId),
+            controlId: '',
+            score: 12
+          });
+        }
+      }
     });
-const activeTab = document.querySelector('.settings-nav-tab.active');
-if (activeTab && activeTab.style.display === 'none' && firstMatchingTab) {
-      firstMatchingTab.click();
+
+    results.sort((a, b) => b.score - a.score);
+    return results.slice(0, 40);
+  };
+
+  const renderSearchResults = (query) => {
+    const term = (query || '').trim().toLowerCase();
+    if (clearBtn) {
+      clearBtn.style.display = term ? 'inline-flex' : 'none';
+    }
+    if (!resultsPanel) return;
+
+    if (!term) {
+      resultsPanel.classList.remove('has-query');
+      resultsPanel.innerHTML = '';
+      return;
+    }
+
+    if (modal) {
+      modal.setAttribute('data-search-active', 'true');
+      modal.setAttribute('data-settings-view', 'list');
+    }
+    resultsPanel.classList.add('has-query');
+    const matches = collectCrossSubpageMatches(term);
+
+    if (!matches.length) {
+      resultsPanel.innerHTML = `
+        <div class="nex-search-results-meta">0 results for "${_normalizeSettingsLabel(query)}"</div>
+        <div class="nex-search-result-list" style="padding: 18px 14px; text-align: center; color: #8b949e; font-size: 13px;">
+          No matching settings found across any category.
+        </div>
+      `;
+      return;
+    }
+
+    resultsPanel.innerHTML = '';
+    const meta = document.createElement('div');
+    meta.className = 'nex-search-results-meta';
+    meta.textContent = `${matches.length} matching setting${matches.length === 1 ? '' : 's'}`;
+    resultsPanel.appendChild(meta);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'nex-search-result-list';
+
+    matches.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'settings-search-result-item nex-search-result-item';
+      btn.dataset.paneId = item.paneId;
+
+      const main = document.createElement('div');
+      main.className = 'nex-search-result-main';
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'nex-search-result-title';
+      titleDiv.textContent = item.title;
+      const subDiv = document.createElement('div');
+      subDiv.className = 'nex-search-result-sub';
+      subDiv.textContent = item.snippet;
+      main.appendChild(titleDiv);
+      main.appendChild(subDiv);
+
+      const catBadge = document.createElement('span');
+      catBadge.className = 'nex-search-result-cat';
+      catBadge.textContent = item.catLabel;
+
+      btn.appendChild(main);
+      btn.appendChild(catBadge);
+
+      btn.addEventListener('click', async () => {
+        searchInput.value = '';
+        renderSearchResults('');
+        if (modal) modal.setAttribute('data-search-active', 'false');
+        await openSettingsSubpage(item.paneId, item.catLabel === 'Category' ? item.title : item.catLabel);
+
+        const highlightTarget = () => {
+          document.querySelectorAll('#settingsPaneContainer .nex-setting-search-highlight').forEach((old) => {
+            old.classList.remove('nex-setting-search-highlight');
+          });
+          let target = (item.targetEl && document.contains(item.targetEl)) ? item.targetEl : null;
+          if (!target && item.controlId) {
+            const ctrl = document.getElementById(item.controlId);
+            target = ctrl?.closest('.luxury-toggle-row, .settings-card, .stealth-enclave-card, .setting-item, .nextgen-card') || ctrl;
+          }
+          if (!target) {
+            target = document.querySelector(`#${item.paneId} .settings-card`) || document.getElementById(item.paneId);
+          }
+          if (target) {
+            try {
+              target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            } catch (_) {
+              target.scrollIntoView();
+            }
+            target.classList.add('nex-setting-search-highlight');
+            setTimeout(() => {
+              target.classList.remove('nex-setting-search-highlight');
+            }, 3000);
+          }
+        };
+        requestAnimationFrame(() => setTimeout(highlightTarget, 60));
+      });
+
+      listEl.appendChild(btn);
+    });
+
+    resultsPanel.appendChild(listEl);
+  };
+
+  window._closeSettingsSearch = () => {
+    searchInput.value = '';
+    renderSearchResults('');
+    if (modal) modal.setAttribute('data-search-active', 'false');
+    const titleEl = document.getElementById('settingsHeaderTitle');
+    if (titleEl && modal?.getAttribute('data-settings-view') !== 'subpage') {
+      titleEl.textContent = 'Settings';
     }
   };
-searchInput.addEventListener('input', (e) => {
-    filterSettings(e.target.value);
+
+  if (toggleBtn && !toggleBtn.dataset.bound) {
+    toggleBtn.dataset.bound = 'true';
+    toggleBtn.addEventListener('click', () => {
+      _warmLazySettingsSearchPanels();
+      if (!modal) return;
+      const isActive = modal.getAttribute('data-search-active') === 'true';
+      if (isActive && !searchInput.value.trim()) {
+        modal.setAttribute('data-search-active', 'false');
+      } else {
+        modal.setAttribute('data-search-active', 'true');
+        setTimeout(() => searchInput.focus(), 20);
+      }
+    });
+  }
+
+  searchInput.addEventListener('focus', () => {
+    _warmLazySettingsSearchPanels();
   });
-if (clearBtn) {
+
+  searchInput.addEventListener('input', (e) => {
+    renderSearchResults(e.target.value);
+  });
+
+  if (clearBtn) {
     clearBtn.addEventListener('click', () => {
       searchInput.value = '';
-filterSettings('');
-searchInput.focus();
+      renderSearchResults('');
+      searchInput.focus();
+    });
+  }
+
+  if (modal && !modal.dataset.searchKeysBound) {
+    modal.dataset.searchKeysBound = 'true';
+    modal.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal.getAttribute('data-search-active') === 'true') {
+        e.preventDefault();
+        window._closeSettingsSearch?.();
+      }
     });
   }
 }
@@ -19609,47 +20089,328 @@ updateChronexStudioTelemetry();
   }
 updateChronexStudioTelemetry();
 }
+let _settingsMainListScrollTop = { main: 0, layout: 0 };
+
+async function ensureSettingsSubpageLoaded(tabId) {
+  try {
+    const loadByKey = (key) => {
+      if (window.NexOnDemandLoader && typeof window.NexOnDemandLoader.load === 'function') {
+        return window.NexOnDemandLoader.load(key).catch(() => null);
+      }
+      return Promise.resolve(null);
+    };
+
+    if (tabId === 'tab-profile') {
+      syncSettingsHeroUI();
+      syncSettingsEmailVerificationState(window.currentUserData || {});
+    } else if (tabId === 'tab-privacy') {
+      loadBlockedUsersList?.();
+      loadChatApprovalSettings?.();
+      await Promise.allSettled([
+        loadByKey('decoyVaultSystem'),
+        loadByKey('./src/js/perimeter-peeker-sentinel.js'),
+        loadByKey('./src/js/ghost-alias.js'),
+        loadByKey('reportActivityMonitor'),
+        loadByKey('./src/js/chat-professional-suite.js')
+      ]);
+      window.NexChatProfessionalSuite?.ensureBooted?.();
+      window.NexChatProfessionalSuite?.initSettingsSupercharger?.();
+    } else if (tabId === 'tab-stealth-sensors') {
+      await Promise.allSettled([
+        loadByKey('presenceAndPrivacy'),
+        loadByKey('decoyVaultSystem'),
+        loadByKey('./src/js/perimeter-peeker-sentinel.js'),
+        loadByKey('./src/js/ghost-alias.js')
+      ]);
+      try { window.NexStealthSensors?.init?.(); } catch (_) {}
+      try { window.PerimeterPeekerSentinel?.init?.(); } catch (_) {}
+      try { window.NexDecoyVault?.init?.(); } catch (_) {}
+      try { window.NexGhostAlias?.init?.(); } catch (_) {}
+    } else if (tabId === 'tab-devices') {
+      loadLinkedDevices?.();
+    } else if (tabId === 'tab-chats') {
+      if (window.NexChatExperienceStudio?.initChatExperienceStudio) {
+        window.NexChatExperienceStudio.initChatExperienceStudio();
+      } else {
+        await _loadLazyFeature?.('chatExperienceStudio').then((m) => m?.initChatExperienceStudio?.()).catch(() => {});
+      }
+      initChatBubbleGlassControls?.();
+      renderSelfAIUserList?.();
+    } else if (tabId === 'tab-appearance' || tabId === 'tab-sounds' || tabId === 'tab-cloud' || tabId === 'tab-support') {
+      await loadByKey('./src/js/chat-professional-suite.js');
+      window.NexChatProfessionalSuite?.ensureBooted?.();
+      window.NexChatProfessionalSuite?.initSettingsSupercharger?.();
+      if (tabId === 'tab-appearance') {
+        await _loadLazyFeature?.('chatExperienceStudio').then((m) => m?.initChatExperienceStudio?.()).catch(() => {});
+      }
+    } else if (tabId === 'tab-storage') {
+      await loadByKey('./src/js/chat-professional-suite.js');
+      window.NexChatProfessionalSuite?.ensureBooted?.();
+      if (typeof setupStorageSettingsListeners === 'function') setupStorageSettingsListeners();
+    } else if (tabId === 'tab-stickers') {
+      await loadByKey('nexStickerStore');
+      try { window.nexStickerStore?.renderSettingsPanel?.(); } catch (_) {}
+      try { window.NexExternalStickerImporter?.init?.(); } catch (_) {}
+    } else if (tabId === 'tab-language') {
+      await loadByKey('cyberFeatures');
+      try { window.NEX_I18N?.applyUiTranslations?.(); } catch (_) {}
+      try { updateSettingsRowSummaries?.(); } catch (_) {}
+    } else if (tabId === 'tab-ai') {
+      updateChronexStudioTelemetry?.();
+      await Promise.allSettled([
+        loadByKey('AIAssistantMode'),
+        loadByKey('./src/js/chat-professional-suite.js')
+      ]);
+      window.NexChatProfessionalSuite?.ensureBooted?.();
+      window.NexChatProfessionalSuite?.initSettingsSupercharger?.();
+    } else if (tabId === 'tab-mesh') {
+      if (typeof initMeshSettings === 'function') initMeshSettings();
+    } else if (tabId === 'tab-cyber-lab') {
+      try { window.setupCyberLabDisplayPanel?.(); } catch (_) {}
+      await loadByKey('nextgenSuite');
+    } else if (tabId === 'tab-cyber-features-matrix') {
+      if (!window.cyberFeatureMatrix) {
+        await loadByKey('cyberSuite');
+        if (!window.cyberFeatureMatrix) {
+          await import('./src/js/cyber-feature-matrix.js').catch(() => null);
+        }
+      }
+      try { window.cyberFeatureMatrix?.renderMatrixIntoContainer?.(document.getElementById('cyberMatrixContentArea')); } catch (_) {}
+    } else if (tabId === 'tab-nextgen-suite') {
+      await loadByKey('nextgenSuite');
+    }
+  } catch (_) {}
+}
+
+async function openSettingsSubpage(tabId, customTitle) {
+  if (!tabId) return;
+  const modal = document.getElementById('settingsModal');
+  if (!modal) return;
+
+  const mainListEl = document.getElementById('settingsMainListView');
+  const layoutEl = modal.querySelector('.settings-layout');
+  const paneContainer = document.getElementById('settingsPaneContainer');
+  const titleEl = document.getElementById('settingsHeaderTitle');
+
+  if (modal.getAttribute('data-settings-view') !== 'subpage') {
+    _settingsMainListScrollTop = {
+      main: mainListEl ? mainListEl.scrollTop : 0,
+      layout: layoutEl ? layoutEl.scrollTop : 0
+    };
+  }
+
+  document.querySelectorAll('.settings-nav-tab[data-tab]').forEach((t) => {
+    t.classList.toggle('active', t.getAttribute('data-tab') === tabId);
+  });
+  document.querySelectorAll('.settings-tab-pane').forEach((pane) => {
+    pane.classList.toggle('active', pane.id === tabId);
+  });
+
+  if (modal.getAttribute('data-search-active') === 'true') {
+    modal.setAttribute('data-search-active', 'false');
+  }
+  modal.setAttribute('data-settings-view', 'subpage');
+
+  const resolvedTitle = (customTitle && String(customTitle).trim()) || _getSettingsNavTitle(tabId);
+  if (titleEl) {
+    titleEl.textContent = resolvedTitle;
+  }
+
+  if (paneContainer) paneContainer.scrollTop = 0;
+  if (layoutEl) layoutEl.scrollTop = 0;
+
+  if (isAndroid && navigator.vibrate) {
+    navigator.vibrate(25);
+  }
+
+  await ensureSettingsSubpageLoaded(tabId);
+}
+window.openSettingsSubpage = openSettingsSubpage;
+window.switchSettingsTab = openSettingsSubpage;
+
+function backToSettingsMainList() {
+  const modal = document.getElementById('settingsModal');
+  if (!modal || modal.getAttribute('data-settings-view') !== 'subpage') return false;
+
+  const mainListEl = document.getElementById('settingsMainListView');
+  const layoutEl = modal.querySelector('.settings-layout');
+  const titleEl = document.getElementById('settingsHeaderTitle');
+
+  modal.setAttribute('data-settings-view', 'list');
+  if (titleEl) {
+    titleEl.textContent = window.NEX_I18N?.t?.('settings.title') || 'Settings';
+  }
+  syncSettingsHeroUI();
+  updateSettingsRowSummaries();
+
+  const savedMain = _settingsMainListScrollTop?.main || 0;
+  const savedLayout = _settingsMainListScrollTop?.layout || 0;
+  requestAnimationFrame(() => {
+    if (layoutEl) layoutEl.scrollTop = savedLayout;
+    if (mainListEl) mainListEl.scrollTop = savedMain;
+  });
+  return true;
+}
+window.backToSettingsMainList = backToSettingsMainList;
+
 function setupSettingsTabNavigation() {
-  const tabs = document.querySelectorAll('.settings-nav-tab[data-tab]');
-tabs.forEach(tab => {
-    if (tab.dataset.navBound === 'true') return;
-tab.dataset.navBound = 'true';
-tab.addEventListener('click', (e) => {
+  const modal = document.getElementById('settingsModal');
+  const listGroups = document.getElementById('settingsListGroups');
+
+  const bindTabButton = (tab) => {
+    if (!tab || tab.dataset.navBound === 'true') return;
+    tab.dataset.navBound = 'true';
+    tab.addEventListener('click', (e) => {
       e.preventDefault();
       const targetTabId = tab.getAttribute('data-tab');
-if (!targetTabId) return;
-tabs.forEach(t => t.classList.remove('active'));
-tab.classList.add('active');
-document.querySelectorAll('.settings-tab-pane').forEach(pane => {
-        pane.classList.remove('active');
+      if (!targetTabId) return;
+      const customTitle = tab.querySelector('.settings-row-title')?.textContent?.trim();
+      openSettingsSubpage(targetTabId, customTitle);
+    });
+  };
+
+  document.querySelectorAll('.settings-nav-tab[data-tab]').forEach(bindTabButton);
+
+  if (listGroups && !listGroups.dataset.dynamicNavObserved) {
+    listGroups.dataset.dynamicNavObserved = 'true';
+    try {
+      const obs = new MutationObserver(() => {
+        listGroups.querySelectorAll('.settings-nav-tab[data-tab]').forEach(bindTabButton);
       });
-const targetPane = document.getElementById(targetTabId);
-if (targetPane) {
-        targetPane.classList.add('active');
-      }
-try {
-        tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-      } catch (_) {}
-if (isAndroid && navigator.vibrate) {
-        navigator.vibrate(25);
+      obs.observe(listGroups, { childList: true, subtree: true });
+    } catch (_) {}
+  }
+
+  // Hero card, Edit, QR & Bio interactions
+  const heroCard = document.getElementById('settingsProfileHeroCard');
+  if (heroCard && !heroCard.dataset.bound) {
+    heroCard.dataset.bound = 'true';
+    heroCard.addEventListener('click', () => openSettingsSubpage('tab-profile', 'Account & Profile'));
+    heroCard.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openSettingsSubpage('tab-profile', 'Account & Profile');
       }
     });
-  });
-document.querySelectorAll('.cyber-swatch-btn').forEach(btn => {
+  }
+
+  const heroEditBtn = document.getElementById('settingsHeroEditBtn');
+  if (heroEditBtn && !heroEditBtn.dataset.bound) {
+    heroEditBtn.dataset.bound = 'true';
+    heroEditBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await openSettingsSubpage('tab-profile', 'Account & Profile');
+      const editSection = document.getElementById('settingsEditUsernameSection');
+      if (editSection) editSection.style.display = 'block';
+      document.getElementById('settingsNewUsernameInput')?.focus();
+    });
+  }
+
+  const heroQrBtn = document.getElementById('settingsHeroQrBtn');
+  const heroQrCard = document.getElementById('settingsHeroQrCard');
+  if (heroQrBtn && heroQrCard && !heroQrBtn.dataset.bound) {
+    heroQrBtn.dataset.bound = 'true';
+    heroQrBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willShow = heroQrCard.hasAttribute('hidden');
+      if (willShow) {
+        syncSettingsHeroUI();
+        heroQrCard.removeAttribute('hidden');
+      } else {
+        heroQrCard.setAttribute('hidden', '');
+      }
+    });
+  }
+
+  const heroCopyUidBtn = document.getElementById('settingsHeroCopyUidBtn');
+  if (heroCopyUidBtn && !heroCopyUidBtn.dataset.bound) {
+    heroCopyUidBtn.dataset.bound = 'true';
+    heroCopyUidBtn.addEventListener('click', async () => {
+      const uid = window.myUID || auth?.currentUser?.uid || '';
+      if (!uid) return showNotif('UID not available', 'error');
+      try {
+        await navigator.clipboard.writeText(uid);
+        showNotif('UID copied to clipboard!', 'success', 2000);
+      } catch (_) {
+        showNotif('Could not copy UID', 'error');
+      }
+    });
+  }
+
+  const heroCopyLinkBtn = document.getElementById('settingsHeroCopyLinkBtn');
+  if (heroCopyLinkBtn && !heroCopyLinkBtn.dataset.bound) {
+    heroCopyLinkBtn.dataset.bound = 'true';
+    heroCopyLinkBtn.addEventListener('click', async () => {
+      const uname = window.myUsername || localStorage.getItem('username') || 'user';
+      const uid = window.myUID || auth?.currentUser?.uid || '';
+      const shareUrl = `${window.location.origin}/chat.html?add=${encodeURIComponent(uid || uname)}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showNotif('Profile link copied!', 'success', 2000);
+      } catch (_) {
+        showNotif('Could not copy profile link', 'error');
+      }
+    });
+  }
+
+  const bioInput = document.getElementById('settingsProfileBioInput');
+  const bioCount = document.getElementById('settingsProfileBioCount');
+  const saveBioBtn = document.getElementById('btnSaveProfileBio');
+  const bioStatus = document.getElementById('settingsProfileBioStatus');
+  if (bioInput && !bioInput.dataset.bound) {
+    bioInput.dataset.bound = 'true';
+    bioInput.addEventListener('input', () => {
+      if (bioCount) bioCount.textContent = `${bioInput.value.length} / 160`;
+      if (bioStatus) bioStatus.textContent = 'Unsaved changes';
+    });
+  }
+  if (saveBioBtn && !saveBioBtn.dataset.bound) {
+    saveBioBtn.dataset.bound = 'true';
+    saveBioBtn.addEventListener('click', async () => {
+      const bioVal = (bioInput?.value || '').trim().slice(0, 160);
+      const origHtml = saveBioBtn.innerHTML;
+      saveBioBtn.disabled = true;
+      saveBioBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Saving...';
+      try {
+        localStorage.setItem('nex_profile_bio', bioVal);
+        if (window.currentUserData) window.currentUserData.bio = bioVal;
+        const uid = (auth && auth.currentUser && auth.currentUser.uid) || window.myUID;
+        if (uid && db) {
+          await setDoc(doc(db, 'users', uid), { bio: bioVal, updatedAt: serverTimestamp() }, { merge: true });
+        }
+        if (bioStatus) bioStatus.textContent = 'Bio saved';
+        syncSettingsHeroUI();
+        showNotif('Profile bio updated!', 'success', 2000);
+      } catch (err) {
+        if (bioStatus) bioStatus.textContent = 'Saved locally';
+        syncSettingsHeroUI();
+        showNotif('Bio saved locally: ' + (err?.message || 'Offline'), 'info', 2500);
+      } finally {
+        saveBioBtn.disabled = false;
+        saveBioBtn.innerHTML = origHtml;
+      }
+    });
+  }
+
+  document.querySelectorAll('.cyber-swatch-btn').forEach(btn => {
     if (btn.dataset.bound === 'true') return;
-btn.dataset.bound = 'true';
-btn.addEventListener('click', (e) => {
+    btn.dataset.bound = 'true';
+    btn.addEventListener('click', (e) => {
       e.preventDefault();
       const themeKey = btn.dataset.theme;
-if (themeKey) {
+      if (themeKey) {
         applyCyberAccentTheme(themeKey, true);
-saveSettingsPreferences();
+        saveSettingsPreferences();
       }
     });
   });
-setupSettingsSearchFilter();
-setupChronexAiStudioSettings();
-try { setupCyberLabDisplayPanel(); } catch (_) {}
+
+  if (modal && !modal.dataset.subpageResetReady) {
+    modal.dataset.subpageResetReady = 'true';
+  }
+  setupSettingsSearchFilter();
+  setupChronexAiStudioSettings();
+  try { setupCyberLabDisplayPanel(); } catch (_) {}
 }
 function setupSettingsProfileIdentityControls() {
   const avatarWrap = document.getElementById('settingsAvatarContainer');
@@ -19814,7 +20575,8 @@ window.myProfilePic = downloadUrl;
 localStorage.setItem('auth_photo', downloadUrl);
 localStorage.setItem('profilePic', downloadUrl);
 localStorage.setItem('photoURL', downloadUrl);
-if (tabPic) tabPic.src = downloadUrl;
+        if (tabPic) tabPic.src = downloadUrl;
+        syncSettingsHeroUI?.();
 // Synchronize across chat DOM
 const statusImg = document.getElementById('myStatusPic');
 if (statusImg) statusImg.src = downloadUrl;
@@ -19947,8 +20709,9 @@ if (window.NEX_ECOSYSTEM && typeof window.NEX_ECOSYSTEM.updateUser === 'function
           window.NEX_ECOSYSTEM.updateUser(window.myEmail || '', cleanName);
         }
 // Update DOM
-if (tabName) tabName.textContent = cleanName;
-if (tabHandle) tabHandle.textContent = '@' + cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        if (tabName) tabName.textContent = cleanName;
+        if (tabHandle) tabHandle.textContent = '@' + cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        syncSettingsHeroUI?.();
 const profileModalName = document.getElementById('profileModalName');
 if (profileModalName) profileModalName.innerText = cleanName;
 if (typeof updateProfileSticker === 'function') {
@@ -20412,6 +21175,25 @@ const predBadge = document.getElementById('predictiveLangBadge');
 if (predBadge) {
           predBadge.textContent = val.toUpperCase();
         }
+if (typeof window.NEX_I18N?.applyUiTranslations === 'function') {
+          window.NEX_I18N.applyUiTranslations(val);
+        }
+if (typeof updateSettingsRowSummaries === 'function') {
+          updateSettingsRowSummaries();
+        }
+const settingsModalEl = document.getElementById('settingsModal');
+const headerTitleEl = document.getElementById('settingsHeaderTitle');
+if (settingsModalEl && headerTitleEl) {
+  const settingsView = settingsModalEl.getAttribute('data-settings-view');
+  if (settingsView === 'list') {
+    headerTitleEl.textContent = window.NEX_I18N?.t?.('settings.title') || 'Settings';
+  } else if (settingsView === 'subpage') {
+    const activePane = document.querySelector('#settingsPaneContainer .settings-tab-pane.active');
+    if (activePane?.id === 'tab-language' && typeof _getSettingsNavTitle === 'function') {
+      headerTitleEl.textContent = _getSettingsNavTitle('tab-language');
+    }
+  }
+}
 if (typeof showNotif === 'function') {
           showNotif(`Activated ${langMeta ? langMeta.name : val} dictionary`, 'info', 2000);
         }
@@ -20817,6 +21599,7 @@ function syncSettingsEmailVerificationState(uData = {}) {
   const emailAddr = uData?.verifiedEmailAddress || uData?.email || window.myEmail || auth?.currentUser?.email || '';
   const heroBadge = document.getElementById('settingsHeroAchievementBadge');
   const heroTick = document.getElementById('settingsHeroVerifiedTick');
+  const profileTick = document.getElementById('tabProfileVerifiedTick');
   const heroStatus = document.getElementById('settingsHeroStatusText');
   const cardIcon = document.getElementById('settingsEmailVerifyIcon');
   const cardBadge = document.getElementById('settingsEmailVerifyStatusBadge');
@@ -20825,6 +21608,9 @@ function syncSettingsEmailVerificationState(uData = {}) {
 
   if (heroTick) {
     heroTick.style.display = (emailVerified || isDev) ? 'inline-flex' : 'none';
+  }
+  if (profileTick) {
+    profileTick.style.display = (emailVerified || isDev) ? 'inline-flex' : 'none';
   }
   if (heroBadge) {
     heroBadge.innerHTML = isDev
@@ -20940,8 +21726,26 @@ modal.inert = false;
 modal.removeAttribute('inert');
 modal.setAttribute('aria-hidden', 'false');
 modal.removeAttribute('data-nex-modal-closed');
-modal.style.display = "flex";
+    modal.style.display = "flex";
     modal.classList.add("open");
+    modal.setAttribute("data-settings-view", "list");
+    modal.setAttribute("data-search-active", "false");
+    const headerTitleEl = document.getElementById("settingsHeaderTitle");
+    if (headerTitleEl) headerTitleEl.textContent = window.NEX_I18N?.t?.('settings.title') || "Settings";
+    const qrCardEl = document.getElementById("settingsHeroQrCard");
+    if (qrCardEl) qrCardEl.setAttribute("hidden", "");
+    const searchInputEl = document.getElementById("settingsSearchInput");
+    if (searchInputEl) searchInputEl.value = "";
+    const resultsPanelEl = document.getElementById("settingsSearchResultsPanel");
+    if (resultsPanelEl) {
+      resultsPanelEl.classList.remove("has-query");
+      resultsPanelEl.innerHTML = "";
+    }
+    _settingsMainListScrollTop = { main: 0, layout: 0 };
+    const layoutScrollEl = modal.querySelector('.settings-layout');
+    const mainListScrollEl = document.getElementById('settingsMainListView');
+    if (layoutScrollEl) layoutScrollEl.scrollTop = 0;
+    if (mainListScrollEl) mainListScrollEl.scrollTop = 0;
     document.body.classList.add("settings-open");
     if (app) app.classList.add("settings-open");
     const bottomNav = document.querySelector('.bottom-nav');
@@ -21167,6 +21971,7 @@ function renderSettingsDeveloperSection(containerEl, userData) {
 if (tabPic && currentPic) tabPic.src = currentPic;
 if (tabName) tabName.textContent = currentName;
 if (tabHandle) tabHandle.textContent = currentHandle;
+syncSettingsHeroUI();
 syncSettingsEmailVerificationState(window.currentUserData || {});
 const settingsDevCard = document.getElementById('settingsDeveloperProfileCard');
 if (settingsDevCard && window.NexGitHubPortfolio) {
@@ -21178,6 +21983,7 @@ if (settingsDevCard && window.NexGitHubPortfolio) {
         const d = snap.data() || {};
         window.currentUserData = Object.assign({}, window.currentUserData || {}, d);
         syncSettingsEmailVerificationState(window.currentUserData);
+        syncSettingsHeroUI();
         const activeInput = settingsDevCard.querySelector('#settingsGithubUsernameInput');
         const userTyping = activeInput && (document.activeElement === activeInput || activeInput.value.trim().length > 0);
         if (window.NexGitHubPortfolio.isDeveloperAccount(window.currentUserData) || !userTyping) {
@@ -21201,6 +22007,7 @@ setupFortressSecurityListeners();
 setupSentinelMailerSettings();
 setupAiDefenseListeners();
 setupSettingsProfileIdentityControls();
+updateSettingsRowSummaries();
 if (typeof setupSettingsListeners === "function") {
       setupSettingsListeners();
     }
@@ -21283,6 +22090,11 @@ try {
           await navigator.clipboard.writeText(myUID);
 showNotif("UID copied to clipboard!", "success", 2000);
 playLuxuryPopSound();
+          const prevHtml = copyUIDBtn.innerHTML;
+          copyUIDBtn.innerHTML = '<i class="fa-solid fa-check"></i> Copied!';
+          setTimeout(() => {
+            if (copyUIDBtn.innerHTML.includes('Copied!')) copyUIDBtn.innerHTML = prevHtml;
+          }, 1800);
         } catch (e) {
           showNotif("Could not copy UID", "error");
         }
@@ -21339,9 +22151,10 @@ else showNotif("NEX Terminal active (Ctrl+` to toggle)", "info", 3000);
 const installAppBtn = document.getElementById("installAppBtn");
 if (installAppBtn && !installAppBtn.dataset.bound) {
       installAppBtn.dataset.bound = 'true';
-installAppBtn.onclick = () => {
-        if (window.triggerPWAInstall) window.triggerPWAInstall();
-else showNotif("Open browser menu and choose 'Add to Home screen'", "info", 4000);
+      installAppBtn.onclick = () => {
+        if (typeof window.triggerPWAInstall === 'function') window.triggerPWAInstall();
+        else if (typeof window.promptInstallNexchat === 'function') window.promptInstallNexchat();
+        else showNotif("Open browser menu and choose 'Add to Home screen'", "info", 4000);
       };
     }
 const ringtoneSelect = document.getElementById("ringtoneSelect");
@@ -21699,6 +22512,9 @@ function closeSettingsModal(updateHistory = true) {
     _isClosingSettingsModal = true;
     modal.style.display = "none";
     modal.classList.remove("open");
+    modal.setAttribute("data-settings-view", "list");
+    modal.setAttribute("data-search-active", "false");
+    window._closeSettingsSearch?.();
     document.body.classList.remove("settings-open");
     const app = document.querySelector('.app');
     if (app) app.classList.remove("settings-open");
@@ -21808,6 +22624,7 @@ function _dispatchHardwareBackAction(source = 'unknown') {
   }
 }
 
+window.handleWhatsAppBackAction = handleWhatsAppBackAction;
 function handleWhatsAppBackAction() {
   if (typeof _isClosingSettingsModal !== 'undefined' && _isClosingSettingsModal) {
     pushNavHistoryTrap();
@@ -21958,6 +22775,15 @@ function handleWhatsAppBackAction() {
     const el = document.getElementById(mId);
     if (_isBackTargetVisuallyOpen(el, { activeClasses: ['open', 'active', 'is-open'] })) {
       if (mId === 'settingsModal') {
+        if (el.getAttribute('data-search-active') === 'true') {
+          window._closeSettingsSearch?.();
+          pushNavHistoryTrap();
+          return true;
+        }
+        if (el.getAttribute('data-settings-view') === 'subpage' && backToSettingsMainList()) {
+          pushNavHistoryTrap();
+          return true;
+        }
         closeSettingsModal(false);
       } else if (mId === 'nexGroupFarmModal' && typeof window.NexGroupFarming?.closeModal === 'function') {
         window.NexGroupFarming.closeModal();
@@ -21975,8 +22801,18 @@ function handleWhatsAppBackAction() {
     if (gm.id === 'mobileMoreSheet' || gm.id === 'fabActionSheet') continue;
     if (gm.style?.display === 'none' || gm.hidden || gm.hasAttribute('inert')) continue;
     if (_isBackTargetVisuallyOpen(gm, { activeClasses: ['open', 'active', 'is-open'] })) {
-      if (gm.id === 'settingsModal') closeSettingsModal(false);
-      else if (gm.classList.contains('mobile-more-sheet')) closeMobileMoreSheet();
+      if (gm.id === 'settingsModal') {
+        if (gm.getAttribute('data-search-active') === 'true') {
+          window._closeSettingsSearch?.();
+          pushNavHistoryTrap();
+          return true;
+        }
+        if (gm.getAttribute('data-settings-view') === 'subpage' && backToSettingsMainList()) {
+          pushNavHistoryTrap();
+          return true;
+        }
+        closeSettingsModal(false);
+      } else if (gm.classList.contains('mobile-more-sheet')) closeMobileMoreSheet();
       else {
         gm.style.display = 'none';
         gm.classList.remove('open', 'active', 'is-open');
@@ -22359,9 +23195,24 @@ if (readEl) readEl.checked = prefs.readReceipts !== false;
 if (antiReloadEl) antiReloadEl.checked = prefs.antiReload === true;
 if (selfAIEl) selfAIEl.checked = prefs.selfAI === true;
 if (ghostEl) ghostEl.checked = prefs.ghostMode === true;
-if (directChatEl) directChatEl.checked = prefs.directChatAutoAccept !== false;
+if (directChatEl) {
+      const storedDirect = localStorage.getItem("nexchatDirectChatAutoAccept");
+      const isDirectOpen = typeof prefs.directChatAutoAccept === 'boolean' ? prefs.directChatAutoAccept : (storedDirect !== "false");
+      directChatEl.checked = isDirectOpen;
+      directChatAutoAccept = isDirectOpen;
+    }
 if (enterKeyEl) enterKeyEl.checked = prefs.enterKeySend !== false;
 if (aiStreamingEl) aiStreamingEl.checked = prefs.aiStreaming !== false;
+const mediaVisEl = document.getElementById("mediaVisibilityGalleryToggle");
+if (mediaVisEl) {
+  const mvStored = localStorage.getItem("nex_media_visibility_gallery");
+  mediaVisEl.checked = typeof prefs.mediaVisibilityGallery === 'boolean' ? prefs.mediaVisibilityGallery : (mvStored !== "false");
+}
+const keepArchEl = document.getElementById("keepChatsArchivedToggle");
+if (keepArchEl) {
+  const kaStored = localStorage.getItem("nex_keep_chats_archived");
+  keepArchEl.checked = typeof prefs.keepChatsArchived === 'boolean' ? prefs.keepChatsArchived : (kaStored === "true");
+}
 const activeBubbleTheme = prefs.bubbleTheme || localStorage.getItem('nex_bubble_theme') || 'telegram-glass';
 if (bubbleSelect) bubbleSelect.value = activeBubbleTheme;
 applyBubbleTheme(activeBubbleTheme);
@@ -22460,7 +23311,6 @@ const aegisShieldToggle = document.getElementById("settingAegisShieldToggle");
 if (aegisShieldToggle) {
       aegisShieldToggle.checked = localStorage.getItem("nex_aegis_shield_enabled") !== "false";
     }
-applyBubbleTheme(prefs.bubbleTheme || "neon-onyx");
 const lastSeenSelect = document.getElementById("lastSeenPrivacySelect");
 if (lastSeenSelect && prefs.lastSeenPrivacy) {
       lastSeenSelect.value = prefs.lastSeenPrivacy;
@@ -22545,22 +23395,41 @@ if (broadcastEl) {
 broadcastEl.onchange = () => window.NexActivityMonitor.setToggle("activityBroadcasting", broadcastEl.checked);
       }
     }
-document.getElementById("btnOpenUserActivityLog")?.addEventListener("click", () => {
-      if (window.NexActivityMonitor) {
-        window.NexActivityMonitor.openActivityAuditModal();
-      } else {
-        _ensureReportActivityMonitorLoaded().then(() => {
-          window.NexActivityMonitor?.openActivityAuditModal?.();
-        });
-      }
-    });
-document.getElementById("btnOpenIncidentReportLauncher")?.addEventListener("click", () => {
-      openReportModal({
-          targetUid: currentChatUser || 'general_user',
-targetUsername: currentChatName || 'Target User',
-targetType: currentChatType === 'group' ? 'group' : 'user'
-        });
-    });
+const actLogBtn = document.getElementById("btnOpenUserActivityLog");
+if (actLogBtn && !actLogBtn.dataset.bound) {
+  actLogBtn.dataset.bound = "true";
+  actLogBtn.removeAttribute("onclick");
+  actLogBtn.addEventListener("click", () => {
+    if (window.NexActivityMonitor) {
+      window.NexActivityMonitor.openActivityAuditModal();
+    } else {
+      _ensureReportActivityMonitorLoaded().then(() => {
+        window.NexActivityMonitor?.openActivityAuditModal?.();
+      });
+    }
+  });
+}
+const incidentBtn = document.getElementById("btnOpenIncidentReportLauncher");
+if (incidentBtn && !incidentBtn.dataset.bound) {
+  incidentBtn.dataset.bound = "true";
+  incidentBtn.removeAttribute("onclick");
+  incidentBtn.addEventListener("click", () => {
+    const payload = {
+      targetUid: currentChatUser || 'general_user',
+      targetUsername: currentChatName || 'Target User',
+      targetType: currentChatType === 'group' ? 'group' : 'user'
+    };
+    if (typeof window.openReportModal === 'function') {
+      window.openReportModal(payload);
+    } else if (typeof openReportModal === 'function') {
+      openReportModal(payload);
+    } else {
+      _ensureReportActivityMonitorLoaded().then(() => {
+        window.openReportModal?.(payload);
+      });
+    }
+  });
+}
     if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
       console.log("Settings loaded successfully", prefs);
     }
@@ -22679,6 +23548,14 @@ const antiReloadEl = document.getElementById("antiReloadToggle");
     const aiStreamingEl = document.getElementById("aiStreamingToggle");
     const bubbleSelect = document.getElementById("bubbleStyleSelect");
     const aiModelSelect = document.getElementById("aiModelSelect");
+    const mediaVisSaveEl = document.getElementById("mediaVisibilityGalleryToggle");
+    const keepArchSaveEl = document.getElementById("keepChatsArchivedToggle");
+    if (mediaVisSaveEl) localStorage.setItem("nex_media_visibility_gallery", mediaVisSaveEl.checked ? "true" : "false");
+    if (keepArchSaveEl) localStorage.setItem("nex_keep_chats_archived", keepArchSaveEl.checked ? "true" : "false");
+    if (directChatEl) {
+      directChatAutoAccept = directChatEl.checked !== false;
+      localStorage.setItem("nexchatDirectChatAutoAccept", directChatAutoAccept ? "true" : "false");
+    }
 const muteInAppSaveEl = document.getElementById("muteInAppAlertsToggle");
 if (muteInAppSaveEl) localStorage.setItem("nex_mute_in_app_alerts", muteInAppSaveEl.checked ? "true" : "false");
     const popupNotifsSaveEl = document.getElementById("popupNotifsToggle");
@@ -22709,6 +23586,8 @@ selfAI: selfAIEl?.checked === true,
 ghostMode: ghostEl?.checked === true,
 directChatAutoAccept: directChatEl?.checked ?? true,
 enterKeySend: enterKeyEl?.checked ?? true,
+mediaVisibilityGallery: mediaVisSaveEl ? mediaVisSaveEl.checked : (localStorage.getItem("nex_media_visibility_gallery") !== "false"),
+keepChatsArchived: keepArchSaveEl ? keepArchSaveEl.checked : (localStorage.getItem("nex_keep_chats_archived") === "true"),
 aiStreaming: aiStreamingEl?.checked ?? true,
 bubbleTheme: bubbleSelect?.value || "neon-onyx",
 aiModel: aiModelSelect?.value || "nexchat-custom",
@@ -22755,6 +23634,7 @@ if (window.NexGlowManager && typeof window.NexGlowManager.setEnabled === 'functi
   window.NexGlowManager.setEnabled(prefs.uiGlowEnabled === true);
 }
 applySettings(prefs);
+updateSettingsRowSummaries?.();
   } catch (err) {
     console.error("Error saving settings:", err);
 showNotif("Failed to save settings", "error");
@@ -22814,6 +23694,7 @@ if (isAndroid && navigator.vibrate && prefs.sound) {
       console.log("? Vibration support enabled");
     }
 window.nexchatSettings = prefs;
+updateSettingsRowSummaries?.();
   } catch (err) {
     console.error("Error applying settings:", err);
   }
@@ -23534,14 +24415,17 @@ if (authRedirectTimer) {
       clearTimeout(authRedirectTimer);
 authRedirectTimer = null;
     }
-// Enforce authenticated Firebase Auth identity (allow explicit ?test_auth=true / ?preview=true test bypass only)
+// Enforce authenticated Firebase Auth identity (allow explicit ?test_auth=true / ?preview=true test bypass only on local loopback)
 const urlParamsBoot = new URLSearchParams(window.location.search);
 const isTestAuthSession = Boolean(
-  window.authRedirectDisabled ||
-  urlParamsBoot.get('test_auth') === 'true' ||
-  urlParamsBoot.get('preview') === 'true'
+  _isLoopbackTestAuthAllowed() && (
+    window.authRedirectDisabled ||
+    urlParamsBoot.get('test_auth') === 'true' ||
+    urlParamsBoot.get('preview') === 'true'
+  )
 );
 if (!isTestAuthSession) {
+  window.authRedirectDisabled = false;
   try { sessionStorage.removeItem('disable_auth_redirect'); } catch (_) {}
 }
 if (!user) {
@@ -24109,41 +24993,20 @@ document.getElementById("fullscreen-btn-header")?.addEventListener("click", (e) 
 e.stopPropagation();
 toggleFullscreen();
 }, false);
-document.getElementById("settings-btn-header")?.addEventListener("click", (e) => {
-  e.preventDefault();
-e.stopPropagation();
-openSettingsModal();
-}, false);
-document.getElementById("closeSettingsBtn")?.addEventListener("click", () => {
-  closeSettingsModal();
-}, false);
-document.getElementById("openTerminalBtn")?.addEventListener("click", () => {
-  window.open('terminal.html', '_blank', 'width=1000,height=700,scrollbars=yes,resizable=yes');
-}, false);
-document.getElementById("copyUIDBtn")?.addEventListener("click", () => {
-  const userUIDDisplay = document.getElementById("userUIDDisplay");
-if (userUIDDisplay && myUID) {
-    navigator.clipboard.writeText(myUID).then(() => {
-      showNotif("UID copied to clipboard!", "success", 2000);
-      const btn = document.getElementById("copyUIDBtn");
-if (btn) {
-        const originalText = btn.textContent;
-btn.textContent = "Copied!";
-setTimeout(() => {
-          btn.textContent = originalText;
-        }, 2000);
-      }
-    }).catch(() => {
-      showNotif("Failed to copy UID", "error");
-    });
-  }
-}, false);
-const refreshPageBtnEl = document.getElementById("refreshPageBtn");
-if (refreshPageBtnEl) {
-  refreshPageBtnEl.addEventListener("click", (e) => {
+const settingsHeaderTriggerBtn = document.getElementById("settings-btn-header");
+if (settingsHeaderTriggerBtn && !settingsHeaderTriggerBtn.dataset.settingsOpenBound) {
+  settingsHeaderTriggerBtn.dataset.settingsOpenBound = "true";
+  settingsHeaderTriggerBtn.addEventListener("click", (e) => {
     e.preventDefault();
-e.stopPropagation();
-refreshPage();
+    e.stopPropagation();
+    openSettingsModal();
+  }, false);
+}
+const closeSettingsBtnPrimary = document.getElementById("closeSettingsBtn");
+if (closeSettingsBtnPrimary && !closeSettingsBtnPrimary.dataset.closeBound) {
+  closeSettingsBtnPrimary.dataset.closeBound = "true";
+  closeSettingsBtnPrimary.addEventListener("click", () => {
+    closeSettingsModal();
   }, false);
 }
 const giftHistoryBtnEl = document.getElementById("giftHistoryBtn");
@@ -24168,20 +25031,6 @@ if (transferTokensBtnEl) {
   }
 } else {
   console.error("? Transfer Tokens button not found in DOM!");
-}
-const installAppBtnEl = document.getElementById("installAppBtn");
-if (installAppBtnEl) {
-  installAppBtnEl.addEventListener("click", (e) => {
-    e.preventDefault();
-if (typeof window.promptInstallNexchat === 'function') {
-      window.promptInstallNexchat();
-    } else {
-      alert('Install support is not available right now. Please refresh or use the browser menu to install NEXCHAT.');
-    }
-  }, false);
-  if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
-    console.log("? Install App button listener attached successfully");
-  }
 }
 function showInstallInstructions(platform) {
   const instructions = {
@@ -24247,17 +25096,20 @@ document.getElementById("settingsModal")?.addEventListener("click", (e) => {
 function setupSettingsListeners() {
   const toggles = [
     "notifToggle", "soundToggle", "onlineStatusToggle", "readReceiptsToggle",
-"selfAIAutoResponderToggle", "autoTranslateOnLoadToggle", "autoTranslateShowOriginalToggle",
-"autoVoiceNoteTranslateToggle", "voiceNoteAttachSubtitleToggle",
-"settingChatPasscodeGateToggle", "settingDuressPinToggle",
-"settingChatVanishToggle", "settingVanishTapCount", "settingVanishTapTarget",
-"settingVanishRequirePinToggle", "settingVanishAutoTimeoutSelect",
-"settingVanishTriggerMethod", "settingVanishFlipPanic",
-"settingKnuckleKnockToggle", "settingKnuckleCountSelect",
-"settingHorizonLockToggle", "settingHorizonTargetAngle",
-"settingMathCloakToggle", "settingCrashDecoyToggle",
-"settingGhostRecallToggle", "settingAegisShieldToggle",
-"setting-ui-glow"
+    "antiReloadToggle", "enterKeySendToggle", "aiStreamingToggle",
+    "ghostModeToggle", "directChatAutoAccept",
+    "mediaVisibilityGalleryToggle", "keepChatsArchivedToggle",
+    "selfAIAutoResponderToggle", "autoTranslateOnLoadToggle", "autoTranslateShowOriginalToggle",
+    "autoVoiceNoteTranslateToggle", "voiceNoteAttachSubtitleToggle",
+    "settingChatPasscodeGateToggle", "settingDuressPinToggle",
+    "settingChatVanishToggle", "settingVanishTapCount", "settingVanishTapTarget",
+    "settingVanishRequirePinToggle", "settingVanishAutoTimeoutSelect",
+    "settingVanishTriggerMethod", "settingVanishFlipPanic",
+    "settingKnuckleKnockToggle", "settingKnuckleCountSelect",
+    "settingHorizonLockToggle", "settingHorizonTargetAngle",
+    "settingMathCloakToggle", "settingCrashDecoyToggle",
+    "settingGhostRecallToggle", "settingAegisShieldToggle",
+    "setting-ui-glow"
   ];
 toggles.forEach(id => {
     const el = document.getElementById(id);
@@ -24462,9 +25314,17 @@ loadBlockedUsersList();
 const backNavBtn = document.getElementById("settingsBackNavBtn");
 if (backNavBtn && !backNavBtn.dataset.bound) {
     backNavBtn.dataset.bound = "true";
-backNavBtn.addEventListener("click", (e) => {
+    backNavBtn.addEventListener("click", (e) => {
       e.preventDefault();
-closeSettingsModal();
+      const modal = document.getElementById("settingsModal");
+      if (modal && modal.getAttribute("data-search-active") === "true") {
+        window._closeSettingsSearch?.();
+        return;
+      }
+      if (modal && modal.getAttribute("data-settings-view") === "subpage" && backToSettingsMainList()) {
+        return;
+      }
+      closeSettingsModal();
     }, false);
   }
 const fontFamilySelect = document.getElementById("fontFamilySelect");
@@ -24744,28 +25604,6 @@ if (err.code === "auth/wrong-password") {
     }
   }
 });
-document.getElementById("clearCacheBtn")?.addEventListener("click", () => {
-  if (isAndroid && navigator.vibrate) {
-    navigator.vibrate([30, 10, 30]);
-  }
-if (confirm("Are you sure? This will clear all cached data.")) {
-    if (isAndroid && navigator.vibrate) {
-      navigator.vibrate([50, 20, 50]);
-    }
-try {
-      resetAuthFlags(); // Reset auth flags before clearing cache
-localStorage.clear();
-sessionStorage.clear();
-showNotif(" Cache cleared successfully!", "success", 2000);
-setTimeout(() => {
-        window.location.href = "index.html";
-      }, 1500);
-    } catch (err) {
-      console.error("Error clearing cache:", err);
-showNotif(" Error clearing cache", "error");
-    }
-  }
-});
 document.getElementById("saveAiModelBtn")?.addEventListener("click", () => {
   const modelSelect = document.getElementById("aiModelSelect");
 if (!modelSelect || typeof chronexAI === 'undefined' || !chronexAI.setModel) {
@@ -25001,35 +25839,7 @@ if (btn) {
 btn.style.cursor = 'not-allowed';
   }
 }
-// Status UI event listeners are cleanly managed via closeStatusViewerModal()
-document.getElementById("closeStatusViewerBtn")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  if (typeof window.closeStatusViewerModal === 'function') {
-    window.closeStatusViewerModal({ popHistory: true });
-  } else {
-    const modal = document.getElementById("statusViewerModal");
-    if (modal) {
-      modal.classList.remove('active', 'open', 'status-held');
-      modal.style.display = "none";
-    }
-    const video = document.getElementById('statusViewerVideo');
-    if (video) video.pause();
-  }
-});
-document.getElementById("statusViewerCloseIcon")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  if (typeof window.closeStatusViewerModal === 'function') {
-    window.closeStatusViewerModal({ popHistory: true });
-  } else {
-    const modal = document.getElementById("statusViewerModal");
-    if (modal) {
-      modal.classList.remove('active', 'open', 'status-held');
-      modal.style.display = "none";
-    }
-    const video = document.getElementById('statusViewerVideo');
-    if (video) video.pause();
-  }
-});
+// Status close buttons are wired inside setupViewerControls() to avoid duplicate click handlers.
 document.getElementById("statusViewerModal")?.addEventListener("click", (e) => {
   if (e.target.id === "statusViewerModal") {
     if (typeof window.closeStatusViewerModal === 'function') {
@@ -28238,6 +29048,22 @@ function _unlockAndPlayViewerAudio() {
 
 function viewStatusGroup(groupIndex, slideIndex = 0) {
   if (!activeStoriesList || activeStoriesList.length === 0) return;
+  const viewerModalReset = document.getElementById('statusViewerModal');
+  if (viewerModalReset) {
+    viewerModalReset.classList.remove('is-morphing-to-details');
+    delete viewerModalReset.dataset.nexMorphSettled;
+    viewerModalReset.style.opacity = '';
+    viewerModalReset.style.pointerEvents = '';
+    viewerModalReset.style.removeProperty('--nex-morph-backdrop');
+  }
+  const stageReset = document.getElementById('statusViewerStage');
+  if (stageReset) {
+    stageReset.style.transition = '';
+    stageReset.style.transform = '';
+    stageReset.style.clipPath = '';
+    stageReset.style.opacity = '';
+    stageReset.style.willChange = 'auto';
+  }
   currentStoryGroupIndex = Math.max(0, Math.min(groupIndex, activeStoriesList.length - 1));
   const targetSlides = activeStoriesList[currentStoryGroupIndex]?.slides || [];
   const parsedSlideIdx = Number(slideIndex);
@@ -28968,6 +29794,7 @@ storyProgressValue = 0;
 const video = document.getElementById('statusViewerVideo');
 if (video) {
     video.ontimeupdate = null;
+    video.onloadedmetadata = null;
 video.onended = null;
 video.onerror = null;
 video.pause();
@@ -29026,8 +29853,20 @@ function closeStatusViewerModal(options = {}) {
 
     const modal = document.getElementById('statusViewerModal');
     if (modal && !options.skipDomHide) {
-      modal.classList.remove('active', 'open', 'status-held');
+      modal.classList.remove('active', 'open', 'status-held', 'is-morphing-to-details');
+      delete modal.dataset.nexMorphSettled;
+      modal.style.opacity = '';
+      modal.style.pointerEvents = '';
+      modal.style.removeProperty('--nex-morph-backdrop');
       modal.style.display = 'none';
+    }
+    const stageEl = document.getElementById('statusViewerStage');
+    if (stageEl) {
+      stageEl.style.transition = '';
+      stageEl.style.transform = '';
+      stageEl.style.clipPath = '';
+      stageEl.style.opacity = '';
+      stageEl.style.willChange = 'auto';
     }
 
     const video = document.getElementById('statusViewerVideo');
@@ -29068,6 +29907,32 @@ if (pauseBtn) {
     pauseBtn.innerHTML = isStoryPaused ? '<i class="fa-solid fa-play"></i>' : '<i class="fa-solid fa-pause"></i>';
   }
 const viewerModalEl = document.getElementById('statusViewerModal');
+if (!isStoryPaused && viewerModalEl && viewerModalEl.dataset.nexMorphSettled === 'true') {
+    const msdOverlay = document.getElementById('nexMyStatusDetailsOverlay');
+    const detailsStillOpen = Boolean(
+      msdOverlay &&
+      msdOverlay.style.display !== 'none' &&
+      !msdOverlay.hidden &&
+      msdOverlay.getAttribute('aria-hidden') !== 'true' &&
+      msdOverlay.classList.contains('is-open') &&
+      !msdOverlay.classList.contains('is-morph-underlay')
+    );
+    if (!detailsStillOpen) {
+      delete viewerModalEl.dataset.nexMorphSettled;
+      viewerModalEl.classList.remove('is-morphing-to-details');
+      viewerModalEl.style.opacity = '';
+      viewerModalEl.style.pointerEvents = '';
+      viewerModalEl.style.removeProperty('--nex-morph-backdrop');
+      const st = document.getElementById('statusViewerStage');
+      if (st) {
+        st.style.transition = '';
+        st.style.transform = '';
+        st.style.clipPath = '';
+        st.style.opacity = '';
+        st.style.willChange = 'auto';
+      }
+    }
+  }
 if (!isStoryPaused && (!viewerModalEl || viewerModalEl.style.display === 'none' || viewerModalEl.hidden || viewerModalEl.hasAttribute('hidden'))) {
     _syncViewerAudioControlsUI();
     return;
@@ -29358,15 +30223,56 @@ if (modal && !modal.dataset.closeObserverBound && typeof MutationObserver !== 'u
   });
 }
 
+function _applyMorphFrame(stageEl, modalEl, baseRect, targetRect, progress, options = {}) {
+  if (!stageEl || !baseRect) return;
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  const fallbackTarget = {
+    left: (window.innerWidth * 0.5) - 55,
+    top: 120,
+    width: 110,
+    height: 180
+  };
+  const tgt = (targetRect && targetRect.width > 10 && targetRect.height > 10) ? targetRect : fallbackTarget;
+  const baseW = Math.max(1, baseRect.width || window.innerWidth);
+  const baseH = Math.max(1, baseRect.height || window.innerHeight);
+  const baseCx = baseRect.left + baseW * 0.5;
+  const baseCy = baseRect.top + baseH * 0.5;
+  const tgtCx = tgt.left + tgt.width * 0.5;
+  const tgtCy = tgt.top + tgt.height * 0.5;
+  const scaleX = tgt.width / baseW;
+  const scaleY = tgt.height / baseH;
+  const targetScale = Math.max(scaleX, scaleY, 0.08);
+  const scale = 1 - (1 - targetScale) * p;
+  const tx = (tgtCx - baseCx) * p;
+  const ty = (tgtCy - baseCy) * p;
+  const finalCropW = Math.min(baseW, tgt.width / Math.max(0.08, targetScale));
+  const finalCropH = Math.min(baseH, tgt.height / Math.max(0.08, targetScale));
+  const insetX = Math.max(0, ((baseW - finalCropW) * 0.5 / baseW) * 100) * p;
+  const insetY = Math.max(0, ((baseH - finalCropH) * 0.5 / baseH) * 100) * p;
+  const screenRadius = 16 * p;
+  const stageRadius = screenRadius / Math.max(0.15, scale);
+  stageEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+  stageEl.style.clipPath = `inset(${insetY.toFixed(2)}% ${insetX.toFixed(2)}% ${insetY.toFixed(2)}% ${insetX.toFixed(2)}% round ${stageRadius.toFixed(1)}px)`;
+  stageEl.style.opacity = options.opacity != null ? String(options.opacity) : '1';
+  if (modalEl) {
+    const backdropAlpha = Math.max(0, Math.min(1, 1 - p * 1.05));
+    modalEl.style.setProperty('--nex-morph-backdrop', `rgba(0, 0, 0, ${backdropAlpha.toFixed(3)})`);
+  }
+}
+
 const ownViewsBadge = document.getElementById('statusViewerViewsBadge');
 if (ownViewsBadge && ownViewsBadge.dataset.viewsClickBound !== 'true') {
   ownViewsBadge.dataset.viewsClickBound = 'true';
   ownViewsBadge.addEventListener('click', (e) => {
     e.stopPropagation();
-    const slide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
-    if (typeof window.openMyStatusDetailsModal === 'function') {
-      setStoryPaused(true);
-      window.openMyStatusDetailsModal(slide?.id || null);
+    if (window.NexStatusViewerMorphHost && typeof window.NexStatusViewerMorphHost.animateMorphToDetails === 'function') {
+      window.NexStatusViewerMorphHost.animateMorphToDetails();
+    } else {
+      const slide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+      if (typeof window.openMyStatusDetailsModal === 'function') {
+        setStoryPaused(true);
+        window.openMyStatusDetailsModal(slide?.id || null);
+      }
     }
   });
 }
@@ -29400,31 +30306,156 @@ showNotif('Could not delete status update', 'error', 3000);
       }
     };
   }
-// Press & Hold (180ms threshold) + Smooth Spring Swipe-Down-to-Close & Swipe-Left/Right Story Switcher
+// Press & Hold (180ms threshold) + Smooth Spring Swipe-Down-to-Close, Swipe-Left/Right Story Switcher & WhatsApp Swipe-Up My Status Details Morph
 if (stage && !stage.dataset.hasHoldListener) {
     stage.dataset.hasHoldListener = 'true';
     let holdTimer = 0;
     let swipeStartX = 0;
     let swipeStartY = 0;
+    let swipeStartTime = 0;
     let isSwipingStage = false;
     let didHoldPause = false;
     let activeAxis = null;
+    let capturedPointerId = null;
+    let morphAnimRaf = 0;
+    const morphState = {
+      active: false,
+      baseRect: null,
+      targetRect: null,
+      progress: 0,
+      slideId: null
+    };
+    const isCurrentGroupOwn = () => {
+      const grp = activeStoriesList[currentStoryGroupIndex];
+      const uid = typeof getEffectiveMyStatusUid === 'function' ? getEffectiveMyStatusUid() : null;
+      return Boolean(grp && (grp.isOwn || (uid && grp.userId === uid)));
+    };
+    const cancelMorphRaf = () => {
+      if (morphAnimRaf) {
+        cancelAnimationFrame(morphAnimRaf);
+        morphAnimRaf = 0;
+      }
+    };
+    const animateMorphProgress = (fromP, toP, durationMs, easingFn, onDone) => {
+      cancelMorphRaf();
+      const t0 = performance.now();
+      const tick = (now) => {
+        const rawT = Math.min(1, Math.max(0, (now - t0) / Math.max(1, durationMs)));
+        const eased = easingFn ? easingFn(rawT) : rawT;
+        const p = fromP + (toP - fromP) * eased;
+        morphState.progress = p;
+        _applyMorphFrame(stage, modal, morphState.baseRect, morphState.targetRect, p);
+        if (rawT < 1) {
+          morphAnimRaf = requestAnimationFrame(tick);
+        } else {
+          morphAnimRaf = 0;
+          if (typeof onDone === 'function') onDone();
+        }
+      };
+      morphAnimRaf = requestAnimationFrame(tick);
+    };
+    const settleMorphComplete = () => {
+      morphState.active = false;
+      morphState.progress = 1;
+      stage.style.opacity = '0';
+      stage.style.willChange = 'auto';
+      if (modal) {
+        modal.dataset.nexMorphSettled = 'true';
+        modal.style.setProperty('--nex-morph-backdrop', 'rgba(0, 0, 0, 0)');
+        modal.style.opacity = '1';
+        modal.style.pointerEvents = 'none';
+      }
+      if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.settleMorphToDetails === 'function') {
+        window.NexMyStatusDetails.settleMorphToDetails();
+      } else {
+        const slide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+        if (typeof window.openMyStatusDetailsModal === 'function') {
+          window.openMyStatusDetailsModal(slide?.id || morphState.slideId || null);
+        }
+      }
+    };
+    const finishCollapseBackToViewer = (shouldResume = true) => {
+      morphState.active = false;
+      morphState.progress = 0;
+      cancelMorphRaf();
+      stage.style.transition = '';
+      stage.style.transform = '';
+      stage.style.clipPath = '';
+      stage.style.opacity = '';
+      stage.style.willChange = 'auto';
+      if (modal) {
+        delete modal.dataset.nexMorphSettled;
+        modal.classList.remove('is-morphing-to-details');
+        modal.style.opacity = '';
+        modal.style.pointerEvents = '';
+        modal.style.removeProperty('--nex-morph-backdrop');
+      }
+      if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.cancelMorphBackToViewer === 'function') {
+        window.NexMyStatusDetails.cancelMorphBackToViewer({ resumeViewer: false });
+      }
+      if (shouldResume) {
+        setStoryPaused(false);
+      }
+    };
     const resetStageTransform = () => {
       stage.style.transition = 'transform 300ms cubic-bezier(0.22, 1.35, 0.36, 1), opacity 220ms ease';
       stage.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      stage.style.clipPath = '';
       stage.style.opacity = '1';
       setTimeout(() => { stage.style.transition = ''; stage.style.willChange = 'auto'; }, 310);
     };
+    const releaseStageCapture = () => {
+      if (capturedPointerId !== null) {
+        try {
+          if (!stage.hasPointerCapture || stage.hasPointerCapture(capturedPointerId)) {
+            stage.releasePointerCapture(capturedPointerId);
+          }
+        } catch (_) {}
+      }
+      capturedPointerId = null;
+    };
+    const enterMorphDrag = () => {
+      cancelMorphRaf();
+      setStoryPaused(true);
+      const slide = activeStoriesList[currentStoryGroupIndex]?.slides?.[currentStorySlideIndex];
+      morphState.slideId = slide?.id || null;
+      if (modal) {
+        delete modal.dataset.nexMorphSettled;
+        modal.classList.remove('status-held');
+        modal.classList.add('is-morphing-to-details');
+        modal.style.opacity = '1';
+        modal.style.pointerEvents = 'auto';
+        modal.style.setProperty('--nex-morph-backdrop', 'rgba(0, 0, 0, 1)');
+      }
+      stage.style.transition = 'none';
+      stage.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      stage.style.clipPath = '';
+      stage.style.willChange = 'transform, clip-path';
+      morphState.baseRect = stage.getBoundingClientRect();
+      let prep = null;
+      if (window.NexMyStatusDetails && typeof window.NexMyStatusDetails.prepareForMorph === 'function') {
+        prep = window.NexMyStatusDetails.prepareForMorph(morphState.slideId);
+      }
+      morphState.targetRect = prep?.targetRect || null;
+      morphState.active = true;
+      morphState.progress = 0;
+    };
     const onHoldStart = (e) => {
-      if (e.target.closest('button, input, textarea, select, label, a, .status-tap-zone, #statusViewerMusicStickerBadge, #statusViewerMusicSheet, #statusViewerUnmutePromptBtn, #statusViewerInteractiveContainer, #statusViewersDrawer')) return;
+      if (e.button && e.button !== 0) return;
+      if (e.target.closest('button, input, textarea, select, label, a, #statusViewerMusicStickerBadge, #statusViewerMusicSheet, #statusViewerUnmutePromptBtn, #statusViewerInteractiveContainer, #statusViewersDrawer')) return;
       isSwipingStage = true;
       didHoldPause = false;
       activeAxis = null;
       swipeStartX = e.clientX || 0;
       swipeStartY = e.clientY || 0;
+      swipeStartTime = Date.now();
+      capturedPointerId = e.pointerId != null ? e.pointerId : null;
+      if (capturedPointerId !== null) {
+        try { stage.setPointerCapture(capturedPointerId); } catch (_) { capturedPointerId = null; }
+      }
       clearTimeout(holdTimer);
       holdTimer = setTimeout(() => {
-        if (isSwipingStage && !activeAxis) {
+        if (isSwipingStage && !activeAxis && !morphState.active) {
           didHoldPause = true;
           setStoryPaused(true);
           if (modal) modal.classList.add('status-held');
@@ -29435,12 +30466,26 @@ if (stage && !stage.dataset.hasHoldListener) {
       if (!isSwipingStage) return;
       const dx = (e.clientX || 0) - swipeStartX;
       const dy = (e.clientY || 0) - swipeStartY;
-      if (!activeAxis && (Math.abs(dx) > 14 || Math.abs(dy) > 14)) {
+      if (!activeAxis && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) {
         activeAxis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
         clearTimeout(holdTimer);
         if (modal) modal.classList.remove('status-held');
-        stage.style.willChange = 'transform';
-        stage.style.transition = 'none';
+        if (activeAxis === 'y' && dy < 0 && isCurrentGroupOwn()) {
+          enterMorphDrag();
+        } else {
+          stage.style.willChange = 'transform';
+          stage.style.transition = 'none';
+        }
+      }
+      if (activeAxis === 'y' && dy < 0 && !morphState.active && Math.abs(dy) > 12 && isCurrentGroupOwn()) {
+        enterMorphDrag();
+      }
+      if (morphState.active) {
+        const upDist = Math.max(0, -dy);
+        const p = Math.max(0, Math.min(1, upDist / 220));
+        morphState.progress = p;
+        _applyMorphFrame(stage, modal, morphState.baseRect, morphState.targetRect, p);
+        return;
       }
       if (activeAxis === 'y' && dy > 0) {
         const pull = Math.min(220, dy * 0.72);
@@ -29453,9 +30498,47 @@ if (stage && !stage.dataset.hasHoldListener) {
       if (!isSwipingStage) return;
       isSwipingStage = false;
       clearTimeout(holdTimer);
+      releaseStageCapture();
       if (modal) modal.classList.remove('status-held');
-      const dx = ((e && e.clientX) || swipeStartX) - swipeStartX;
-      const dy = ((e && e.clientY) || swipeStartY) - swipeStartY;
+      const dx = ((e && typeof e.clientX === 'number') ? e.clientX : swipeStartX) - swipeStartX;
+      const dy = ((e && typeof e.clientY === 'number') ? e.clientY : swipeStartY) - swipeStartY;
+      const dtMs = Math.max(1, Date.now() - swipeStartTime);
+      const vy = dy / dtMs;
+
+      if (morphState.active) {
+        activeAxis = null;
+        didHoldPause = false;
+        const shouldSettle = morphState.progress >= 0.35 || vy < -0.55;
+        if (shouldSettle) {
+          animateMorphProgress(
+            morphState.progress,
+            1,
+            220,
+            (t) => 1 - Math.pow(1 - t, 3),
+            settleMorphComplete
+          );
+        } else {
+          animateMorphProgress(
+            morphState.progress,
+            0,
+            200,
+            (t) => 1 - Math.pow(1 - t, 3),
+            () => finishCollapseBackToViewer(true)
+          );
+        }
+        return;
+      }
+      if (activeAxis === 'y' && dy < -55 && !isCurrentGroupOwn()) {
+        activeAxis = null;
+        didHoldPause = false;
+        resetStageTransform();
+        const rInput = document.getElementById('statusViewerReplyInput');
+        if (rInput) {
+          setStoryPaused(true);
+          try { rInput.focus({ preventScroll: true }); } catch (_) { rInput.focus(); }
+        }
+        return;
+      }
       if (activeAxis === 'y' && dy > 88) {
         activeAxis = null;
         didHoldPause = false;
@@ -29480,18 +30563,122 @@ if (stage && !stage.dataset.hasHoldListener) {
         }
         return;
       }
+      const wasTapOnly = !activeAxis && !didHoldPause && e && e.type === 'pointerup' && Math.abs(dx) <= 12 && Math.abs(dy) <= 12;
       activeAxis = null;
       resetStageTransform();
       if (didHoldPause) {
         didHoldPause = false;
         setStoryPaused(false);
+        return;
       }
+      if (wasTapOnly) {
+        const rect = stage.getBoundingClientRect();
+        const tapRelX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) : 0.5;
+        if (tapRelX < 0.35) {
+          prevStorySlide();
+        } else {
+          nextStorySlide();
+        }
+      }
+    };
+    const onHoldCancel = (e) => {
+      if (!isSwipingStage) return;
+      if (morphState.active) {
+        isSwipingStage = false;
+        clearTimeout(holdTimer);
+        releaseStageCapture();
+        activeAxis = null;
+        didHoldPause = false;
+        animateMorphProgress(morphState.progress, 0, 180, (t) => 1 - Math.pow(1 - t, 3), () => finishCollapseBackToViewer(true));
+        return;
+      }
+      onHoldEnd(e);
     };
     stage.style.touchAction = 'none';
     stage.addEventListener('pointerdown', onHoldStart);
     stage.addEventListener('pointermove', onStageMove, { passive: true });
     stage.addEventListener('pointerup', onHoldEnd);
-    stage.addEventListener('pointercancel', onHoldEnd);
+    stage.addEventListener('pointercancel', onHoldCancel);
+    stage.addEventListener('lostpointercapture', onHoldCancel);
+
+    window.NexStatusViewerMorphHost = {
+      animateMorphToDetails: () => {
+        if (!isCurrentGroupOwn()) return false;
+        enterMorphDrag();
+        animateMorphProgress(0, 1, 220, (t) => 1 - Math.pow(1 - t, 3), settleMorphComplete);
+        return true;
+      },
+      startReverseMorphFromDetails: (slideIdx, cardRect) => {
+        cancelMorphRaf();
+        const uid = typeof getEffectiveMyStatusUid === 'function' ? getEffectiveMyStatusUid() : null;
+        const ownIdx = activeStoriesList.findIndex((g) => g && (g.isOwn || (uid && g.userId === uid)));
+        if (ownIdx === -1) return false;
+        const ownGrp = activeStoriesList[ownIdx];
+        const targetSlideIdx = Math.max(0, Math.min(Number(slideIdx) || 0, Math.max(0, (ownGrp.slides?.length || 1) - 1)));
+        const viewerIsMounted = Boolean(
+          modal &&
+          modal.style.display !== 'none' &&
+          !modal.hidden &&
+          !modal.hasAttribute('hidden') &&
+          modal.classList.contains('active')
+        );
+        if (!viewerIsMounted) {
+          currentStoryGroupIndex = ownIdx;
+          currentStorySlideIndex = targetSlideIdx;
+          if (modal) modal.classList.add('is-morphing-to-details');
+          showCurrentStorySlide();
+          setStoryPaused(true);
+        } else if (currentStoryGroupIndex !== ownIdx || currentStorySlideIndex !== targetSlideIdx) {
+          currentStoryGroupIndex = ownIdx;
+          currentStorySlideIndex = targetSlideIdx;
+          if (modal) modal.classList.add('is-morphing-to-details');
+          showCurrentStorySlide();
+          setStoryPaused(true);
+        } else {
+          setStoryPaused(true);
+        }
+        if (modal) {
+          delete modal.dataset.nexMorphSettled;
+          modal.classList.add('is-morphing-to-details');
+          modal.style.display = 'flex';
+          modal.style.opacity = '1';
+          modal.style.pointerEvents = 'none';
+          modal.setAttribute('aria-hidden', 'false');
+        }
+        stage.style.transition = 'none';
+        stage.style.transform = 'translate3d(0, 0, 0) scale(1)';
+        stage.style.clipPath = '';
+        stage.style.willChange = 'transform, clip-path';
+        morphState.baseRect = stage.getBoundingClientRect();
+        morphState.targetRect = cardRect || null;
+        morphState.slideId = ownGrp.slides?.[targetSlideIdx]?.id || null;
+        morphState.active = true;
+        morphState.progress = 1;
+        _applyMorphFrame(stage, modal, morphState.baseRect, morphState.targetRect, 1);
+        return true;
+      },
+      updateReverseMorph: (progress) => {
+        if (!morphState.active) return;
+        const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+        const p = 1 - clamped;
+        morphState.progress = p;
+        _applyMorphFrame(stage, modal, morphState.baseRect, morphState.targetRect, p);
+      },
+      finishReverseMorphToViewer: () => {
+        if (!morphState.active) return;
+        animateMorphProgress(morphState.progress, 0, 220, (t) => 1 - Math.pow(1 - t, 3), () => finishCollapseBackToViewer(true));
+      },
+      snapReverseMorphToDetails: () => {
+        if (!morphState.active) return;
+        animateMorphProgress(morphState.progress, 1, 180, (t) => 1 - Math.pow(1 - t, 3), settleMorphComplete);
+      },
+      expandFromDetailsCard: (slideIdx, cardRect) => {
+        const started = window.NexStatusViewerMorphHost.startReverseMorphFromDetails(slideIdx, cardRect);
+        if (started === false) return false;
+        window.NexStatusViewerMorphHost.finishReverseMorphToViewer();
+        return true;
+      }
+    };
   }
 // Keyboard hotkeys (ArrowLeft, ArrowRight, Space, Escape)
 if (modal && !modal.dataset.hasKeyListeners) {
@@ -29621,7 +30808,14 @@ const winStart = (currentSlide.timeWindow?.start != null)
     const winEnd = (currentSlide.timeWindow?.end != null)
 ? currentSlide.timeWindow.end
 : ((typeof currentSlide.trimEnd === 'number' && currentSlide.trimEnd > winStart) ? currentSlide.trimEnd : null);
-    const totalDuration = (winEnd != null) ? Math.max(0.1, winEnd - winStart) : (video.duration || 120);
+    let totalDuration = (winEnd != null)
+      ? Math.max(0.1, winEnd - winStart)
+      : (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 15);
+    video.onloadedmetadata = () => {
+      if (winEnd == null && Number.isFinite(video.duration) && video.duration > 0) {
+        totalDuration = video.duration;
+      }
+    };
 video.ontimeupdate = () => {
       if (isStoryPaused) return;
 if (winEnd != null && video.currentTime >= (winEnd - 0.12)) {
@@ -30620,12 +31814,13 @@ document.getElementById('search-submit-btn')?.addEventListener('click', searchUs
 document.getElementById('search-input')?.addEventListener('keypress', (e) => {
     if (e.key === "Enter") searchUser();
   });
-document.getElementById('settings-btn-header')?.addEventListener('click', () => {
+const settingsBtnHeaderDupGuard = document.getElementById('settings-btn-header');
+if (settingsBtnHeaderDupGuard && !settingsBtnHeaderDupGuard.dataset.settingsOpenBound) {
+  settingsBtnHeaderDupGuard.dataset.settingsOpenBound = 'true';
+  settingsBtnHeaderDupGuard.addEventListener('click', () => {
     openSettingsModal();
   });
-document.getElementById('closeSettingsBtn')?.addEventListener('click', () => {
-    closeSettingsModal();
-  });
+}
 document.getElementById('fullscreen-btn-header')?.addEventListener('click', toggleFullscreen);
 document.getElementById('createNewGroupBtn')?.addEventListener('click', (e) => {
     e.preventDefault();
@@ -30696,10 +31891,7 @@ const text = textInput.value;
 await handleStatusPost(text, file);
   });
 // [MENU BTN]: Single-source listener handled by window.toggleChatOptionsMenu
-document.getElementById('closeSettingsBtn')?.addEventListener('click', () => {
-    const settingsModal = document.getElementById('settingsModal');
-if (settingsModal) settingsModal.style.display = 'none';
-  });
+// [CLOSE SETTINGS BTN]: Single-source listener handled above via closeSettingsModal()
 // logoutSettingsBtn is cleanly handled with confirm() guard above; avoid duplicate unconfirmed logout listener
 // logout-btn is cleanly handled by primary logoutUser listener to avoid duplicate triggers
 if (window.__NEX_DEBUG === true || localStorage.getItem('nex_debug_logs') === '1') {
@@ -31530,19 +32722,6 @@ const triggerGlobalSearch = (e) => {
 const mobileSearchBtnEl = document.getElementById('mobileSearchBtn');
 if (mobileSearchBtnEl) {
     mobileSearchBtnEl.addEventListener('click', triggerGlobalSearch);
-    mobileSearchBtnEl.addEventListener('touchstart', (e) => {
-      const t = e.touches && e.touches[0];
-      _mobileSearchTouchStart = t ? { x: t.clientX, y: t.clientY } : null;
-    }, { passive: true });
-    mobileSearchBtnEl.addEventListener('touchend', (e) => {
-      const t = e.changedTouches && e.changedTouches[0];
-      if (_mobileSearchTouchStart && t && Math.hypot(t.clientX - _mobileSearchTouchStart.x, t.clientY - _mobileSearchTouchStart.y) > 10) {
-        _mobileSearchTouchStart = null;
-        return;
-      }
-      _mobileSearchTouchStart = null;
-      triggerGlobalSearch(e);
-    }, { passive: true });
   }
 const desktopSearchBtnEl = document.getElementById('search-btn-header');
 if (desktopSearchBtnEl) {
@@ -31673,15 +32852,13 @@ document.querySelectorAll('.bottom-nav .nav-item').forEach(btn => {
       if (typeof closeFabActionSheet === 'function') closeFabActionSheet();
     });
   });
-['click', 'touchend'].forEach(evt => {
-    document.getElementById('closeFabActionSheetBtn')?.addEventListener(evt, (e) => {
-      e.preventDefault();
-closeFabActionSheet();
-    });
-document.getElementById('fabActionSheetBackdrop')?.addEventListener(evt, (e) => {
-      e.preventDefault();
-closeFabActionSheet();
-    });
+  document.getElementById('closeFabActionSheetBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    closeFabActionSheet();
+  });
+  document.getElementById('fabActionSheetBackdrop')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    closeFabActionSheet();
   });
 document.getElementById('fabSheetAskAi')?.addEventListener('click', (e) => {
     e.preventDefault();
@@ -31840,9 +33017,7 @@ function showChatDetailView(opts = {}) {
     globalDropContainerEl.classList.add('hidden');
   }
   const isMobile = typeof window !== 'undefined' && (window.innerWidth <= 899 || document.body.classList.contains('mobile-preview'));
-  const sections = isMobile
-    ? ['chatListView', 'statusContainer', 'groupsContainer', 'announcementsContainer', 'callHistoryContainer']
-    : ['statusContainer', 'groupsContainer', 'announcementsContainer', 'callHistoryContainer'];
+  const sections = ['statusContainer', 'groupsContainer', 'announcementsContainer', 'callHistoryContainer'];
   sections.forEach(id => {
     const el = document.getElementById(id);
     if (el && (el.style.display !== 'none' || !el.classList.contains('hidden'))) {
@@ -31850,9 +33025,10 @@ function showChatDetailView(opts = {}) {
       el.classList.add('hidden');
     }
   });
-  if (!isMobile) {
-    const listView = document.getElementById('chatListView');
-    if (listView && (listView.classList.contains('hidden') || listView.style.display !== 'flex')) {
+  const listView = document.getElementById('chatListView');
+  if (listView) {
+    listView.classList.remove('nex-swipe-revealed');
+    if (listView.classList.contains('hidden') || listView.style.display !== 'flex') {
       listView.classList.remove('hidden');
       listView.style.setProperty('display', 'flex', 'important');
     }
@@ -31911,11 +33087,11 @@ chatDetailView.setAttribute('data-chat-type', resolvedChatType);
 if (!opts?.deferComposerSync && typeof window.syncComposerIconsState === 'function') {
     window.syncComposerIconsState();
   }
-    if (isMobile && !document.body.classList.contains('nex-low-end')) {
+    if (isMobile && !_isChatMotionReduced()) {
       _restartAnimationClass(
         chatDetailView,
         'nex-conv-slide-in',
-        270,
+        185,
         () => document.body.classList.contains('in-conversation')
       );
     }
@@ -35674,7 +36850,6 @@ function initNexDelegatedSwipeReply(containerEl) {
     const targetBubble = e.target.closest('.message-bubble, .nex-msg-bubble');
     if (!targetBubble || !targetBubble._nexSwipeData) return;
     _rustCancelSpring(1);
-    _ensureRustPhysicsReady();
     if (cleanupTimer) { clearTimeout(cleanupTimer); cleanupTimer = null; }
 
     activeBubble = targetBubble;
@@ -36486,7 +37661,7 @@ let cName = p.get('chatName');
       cPic = cPic || getNeutralInitialsAvatar(cName);
       cType = cType || 'direct';
     }
-    const isTestAuthUrl = p.get('test_auth') === 'true' || p.get('preview') === 'true';
+    const isTestAuthUrl = _isLoopbackTestAuthAllowed() && (p.get('test_auth') === 'true' || p.get('preview') === 'true');
     let attempts = 0;
     const interval = setInterval(() => {
       attempts++;

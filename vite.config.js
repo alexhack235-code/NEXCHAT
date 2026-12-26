@@ -252,7 +252,7 @@ export default defineConfig({
   ],
   build: {
     outDir: 'dist',
-    emptyOutDir: false,
+    emptyOutDir: true,
     modulePreload: false,
     // Prevent Vite from base64-inlining CSS (e.g. css/shredder-core.css) as data: URIs blocked by style-src CSP
     assetsInlineLimit: 0,
