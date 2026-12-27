@@ -23824,3 +23824,30 @@ body.nex-gyro-privacy-shield #contactList {
     box-sizing: border-box !important;
   }
 }
+
+/* ==========================================================================
+   NEXIUM ENGINE ACTIVE-SCROLL COMPOSITOR LOCK & OFFSCREEN LIST CONTAINMENT
+   ========================================================================== */
+html.nex-active-scroll #contactList > *,
+html.nex-active-scroll #messages-area > *,
+html.nex-active-scroll #status-list > *,
+html.nex-active-scroll #calls-list > *,
+html.nex-active-scroll #globalDropStreamList > * {
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+#contactList > li,
+#calls-list > div,
+#status-list > div {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  contain: layout style;
+}
+
+#contactList,
+#messages-area,
+#status-list,
+#calls-list {
+  overscroll-behavior-y: contain;
+}

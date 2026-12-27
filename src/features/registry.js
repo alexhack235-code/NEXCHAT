@@ -8,7 +8,7 @@ import { NexPluginHost } from './plugin-host.js';
  * `init(host, context)` (and optional `open(host, context)`).
  *
  * Supported UI slots:
- *   - 'chatHeader' | 'composerAttach' | 'messageMenu' | 'updatesTab' | 'settingsSection'
+ *   - 'chatHeader' | 'composerAttach' | 'messageMenu' | 'updatesTab' | 'settingsSection' | 'runtimePerf'
  *
  * Example descriptor:
  *   {
@@ -19,9 +19,33 @@ import { NexPluginHost } from './plugin-host.js';
  *     load: () => import('./my-new-feature/index.js')
  *   }
  */
-export const FEATURE_PLUGINS = [];
+export const FEATURE_PLUGINS = [
+  {
+    id: 'nexium-fps-boost',
+    slot: 'runtimePerf',
+    label: 'Nexium Engine FPS & Scroll Pacer',
+    order: 10,
+    autoBootAfterPaint: true,
+    load: () => import('./nexium-fps-boost/index.js')
+  }
+];
 
 let _registryBooted = false;
+
+function _schedulePostPaintBoot(host) {
+  const autoEntries = FEATURE_PLUGINS.filter((m) => m && m.autoBootAfterPaint && m.id);
+  if (!autoEntries.length) return;
+  const run = () => {
+    for (const entry of autoEntries) {
+      Promise.resolve(host.load(entry.id)).catch(() => {});
+    }
+  };
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(run, { timeout: 1500 });
+  } else if (typeof setTimeout === 'function') {
+    setTimeout(run, 180);
+  }
+}
 
 export function initFeatureRegistry(host = NexPluginHost) {
   if (_registryBooted) return host;
@@ -30,5 +54,6 @@ export function initFeatureRegistry(host = NexPluginHost) {
     host.register(manifest);
   }
   host.emit('app:pluginsReady', { count: FEATURE_PLUGINS.length });
+  _schedulePostPaintBoot(host);
   return host;
 }

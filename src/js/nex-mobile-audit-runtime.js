@@ -912,6 +912,15 @@ class NexMobileAuditRuntimeController {
 
     const flushPendingModalMutations = () => {
       flushRafId = 0;
+      if (typeof window !== 'undefined' && typeof performance !== 'undefined' && window.__nexActiveScrollUntil > performance.now()) {
+        if (!subtreeDebounceTimer) {
+          subtreeDebounceTimer = setTimeout(() => {
+            subtreeDebounceTimer = 0;
+            if (!flushRafId) flushRafId = requestAnimationFrame(flushPendingModalMutations);
+          }, 150);
+        }
+        return;
+      }
       if (subtreeDebounceTimer) {
         clearTimeout(subtreeDebounceTimer);
         subtreeDebounceTimer = 0;

@@ -447,6 +447,34 @@ export function queryStickerPrefixSlots(prefixRaw, offset = 0, limit = 20) {
   return out;
 }
 
+export function stepInertialScroll(vel, dtSec = 0.016, friction = 4.2) {
+  if (_wasmExports?.step_scroll_inertial_frame) {
+    return _wasmExports.step_scroll_inertial_frame(vel, dtSec, friction);
+  }
+  const dt = _clamp(dtSec, 0.001, 0.05);
+  const next = vel * _clamp(1 - friction * dt, 0, 0.999);
+  return Math.abs(next) < 0.02 ? 0 : next;
+}
+
+export function computeVirtualSlicePx(scrollTop, viewportH, itemH, totalItems, overscan = 4) {
+  const tot = Math.max(0, totalItems | 0);
+  const ex = _wasmExports;
+  if (ex?.memory && ex?.wasm_scratch_ptr && ex?.compute_virtual_slice_px) {
+    ex.compute_virtual_slice_px(scrollTop, viewportH, itemH, tot, Math.max(0, overscan | 0));
+    const ptr = ex.wasm_scratch_ptr();
+    const view = new Uint32Array(ex.memory.buffer, ptr + 16384, 4);
+    return { start: view[0], end: view[1], topPx: view[2], bottomPx: view[3] };
+  }
+  if (!tot || itemH <= 1 || viewportH <= 0) return { start: 0, end: 0, topPx: 0, bottomPx: 0 };
+  const st = Math.max(0, scrollTop);
+  const first = Math.floor(st / itemH);
+  const vis = Math.floor(viewportH / itemH) + 2;
+  const start = Math.min(tot, Math.max(0, first - Math.max(0, overscan | 0)));
+  const end = Math.min(tot, first + vis + Math.max(0, overscan | 0));
+  const ih = Math.floor(itemH);
+  return { start, end, topPx: start * ih, bottomPx: Math.max(0, tot - end) * ih };
+}
+
 export const nexRustPhysics = {
   ensureReady: ensureRustPhysicsReady,
   getEngineMode,
@@ -454,6 +482,8 @@ export const nexRustPhysics = {
   velocityEma,
   snapSheetTarget,
   computeWindowBounds,
+  stepInertialScroll,
+  computeVirtualSlicePx,
   fastHash32,
   scoreQueryMatch,
   downsamplePeaks,

@@ -59,7 +59,7 @@ fn to_ascii_lower(b: u8) -> u8 {
 /// ABI version tag so JS/telemetry can confirm live Rust WASM execution.
 #[no_mangle]
 pub extern "C" fn nex_physics_abi_version() -> u32 {
-    103
+    104
 }
 
 #[no_mangle]
@@ -707,6 +707,51 @@ pub extern "C" fn sticker_index_query(prefix_len: u32, offset: u32, limit: u32) 
     written as u32
 }
 
+/// Exponential-decay inertial velocity step for smooth low-end scroll coasting.
+#[no_mangle]
+pub extern "C" fn step_scroll_inertial_frame(vel: f32, dt_sec: f32, friction: f32) -> f32 {
+    let dt = clamp_f32(dt_sec, 0.001, 0.05);
+    let damp = clamp_f32(1.0 - friction * dt, 0.0, 0.999);
+    let next = vel * damp;
+    if abs_f32(next) < 0.02 { 0.0 } else { next }
+}
+
+/// Zero-allocation O(1) fixed-height virtual windowing slice written to SCRATCH_BUF[SCRATCH_HALF..] as [start, end, top_px, bottom_px].
+#[no_mangle]
+pub extern "C" fn compute_virtual_slice_px(
+    scroll_top: f32,
+    viewport_h: f32,
+    item_h: f32,
+    total_items: u32,
+    overscan: u32,
+) -> u32 {
+    let out_u32 = unsafe { (&raw mut SCRATCH_BUF).cast::<u8>().add(SCRATCH_HALF).cast::<u32>() };
+    if total_items == 0 || item_h <= 1.0 || viewport_h <= 0.0 {
+        unsafe {
+            *out_u32 = 0;
+            *out_u32.add(1) = 0;
+            *out_u32.add(2) = 0;
+            *out_u32.add(3) = 0;
+        }
+        return 0;
+    }
+    let st = if scroll_top < 0.0 { 0.0 } else { scroll_top };
+    let first_vis = (st / item_h) as u32;
+    let vis_count = ((viewport_h / item_h) as u32).saturating_add(2);
+    let start = first_vis.saturating_sub(overscan).min(total_items);
+    let end = first_vis.saturating_add(vis_count).saturating_add(overscan).min(total_items);
+    let item_u = item_h as u32;
+    let top_px = start.saturating_mul(item_u);
+    let bottom_px = total_items.saturating_sub(end).saturating_mul(item_u);
+    unsafe {
+        *out_u32 = start;
+        *out_u32.add(1) = end;
+        *out_u32.add(2) = top_px;
+        *out_u32.add(3) = bottom_px;
+    }
+    end.saturating_sub(start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,5 +823,18 @@ mod tests {
             spring_slot_step(0, 1.0 / 60.0);
         }
         assert_eq!(spring_slot_is_settled(0, 0.5, 3.0), 1);
+    }
+
+    #[test]
+    fn test_virtual_slice_px_and_inertial() {
+        let count = compute_virtual_slice_px(740.0, 600.0, 74.0, 120, 4);
+        let out = unsafe { core::slice::from_raw_parts((&raw const SCRATCH_BUF[SCRATCH_HALF]).cast::<u32>(), 4) };
+        assert_eq!(out[0], 6);
+        assert_eq!(out[1], 24);
+        assert_eq!(count, 18);
+        assert_eq!(out[2], 6 * 74);
+        assert_eq!(out[3], (120 - 24) * 74);
+        assert!(step_scroll_inertial_frame(12.0, 0.016, 4.0) < 12.0);
+        assert_eq!(step_scroll_inertial_frame(0.01, 0.016, 4.0), 0.0);
     }
 }
