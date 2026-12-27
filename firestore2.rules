@@ -103,11 +103,8 @@ service cloud.firestore {
 
     // Authenticated Non-Anonymous User Check (excludes anonymous auth from sensitive collections)
     function isAuthenticated() {
-      return isSecondarySessionAuth() && (
-        !('firebase' in request.auth.token) ||
-        !(request.auth.token.firebase is map) ||
-        request.auth.token.firebase.get('sign_in_provider', '') != 'anonymous'
-      );
+      return isSecondarySessionAuth() &&
+        request.auth.token.get(['firebase', 'sign_in_provider'], '') != 'anonymous';
     }
 
     // Secondary Session Owner Check (for group_farms/{groupId}/contributors/{uid})
@@ -969,19 +966,8 @@ service cloud.firestore {
       );
     }
 
-    function isValidUserCreate(data) {
-      return (!('uid' in data) || data.uid == request.auth.uid) &&
-             (!('isAdmin' in data) || data.isAdmin == false) &&
-             (!('isSuperAdmin' in data) || data.isSuperAdmin == false) &&
-             (!('role' in data) || data.role in ['user', 'member', 'client', 'guest', 'creator']) &&
-             (!('banned' in data) || data.banned == false) &&
-             (!('isVerified' in data) || data.isVerified == false) &&
-             (!('verified' in data) || data.verified == false) &&
-             (!('isNexVerified' in data) || data.isNexVerified == false) &&
-             (!('verificationBadge' in data) || isAllowedSelfVerificationBadge(data)) &&
-             (!('verificationTier' in data) || data.verificationTier == null) &&
-             (!('verifiedTier' in data) || data.verifiedTier == null) &&
-             (!('emailVerified' in data) || (
+    function isValidUserCommon(data) {
+      return (!('emailVerified' in data) || (
                data.emailVerified is bool &&
                (
                  data.emailVerified == false ||
@@ -993,31 +979,49 @@ service cloud.firestore {
              (!('emailVerificationSkipped' in data) || data.emailVerificationSkipped == null || data.emailVerificationSkipped is bool) &&
              isOptHex64('emailOtpProof') &&
              isOptHex64('devOtpProof') &&
-             (!('tokens' in data) || (data.tokens is int && data.tokens >= 0 && data.tokens <= 2000)) &&
-             oS(data, 'username', 100) && oS(data, 'displayName', 100) && oS(data, 'email', 255) &&
-             oS(data, 'bio', 1000) && oS(data, 'globalDropBio', 1000) &&
-             oS(data, 'location', 200) && oS(data, 'globalDropLocation', 200) &&
+             oS(data, 'name', 100) && oS(data, 'username', 100) && oS(data, 'searchUsername', 100) && oS(data, 'displayName', 100) &&
+             oS(data, 'bio', 1000) && oS(data, 'globalDropBio', 1000) && oS(data, 'location', 200) && oS(data, 'globalDropLocation', 200) &&
+             oS(data, 'email', 255) && oS(data, 'authProvider', 32) && oS(data, 'privacyLastSeen', 32) && oS(data, 'githubUsername', 64) &&
+             oS(data, 'devBadgeTier', 40) && oS(data, 'verifiedEmailAddress', 255) &&
              (!('isDeveloper' in data) || data.isDeveloper == null || data.isDeveloper is bool) &&
              oUrl(data, 'githubProfileUrl', 2048) &&
              (!('githubStats' in data) || isValidGithubStats(data.githubStats)) &&
              (!('cyberStreak' in data) || data.cyberStreak == null || (data.cyberStreak is number && data.cyberStreak >= 0 && data.cyberStreak <= 100000)) &&
              (!('longestStreak' in data) || data.longestStreak == null || (data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 100000)) &&
+             (!('lastStreakClaim' in data) || isValidTimestampOrNumber(data.lastStreakClaim)) &&
+             (!('lastLogin' in data) || isValidTimestampOrNumber(data.lastLogin)) &&
+             (!('lastGrantClaimedAt' in data) || isValidTimestampOrNumber(data.lastGrantClaimedAt)) &&
              oUrl(data, 'photoURL', 1500000) && oUrl(data, 'avatar', 1500000) &&
              oUrl(data, 'profilePic', 1500000) && oUrl(data, 'profilePicUrl', 1500000) &&
              oUrl(data, 'globalDropAvatar', 1500000) && oUrl(data, 'globalDropBanner', 1500000) && oUrl(data, 'bannerUrl', 1500000) &&
-             (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || (data.website.size() >= 8 && data.website[0:8] == 'https://') || (data.website.size() >= 7 && data.website[0:7] == 'http://')))) &&
              oL(data, 'globalDropLinks', 5) &&
              (!('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
              oN0(data, 'updatedAtMs') &&
-             oL(data, 'blockedUsers', 500) && oL(data, 'mutedUsers', 500) &&
-             oL(data, 'mutedChats', 1000) && oL(data, 'favorites', 1000) &&
-             oL(data, 'archivedChats', 500) && oL(data, 'approvedChatUsers', 1000) &&
-             oL(data, 'followers', 10000) && oL(data, 'following', 10000) && oL(data, 'contacts', 5000) &&
+             oL(data, 'blockedUsers', 500) && oL(data, 'mutedUsers', 500) && oL(data, 'mutedChats', 1000) && oL(data, 'favorites', 1000) &&
+             oL(data, 'archivedChats', 500) && oL(data, 'approvedChatUsers', 1000) && oL(data, 'followers', 10000) && oL(data, 'following', 10000) && oL(data, 'contacts', 5000) &&
+             oS(data, 'ipAddress', 45) && oS(data, 'lastIp', 45) &&
              oL(data, 'ipAddresses', 4) && oL(data, 'knownIps', 4) && oL(data, 'recentIps', 4) &&
              oL(data, 'clientIps', 4) && oL(data, 'detectedIps', 4) && oL(data, 'verifiedIps', 4);
     }
 
-    function isValidUserUpdate(data, prev) {
+    function isValidUserCreateMeta(data) {
+      return (!('uid' in data) || data.uid == request.auth.uid) &&
+             (!('isAdmin' in data) || data.isAdmin == false) &&
+             (!('isSuperAdmin' in data) || data.isSuperAdmin == false) &&
+             (!('role' in data) || data.role in ['user', 'member', 'client', 'guest', 'creator']) &&
+             (!('banned' in data) || data.banned == false) &&
+             (!('isVerified' in data) || data.isVerified == false) &&
+             (!('verified' in data) || data.verified == false) &&
+             (!('isNexVerified' in data) || data.isNexVerified == false) &&
+             (!('verificationBadge' in data) || isAllowedSelfVerificationBadge(data)) &&
+             (!('verificationTier' in data) || data.verificationTier == null) &&
+             (!('verifiedTier' in data) || data.verifiedTier == null) &&
+             (!('tokens' in data) || (data.tokens is int && data.tokens >= 0 && data.tokens <= 2000)) &&
+             (!('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || (data.website.size() >= 8 && data.website[0:8] == 'https://') || (data.website.size() >= 7 && data.website[0:7] == 'http://'))));
+    }
+
+    function isValidUserUpdateMeta(data, prev) {
       let affected = data.diff(prev).affectedKeys();
       return (!affected.hasAny(['isAdmin']) || (!('isAdmin' in prev) && data.isAdmin == false)) &&
              (!affected.hasAny(['isSuperAdmin']) || (!('isSuperAdmin' in prev) && data.isSuperAdmin == false)) &&
@@ -1027,30 +1031,11 @@ service cloud.firestore {
              (!affected.hasAny(['verified']) || (!('verified' in prev) && data.verified == false)) &&
              (!affected.hasAny(['isNexVerified']) || (!('isNexVerified' in prev) && data.isNexVerified == false)) &&
              (!affected.hasAny(['verificationBadge']) || (
-               (
-                 !('verificationBadge' in prev) ||
-                 prev.verificationBadge == null ||
-                 prev.verificationBadge in ['EMAIL_VERIFIED_GREEN', 'DEV_GITHUB_FORGE']
-               ) &&
+               (!('verificationBadge' in prev) || prev.verificationBadge == null || prev.verificationBadge in ['EMAIL_VERIFIED_GREEN', 'DEV_GITHUB_FORGE']) &&
                (!('verificationBadge' in data) || isAllowedSelfVerificationBadge(data))
              )) &&
              (!affected.hasAny(['verificationTier']) || (!('verificationTier' in prev) && data.verificationTier == null)) &&
              (!affected.hasAny(['verifiedTier']) || (!('verifiedTier' in prev) && data.verifiedTier == null)) &&
-             (!affected.hasAny(['emailVerified']) || (
-               'emailVerified' in data &&
-               data.emailVerified is bool &&
-               (
-                 data.emailVerified == false ||
-                 hasEmailOtpProof(data) ||
-                 ('email_verified' in request.auth.token && request.auth.token.email_verified == true)
-               )
-             )) &&
-             (!affected.hasAny(['emailVerifiedAt']) || isOptTimestampOrNum(data, 'emailVerifiedAt')) &&
-             (!affected.hasAny(['emailVerificationSkipped']) || !('emailVerificationSkipped' in data) || data.emailVerificationSkipped == null || data.emailVerificationSkipped is bool) &&
-             (!affected.hasAny(['emailOtpProof']) || isOptHex64('emailOtpProof')) &&
-             (!affected.hasAny(['devBadgeTier']) || optStr('devBadgeTier', 40)) &&
-             (!affected.hasAny(['devOtpProof']) || isOptHex64('devOtpProof')) &&
-             (!affected.hasAny(['verifiedEmailAddress']) || optStr('verifiedEmailAddress', 255)) &&
              (!affected.hasAny(['tokens']) || ('tokens' in data && (
                ('tokens' in prev && prev.tokens is number && prev.tokens >= 0 &&
                  ((data.tokens is number && data.tokens >= 0 && data.tokens <= prev.tokens) ||
@@ -1059,59 +1044,11 @@ service cloud.firestore {
              ))) &&
              (!affected.hasAny(['uid']) || (!('uid' in prev) && data.uid == request.auth.uid)) &&
              (!affected.hasAny(['createdAt']) || (!('createdAt' in prev) && (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt)))) &&
-             (!affected.hasAny(['ipHash']) || (!('ipHash' in prev) && optStr('ipHash', 64))) &&
-             (!affected.hasAny(['registrationIP']) || (!('registrationIP' in prev) && optStr('registrationIP', 45))) &&
-             (!affected.hasAny(['ipKey']) || (!('ipKey' in prev) && optStr('ipKey', 64))) &&
-             (!affected.hasAny(['registrationTimestamp']) || (!('registrationTimestamp' in prev) && (!('registrationTimestamp' in data) || isValidTimestampOrNumber(data.registrationTimestamp) || optStr('registrationTimestamp', 64)))) &&
-             (!affected.hasAny(['name']) || optStr('name', 100)) &&
-             (!affected.hasAny(['username']) || optStr('username', 100)) &&
-             (!affected.hasAny(['searchUsername']) || optStr('searchUsername', 100)) &&
-             (!affected.hasAny(['displayName']) || optStr('displayName', 100)) &&
-             (!affected.hasAny(['bio']) || optStr('bio', 1000)) &&
-             (!affected.hasAny(['globalDropBio']) || optStr('globalDropBio', 1000)) &&
-             (!affected.hasAny(['location']) || optStr('location', 200)) &&
-             (!affected.hasAny(['globalDropLocation']) || optStr('globalDropLocation', 200)) &&
-             (!affected.hasAny(['email']) || optStr('email', 255)) &&
-             (!affected.hasAny(['authProvider']) || optStr('authProvider', 32)) &&
-             (!affected.hasAny(['privacyLastSeen']) || optStr('privacyLastSeen', 32)) &&
-             (!affected.hasAny(['isDeveloper']) || !('isDeveloper' in data) || data.isDeveloper == null || data.isDeveloper is bool) &&
-             (!affected.hasAny(['githubUsername']) || optStr('githubUsername', 64)) &&
-             (!affected.hasAny(['githubProfileUrl']) || isValidOptionalUrl('githubProfileUrl')) &&
-             (!affected.hasAny(['githubStats']) || !('githubStats' in data) || isValidGithubStats(data.githubStats)) &&
-             (!affected.hasAny(['cyberStreak']) || !('cyberStreak' in data) || data.cyberStreak == null || (data.cyberStreak is number && data.cyberStreak >= 0 && data.cyberStreak <= 100000)) &&
-             (!affected.hasAny(['longestStreak']) || !('longestStreak' in data) || data.longestStreak == null || (data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 100000)) &&
-             (!affected.hasAny(['lastStreakClaim']) || !('lastStreakClaim' in data) || isValidTimestampOrNumber(data.lastStreakClaim)) &&
-             (!affected.hasAny(['lastLogin']) || !('lastLogin' in data) || isValidTimestampOrNumber(data.lastLogin)) &&
-             (!affected.hasAny(['lastGrantClaimedAt']) || !('lastGrantClaimedAt' in data) || isValidTimestampOrNumber(data.lastGrantClaimedAt)) &&
-             (!affected.hasAny(['photoURL']) || isValidOptionalUrl('photoURL')) &&
-             (!affected.hasAny(['avatar']) || isValidOptionalUrl('avatar')) &&
-             (!affected.hasAny(['profilePic']) || isValidOptionalUrl('profilePic')) &&
-             (!affected.hasAny(['profilePicUrl']) || isValidOptionalUrl('profilePicUrl')) &&
-             (!affected.hasAny(['globalDropAvatar']) || isValidOptionalUrl('globalDropAvatar')) &&
-             (!affected.hasAny(['globalDropBanner']) || isValidOptionalUrl('globalDropBanner')) &&
-             (!affected.hasAny(['bannerUrl']) || isValidOptionalUrl('bannerUrl')) &&
-             (!affected.hasAny(['website']) || !('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*')))) &&
-             (!affected.hasAny(['globalDropLinks']) || isValidOptionalList('globalDropLinks', 5)) &&
-             (!affected.hasAny(['globalDropBannerPos']) || !('globalDropBannerPos' in data) || data.globalDropBannerPos == null || (data.globalDropBannerPos is number && data.globalDropBannerPos >= 0 && data.globalDropBannerPos <= 100)) &&
-             (!affected.hasAny(['updatedAt']) || !('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt)) &&
-             (!affected.hasAny(['updatedAtMs']) || !('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
-             (!affected.hasAny(['blockedUsers']) || isValidOptionalList('blockedUsers', 500)) &&
-             (!affected.hasAny(['mutedUsers']) || isValidOptionalList('mutedUsers', 500)) &&
-             (!affected.hasAny(['mutedChats']) || isValidOptionalList('mutedChats', 1000)) &&
-             (!affected.hasAny(['favorites']) || isValidOptionalList('favorites', 1000)) &&
-             (!affected.hasAny(['archivedChats']) || isValidOptionalList('archivedChats', 500)) &&
-             (!affected.hasAny(['approvedChatUsers']) || isValidOptionalList('approvedChatUsers', 1000)) &&
-             (!affected.hasAny(['followers']) || isValidOptionalList('followers', 10000)) &&
-             (!affected.hasAny(['following']) || isValidOptionalList('following', 10000)) &&
-             (!affected.hasAny(['contacts']) || isValidOptionalList('contacts', 5000)) &&
-             (!affected.hasAny(['ipAddress']) || optStr('ipAddress', 45)) &&
-             (!affected.hasAny(['lastIp']) || optStr('lastIp', 45)) &&
-             (!affected.hasAny(['ipAddresses']) || isValidIpList('ipAddresses', 4)) &&
-             (!affected.hasAny(['knownIps']) || isValidIpList('knownIps', 4)) &&
-             (!affected.hasAny(['recentIps']) || isValidIpList('recentIps', 4)) &&
-             (!affected.hasAny(['clientIps']) || isValidIpList('clientIps', 4)) &&
-             (!affected.hasAny(['detectedIps']) || isValidIpList('detectedIps', 4)) &&
-             (!affected.hasAny(['verifiedIps']) || isValidIpList('verifiedIps', 4));
+             (!affected.hasAny(['ipHash']) || (!('ipHash' in prev) && oS(data, 'ipHash', 64))) &&
+             (!affected.hasAny(['registrationIP']) || (!('registrationIP' in prev) && oS(data, 'registrationIP', 45))) &&
+             (!affected.hasAny(['ipKey']) || (!('ipKey' in prev) && oS(data, 'ipKey', 64))) &&
+             (!affected.hasAny(['registrationTimestamp']) || (!('registrationTimestamp' in prev) && (!('registrationTimestamp' in data) || isValidTimestampOrNumber(data.registrationTimestamp) || oS(data, 'registrationTimestamp', 64)))) &&
+             (!affected.hasAny(['website']) || !('website' in data) || data.website == null || (data.website is string && data.website.size() <= 300 && (data.website == '' || data.website.matches('^https?://.*'))));
     }
 
     function isValidLinkedDevice(data) {
@@ -1292,17 +1229,13 @@ service cloud.firestore {
       let uid = request.auth.uid;
       let prevR = resource.data.get('reactions', null);
       let nextR = request.resource.data.get('reactions', null);
+      let appendOk = (prevR == null && nextR.size() == 1) ||
+                     (prevR is list && nextR.size() == prevR.size() + 1 && (prevR.size() == 0 || nextR[0:prevR.size()] == prevR));
       return nextR is list &&
              nextR.size() <= 100 &&
              (
-               (prevR == null && (nextR.size() == 0 || (nextR.size() == 1 && isValidStatusReactionMapItem(nextR[0], true)))) ||
-               (prevR is list && (
-                 (nextR.size() == prevR.size() + 1 &&
-                  (prevR.size() == 0 || nextR[0:prevR.size()] == prevR) &&
-                  isValidStatusReactionMapItem(nextR[prevR.size()], true)) ||
-                 (prevR.size() == 1 && nextR.size() == 0 && prevR[0] is map &&
-                  (prevR[0].get('uid', null) == uid || prevR[0].get('userId', null) == uid))
-               ))
+               (nextR.size() == 0 && (prevR == null || (prevR is list && prevR.size() == 1 && prevR[0] is map && (prevR[0].get('uid', null) == uid || prevR[0].get('userId', null) == uid)))) ||
+               (appendOk && isValidStatusReactionMapItem(nextR[nextR.size() - 1], true))
              );
     }
 
@@ -2691,17 +2624,16 @@ service cloud.firestore {
         return isSecondarySessionAuth() && data != null && data.get('userId', '') == request.auth.uid;
       }
 
-      allow read: if isSuperAdmin() || isSecondarySessionAuth();
+      allow read: if isSecondarySessionAuth();
 
-      allow create: if isSuperAdmin() || (
+      allow create: if
         isSecondarySessionAuth() &&
         request.resource.data.get('vibeReplies', null) in [null, []] &&
         (request.resource.data.get('statusId', null) == null || (request.resource.data.statusId is string && request.resource.data.statusId == statusId)) &&
         (request.resource.data.get('id', null) == null || (request.resource.data.id is string && request.resource.data.id == statusId)) &&
-        isValidStatusMood(request.resource.data)
-      );
+        isValidStatusMood(request.resource.data);
 
-      allow update: if isSuperAdmin() || (isSecondarySessionAuth() && resource != null && (
+      allow update: if isSecondarySessionAuth() && resource != null && (
         (
           isMoodOwner(resource.data) &&
           areImmutableFieldsUnchanged(['userId', 'statusId', 'id', 'createdAt', 'createdAtMs', 'vibeReplies']) &&
@@ -2712,9 +2644,9 @@ service cloud.firestore {
           oTs(request.resource.data, 'updatedAt') &&
           isValidStatusMoodVibeReplyUpdate()
         )
-      ));
+      );
 
-      allow delete: if isSuperAdmin() || (resource != null && isMoodOwner(resource.data));
+      allow delete: if resource != null && isMoodOwner(resource.data);
     }
 
     match /group_vibes/{chatId} {
@@ -2819,7 +2751,7 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isSuperAdmin();
+      allow delete: if false;
     }
 
     // ===============================================================
@@ -2905,9 +2837,9 @@ service cloud.firestore {
 
       allow read: if true;
 
-      allow create: if isSuperAdmin() || (isSecondarySessionAuth() && isValidGlobalDropCreate(request.resource.data));
+      allow create: if isSecondarySessionAuth() && isValidGlobalDropCreate(request.resource.data);
 
-      allow update: if isSuperAdmin() || (isAuthenticated() && resource != null && (
+      allow update: if isAuthenticated() && resource != null && (
         (
           isGlobalDropOwner(resource.data) &&
           areImmutableFieldsUnchanged([
@@ -2927,9 +2859,9 @@ service cloud.firestore {
           oN0(request.resource.data, 'viewsCount')
         ) ||
         isValidGlobalDropEngagementUpdate()
-      ));
+      );
 
-      allow delete: if isSuperAdmin() || (resource != null && isGlobalDropOwner(resource.data));
+      allow delete: if resource != null && isGlobalDropOwner(resource.data);
 
       function isValidDropMediaItemMap(item) {
         return item is map &&
@@ -2949,14 +2881,24 @@ service cloud.firestore {
         return (item is string && item.size() <= 1500000) || isValidDropMediaItemMap(item);
       }
 
+      function isValidDropMediaItemSlim(item) {
+        return (item is string && item.size() <= 1500000) || (
+          item is map &&
+          item.size() <= 8 &&
+          item.keys().hasOnly(['url', 'downloadUrl', 'type', 'name', 'alt', 'width', 'height', 'duration']) &&
+          oUrl(item, 'url', 1500000) &&
+          oUrl(item, 'downloadUrl', 1500000)
+        );
+      }
+
       function isValidDropReplyMediaItems(mi) {
         return mi == null || (
           mi is list &&
           mi.size() <= 4 &&
           (mi.size() < 1 || isValidDropMediaItem(mi[0])) &&
-          (mi.size() < 2 || isValidDropMediaItem(mi[1])) &&
-          (mi.size() < 3 || isValidDropMediaItem(mi[2])) &&
-          (mi.size() < 4 || isValidDropMediaItem(mi[3]))
+          (mi.size() < 2 || isValidDropMediaItemSlim(mi[1])) &&
+          (mi.size() < 3 || isValidDropMediaItemSlim(mi[2])) &&
+          (mi.size() < 4 || isValidDropMediaItemSlim(mi[3]))
         );
       }
 
@@ -3065,13 +3007,12 @@ service cloud.firestore {
                ));
       }
 
-      function canCreateDropReply(maxLen) {
+      function canWriteDropReply(maxLen) {
         let d = request.resource.data;
         let uid = request.auth.uid;
         let a = d.get('authorId', null);
         let u = d.get('userId', null);
-        return isSuperAdmin() || (
-          isAuthenticated() &&
+        let isCreateOk = resource == null &&
           exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
           (a == uid || u == uid) && (a == null || a == uid) && (u == null || u == uid) &&
           oTs(d, 'createdAt') && oN0(d, 'createdAtMs') &&
@@ -3080,54 +3021,38 @@ service cloud.firestore {
           d.get('signals', null) in [null, [], 0] &&
           d.get('likesCount', null) in [null, 0] &&
           d.get('signalsCount', null) in [null, 0] &&
-          d.get('repliesCount', null) in [null, 0] &&
-          isValidDropReplyBody(maxLen)
+          d.get('repliesCount', null) in [null, 0];
+        let isOwnerUpdateOk = resource != null &&
+          isGlobalDropOwner(resource.data) &&
+          resource.data.get('deleted', false) == false &&
+          areImmutableFieldsUnchanged([
+            'authorId', 'userId', 'parentId', 'rootId', 'parentAuthorHandle', 'depth',
+            'createdAt', 'createdAtMs', 'likes', 'likedBy', 'likesCount', 'signals', 'signalsCount', 'repliesCount',
+            'deleted', 'deletedAtMs'
+          ]);
+        return isAuthenticated() && (
+          ((isCreateOk || isOwnerUpdateOk) && isValidDropReplyBody(maxLen)) ||
+          (resource != null && (isValidDropReplySoftDelete() || isValidDropReplyEngagementUpdate()))
         );
       }
 
-      function canUpdateDropReply(maxLen) {
-        return isSuperAdmin() || (isAuthenticated() && resource != null && (
-          (
-            isGlobalDropOwner(resource.data) &&
-            resource.data.get('deleted', false) == false &&
-            areImmutableFieldsUnchanged([
-              'authorId', 'userId', 'parentId', 'rootId', 'parentAuthorHandle', 'depth',
-              'createdAt', 'createdAtMs', 'likes', 'likedBy', 'likesCount', 'signals', 'signalsCount', 'repliesCount',
-              'deleted', 'deletedAtMs'
-            ]) &&
-            isValidDropReplyBody(maxLen)
-          ) ||
-          isValidDropReplySoftDelete() ||
-          isValidDropReplyEngagementUpdate()
-        ));
-      }
-
-      match /comments/{replyId} {
-        allow read: if true;
-        allow create: if canCreateDropReply(2000);
-        allow update: if canUpdateDropReply(2000);
-        allow delete: if isSuperAdmin() || (resource != null && isGlobalDropOwner(resource.data));
-      }
-
-      match /replies/{replyId} {
-        allow read: if true;
-        allow create: if canCreateDropReply(5000);
-        allow update: if canUpdateDropReply(5000);
-        allow delete: if isSuperAdmin() || (resource != null && isGlobalDropOwner(resource.data));
+      match /{replyColl}/{replyId} {
+        allow read: if replyColl in ['comments', 'replies'];
+        allow create, update: if replyColl in ['comments', 'replies'] && canWriteDropReply(replyColl == 'comments' ? 2000 : 5000);
+        allow delete: if replyColl in ['comments', 'replies'] && resource != null && isGlobalDropOwner(resource.data);
       }
 
       match /reactions/{reactionId} {
         allow read: if true;
-        allow create: if isSuperAdmin() || (
+        allow create: if
           isAuthenticated() &&
           exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
           request.resource.data.keys().hasOnly(['userId', 'reaction', 'emoji', 'type', 'createdAt', 'updatedAt']) &&
           request.resource.data.get('userId', request.auth.uid) == request.auth.uid &&
           (reactionId == request.auth.uid || (reactionId.size() > request.auth.uid.size() && reactionId[0:request.auth.uid.size() + 1] == request.auth.uid + '_')) &&
           oS(request.resource.data, 'reaction', 50) && oS(request.resource.data, 'emoji', 32) && oS(request.resource.data, 'type', 50) &&
-          oTs(request.resource.data, 'createdAt') && oTs(request.resource.data, 'updatedAt')
-        );
-        allow update: if isSuperAdmin() || (
+          oTs(request.resource.data, 'createdAt') && oTs(request.resource.data, 'updatedAt');
+        allow update: if
           isAuthenticated() &&
           resource != null &&
           (reactionId == request.auth.uid || (reactionId.size() > request.auth.uid.size() && reactionId[0:request.auth.uid.size() + 1] == request.auth.uid + '_') || resource.data.get('userId', '') == request.auth.uid) &&
@@ -3136,45 +3061,41 @@ service cloud.firestore {
           request.resource.data.keys().hasOnly(['userId', 'reaction', 'emoji', 'type', 'createdAt', 'updatedAt']) &&
           request.resource.data.get('userId', request.auth.uid) == request.auth.uid &&
           oS(request.resource.data, 'reaction', 50) && oS(request.resource.data, 'emoji', 32) && oS(request.resource.data, 'type', 50) &&
-          oTs(request.resource.data, 'updatedAt')
-        );
-        allow delete: if isSuperAdmin() || (
+          oTs(request.resource.data, 'updatedAt');
+        allow delete: if
           isAuthenticated() &&
           resource != null &&
           (reactionId == request.auth.uid || (reactionId.size() > request.auth.uid.size() && reactionId[0:request.auth.uid.size() + 1] == request.auth.uid + '_') || resource.data.get('userId', '') == request.auth.uid) &&
-          resource.data.get('userId', request.auth.uid) == request.auth.uid
-        );
+          resource.data.get('userId', request.auth.uid) == request.auth.uid;
       }
 
       match /likes/{likeId} {
         allow read: if true;
-        allow create: if isSuperAdmin() || (
+        allow create: if
           isAuthenticated() &&
           exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
           likeId == request.auth.uid &&
           request.resource.data.get('userId', request.auth.uid) == request.auth.uid &&
           request.resource.data.keys().hasOnly(['userId', 'createdAt', 'timestamp']) &&
-          oTs(request.resource.data, 'createdAt') && oTs(request.resource.data, 'timestamp')
-        );
-        allow delete: if isSuperAdmin() || (isAuthenticated() && resource != null && (likeId == request.auth.uid || resource.data.get('userId', '') == request.auth.uid));
+          oTs(request.resource.data, 'createdAt') && oTs(request.resource.data, 'timestamp');
+        allow delete: if isAuthenticated() && resource != null && (likeId == request.auth.uid || resource.data.get('userId', '') == request.auth.uid);
       }
 
       match /reposts/{repostId} {
         allow read: if true;
-        allow create: if isSuperAdmin() || (
+        allow create: if
           isAuthenticated() &&
           exists(/databases/$(database)/documents/global_drops/$(dropId)) &&
           repostId == request.auth.uid &&
           request.resource.data.get('userId', request.auth.uid) == request.auth.uid &&
           request.resource.data.get('authorId', request.auth.uid) == request.auth.uid &&
           request.resource.data.keys().hasOnly(['userId', 'authorId', 'createdAt', 'createdAtMs', 'timestamp']) &&
-          oTs(request.resource.data, 'createdAt') && oN0(request.resource.data, 'createdAtMs') && oTs(request.resource.data, 'timestamp')
-        );
-        allow delete: if isSuperAdmin() || (isAuthenticated() && resource != null && (
+          oTs(request.resource.data, 'createdAt') && oN0(request.resource.data, 'createdAtMs') && oTs(request.resource.data, 'timestamp');
+        allow delete: if isAuthenticated() && resource != null && (
           repostId == request.auth.uid ||
           resource.data.get('userId', '') == request.auth.uid ||
           resource.data.get('authorId', '') == request.auth.uid
-        ));
+        );
       }
     }
 
@@ -3182,39 +3103,49 @@ service cloud.firestore {
     // 22c. USERS & STATUSES (Fallback / Secondary Profile & Status Support)
     // ===============================================================
     match /users/{uid} {
-      allow get: if isAuthenticated() || isSuperAdmin();
-      allow list: if (
+      allow get: if isAuthenticated();
+      allow list: if
         isAuthenticated() &&
         request.query.limit is int &&
         request.query.limit > 0 &&
         request.query.limit <= 300 &&
-        (request.query.offset == null || request.query.offset == 0)
-      ) || isSuperAdmin();
-      allow create: if isOwner(uid) &&
-                       isValidUserCreate(request.resource.data) &&
-                       (
-                         !('ipHash' in request.resource.data) ||
-                         request.resource.data.ipHash == null ||
-                         (
-                           isHex64(request.resource.data.ipHash) &&
-                           isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash)
-                         )
-                       );
-      allow update: if (isOwner(uid) && isValidUserUpdate(request.resource.data, resource.data)) ||
-                       (
-                         isAuthenticated() &&
-                         request.auth.uid != uid &&
-                         (
-                           (
-                             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followers']) &&
-                             isSelfListToggle(resource.data, request.resource.data, 'followers', 10000)
-                           ) ||
-                           (
-                             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvedChatUsers']) &&
-                             isSelfListToggle(resource.data, request.resource.data, 'approvedChatUsers', 1000)
-                           )
-                         )
-                       );
+        (request.query.offset == null || request.query.offset == 0);
+      allow create, update: if (
+        isOwner(uid) &&
+        isValidUserCommon(request.resource.data) &&
+        (
+          (
+            resource == null &&
+            isValidUserCreateMeta(request.resource.data) &&
+            (
+              !('ipHash' in request.resource.data) ||
+              request.resource.data.ipHash == null ||
+              (
+                isHex64(request.resource.data.ipHash) &&
+                isValidSignupIpQuotaForUserCreate(request.resource.data.ipHash)
+              )
+            )
+          ) ||
+          (
+            resource != null &&
+            isValidUserUpdateMeta(request.resource.data, resource.data)
+          )
+        )
+      ) || (
+        resource != null &&
+        isAuthenticated() &&
+        request.auth.uid != uid &&
+        (
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followers']) &&
+            isSelfListToggle(resource.data, request.resource.data, 'followers', 10000)
+          ) ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvedChatUsers']) &&
+            isSelfListToggle(resource.data, request.resource.data, 'approvedChatUsers', 1000)
+          )
+        )
+      );
 
       match /{devColl}/{deviceId} {
         allow read, delete: if devColl in ['linkedDevices', 'devices'] && isOwner(uid);
@@ -3252,116 +3183,45 @@ service cloud.firestore {
       }
     }
 
-    function canCreateStatusDoc() {
-      return isSuperAdmin() || (isAuthenticated() && isValidStatusCreate(request.resource.data));
+    function canWriteStatusView(viewId) {
+      return (resource == null || (isStatusViewOwner(viewId) && areImmutableFieldsUnchanged(['uid', 'viewerId', 'userId', 'createdAt']))) &&
+             isValidStatusViewWrite(viewId);
     }
 
-    function canUpdateStatusDoc() {
-      return isSuperAdmin() || (resource != null && isValidStatusUpdate());
+    function canWriteStatusReaction(reactionId) {
+      return (resource == null || (isStatusReactionOwner(reactionId) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']))) &&
+             isValidStatusReactionWrite(reactionId);
     }
 
-    function canDeleteStatusEntry() {
-      return isSuperAdmin() || (resource != null && canDeleteStatusDoc());
-    }
-
-    function canCreateStatusView(viewId) {
-      return isSuperAdmin() || isValidStatusViewWrite(viewId);
-    }
-
-    function canUpdateStatusView(viewId) {
-      return isSuperAdmin() || (resource != null && isStatusViewOwner(viewId) && areImmutableFieldsUnchanged(['uid', 'viewerId', 'userId', 'createdAt']) && isValidStatusViewWrite(viewId));
-    }
-
-    function canDeleteStatusView(viewId) {
-      return isSuperAdmin() || (isAuthenticated() && resource != null && isStatusViewOwner(viewId));
-    }
-
-    function canCreateStatusReaction(reactionId) {
-      return isSuperAdmin() || isValidStatusReactionWrite(reactionId);
-    }
-
-    function canUpdateStatusReaction(reactionId) {
-      return isSuperAdmin() || (resource != null && isStatusReactionOwner(reactionId) && areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']) && isValidStatusReactionWrite(reactionId));
-    }
-
-    function canDeleteStatusReaction(reactionId) {
-      return isSuperAdmin() || (isAuthenticated() && resource != null && isStatusReactionOwner(reactionId));
-    }
-
-    match /statuses/{statusId} {
-      allow read: if isSuperAdmin() || isAuthenticated();
-      allow create: if canCreateStatusDoc();
-      allow update: if canUpdateStatusDoc();
-      allow delete: if canDeleteStatusEntry();
+    match /{statusColl}/{statusId} {
+      allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
+      allow create: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && isValidStatusCreate(request.resource.data);
+      allow update: if statusColl in ['statuses', 'status', 'status_updates'] && resource != null && isValidStatusUpdate();
+      allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && resource != null && canDeleteStatusDoc();
 
       match /views/{viewId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if canCreateStatusView(viewId);
-        allow update: if canUpdateStatusView(viewId);
-        allow delete: if canDeleteStatusView(viewId);
+        allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
+        allow create, update: if statusColl in ['statuses', 'status', 'status_updates'] && canWriteStatusView(viewId);
+        allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && resource != null && isStatusViewOwner(viewId);
       }
 
       match /reactions/{reactionId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if canCreateStatusReaction(reactionId);
-        allow update: if canUpdateStatusReaction(reactionId);
-        allow delete: if canDeleteStatusReaction(reactionId);
-      }
-    }
-
-    match /status/{statusId} {
-      allow read: if isSuperAdmin() || isAuthenticated();
-      allow create: if canCreateStatusDoc();
-      allow update: if canUpdateStatusDoc();
-      allow delete: if canDeleteStatusEntry();
-
-      match /views/{viewId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if canCreateStatusView(viewId);
-        allow update: if canUpdateStatusView(viewId);
-        allow delete: if canDeleteStatusView(viewId);
-      }
-
-      match /reactions/{reactionId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if canCreateStatusReaction(reactionId);
-        allow update: if canUpdateStatusReaction(reactionId);
-        allow delete: if canDeleteStatusReaction(reactionId);
-      }
-    }
-
-    match /status_updates/{statusId} {
-      allow read: if isSuperAdmin() || isAuthenticated();
-      allow create: if canCreateStatusDoc();
-      allow update: if canUpdateStatusDoc();
-      allow delete: if canDeleteStatusEntry();
-
-      match /views/{viewId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if canCreateStatusView(viewId);
-        allow update: if canUpdateStatusView(viewId);
-        allow delete: if canDeleteStatusView(viewId);
-      }
-
-      match /reactions/{reactionId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if canCreateStatusReaction(reactionId);
-        allow update: if canUpdateStatusReaction(reactionId);
-        allow delete: if canDeleteStatusReaction(reactionId);
+        allow read: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated();
+        allow create, update: if statusColl in ['statuses', 'status', 'status_updates'] && canWriteStatusReaction(reactionId);
+        allow delete: if statusColl in ['statuses', 'status', 'status_updates'] && isAuthenticated() && resource != null && isStatusReactionOwner(reactionId);
       }
     }
 
     match /advertisements/{adId} {
       allow read: if true;
 
-      allow create: if isSuperAdmin() || (
+      allow create: if
         isAuthenticated() &&
         isValidAdvertisement(request.resource.data) &&
         request.resource.data.get('views', null) in [null, 0, 1] &&
-        request.resource.data.get('status', 'active') in [null, 'active', 'pending', 'draft']
-      );
+        request.resource.data.get('status', 'active') in [null, 'active', 'pending', 'draft'];
 
-      allow update: if isSuperAdmin() || (isAuthenticated() && resource != null && (
+      allow update: if isAuthenticated() && resource != null && (
         (
           resource.data.get('sellerUID', '') == request.auth.uid &&
           areImmutableFieldsUnchanged(['sellerUID', 'createdAt']) &&
@@ -3371,9 +3231,9 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']) &&
           isStatusCounterPlusOne('views', request.resource.data.diff(resource.data).affectedKeys())
         )
-      ));
+      );
 
-      allow delete: if isSuperAdmin() || (isAuthenticated() && resource != null && resource.data.get('sellerUID', '') == request.auth.uid);
+      allow delete: if isAuthenticated() && resource != null && resource.data.get('sellerUID', '') == request.auth.uid;
     }
 
     match /reels/{reelId} {
@@ -3419,9 +3279,9 @@ service cloud.firestore {
                isValidStatusPollVoteUpdate('poll', affected);
       }
 
-      allow get, list: if isSuperAdmin() || (resource != null && (resource.data.get('access', 'public') == 'public' || (isAuthenticated() && resource.data.get('authorId', '') == request.auth.uid)));
+      allow get, list: if resource != null && (resource.data.get('access', 'public') == 'public' || (isAuthenticated() && resource.data.get('authorId', '') == request.auth.uid));
 
-      allow create: if isSuperAdmin() || (
+      allow create: if
         isAuthenticated() &&
         isValidReelDoc(request.resource.data) &&
         request.resource.data.get('likes', null) in [null, []] &&
@@ -3429,23 +3289,22 @@ service cloud.firestore {
         request.resource.data.get('commentsCount', null) in [null, 0] &&
         request.resource.data.get('sharesCount', null) in [null, 0] &&
         request.resource.data.get('views', null) in [null, 0, 1] &&
-        request.resource.data.get('viewsCount', null) in [null, 0, 1]
-      );
+        request.resource.data.get('viewsCount', null) in [null, 0, 1];
 
-      allow update: if isSuperAdmin() || (isAuthenticated() && resource != null && (
+      allow update: if isAuthenticated() && resource != null && (
         (
           isReelOwner() &&
           areImmutableFieldsUnchanged(['authorId', 'createdAt', 'likes', 'likesCount', 'commentsCount', 'sharesCount', 'views', 'viewsCount']) &&
           isValidReelDoc(request.resource.data)
         ) ||
         isValidReelEngagementUpdate()
-      ));
+      );
 
-      allow delete: if isSuperAdmin() || isReelOwner();
+      allow delete: if isReelOwner();
 
       match /comments/{commentId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if isSuperAdmin() || (
+        allow read: if isAuthenticated();
+        allow create: if
           isAuthenticated() &&
           request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorPic', 'text', 'createdAt', 'updatedAt']) &&
           request.resource.data.get('authorId', '') == request.auth.uid &&
@@ -3453,9 +3312,8 @@ service cloud.firestore {
           oS(request.resource.data, 'authorName', 100) &&
           isFastUrl(request.resource.data.get('authorPic', null), 300000) &&
           oTs(request.resource.data, 'createdAt') &&
-          oTs(request.resource.data, 'updatedAt')
-        );
-        allow update: if isSuperAdmin() || (
+          oTs(request.resource.data, 'updatedAt');
+        allow update: if
           isAuthenticated() &&
           resource != null &&
           resource.data.get('authorId', '') == request.auth.uid &&
@@ -3464,14 +3322,13 @@ service cloud.firestore {
           rS(request.resource.data, 'text', 2000) &&
           oS(request.resource.data, 'authorName', 100) &&
           isFastUrl(request.resource.data.get('authorPic', null), 300000) &&
-          oTs(request.resource.data, 'updatedAt')
-        );
-        allow delete: if isSuperAdmin() || (isAuthenticated() && resource != null && resource.data.get('authorId', '') == request.auth.uid);
+          oTs(request.resource.data, 'updatedAt');
+        allow delete: if isAuthenticated() && resource != null && resource.data.get('authorId', '') == request.auth.uid;
       }
 
       match /likes/{likeId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if isSuperAdmin() || (
+        allow read: if isAuthenticated();
+        allow create: if
           isAuthenticated() &&
           likeId == request.auth.uid &&
           request.resource.data.keys().hasOnly(['userId', 'uid', 'createdAt', 'updatedAt', 'timestamp']) &&
@@ -3479,9 +3336,8 @@ service cloud.firestore {
           request.resource.data.get('uid', request.auth.uid) == request.auth.uid &&
           oTs(request.resource.data, 'createdAt') &&
           oTs(request.resource.data, 'updatedAt') &&
-          oTs(request.resource.data, 'timestamp')
-        );
-        allow update: if isSuperAdmin() || (
+          oTs(request.resource.data, 'timestamp');
+        allow update: if
           isAuthenticated() &&
           resource != null &&
           likeId == request.auth.uid &&
@@ -3490,23 +3346,20 @@ service cloud.firestore {
           request.resource.data.get('uid', request.auth.uid) == request.auth.uid &&
           areImmutableFieldsUnchanged(['userId', 'uid', 'createdAt']) &&
           oTs(request.resource.data, 'updatedAt') &&
-          oTs(request.resource.data, 'timestamp')
-        );
-        allow delete: if isSuperAdmin() || (
+          oTs(request.resource.data, 'timestamp');
+        allow delete: if
           isAuthenticated() &&
           resource != null &&
-          (likeId == request.auth.uid || resource.data.get('userId', '') == request.auth.uid)
-        );
+          (likeId == request.auth.uid || resource.data.get('userId', '') == request.auth.uid);
       }
 
       match /prediction_bets/{betId} {
-        allow read: if isSuperAdmin() || isAuthenticated();
-        allow create: if isSuperAdmin() || (
+        allow read: if isAuthenticated();
+        allow create: if
           isAuthenticated() &&
           request.resource.data.get('userId', '') == request.auth.uid &&
-          request.resource.data.keys().hasOnly(['userId', 'uid', 'choice', 'option', 'amount', 'createdAt', 'updatedAt'])
-        );
-        allow update, delete: if isSuperAdmin() || (isAuthenticated() && resource != null && resource.data.get('userId', '') == request.auth.uid);
+          request.resource.data.keys().hasOnly(['userId', 'uid', 'choice', 'option', 'amount', 'createdAt', 'updatedAt']);
+        allow update, delete: if isAuthenticated() && resource != null && resource.data.get('userId', '') == request.auth.uid;
       }
     }
 
