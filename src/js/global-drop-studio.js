@@ -205,13 +205,56 @@ export function extractDropMediaEntries(drop) {
     const meta = row.meta || mediaItems.find((m) => m && m.url === row.url) || null;
     const isVideo = isVideoMediaUrl(row.url, meta, drop, totalCount);
     const playableUrl = isVideo ? normalizePlayableVideoUrl(row.url) : row.url;
+    const width = Number.isFinite(Number(meta?.width)) && Number(meta.width) > 0 ? Math.round(Number(meta.width)) : null;
+    const height = Number.isFinite(Number(meta?.height)) && Number(meta.height) > 0 ? Math.round(Number(meta.height)) : null;
+    const duration = Number.isFinite(Number(meta?.duration)) && Number(meta.duration) > 0 ? Math.round(Number(meta.duration)) : null;
     return {
       rawUrl: row.url,
       url: playableUrl,
       type: isVideo ? 'video' : 'image',
       alt: String(meta?.alt || meta?.altText || '').trim().slice(0, 400),
-      name: String(meta?.name || '').trim()
+      name: String(meta?.name || '').trim(),
+      width,
+      height,
+      duration
     };
+  });
+}
+
+export function measureImageDimensions(file) {
+  return new Promise((resolve) => {
+    if (!file || typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      resolve({ width: 0, height: 0 });
+      return;
+    }
+    let settled = false;
+    let objUrl = '';
+    const finish = (dims) => {
+      if (settled) return;
+      settled = true;
+      try { if (objUrl) URL.revokeObjectURL(objUrl); } catch (_) {}
+      resolve(dims);
+    };
+    const timer = setTimeout(() => finish({ width: 0, height: 0 }), 3500);
+    try {
+      objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        clearTimeout(timer);
+        finish({
+          width: Number(img.naturalWidth || img.width) || 0,
+          height: Number(img.naturalHeight || img.height) || 0
+        });
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        finish({ width: 0, height: 0 });
+      };
+      img.src = objUrl;
+    } catch (_) {
+      clearTimeout(timer);
+      finish({ width: 0, height: 0 });
+    }
   });
 }
 

@@ -18270,6 +18270,24 @@ function handleWhatsAppBackAction() {
       return true;
     }
   }
+  const gdThreadEl = document.getElementById('globalDropRepliesDrawer');
+  if (_isBackTargetVisuallyOpen(gdThreadEl, { activeClasses: ['open', 'active', 'is-open'] })) {
+    window._nexIgnoreNextThreadPopstate = (window._nexIgnoreNextThreadPopstate || 0) + 1;
+    if (typeof window.globalDropEngine?.popThreadLayer === 'function') {
+      window.globalDropEngine.popThreadLayer();
+    } else {
+      gdThreadEl.style.display = 'none';
+    }
+    pushNavHistoryTrap();
+    return true;
+  }
+  const gdProfileEl = document.getElementById('globalDropUserProfileModal');
+  if (_isBackTargetVisuallyOpen(gdProfileEl, { activeClasses: ['open', 'active', 'is-open'] })) {
+    gdProfileEl.style.display = 'none';
+    if (window.globalDropEngine) window.globalDropEngine.currentProfileUid = null;
+    pushNavHistoryTrap();
+    return true;
+  }
   // Check any other visibly open generic modal / dialog
   const genericModals = document.querySelectorAll('.cyber-modal-backdrop, .modal.open, .search-overlay, [role="dialog"][aria-modal="true"]');
   for (const gm of genericModals) {

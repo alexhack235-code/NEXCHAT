@@ -2294,27 +2294,30 @@ service cloud.firestore {
         let nextP = request.resource.data.get('poll', null);
         let prevP = resource.data.get('poll', null);
         let uid = request.auth.uid;
+        let voterKey = uid.replace('[./\\[\\]*~]', '_');
         return !affected.hasAny(['poll']) || (
           'poll' in request.resource.data &&
           isValidStatusPoll(nextP) &&
           'poll' in resource.data && prevP is map &&
           prevP.get('status', '') != 'closed' &&
-          (!('status' in prevP) || nextP.get('status', null) == prevP.status) &&
-          (!('pollId' in prevP) || nextP.get('pollId', null) == prevP.pollId) &&
-          (!('question' in prevP) || nextP.get('question', null) == prevP.question) &&
-          (!('title' in prevP) || nextP.get('title', null) == prevP.title) &&
+          (prevP.get('status', null) == null || nextP.get('status', null) == prevP.status) &&
+          (prevP.get('pollId', null) == null || nextP.get('pollId', null) == prevP.pollId) &&
+          (prevP.get('question', null) == null || nextP.get('question', null) == prevP.question) &&
+          (prevP.get('title', null) == null || nextP.get('title', null) == prevP.title) &&
           (!('options' in prevP) || nextP.get('options', null) == prevP.options) &&
           'options' in nextP && nextP.options is list &&
+          (!('votes' in nextP) || (nextP.votes is list && nextP.votes.size() <= 20)) &&
+          (!('counts' in nextP) || (nextP.counts is list && nextP.counts.size() <= 20)) &&
           'voters' in nextP && nextP.voters is map &&
           nextP.voters.size() <= 10000 &&
-          uid in nextP.voters &&
-          nextP.voters[uid] is int &&
-          nextP.voters[uid] >= 0 &&
-          nextP.voters[uid] < nextP.options.size() &&
+          voterKey in nextP.voters &&
+          nextP.voters[voterKey] is int &&
+          nextP.voters[voterKey] >= 0 &&
+          nextP.voters[voterKey] < nextP.options.size() &&
           (
             (
               prevP.get('voters', null) == null &&
-              nextP.voters.keys().hasOnly([uid]) &&
+              nextP.voters.keys().hasOnly([voterKey]) &&
               (nextP.get('totalVotes', null) == null || (
                 nextP.totalVotes is number && nextP.totalVotes >= 0 &&
                 (prevP.get('totalVotes', null) == null || nextP.totalVotes == prevP.totalVotes + 1)
@@ -2322,13 +2325,13 @@ service cloud.firestore {
             ) ||
             (
               prevP.get('voters', null) is map &&
-              nextP.voters.diff(prevP.voters).affectedKeys().hasOnly([uid]) &&
+              nextP.voters.diff(prevP.voters).affectedKeys().hasOnly([voterKey]) &&
               (
                 nextP.get('totalVotes', null) == null || (
                   nextP.totalVotes is number && nextP.totalVotes >= 0 && (
                     prevP.get('totalVotes', null) == null ||
-                    (!(uid in prevP.voters) && nextP.totalVotes == prevP.totalVotes + 1) ||
-                    (uid in prevP.voters && nextP.totalVotes == prevP.totalVotes)
+                    (!(voterKey in prevP.voters) && nextP.totalVotes == prevP.totalVotes + 1) ||
+                    (voterKey in prevP.voters && nextP.totalVotes == prevP.totalVotes)
                   )
                 )
               )
@@ -2379,29 +2382,130 @@ service cloud.firestore {
         isValidGlobalDropEngagementUpdate()
       ));
       allow delete: if isSuperAdmin() || (resource != null && isGlobalDropOwner(resource.data));
+      function isValidDropMediaItemMap(item) {
+        return item is map &&
+               item.size() <= 8 &&
+               item.keys().hasOnly(['url', 'downloadUrl', 'type', 'name', 'alt', 'width', 'height', 'duration']) &&
+               oUrl(item, 'url', 1500000) &&
+               oUrl(item, 'downloadUrl', 1500000) &&
+               oS(item, 'type', 32) &&
+               oS(item, 'name', 255) &&
+               oS(item, 'alt', 500) &&
+               oN0(item, 'width') &&
+               oN0(item, 'height') &&
+               oN0(item, 'duration');
+      }
+      function isValidDropMediaItem(item) {
+        return (item is string && item.size() <= 1500000) || isValidDropMediaItemMap(item);
+      }
+      function isValidDropReplyMediaItems(mi) {
+        return mi == null || (
+          mi is list &&
+          mi.size() <= 4 &&
+          (mi.size() < 1 || isValidDropMediaItem(mi[0])) &&
+          (mi.size() < 2 || isValidDropMediaItem(mi[1])) &&
+          (mi.size() < 3 || isValidDropMediaItem(mi[2])) &&
+          (mi.size() < 4 || isValidDropMediaItem(mi[3]))
+        );
+      }
+      function isValidDropCodeSnippetMap(cs) {
+        return cs is map &&
+               cs.size() <= 4 &&
+               cs.keys().hasOnly(['code', 'language', 'title', 'filename']) &&
+               oS(cs, 'code', 20000) &&
+               oS(cs, 'language', 50) &&
+               oS(cs, 'title', 100) &&
+               oS(cs, 'filename', 100);
+      }
+      function isValidDropReplyCodeSnippet(cs) {
+        return cs == null || (cs is string && cs.size() <= 20000) || isValidDropCodeSnippetMap(cs);
+      }
+      function isValidDropReplySignalsList(s) {
+        return s is list && s.size() <= 1000;
+      }
       function isValidDropReplyBody(maxLen) {
         let d = request.resource.data;
+        let mi = d.get('mediaItems', null);
+        let cs = d.get('codeSnippet', null);
+        let vu = d.get('voiceUrl', null);
+        let sig = d.get('signals', null);
         return d.keys().hasOnly([
                  'authorId', 'userId', 'authorName', 'authorHandle', 'authorPhoto',
-                 'text', 'content', 'likes', 'likesCount', 'signals', 'signalsCount',
+                 'parentId', 'rootId', 'parentAuthorHandle', 'depth', 'repliesCount',
+                 'text', 'content', 'likes', 'likedBy', 'likesCount', 'signals', 'signalsCount',
+                 'mediaItems', 'codeSnippet', 'voiceUrl', 'voiceDuration',
+                 'deleted', 'deletedAtMs',
                  'createdAt', 'createdAtMs', 'updatedAt'
                ]) &&
-               (rS(d, 'text', maxLen) || rS(d, 'content', maxLen)) &&
+               (rS(d, 'text', maxLen) || rS(d, 'content', maxLen) || (mi is list && mi.size() > 0) || cs != null || vu != null) &&
                oS(d, 'text', maxLen) && oS(d, 'content', maxLen) &&
                oS(d, 'authorName', 100) && oS(d, 'authorHandle', 100) &&
-               isFastUrl(d.get('authorPhoto', null), 300000) &&
+               oS(d, 'parentId', 160) && oS(d, 'rootId', 160) &&
+               oS(d, 'parentAuthorHandle', 64) &&
+               oN(d, 'depth', 64) &&
+               oN(d, 'repliesCount', 100000) &&
+               oL(d, 'likes', 1000) &&
+               oL(d, 'likedBy', 1000) &&
+               oN0(d, 'likesCount') &&
+               oN0(d, 'signalsCount') &&
+               (sig == null || (sig is number && sig >= 0 && sig <= 1000000) || isValidDropReplySignalsList(sig)) &&
+               oUrl(d, 'authorPhoto', 300000) &&
+               isValidDropReplyMediaItems(mi) &&
+               isValidDropReplyCodeSnippet(cs) &&
+               oUrl(d, 'voiceUrl', 1500000) &&
+               oN(d, 'voiceDuration', 3600000) &&
+               d.get('deleted', false) == false &&
+               d.get('deletedAtMs', null) == null &&
                oTs(d, 'updatedAt');
+      }
+      function isValidDropReplySoftDelete() {
+        let d = request.resource.data;
+        let affected = d.diff(resource.data).affectedKeys();
+        let dam = d.get('deletedAtMs', null);
+        return isGlobalDropOwner(resource.data) &&
+               resource.data.get('deleted', false) == false &&
+               areImmutableFieldsUnchanged([
+                 'authorId', 'userId', 'parentId', 'rootId', 'parentAuthorHandle', 'depth',
+                 'createdAt', 'createdAtMs',
+                 'likes', 'likedBy', 'likesCount', 'signals', 'signalsCount', 'repliesCount'
+               ]) &&
+               affected.hasOnly([
+                 'deleted', 'deletedAtMs', 'content', 'text',
+                 'mediaItems', 'codeSnippet', 'voiceUrl', 'voiceDuration', 'updatedAt'
+               ]) &&
+               d.get('deleted', false) == true &&
+               (dam == null || dam is timestamp || (dam is number && dam >= 0)) &&
+               oTs(d, 'updatedAt') &&
+               (d.get('content', null) == '[deleted]' || d.get('text', null) == '[deleted]') &&
+               (!('content' in d) || d.content == null || d.content in ['', '[deleted]']) &&
+               (!('text' in d) || d.text == null || d.text in ['', '[deleted]']) &&
+               d.get('mediaItems', null) in [null, []] &&
+               d.get('codeSnippet', null) == null &&
+               d.get('voiceUrl', null) == null &&
+               d.get('voiceDuration', null) == null;
       }
       function isValidDropReplyEngagementUpdate() {
         let affected = request.resource.data.diff(resource.data).affectedKeys();
-        return areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt', 'createdAtMs', 'text', 'content', 'authorName', 'authorHandle', 'authorPhoto']) &&
-               affected.hasOnly(['likes', 'likesCount', 'signals', 'signalsCount']) &&
+        return areImmutableFieldsUnchanged([
+                 'authorId', 'userId', 'parentId', 'rootId', 'parentAuthorHandle', 'depth',
+                 'createdAt', 'createdAtMs', 'text', 'content', 'authorName', 'authorHandle', 'authorPhoto',
+                 'mediaItems', 'codeSnippet', 'voiceUrl', 'voiceDuration',
+                 'deleted', 'deletedAtMs', 'updatedAt'
+               ]) &&
+               affected.hasOnly(['likes', 'likedBy', 'likesCount', 'signals', 'signalsCount', 'repliesCount']) &&
                (!affected.hasAny(['likes']) || isSelfListToggle(resource.data, request.resource.data, 'likes', 1000)) &&
-               (!affected.hasAny(['signals']) || isSelfListToggle(resource.data, request.resource.data, 'signals', 1000)) &&
-               (!affected.hasAny(['likesCount']) || affected.hasAny(['likes'])) &&
+               (!affected.hasAny(['likedBy']) || isSelfListToggle(resource.data, request.resource.data, 'likedBy', 1000)) &&
+               (!affected.hasAny(['signals']) ||
+                isSelfListToggle(resource.data, request.resource.data, 'signals', 1000) ||
+                isStatusCounterPlusMinusOne('signals', affected)) &&
+               (!affected.hasAny(['likesCount']) || affected.hasAny(['likes', 'likedBy'])) &&
                (!affected.hasAny(['signalsCount']) || affected.hasAny(['signals'])) &&
                isStatusCounterPlusMinusOne('likesCount', affected) &&
-               isStatusCounterPlusMinusOne('signalsCount', affected);
+               isStatusCounterPlusMinusOne('signalsCount', affected) &&
+               (!affected.hasAny(['repliesCount']) || (
+                 isStatusCounterPlusMinusOne('repliesCount', affected) &&
+                 request.resource.data.repliesCount <= 100000
+               ));
       }
       function canCreateDropReply(maxLen) {
         let d = request.resource.data;
@@ -2414,19 +2518,27 @@ service cloud.firestore {
           ((a == uid) || (u == uid)) && (a == null || a == uid) && (u == null || u == uid) &&
           oTs(d, 'createdAt') && oN0(d, 'createdAtMs') &&
           d.get('likes', null) in [null, []] &&
-          d.get('signals', null) in [null, []] &&
+          d.get('likedBy', null) in [null, []] &&
+          d.get('signals', null) in [null, [], 0] &&
           d.get('likesCount', null) in [null, 0] &&
           d.get('signalsCount', null) in [null, 0] &&
+          d.get('repliesCount', null) in [null, 0] &&
           isValidDropReplyBody(maxLen)
         );
       }
       function canUpdateDropReply(maxLen) {
-        return isSuperAdmin() || (isAuthenticated() && (
+        return isSuperAdmin() || (isAuthenticated() && resource != null && (
           (
             isGlobalDropOwner(resource.data) &&
-            areImmutableFieldsUnchanged(['authorId', 'userId', 'createdAt', 'createdAtMs', 'likes', 'likesCount', 'signals', 'signalsCount']) &&
+            resource.data.get('deleted', false) == false &&
+            areImmutableFieldsUnchanged([
+              'authorId', 'userId', 'parentId', 'rootId', 'parentAuthorHandle', 'depth',
+              'createdAt', 'createdAtMs', 'likes', 'likedBy', 'likesCount', 'signals', 'signalsCount', 'repliesCount',
+              'deleted', 'deletedAtMs'
+            ]) &&
             isValidDropReplyBody(maxLen)
           ) ||
+          isValidDropReplySoftDelete() ||
           isValidDropReplyEngagementUpdate()
         ));
       }

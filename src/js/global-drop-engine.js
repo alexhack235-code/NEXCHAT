@@ -29,7 +29,7 @@ import {
 import { uploadAnyMedia } from './media-upload.js';
 import { buildNexPublicLink } from './nex-public-links.js';
 import { globalDropAlgo } from './global-drop-algo.js';
-import { validateVideoDuration } from './video-pipeline.js';
+import { validateVideoDuration, formatDurationSeconds } from './video-pipeline.js';
 import {
   GlobalDropPhotoStudio,
   GlobalDropLightbox,
@@ -40,8 +40,15 @@ import {
   withVideoPosterHint,
   stopTouchSwipePropagation,
   getOfflineCyberGifCatalog,
-  createOfflineGifFile
+  createOfflineGifFile,
+  measureImageDimensions
 } from './global-drop-studio.js';
+import {
+  GlobalDropVirtualList,
+  GlobalDropFeedVideoController,
+  buildFeedSkeletonHtml
+} from './global-drop-virtual.js';
+import { GlobalDropThreadManager } from './global-drop-threads.js';
 
 function compressImageToDataUrl(file, maxDimension = 1200, quality = 0.72) {
   return new Promise((resolve, reject) => {
@@ -124,6 +131,24 @@ class GlobalDropEngine {
       }
     });
     this.mediaLightbox = new GlobalDropLightbox();
+    this.virtualList = new GlobalDropVirtualList({
+      buildCard: (drop) => this._buildFeedDropCard(drop, this.getUID()),
+      patchCard: (card, drop) => this._patchFeedDropCard(card, drop, this.getUID()),
+      onWindowRendered: (visibleDrops) => {
+        const container = document.getElementById('globalDropStreamList');
+        if (container) {
+          this.feedVideoController?.refresh(container);
+          globalDropAlgo.observeRenderedCards(container, visibleDrops);
+        }
+      }
+    });
+    this.feedVideoController = new GlobalDropFeedVideoController();
+    this.threadManager = new GlobalDropThreadManager(this, {
+      getDb: () => db,
+      getAuth: () => auth,
+      getUploadAnyMedia: () => uploadAnyMedia,
+      getBuildNexPublicLink: () => buildNexPublicLink
+    });
   }
 
 
@@ -248,46 +273,107 @@ class GlobalDropEngine {
 
   initHeaderAutoHide() {
     const container = document.getElementById('globalDropContainer');
-    const header = document.querySelector('.top-header');
-    if (!container || !header) return;
+    const mainEl = document.getElementById('globalDropMain');
+    const timelineCol = document.querySelector('#globalDropContainer .x-timeline-col');
+    const getTimelineHeader = () => document.querySelector('#globalDropContainer .x-timeline-header, .x-timeline-header');
+    const getTopHeader = () => document.querySelector('.top-header');
 
     let lastScrollTop = 0;
+    let anchorScrollTop = 0;
     let isHidden = false;
+    let rafId = null;
 
-    const handleScroll = (scrollTop) => {
-      const app = document.querySelector('.app');
-      const activeSection = app?.dataset?.activeSection || document.body.dataset?.activeSection;
-      if (activeSection !== 'global-drop') return;
-
-      if (scrollTop <= 15) {
-        if (isHidden) {
-          header.classList.remove('header-hidden');
+    const setHeaderHidden = (hidden) => {
+      const next = Boolean(hidden);
+      const timelineHeader = getTimelineHeader();
+      const topHeader = getTopHeader();
+      if (isHidden === next) {
+        if (!next) {
+          timelineHeader?.classList.remove('is-header-hidden');
+          topHeader?.classList.remove('header-hidden');
           document.body.classList.remove('drop-feed-scrolled-down');
-          isHidden = false;
         }
-      } else if (scrollTop > lastScrollTop + 8 && scrollTop > 35) {
-        if (!isHidden) {
-          header.classList.add('header-hidden');
-          document.body.classList.add('drop-feed-scrolled-down');
-          isHidden = true;
-        }
-      } else if (scrollTop < lastScrollTop - 8) {
-        if (isHidden) {
-          header.classList.remove('header-hidden');
-          document.body.classList.remove('drop-feed-scrolled-down');
-          isHidden = false;
-        }
+        return;
       }
-      lastScrollTop = Math.max(0, scrollTop);
+      isHidden = next;
+      timelineHeader?.classList.toggle('is-header-hidden', isHidden);
+      topHeader?.classList.toggle('header-hidden', isHidden);
+      document.body.classList.toggle('drop-feed-scrolled-down', isHidden);
     };
 
-    container.addEventListener('scroll', () => {
-      handleScroll(container.scrollTop);
-    }, { passive: true });
+    this._resetHeaderAutoHide = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastScrollTop = 0;
+      anchorScrollTop = 0;
+      setHeaderHidden(false);
+    };
 
-    window.addEventListener('scroll', () => {
-      handleScroll(window.scrollY || document.documentElement.scrollTop);
-    }, { passive: true });
+    const getActiveScrollTop = () => Math.max(
+      0,
+      container?.scrollTop || 0,
+      mainEl?.scrollTop || 0,
+      timelineCol?.scrollTop || 0,
+      window.scrollY || document.documentElement.scrollTop || 0
+    );
+
+    const evaluateScroll = () => {
+      rafId = null;
+      const app = document.querySelector('.app');
+      const activeSection = app?.dataset?.activeSection || document.body?.dataset?.activeSection;
+      if (activeSection !== 'global-drop') {
+        lastScrollTop = 0;
+        anchorScrollTop = 0;
+        setHeaderHidden(false);
+        return;
+      }
+
+      const scrollTop = getActiveScrollTop();
+      if (scrollTop <= 24) {
+        setHeaderHidden(false);
+        anchorScrollTop = scrollTop;
+        lastScrollTop = scrollTop;
+        return;
+      }
+
+      if (scrollTop > lastScrollTop) {
+        if (!isHidden && scrollTop < anchorScrollTop) {
+          anchorScrollTop = scrollTop;
+        }
+        if (!isHidden && scrollTop > 48 && (scrollTop - anchorScrollTop) > 10) {
+          setHeaderHidden(true);
+          anchorScrollTop = scrollTop;
+        } else if (isHidden && scrollTop > anchorScrollTop) {
+          anchorScrollTop = scrollTop;
+        }
+      } else if (scrollTop < lastScrollTop) {
+        if (isHidden && (anchorScrollTop - scrollTop) > 10) {
+          setHeaderHidden(false);
+          anchorScrollTop = scrollTop;
+        } else if (!isHidden && scrollTop < anchorScrollTop) {
+          anchorScrollTop = scrollTop;
+        }
+      }
+      lastScrollTop = scrollTop;
+    };
+
+    const scheduleEval = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(evaluateScroll);
+    };
+
+    [container, mainEl, timelineCol].forEach((target) => {
+      if (!target || target.dataset.headerAutoHideBound === 'true') return;
+      target.dataset.headerAutoHideBound = 'true';
+      target.addEventListener('scroll', scheduleEval, { passive: true });
+    });
+
+    if (!this._headerAutoHideWindowBound) {
+      this._headerAutoHideWindowBound = true;
+      window.addEventListener('scroll', scheduleEval, { passive: true });
+    }
   }
 
   getUID() {
@@ -403,6 +489,29 @@ class GlobalDropEngine {
       const tMode = t.getAttribute('data-mode') || 'radar';
       t.classList.toggle('active', tMode === nextMode);
     });
+    if (typeof this._resetHeaderAutoHide === 'function') {
+      this._resetHeaderAutoHide();
+    }
+    if (nextMode === 'following' && !Array.isArray(window.myFollowing) && db) {
+      const myUid = this.getUID();
+      if (myUid && myUid !== 'guest' && !this._followingHydrating) {
+        this._followingHydrating = true;
+        getDoc(doc(db, 'users', myUid)).then((snap) => {
+          if (snap.exists()) {
+            const uData = snap.data() || {};
+            window.myFollowing = Array.isArray(uData.following) ? uData.following : [];
+            if (Array.isArray(uData.followers)) window.myFollowers = uData.followers;
+          } else {
+            window.myFollowing = [];
+          }
+          if (this.currentMode === 'following') {
+            this.filterAndRenderCachedDrops();
+          }
+        }).catch(() => {}).finally(() => {
+          this._followingHydrating = false;
+        });
+      }
+    }
     if (nextMode === 'local' && !this.userLocation) {
       this.detectUserLocation(false).then(() => {
         this.filterAndRenderCachedDrops();
@@ -415,11 +524,29 @@ class GlobalDropEngine {
   bindTopicChips() {
     const chips = document.querySelectorAll('.x-topic-chip, .global-drop-topic-chip');
     chips.forEach(chip => {
+      if (chip.dataset.topicChipBound === 'true') return;
+      chip.dataset.topicChipBound = 'true';
       chip.addEventListener('click', () => {
         const topic = chip.getAttribute('data-topic') || 'all';
         this.switchTopic(topic);
       });
     });
+
+    const filterTopicSelect = document.getElementById('globalDropFilterTopicSelect');
+    if (filterTopicSelect && filterTopicSelect.dataset.topicFilterBound !== 'true') {
+      filterTopicSelect.dataset.topicFilterBound = 'true';
+      filterTopicSelect.addEventListener('change', (e) => {
+        this.switchTopic(e.target.value || 'all');
+      });
+    }
+
+    const composerTopicSelect = document.getElementById('globalDropTopicSelect');
+    if (composerTopicSelect && composerTopicSelect.closest('#globalDropFilterBar') && composerTopicSelect.dataset.topicFilterBound !== 'true') {
+      composerTopicSelect.dataset.topicFilterBound = 'true';
+      composerTopicSelect.addEventListener('change', (e) => {
+        this.switchTopic(e.target.value || 'all');
+      });
+    }
   }
 
   switchTopic(topic = 'all') {
@@ -429,11 +556,30 @@ class GlobalDropEngine {
       const cTopic = String(c.getAttribute('data-topic') || 'all').replace(/^#/, '').toLowerCase();
       c.classList.toggle('active', cTopic === nextTopic);
     });
+    const filterTopicSelect = document.getElementById('globalDropFilterTopicSelect');
+    if (filterTopicSelect && filterTopicSelect.value !== nextTopic) {
+      const hasOption = Array.from(filterTopicSelect.options || []).some(opt => opt.value === nextTopic);
+      if (hasOption) filterTopicSelect.value = nextTopic;
+    }
     this.filterAndRenderCachedDrops();
   }
 
   bindFeedFilterBar() {
     const bar = document.getElementById('globalDropFilterBar');
+    const toggleBtn = document.getElementById('globalDropFilterToggleBtn');
+
+    if (toggleBtn && bar && toggleBtn.dataset.filterToggleBound !== 'true') {
+      toggleBtn.dataset.filterToggleBound = 'true';
+      toggleBtn.setAttribute('aria-expanded', bar.classList.contains('is-open') ? 'true' : 'false');
+      toggleBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const isOpen = bar.classList.toggle('is-open');
+        toggleBtn.classList.toggle('active', isOpen);
+        toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      });
+    }
+
     if (!bar || bar.dataset.filterBarBound === 'true') return;
     bar.dataset.filterBarBound = 'true';
     stopTouchSwipePropagation(bar);
@@ -452,6 +598,14 @@ class GlobalDropEngine {
         this.filterAndRenderCachedDrops();
       });
     });
+
+    const filterTopicSelect = document.getElementById('globalDropFilterTopicSelect');
+    if (filterTopicSelect && filterTopicSelect.dataset.topicFilterBound !== 'true') {
+      filterTopicSelect.dataset.topicFilterBound = 'true';
+      filterTopicSelect.addEventListener('change', (e) => {
+        this.switchTopic(e.target.value || 'all');
+      });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1425,6 +1579,9 @@ class GlobalDropEngine {
 
         // Pre-compress photo client-side before uploading (skip tiny/already-compressed or non-raster images)
         let uploadSourceFile = file;
+        let mediaWidth = 0;
+        let mediaHeight = 0;
+        let mediaDuration = 0;
         if (!isVideo && !isGif && file.type && file.type.startsWith('image/') && file.size > 160 * 1024) {
           try {
             if (typeof window.NexPhotoCache?.compressImageBeforeUpload === 'function') {
@@ -1447,6 +1604,11 @@ class GlobalDropEngine {
           } catch (_) {
             uploadSourceFile = file;
           }
+        }
+        if (!isVideo) {
+          const imgDims = await measureImageDimensions(uploadSourceFile).catch(() => ({ width: 0, height: 0 }));
+          mediaWidth = imgDims.width || 0;
+          mediaHeight = imgDims.height || 0;
         }
 
         const encodeLocalFallback = async () => {
@@ -1476,6 +1638,9 @@ class GlobalDropEngine {
             if (!durCheck.ok) {
               throw new Error(durCheck.reason);
             }
+            mediaWidth = durCheck.width || 0;
+            mediaHeight = durCheck.height || 0;
+            mediaDuration = durCheck.duration ? Math.round(durCheck.duration) : 0;
           }
           const uploadController = typeof AbortController !== 'undefined' ? new AbortController() : null;
           let res;
@@ -1549,7 +1714,9 @@ class GlobalDropEngine {
             url,
             type: isVideo ? 'video' : 'image',
             name: file.name || (isVideo ? 'drop_video.mp4' : (isGif ? 'drop_anim.gif' : 'drop_image.jpg')),
-            alt: altText
+            alt: altText,
+            ...(mediaWidth > 0 && mediaHeight > 0 ? { width: mediaWidth, height: mediaHeight } : {}),
+            ...(isVideo && mediaDuration > 0 ? { duration: mediaDuration } : {})
           };
         } catch (mErr) {
           console.error('[GLOBAL DROP] Media vault error:', mErr);
@@ -1559,7 +1726,8 @@ class GlobalDropEngine {
               url: fb.url,
               type: 'image',
               name: file.name || (isGif ? 'drop_anim.gif' : 'drop_image.jpg'),
-              alt: altText
+              alt: altText,
+              ...(mediaWidth > 0 && mediaHeight > 0 ? { width: mediaWidth, height: mediaHeight } : {})
             };
           } else {
             throw new Error(mErr?.message || 'Could not upload media to vault. Please retry.');
@@ -1644,7 +1812,10 @@ class GlobalDropEngine {
           url: m.url,
           type: String(m.type || 'image').slice(0, 32),
           name: String(m.name || 'media').slice(0, 255),
-          alt: String(m.alt || '').slice(0, 500)
+          alt: String(m.alt || '').slice(0, 500),
+          ...(Number.isFinite(Number(m.width)) && Number(m.width) > 0 ? { width: Math.round(Number(m.width)) } : {}),
+          ...(Number.isFinite(Number(m.height)) && Number(m.height) > 0 ? { height: Math.round(Number(m.height)) } : {}),
+          ...(Number.isFinite(Number(m.duration)) && Number(m.duration) > 0 ? { duration: Math.round(Number(m.duration)) } : {})
         }))
         .slice(0, 20);
       const firstRemoteVideo = sanitizedMediaItems.find(m => m.type === 'video' && /^https?:\/\//i.test(m.url) && m.url.length <= 2048)?.url || null;
@@ -1827,12 +1998,7 @@ class GlobalDropEngine {
 
     const streamContainer = document.getElementById('globalDropStreamList');
     if (streamContainer && !streamContainer.querySelector('.global-drop-card')) {
-      streamContainer.innerHTML = `
-        <div class="x-stream-sync-placeholder" style="padding: 40px 20px; text-align: center; color: var(--drop-text-muted);">
-          <i class="fa-solid fa-satellite fa-spin" style="font-size: 28px; color: var(--drop-accent); margin-bottom: 12px; display: block;"></i>
-          <span>Synchronizing Global Radar...</span>
-        </div>
-      `;
+      streamContainer.innerHTML = buildFeedSkeletonHtml(4);
     }
 
     try {
@@ -1902,7 +2068,11 @@ class GlobalDropEngine {
     // Filter by mode
     if (this.currentMode === 'following') {
       const myUid = this.getUID();
-      list = list.filter(d => d.authorId === myUid);
+      const followingSet = new Set(Array.isArray(window.myFollowing) ? window.myFollowing : []);
+      list = list.filter(d => {
+        const authorUid = d.authorId || d.userId;
+        return Boolean(authorUid && (authorUid === myUid || followingSet.has(authorUid)));
+      });
     } else if (this.currentMode === 'bookmarks') {
       const bookmarkedIds = this.getBookmarkedDropIds();
       list = list.filter(d => bookmarkedIds.includes(d.id));
@@ -2018,6 +2188,15 @@ class GlobalDropEngine {
   }
 
   _buildEmptyFeedMarkup() {
+    if (this.currentMode === 'following') {
+      return `
+        <div style="padding: 60px 20px; text-align: center; color: var(--x-text-secondary); border-bottom: 1px solid var(--x-border);">
+          <i class="fa-solid fa-user-plus" style="font-size: 38px; color: var(--x-green); margin-bottom: 14px; display: block; opacity: 0.85;"></i>
+          <h3 style="font-size: 19px; font-weight: 800; color: #ffffff; margin-bottom: 6px;">Your Following feed is quiet</h3>
+          <p style="font-size: 14px; color: var(--x-text-secondary); max-width: 380px; margin: 0 auto; line-height: 1.45;">Follow nodes in For you to see their latest Global Drops here.</p>
+        </div>
+      `;
+    }
     if (this.currentMode === 'local') {
       const sectorName = this.userLocation?.city || 'your area';
       return `
@@ -2096,8 +2275,8 @@ class GlobalDropEngine {
     const myUid = this.getUID();
     this._disconnectStreamObserver(container);
 
-    // Clear any initial loading placeholder
-    container.querySelectorAll('.x-stream-sync-placeholder').forEach(el => el.remove());
+    // Clear any initial loading placeholder / skeleton rows
+    container.querySelectorAll('.x-stream-sync-placeholder, .x-drop-skeleton-row').forEach(el => el.remove());
 
     // Reconcile geo filter banner without wiping cards
     let geoBanner = container.querySelector('.x-geo-filter-banner');
@@ -2128,7 +2307,8 @@ class GlobalDropEngine {
     }
 
     if (!drops.length) {
-      container.querySelectorAll('.global-drop-card, .x-stream-load-more-wrap').forEach(el => el.remove());
+      this.virtualList?.clear();
+      container.querySelectorAll('.global-drop-card, .x-stream-load-more-wrap, .x-virtual-spacer').forEach(el => el.remove());
       let emptyEl = container.querySelector('.x-empty-stream-state');
       if (!emptyEl) {
         emptyEl = document.createElement('div');
@@ -2143,18 +2323,6 @@ class GlobalDropEngine {
 
     const visibleLimit = Math.max(20, this._renderedLimit || 20);
     const visibleDrops = drops.slice(0, visibleLimit);
-    const visibleIds = new Set(visibleDrops.map(d => d.id));
-
-    // Remove cards that are no longer visible
-    const existingMap = new Map();
-    container.querySelectorAll(':scope > .global-drop-card').forEach((cardEl) => {
-      const id = cardEl.dataset.dropId;
-      if (!id || !visibleIds.has(id)) {
-        cardEl.remove();
-      } else {
-        existingMap.set(id, cardEl);
-      }
-    });
 
     // Manage persistent Load More sentinel at bottom
     const remaining = drops.length - visibleDrops.length;
@@ -2181,23 +2349,10 @@ class GlobalDropEngine {
       sentinel = null;
     }
 
-    // Reverse pass reconciliation: inserts only new/reordered nodes without
-    // detaching surviving cards (preserving active <video> and loaded <img> DOM!)
-    let nextRefNode = sentinel || null;
-    for (let i = visibleDrops.length - 1; i >= 0; i--) {
-      const drop = visibleDrops[i];
-      let card = existingMap.get(drop.id);
-      if (card) {
-        this._patchFeedDropCard(card, drop, myUid);
-        if (card.nextElementSibling !== nextRefNode) {
-          container.insertBefore(card, nextRefNode);
-        }
-      } else {
-        card = this._buildFeedDropCard(drop, myUid);
-        container.insertBefore(card, nextRefNode);
-      }
-      nextRefNode = card;
-    }
+    const scrollParent = document.getElementById('globalDropContainer');
+    this.feedVideoController?.setScrollRoot(scrollParent || null);
+    this.virtualList.setTargets(container, scrollParent || null);
+    this.virtualList.setItems(visibleDrops, { patchExisting: true });
 
     if (remaining > 0 && sentinel && typeof IntersectionObserver === 'function') {
       const generation = (this._streamObserverMap?.get(container)?.generation || 0) + 1;
@@ -2210,7 +2365,7 @@ class GlobalDropEngine {
           }
         }
       }, {
-        root: null,
+        root: scrollParent || null,
         rootMargin: '240px 0px',
         threshold: 0.01
       });
@@ -2218,8 +2373,9 @@ class GlobalDropEngine {
       observer.observe(sentinel);
     }
 
-    // Track visible dwell seconds locally for on-device feed ranking
+    // Track visible dwell seconds locally for on-device feed ranking & single video evaluation
     globalDropAlgo.observeRenderedCards(container, visibleDrops);
+    this.feedVideoController?.refresh(container);
   }
 
   /**
@@ -2341,7 +2497,7 @@ class GlobalDropEngine {
     const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
     const isBookmarked = this.isDropBookmarked(drop.id);
     const likesCount = drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0);
-    const echoesCount = drop.echoesCount || 0;
+    const echoesCount = drop.echoesCount || drop.repostsCount || (Array.isArray(drop.echoes) ? drop.echoes.length : 0);
     const repliesCount = drop.repliesCount || 0;
     const viewsCount = drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : 84);
 
@@ -2482,9 +2638,12 @@ class GlobalDropEngine {
 
     const safeDropId = this.escapeHtml(String(drop.id ?? ''));
     const safeRepliesCount = this.escapeHtml(String(drop.repliesCount || 0));
-    const safeEchoesCount = this.escapeHtml(String(drop.echoesCount || 0));
+    const safeEchoesCount = this.escapeHtml(String(drop.echoesCount || drop.repostsCount || (Array.isArray(drop.echoes) ? drop.echoes.length : 0)));
     const safeLikesCount = this.escapeHtml(String(drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0)));
     const safeViewsCount = this.escapeHtml(String(drop.viewsCount || (drop.likesCount ? drop.likesCount * 4 + 18 : '84')));
+    const metaBadgesHtml = (authorTenureBadge || authorLocationBadge || ttlBadge || geoBadgeHtml)
+      ? `<div class="x-drop-meta-badges">${authorTenureBadge}${authorLocationBadge}${ttlBadge}${geoBadgeHtml}</div>`
+      : '';
 
     card.innerHTML = `
       <div class="x-drop-avatar-col">
@@ -2502,15 +2661,12 @@ class GlobalDropEngine {
             <span class="x-drop-author-handle">@${safeHandle}</span>
             <span class="x-drop-dot">&middot;</span>
             <span class="x-drop-time">${timeStr}</span>
-            ${authorTenureBadge}
-            ${authorLocationBadge}
-            ${ttlBadge}
-            ${geoBadgeHtml}
           </div>
-          <button type="button" class="x-drop-more-btn global-drop-card-more-btn" data-drop-id="${safeDropId}" title="More options">
+          <button type="button" class="x-drop-more-btn global-drop-card-more-btn" data-drop-id="${safeDropId}" title="More options" aria-label="More options">
             <i class="fa-solid fa-ellipsis"></i>
           </button>
         </div>
+        ${metaBadgesHtml}
 
         ${formattedContent ? `<div class="x-drop-text">${formattedContent}</div>` : ''}
         ${mediaHtml}
@@ -2519,13 +2675,12 @@ class GlobalDropEngine {
         ${voiceHtml}
 
         <!-- X Action Row (Comment, Retweet, Like, Views, Bookmark, Share) -->
-        <div class="x-action-row">
+        <div class="x-action-row x-drop-actions">
           <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${safeDropId}" title="Replies" aria-label="Replies: ${safeRepliesCount}">
             <div class="x-action-icon-circle">
               <i class="fa-regular fa-comment"></i>
             </div>
             <span class="x-action-count reply-count">${safeRepliesCount}</span>
-            <span class="x-action-label">Replies</span>
           </button>
 
           <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${safeDropId}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}">
@@ -2533,7 +2688,6 @@ class GlobalDropEngine {
               <i class="fa-solid fa-retweet"></i>
             </div>
             <span class="x-action-count echo-count">${safeEchoesCount}</span>
-            <span class="x-action-label">Reposts</span>
           </button>
 
           <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${safeDropId}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}">
@@ -2541,7 +2695,6 @@ class GlobalDropEngine {
               <i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i>
             </div>
             <span class="x-action-count signal-count">${safeLikesCount}</span>
-            <span class="x-action-label">Likes</span>
           </button>
 
           <button type="button" class="x-action-btn x-action-views" data-drop-id="${safeDropId}" title="Views" aria-label="Views: ${safeViewsCount}">
@@ -2549,7 +2702,6 @@ class GlobalDropEngine {
               <i class="fa-solid fa-chart-simple"></i>
             </div>
             <span class="x-action-count">${safeViewsCount}</span>
-            <span class="x-action-label">Views</span>
           </button>
 
           <div class="x-action-group-right">
@@ -2805,13 +2957,16 @@ class GlobalDropEngine {
       });
     });
 
-    // 2. Hydrate Videos (preserve preload="metadata", zero false-positive 4.5s timeout, native controls safe)
+    // 2. Hydrate Videos (feed muted loop via single-video IntersectionObserver; detail keeps controls)
     rootEl.querySelectorAll('.x-media-cell.is-video-cell').forEach((cell) => {
       stopTouchSwipePropagation(cell);
       const video = cell.querySelector('video');
       const playOverlay = cell.querySelector('.x-video-play-overlay-btn');
       const buffBadge = cell.querySelector('.x-video-buffering-badge');
       const expandBtn = cell.querySelector('.x-media-expand-btn');
+      const muteBtn = cell.querySelector('.x-video-mute-btn');
+      const durationPill = cell.querySelector('.x-video-duration-pill');
+      const isFeedVideo = cell.classList.contains('is-feed-video') || video?.classList.contains('x-feed-video-player');
       if (!video || video.dataset.nexDropVideoBound === 'true') return;
       video.dataset.nexDropVideoBound = 'true';
       stopTouchSwipePropagation(video);
@@ -2844,27 +2999,51 @@ class GlobalDropEngine {
         }
       };
 
+      const syncMuteIcon = () => {
+        if (!muteBtn) return;
+        const ic = muteBtn.querySelector('i');
+        if (ic) ic.className = video.muted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
+        muteBtn.setAttribute('aria-pressed', video.muted ? 'false' : 'true');
+        muteBtn.title = video.muted ? 'Unmute video' : 'Mute video';
+      };
+
       const togglePlay = () => {
         if (video.paused || video.ended) {
           this._pauseOtherFeedVideos(video);
+          this.feedVideoController?.markUserPaused(video, false);
           const p = video.play();
           if (p && typeof p.then === 'function') {
             p.then(syncOverlay).catch(() => {
               video.muted = true;
+              syncMuteIcon();
               video.play().then(syncOverlay).catch(() => {});
             });
           } else {
             syncOverlay();
           }
         } else {
+          this.feedVideoController?.markUserPaused(video, true);
           video.pause();
           syncOverlay();
         }
       };
 
-      // Prevent native <video> controls clicks from opening Replies Drawer or double-toggling
+      muteBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        video.muted = !video.muted;
+        syncMuteIcon();
+        if (!video.muted) {
+          this._pauseOtherFeedVideos(video);
+          if (video.paused) video.play().catch(() => {});
+        }
+      });
+
       video.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (isFeedVideo) {
+          this._openDropLightboxForCell(cell);
+        }
       });
 
       playOverlay?.addEventListener('click', (e) => {
@@ -2886,7 +3065,13 @@ class GlobalDropEngine {
       });
 
       cell.addEventListener('click', (e) => {
-        if (e.target.closest('button, video, .x-video-error-fallback, .x-spoiler-overlay')) return;
+        if (e.target.closest('button, .x-video-error-fallback, .x-spoiler-overlay')) return;
+        if (isFeedVideo) {
+          e.stopPropagation();
+          this._openDropLightboxForCell(cell);
+          return;
+        }
+        if (e.target.closest('video')) return;
         const rect = cell.getBoundingClientRect();
         if (e.clientY > rect.bottom - 52) {
           e.stopPropagation();
@@ -2905,7 +3090,16 @@ class GlobalDropEngine {
         syncOverlay();
       };
 
-      video.addEventListener('loadedmetadata', clearStallTimer);
+      video.addEventListener('loadedmetadata', () => {
+        clearStallTimer();
+        if (durationPill && Number.isFinite(video.duration) && video.duration > 0) {
+          durationPill.textContent = formatDurationSeconds(video.duration);
+          durationPill.style.display = '';
+        }
+        if (!cell.style.aspectRatio && video.videoWidth > 0 && video.videoHeight > 0) {
+          cell.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+        }
+      });
       video.addEventListener('loadeddata', markHealthy);
       video.addEventListener('canplay', markHealthy);
       video.addEventListener('play', () => {
@@ -2941,18 +3135,24 @@ class GlobalDropEngine {
         this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startPlaybackStallTimer);
       });
 
+      if (isFeedVideo) {
+        syncMuteIcon();
+        this.feedVideoController?.observeVideo(video);
+      }
+
       if (!video.getAttribute('src')) {
         this.renderVideoFallbackCard(cell, video, playOverlay, 'Stream Unavailable', startPlaybackStallTimer);
       }
     });
   }
 
-  buildMediaGridHtml(drop) {
+  buildMediaGridHtml(drop, options = {}) {
     const entries = extractDropMediaEntries(drop).filter(
       entry => entry && typeof entry.url === 'string' && !entry.url.trim().startsWith('blob:')
     );
     if (!entries.length) return '';
 
+    const inFeed = options.inFeed !== false;
     const count = Math.min(entries.length, 4);
     const gridClass = `grid-${count}`;
     const safeDropId = this.escapeHtml(drop.id || '');
@@ -2965,13 +3165,47 @@ class GlobalDropEngine {
         ? `<button type="button" class="x-media-alt-badge" title="${safeAlt}" aria-label="Image description: ${safeAlt}">ALT</button>`
         : '';
 
+      let aspectW = entry.width;
+      let aspectH = entry.height;
+      if (!aspectW || !aspectH) {
+        if (count === 1) {
+          aspectW = entry.type === 'video' ? 16 : 4;
+          aspectH = entry.type === 'video' ? 9 : 3;
+        } else if (count === 2) {
+          aspectW = 4;
+          aspectH = 5;
+        } else {
+          aspectW = 16;
+          aspectH = 9;
+        }
+      }
+      const ratioStyle = `aspect-ratio: ${aspectW} / ${aspectH};`;
+      const dimAttrs = (entry.width && entry.height) ? ` width="${entry.width}" height="${entry.height}"` : '';
+
       if (entry.type === 'video') {
         const safeUrl = this.escapeHtml(entry.url);
         const safeRaw = this.escapeHtml(entry.rawUrl);
         const videoSrc = this.escapeHtml(withVideoPosterHint(entry.url));
+        if (inFeed) {
+          const durationLabel = entry.duration ? formatDurationSeconds(entry.duration) : '';
+          return `
+            <div class="x-media-cell global-drop-media-cell is-video-cell is-feed-video" style="${ratioStyle}" data-media-url="${safeUrl}" data-raw-url="${safeRaw}" data-media-index="${idx}" data-drop-id="${safeDropId}">
+              <video class="x-feed-video-player" src="${videoSrc}" muted loop playsinline webkit-playsinline preload="metadata"${dimAttrs}></video>
+              <span class="x-video-duration-pill"${durationLabel ? '' : ' style="display: none;"'}>${this.escapeHtml(durationLabel)}</span>
+              <button type="button" class="x-video-mute-btn" aria-label="Mute or unmute video" aria-pressed="false" title="Unmute video">
+                <i class="fa-solid fa-volume-xmark"></i>
+              </button>
+              <div class="x-video-buffering-badge" style="display: none;">
+                <i class="fa-solid fa-circle-notch fa-spin"></i>
+                <span>Buffering...</span>
+              </div>
+              ${altBadgeHtml}
+            </div>
+          `;
+        }
         return `
-          <div class="x-media-cell global-drop-media-cell is-video-cell" data-media-url="${safeUrl}" data-raw-url="${safeRaw}" data-media-index="${idx}" data-drop-id="${safeDropId}">
-            <video src="${videoSrc}" controls preload="metadata" playsinline webkit-playsinline></video>
+          <div class="x-media-cell global-drop-media-cell is-video-cell" style="${ratioStyle}" data-media-url="${safeUrl}" data-raw-url="${safeRaw}" data-media-index="${idx}" data-drop-id="${safeDropId}">
+            <video src="${videoSrc}" controls preload="metadata" playsinline webkit-playsinline${dimAttrs}></video>
             <button type="button" class="x-video-play-overlay-btn" aria-label="Play video" title="Play video">
               <i class="fa-solid fa-play"></i>
             </button>
@@ -2989,8 +3223,8 @@ class GlobalDropEngine {
 
       const safeImgUrl = this.escapeHtml(entry.url);
       return `
-        <div class="x-media-cell global-drop-media-cell is-loading" data-media-url="${safeImgUrl}" data-raw-url="${safeImgUrl}" data-media-index="${idx}" data-drop-id="${safeDropId}">
-          <img src="${safeImgUrl}" alt="${safeAlt}" decoding="async" />
+        <div class="x-media-cell global-drop-media-cell is-loading" style="${ratioStyle}" data-media-url="${safeImgUrl}" data-raw-url="${safeImgUrl}" data-media-index="${idx}" data-drop-id="${safeDropId}">
+          <img class="x-media-thumb-poster" src="${safeImgUrl}" alt="${safeAlt}" loading="lazy" decoding="async"${dimAttrs} />
           ${altBadgeHtml}
         </div>
       `;
@@ -3074,7 +3308,7 @@ class GlobalDropEngine {
       const pctStr = showResults ? `${pct}%` : '';
       return `
         <button type="button" class="${cls}" data-drop-id="${safeDropId}" data-option-index="${idx}" aria-pressed="${isVoted ? 'true' : 'false'}">
-          <div class="x-poll-option-fill" style="width: ${fillWidth}%;"></div>
+          <div class="x-poll-option-fill" style="--poll-pct: ${fillWidth / 100}; width: ${fillWidth}%;"></div>
           <span class="x-poll-option-label">${checkIcon}<span>${this.escapeHtml(label)}</span></span>
           <span class="x-poll-option-pct">${pctStr}</span>
         </button>
@@ -3123,7 +3357,11 @@ class GlobalDropEngine {
       btn.setAttribute('aria-pressed', isVoted ? 'true' : 'false');
 
       const fill = btn.querySelector('.x-poll-option-fill');
-      if (fill) fill.style.width = `${showResults ? pct : 0}%`;
+      if (fill) {
+        const nextPct = showResults ? pct : 0;
+        fill.style.setProperty('--poll-pct', String(nextPct / 100));
+        fill.style.width = `${nextPct}%`;
+      }
 
       const pctEl = btn.querySelector('.x-poll-option-pct');
       if (pctEl) pctEl.textContent = showResults ? `${pct}%` : '';
@@ -3452,17 +3690,31 @@ class GlobalDropEngine {
 
     // Optimistic UI
     const nextActive = !isActive;
-    if (btn) {
-      btn.classList.toggle('active', nextActive);
-      btn.setAttribute('aria-pressed', nextActive ? 'true' : 'false');
+    const curCount = countEl ? (parseInt(countEl.textContent || '0', 10) || 0) : prevLikesCount;
+    const nextCount = nextActive ? curCount + 1 : Math.max(0, curCount - 1);
+
+    const syncSignalButton = (targetBtn) => {
+      if (!targetBtn) return;
+      targetBtn.classList.toggle('active', nextActive);
+      targetBtn.setAttribute('aria-pressed', nextActive ? 'true' : 'false');
+      targetBtn.setAttribute('aria-label', `Likes: ${nextCount}`);
+      const targetIcon = targetBtn.querySelector('i');
+      if (targetIcon) targetIcon.className = nextActive ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
+      const targetCountEl = targetBtn.querySelector('.signal-count, .x-action-count');
+      if (targetCountEl) targetCountEl.textContent = String(nextCount);
+    };
+
+    syncSignalButton(btn);
+    if (dropId) {
+      document.querySelectorAll(`.global-drop-card[data-drop-id="${dropId}"] .global-drop-action-btn.signal`).forEach((b) => {
+        if (b !== btn) syncSignalButton(b);
+      });
     }
-    if (icon) icon.className = nextActive ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
-    let nextCount = 0;
-    if (countEl) {
-      const cur = parseInt(countEl.textContent || '0', 10) || 0;
-      nextCount = nextActive ? cur + 1 : Math.max(0, cur - 1);
-      countEl.textContent = nextCount;
-      if (btn) btn.setAttribute('aria-label', `Likes: ${nextCount}`);
+    if (this.currentReplyDrop && this.currentReplyDrop.id === dropId) {
+      const parentLikeBtn = document.getElementById('threadParentLikeBtn') || document.querySelector('#globalDropThreadParent .global-drop-action-btn.signal');
+      if (parentLikeBtn && parentLikeBtn !== btn) syncSignalButton(parentLikeBtn);
+      const threadLikesEl = document.getElementById('threadParentLikesCount');
+      if (threadLikesEl) threadLikesEl.textContent = String(nextCount);
     }
 
     [this.cachedDrops, this.cachedProfileDrops, this.cachedProfileReposts].forEach((pool) => {
@@ -3516,19 +3768,32 @@ class GlobalDropEngine {
     const prevEchoCount = Math.max(0, Number(existingDrop?.echoesCount ?? existingDrop?.repostsCount ?? (parseInt(countEl?.textContent || '0', 10) || 0)));
 
     const nextEchoActive = !isActive;
-    if (btn) {
-      btn.classList.toggle('active', nextEchoActive);
-      btn.setAttribute('aria-pressed', nextEchoActive ? 'true' : 'false');
-    }
     if (existingDrop) {
       globalDropAlgo.recordEngagement(existingDrop, nextEchoActive ? 'echo' : 'unecho');
     }
-    let nextCount = 0;
-    if (countEl) {
-      const cur = parseInt(countEl.textContent || '0', 10) || 0;
-      nextCount = nextEchoActive ? cur + 1 : Math.max(0, cur - 1);
-      countEl.textContent = nextCount;
-      if (btn) btn.setAttribute('aria-label', `Reposts: ${nextCount}`);
+    const curCount = countEl ? (parseInt(countEl.textContent || '0', 10) || 0) : prevEchoCount;
+    const nextCount = nextEchoActive ? curCount + 1 : Math.max(0, curCount - 1);
+
+    const syncEchoButton = (targetBtn) => {
+      if (!targetBtn) return;
+      targetBtn.classList.toggle('active', nextEchoActive);
+      targetBtn.setAttribute('aria-pressed', nextEchoActive ? 'true' : 'false');
+      targetBtn.setAttribute('aria-label', `Reposts: ${nextCount}`);
+      const targetCountEl = targetBtn.querySelector('.echo-count, .x-action-count');
+      if (targetCountEl) targetCountEl.textContent = String(nextCount);
+    };
+
+    syncEchoButton(btn);
+    if (dropId) {
+      document.querySelectorAll(`.global-drop-card[data-drop-id="${dropId}"] .global-drop-action-btn.echo`).forEach((b) => {
+        if (b !== btn) syncEchoButton(b);
+      });
+    }
+    if (this.currentReplyDrop && this.currentReplyDrop.id === dropId) {
+      const parentEchoBtn = document.querySelector('#globalDropThreadParent .global-drop-action-btn.echo');
+      if (parentEchoBtn && parentEchoBtn !== btn) syncEchoButton(parentEchoBtn);
+      const threadEchoesEl = document.getElementById('threadParentEchoesCount');
+      if (threadEchoesEl) threadEchoesEl.textContent = String(nextCount);
     }
 
     const resharedIds = this.getResharedDropIds();
@@ -3666,415 +3931,31 @@ class GlobalDropEngine {
   // 7. REPLIES & DISCUSSIONS DRAWER (OFFICIAL X THREAD SPECIFICATION)
   // ---------------------------------------------------------------------------
   bindRepliesDrawer() {
-    const drawer = document.getElementById('globalDropRepliesDrawer');
-    const closeBtn = document.getElementById('globalDropRepliesCloseBtn');
-    const sendBtn = document.getElementById('globalDropReplySendBtn');
-    const input = document.getElementById('globalDropReplyInput');
-    const shareBtn = document.getElementById('globalDropThreadShareBtn');
-
-    const closeThread = () => {
-      if (drawer) drawer.style.display = 'none';
-      if (this.unsubscribeReplies) {
-        this.unsubscribeReplies();
-        this.unsubscribeReplies = null;
-      }
-      this.currentReplyDrop = null;
-    };
-
-    closeBtn?.addEventListener('click', closeThread);
-
-    drawer?.addEventListener('click', (e) => {
-      if (e.target === drawer) {
-        closeThread();
-      }
-    });
-
-    shareBtn?.addEventListener('click', () => {
-      if (!this.currentReplyDrop) return;
-      this.shareDropToChat(this.currentReplyDrop);
-    });
-
-    input?.addEventListener('input', () => {
-      input.style.height = 'auto';
-      input.style.height = Math.min(input.scrollHeight, 160) + 'px';
-      if (sendBtn) {
-        sendBtn.disabled = !input.value.trim();
-      }
-    });
-
-    const submitReply = async () => {
-      const text = input?.value.trim();
-      if (!text || !this.currentReplyDrop) return;
-      const uid = this.getUID();
-      if (!uid) {
-        if (window.showNotif) window.showNotif('Please sign in to reply to drops', 'warning');
-        return;
-      }
-
-      sendBtn.disabled = true;
-      sendBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
-
-      try {
-        const repliesCol = collection(db, 'global_drops', this.currentReplyDrop.id, 'replies');
-        await addDoc(repliesCol, {
-          authorId: uid,
-          userId: uid,
-          authorName: this.getUsername(),
-          authorHandle: this.getHandle(),
-          authorPhoto: this.getAvatar(),
-          content: text,
-          createdAt: serverTimestamp(),
-          createdAtMs: Date.now()
-        });
-
-        // Increment reply count on parent drop
-        const dropRef = doc(db, 'global_drops', this.currentReplyDrop.id);
-        await updateDoc(dropRef, { repliesCount: increment(1) });
-
-        input.value = '';
-        input.style.height = 'auto';
-        if (window.showNotif) window.showNotif('Reply transmitted to thread', 'success');
-        if (navigator.vibrate) navigator.vibrate(15);
-      } catch (err) {
-        console.error('[GLOBAL DROP] Post reply error:', err);
-        if (window.showNotif) window.showNotif('Failed to post reply: ' + err.message, 'error');
-      } finally {
-        if (sendBtn) {
-          sendBtn.disabled = !input?.value.trim();
-          sendBtn.innerHTML = '<span>Reply</span>';
-        }
-      }
-    };
-
-    sendBtn?.addEventListener('click', submitReply);
-    input?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        submitReply();
-      }
-    });
+    this.threadManager.bind();
+    this._repliesDrawerBound = true;
   }
 
-  openRepliesDrawer(drop) {
+  openRepliesDrawer(drop, focusedReplyId = null, options = {}) {
+    if (!drop || !drop.id) return;
     this.currentReplyDrop = drop;
     this._recordDropHistoryOnce(drop?.id);
-    const drawer = document.getElementById('globalDropRepliesDrawer');
-    const parentContainer = document.getElementById('globalDropThreadParent');
-    const list = document.getElementById('globalDropRepliesList');
-    const replyingHandle = document.getElementById('globalDropThreadReplyingHandle');
-    const headerSub = document.getElementById('globalDropThreadHeaderSub');
-    const composerAvatar = document.getElementById('globalDropThreadComposerAvatar');
-    const replyInput = document.getElementById('globalDropReplyInput');
-    const scrollable = document.getElementById('globalDropThreadScrollable');
+    this.threadManager.openLayer(drop, focusedReplyId, options);
+  }
 
-    if (!drawer || !parentContainer || !list) return;
-
-    if (composerAvatar) composerAvatar.src = this.getAvatar();
-    if (replyingHandle) replyingHandle.textContent = `@${drop.authorHandle || 'node'}`;
-    if (headerSub) headerSub.textContent = `@${drop.authorHandle || 'node'}`;
-    if (replyInput) {
-      replyInput.value = '';
-      replyInput.style.height = 'auto';
+  closeRepliesDrawer() {
+    if (this.threadManager?.isOpen()) {
+      this.threadManager.closeDrawer();
+      return true;
     }
+    return false;
+  }
 
-    const myUid = this.getUID();
-    const safeAuthor = this.escapeHtml(drop.authorName || 'Transmitter');
-    const safeHandle = this.escapeHtml(drop.authorHandle || 'node');
-    const safeAvatar = this._sanitizeProfileMediaUrl(drop.authorPhoto, 'logo.jpg');
-    const isSignaled = Array.isArray(drop.likes) && drop.likes.includes(myUid);
-    const isEchoed = Array.isArray(drop.echoes) && drop.echoes.includes(myUid);
-    const isBookmarked = this.isDropBookmarked(drop.id);
-
-    // Full timestamp
-    const fullTimeStr = this.formatFullTimestamp(drop.createdAtMs || (drop.createdAt?.seconds ? drop.createdAt.seconds * 1000 : Date.now()));
-
-    // Media, Poll, Code, Voice
-    const mediaHtml = this.buildMediaGridHtml(drop);
-    const pollHtml = this.buildPollHtml(drop, myUid);
-    const codeHtml = this.buildCodeBoxHtml(drop.codeSnippet);
-    const voiceHtml = drop.voiceUrl ? `
-      <div class="x-drop-voice-player global-drop-voice-player" style="margin: 12px 0;">
-        <button type="button" class="x-drop-voice-play-btn global-drop-voice-play-btn" data-url="${this.escapeHtml(drop.voiceUrl)}">
-          <i class="fa-solid fa-play"></i>
-        </button>
-        <div class="x-drop-voice-wave-bars global-drop-voice-wave-bars">
-          ${Array.from({ length: 32 }).map((_, i) => `<div class="x-drop-voice-wave-bar" style="height: ${4 + (i % 7) * 3}px;"></div>`).join('')}
-        </div>
-        <span style="font-size: 11px; color: var(--x-text-secondary); font-family: var(--x-mono); letter-spacing: 0.5px;">AUDIO DROP</span>
-      </div>
-    ` : '';
-
-    // Location badge
-    let geoBadgeHtml = '';
-    if (drop.location && (drop.location.city || drop.location.label)) {
-      const locLabel = this.escapeHtml(drop.location.city || drop.location.label);
-      geoBadgeHtml = `
-        <span class="x-drop-geo-badge" style="margin-left: 6px;">
-          <i class="fa-solid fa-location-dot"></i>
-          <span>${locLabel}</span>
-        </span>
-      `;
+  popThreadLayer() {
+    if (this.threadManager?.isOpen()) {
+      this.threadManager.popOrClose();
+      return true;
     }
-
-    // Pinned / TTL badge
-    let ttlBadge = '';
-    if (drop.ttl && drop.ttl !== 'permanent') {
-      const safeTtl = this.escapeHtml(String(drop.ttl));
-      ttlBadge = `<span class="x-drop-ttl-badge" style="margin-left: 6px;"><i class="fa-regular fa-clock"></i> ${safeTtl}</span>`;
-    }
-
-    // Engagement stats
-    const likesCount = drop.signalsCount || drop.likesCount || (Array.isArray(drop.likes) ? drop.likes.length : 0);
-    const echoesCount = drop.echoesCount || 0;
-    const repliesCount = drop.repliesCount || 0;
-    const viewsCount = drop.viewsCount || (likesCount ? likesCount * 4 + 18 : 84);
-    const safeLikesCount = this.escapeHtml(String(likesCount));
-    const safeEchoesCount = this.escapeHtml(String(echoesCount));
-    const safeRepliesCount = this.escapeHtml(String(repliesCount));
-    const safeCompactViews = this.escapeHtml(String(this.formatCompactNumber(viewsCount)));
-
-    parentContainer.innerHTML = `
-      <div class="x-thread-parent-author-row">
-        <div class="x-thread-parent-author-info">
-          <img src="${safeAvatar}" alt="${safeAuthor}" class="x-thread-parent-avatar" onerror="this.src='logo.jpg'" />
-          <div class="x-thread-parent-names">
-            <span class="x-thread-parent-name">
-              ${safeAuthor}
-              <i class="fa-solid fa-circle-check x-drop-verified" title="Verified Cyber Node"></i>
-            </span>
-            <span class="x-thread-parent-handle">@${safeHandle}</span>
-            <div class="x-thread-parent-submeta">
-              ${drop.authorTenure ? `<span class="x-drop-tenure-chip ${/^([5-9]|\d{2})Y/i.test(drop.authorTenure) ? 'tenure-tier-5y-plus' : /^4Y/i.test(drop.authorTenure) ? 'tenure-tier-4y' : /^3Y/i.test(drop.authorTenure) ? 'tenure-tier-3y' : /^2Y/i.test(drop.authorTenure) ? 'tenure-tier-2y' : /^1Y/i.test(drop.authorTenure) ? 'tenure-tier-1y' : ''}" title="NEXCHAT Tenure"><i class="fa-solid ${/^([5-9]|\d{2})Y/i.test(drop.authorTenure) ? 'fa-crown' : /^4Y/i.test(drop.authorTenure) ? 'fa-gem' : /^3Y/i.test(drop.authorTenure) ? 'fa-sun' : /^2Y/i.test(drop.authorTenure) ? 'fa-shield-halved' : /^1Y/i.test(drop.authorTenure) ? 'fa-bolt' : 'fa-shield-halved'}"></i> ${this.escapeHtml(drop.authorTenure)}</span>` : ''}
-              ${(drop.authorLocation || (drop.location && (drop.location.city || drop.location.label))) ? `<span class="x-drop-location-chip"><i class="fa-solid fa-location-dot"></i> ${this.escapeHtml(drop.authorLocation || drop.location.city || drop.location.label)}</span>` : ''}
-            </div>
-          </div>
-        </div>
-        <button type="button" class="x-thread-action-icon-btn global-drop-card-more-btn" title="More options">
-          <i class="fa-solid fa-ellipsis"></i>
-        </button>
-      </div>
-
-      <div class="x-thread-parent-content">${this.formatDropText(drop.content || '')}</div>
-      ${mediaHtml}
-      ${pollHtml}
-      ${codeHtml}
-      ${voiceHtml}
-
-      <div class="x-thread-parent-timestamp">
-        <span>${fullTimeStr}</span>
-        <span>&middot;</span>
-        <span style="color: var(--x-green); font-weight: 600;"><i class="fa-solid fa-satellite-dish"></i> NEX Radar</span>
-        ${geoBadgeHtml}
-        ${ttlBadge}
-      </div>
-
-      <div class="x-thread-metrics-bar">
-        <span><strong>${safeEchoesCount}</strong> Reposts</span>
-        <span><strong>${safeRepliesCount}</strong> Replies</span>
-        <span><strong id="threadParentLikesCount">${safeLikesCount}</strong> Likes</span>
-        <span><strong>${safeCompactViews}</strong> Views</span>
-      </div>
-
-      <div class="x-thread-parent-actions">
-        <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" title="Replies" aria-label="Replies: ${safeRepliesCount}">
-          <div class="x-action-icon-circle"><i class="fa-regular fa-comment"></i></div>
-          <span class="x-action-count">${safeRepliesCount}</span>
-          <span class="x-action-label">Replies</span>
-        </button>
-        <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}">
-          <div class="x-action-icon-circle"><i class="fa-solid fa-retweet"></i></div>
-          <span class="x-action-count">${safeEchoesCount}</span>
-          <span class="x-action-label">Reposts</span>
-        </button>
-        <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" id="threadParentLikeBtn" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}">
-          <div class="x-action-icon-circle"><i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i></div>
-          <span class="x-action-count">${safeLikesCount}</span>
-          <span class="x-action-label">Likes</span>
-        </button>
-        <button type="button" class="x-action-btn x-action-bookmark global-drop-action-btn bookmark ${isBookmarked ? 'active' : ''}" title="Bookmark" aria-pressed="${isBookmarked ? 'true' : 'false'}" aria-label="Bookmark">
-          <div class="x-action-icon-circle"><i class="${isBookmarked ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark'}"></i></div>
-        </button>
-        <button type="button" class="x-action-btn x-action-share global-drop-action-btn forward" title="Share" aria-label="Share">
-          <div class="x-action-icon-circle"><i class="fa-solid fa-arrow-up-from-bracket"></i></div>
-        </button>
-      </div>
-    `;
-
-    // Click author info to open User Profile
-    parentContainer.querySelector('.x-thread-parent-author-info')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.openUserProfile(drop.authorId || drop.userId, {
-        name: drop.authorName,
-        handle: drop.authorHandle,
-        photo: drop.authorPhoto
-      });
-    });
-
-    // Bind parent actions
-    parentContainer.querySelector('.global-drop-action-btn.signal')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleSignal(drop.id, parentContainer);
-    });
-    parentContainer.querySelector('.global-drop-action-btn.echo')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleEcho(drop.id, parentContainer);
-    });
-    parentContainer.querySelector('.global-drop-action-btn.forward')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.shareDropToChat(drop);
-    });
-    parentContainer.querySelector('.global-drop-action-btn.bookmark')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const bBtn = parentContainer.querySelector('.global-drop-action-btn.bookmark');
-      const isNow = this.toggleDropBookmark(drop.id);
-      bBtn.classList.toggle('active', isNow);
-      bBtn.setAttribute('aria-pressed', isNow ? 'true' : 'false');
-      const bIcon = bBtn.querySelector('i');
-      if (bIcon) bIcon.className = isNow ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark';
-      if (window.showNotif) window.showNotif(isNow ? 'Drop saved to Bookmarks' : 'Removed from Bookmarks', 'success');
-    });
-    parentContainer.querySelector('.global-drop-card-more-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.openDropOptionsMenu(drop);
-    });
-
-    const pVoiceBtn = parentContainer.querySelector('.global-drop-voice-play-btn');
-    if (pVoiceBtn) {
-      pVoiceBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.playVoiceAudio(pVoiceBtn, pVoiceBtn.getAttribute('data-url'));
-      });
-    }
-    this.bindPollActions(parentContainer, drop);
-    this.bindSpoilerActions(parentContainer, drop);
-    this.hydrateDropMedia(parentContainer);
-
-    // Subscribe to replies stream
-    if (this.unsubscribeReplies) {
-      this.unsubscribeReplies();
-      this.unsubscribeReplies = null;
-    }
-
-    list.innerHTML = `
-      <div style="text-align: center; color: var(--x-text-secondary); padding: 32px 16px;">
-        <i class="fa-solid fa-spinner fa-spin" style="font-size: 24px; color: var(--x-green); margin-bottom: 8px; display: block;"></i>
-        <span>Loading replies...</span>
-      </div>
-    `;
-
-    try {
-      const repliesCol = collection(db, 'global_drops', drop.id, 'replies');
-      const q = query(repliesCol, orderBy('createdAtMs', 'asc'), limit(50));
-
-      this.unsubscribeReplies = onSnapshot(q, (snapshot) => {
-        if (snapshot.empty) {
-          list.innerHTML = `
-            <div class="x-thread-empty">
-              <i class="fa-regular fa-comment-dots"></i>
-              <h3>Be the first to reply</h3>
-              <p>Share your perspective or signal back to @${safeHandle}.</p>
-            </div>
-          `;
-          return;
-        }
-
-        list.innerHTML = '';
-        this.currentThreadReplies = [];
-        snapshot.forEach((docSnap, idx) => {
-          const rep = docSnap.data();
-          this.currentThreadReplies.push(rep);
-          const rTime = this.formatRelativeTime(rep.createdAtMs || Date.now());
-          const rAuthor = this.escapeHtml(rep.authorName || 'Transmitter');
-          const rHandle = this.escapeHtml(rep.authorHandle || 'node');
-          const rAvatar = this._sanitizeProfileMediaUrl(rep.authorPhoto, 'logo.jpg');
-          const isLast = (idx === snapshot.docs.length - 1);
-
-          const rCard = document.createElement('article');
-          rCard.className = 'x-thread-reply-card';
-          rCard.innerHTML = `
-            <div class="x-thread-reply-left">
-              <img src="${rAvatar}" alt="${rAuthor}" class="x-thread-reply-avatar" onerror="this.src='logo.jpg'" />
-              ${!isLast ? '<div class="x-thread-spine-line"></div>' : ''}
-            </div>
-            <div class="x-thread-reply-right">
-              <div class="x-thread-reply-header">
-                <span class="x-thread-reply-author">${rAuthor}</span>
-                <i class="fa-solid fa-circle-check x-drop-verified" style="font-size: 11px;"></i>
-                <span class="x-thread-reply-handle">@${rHandle}</span>
-                <span>·</span>
-                <span class="x-thread-reply-time">${rTime}</span>
-              </div>
-              <div class="x-thread-reply-rep-badge">
-                Replying to <a href="javascript:void(0)" class="drop-mention" data-mention="${safeHandle}" style="color: var(--x-green); text-decoration: none;">@${safeHandle}</a>
-              </div>
-              <div class="x-thread-reply-text">${this.formatDropText(rep.content || '')}</div>
-              <div class="x-thread-reply-actions">
-                <button type="button" class="x-thread-reply-action-btn reply-to-reply" title="Reply">
-                  <i class="fa-regular fa-comment"></i>
-                </button>
-                <button type="button" class="x-thread-reply-action-btn like-reply" title="Like">
-                  <i class="fa-regular fa-heart"></i>
-                  <span class="like-rep-count">${rep.likesCount || 0}</span>
-                </button>
-                <button type="button" class="x-thread-reply-action-btn share-reply" title="Share">
-                  <i class="fa-solid fa-arrow-up-from-bracket"></i>
-                </button>
-              </div>
-            </div>
-          `;
-
-          // Reply to reply click -> populate textarea with @handle
-          rCard.querySelector('.reply-to-reply')?.addEventListener('click', () => {
-            const ta = document.getElementById('globalDropReplyInput');
-            if (ta) {
-              ta.value = `@${rHandle} ` + ta.value.replace(`@${rHandle} `, '');
-              ta.focus();
-            }
-          });
-
-          // Like reply click
-          rCard.querySelector('.like-reply')?.addEventListener('click', (e) => {
-            const btn = e.currentTarget;
-            btn.classList.toggle('active');
-            const icon = btn.querySelector('i');
-            const cnt = btn.querySelector('.like-rep-count');
-            const isAct = btn.classList.contains('active');
-            if (icon) icon.className = isAct ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
-            if (cnt) {
-              const c = parseInt(cnt.textContent || '0', 10);
-              cnt.textContent = isAct ? c + 1 : Math.max(0, c - 1);
-            }
-          });
-
-          // Click author avatar or name in reply to open user profile
-          rCard.querySelector('.x-thread-reply-left')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.openUserProfile(rep.authorId || rep.userId, {
-              name: rep.authorName,
-              handle: rep.authorHandle,
-              photo: rep.authorPhoto
-            });
-          });
-          rCard.querySelector('.x-thread-reply-author')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.openUserProfile(rep.authorId || rep.userId, {
-              name: rep.authorName,
-              handle: rep.authorHandle,
-              photo: rep.authorPhoto
-            });
-          });
-
-          list.appendChild(rCard);
-        });
-      }, (err) => {
-        console.error('[GLOBAL DROP] Replies stream error:', err);
-      });
-    } catch (err) {
-      console.error('[GLOBAL DROP] Reply subscription init error:', err);
-    }
-
-    drawer.style.display = 'flex';
-    if (scrollable) scrollable.scrollTop = 0;
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -4392,6 +4273,9 @@ class GlobalDropEngine {
   setFeedFilter(mode) {
     this.currentMode = mode;
     document.querySelectorAll('.x-timeline-tabs .x-tab-btn').forEach(btn => btn.classList.remove('active'));
+    if (typeof this._resetHeaderAutoHide === 'function') {
+      this._resetHeaderAutoHide();
+    }
     this.filterAndRenderCachedDrops();
     const container = document.getElementById('globalDropContainer') || document.querySelector('.x-timeline-col');
     if (container) container.scrollTop = 0;
@@ -5873,6 +5757,7 @@ class GlobalDropEngine {
     const safeLikesCount = this.escapeHtml(String(likesCount));
     const safeViewsCount = this.escapeHtml(String(drop.viewsCount || 42));
 
+    const formattedContent = this.formatDropText(drop.content || '');
     const mediaHtml = this.buildMediaGridHtml(drop);
     const pollHtml = this.buildPollHtml(drop, myUid);
     const codeHtml = this.buildCodeBoxHtml(drop.codeSnippet);
@@ -5882,7 +5767,9 @@ class GlobalDropEngine {
 
     card.innerHTML = `
       <div class="x-drop-avatar-col">
-        <img src="${safeAvatar}" alt="${safeAuthor}" class="x-drop-avatar" loading="lazy" decoding="async" onerror="this.src='logo.jpg'" />
+        <div class="x-avatar-wrap">
+          <img src="${safeAvatar}" alt="${safeAuthor}" class="x-drop-avatar" loading="lazy" decoding="async" onerror="this.src='logo.jpg'" />
+        </div>
       </div>
       <div class="x-drop-main-col">
         ${repostLabelHtml}
@@ -5894,16 +5781,31 @@ class GlobalDropEngine {
             <span class="x-drop-dot">&middot;</span>
             <span class="x-drop-time">${timeStr}</span>
           </div>
+          <button type="button" class="x-drop-more-btn global-drop-card-more-btn" data-drop-id="${safeDropId}" title="More options" aria-label="More options">
+            <i class="fa-solid fa-ellipsis"></i>
+          </button>
         </div>
-        <div class="x-drop-text">${this.formatDropText(drop.content || '')}</div>
+        ${formattedContent ? `<div class="x-drop-text">${formattedContent}</div>` : ''}
         ${mediaHtml}
         ${pollHtml}
         ${codeHtml}
-        <div class="x-action-row">
-          <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${safeDropId}" title="Replies" aria-label="Replies: ${safeRepliesCount}"><i class="fa-regular fa-comment"></i> <span class="x-action-count reply-count">${safeRepliesCount}</span> <span class="x-action-label">Replies</span></button>
-          <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${safeDropId}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}"><i class="fa-solid fa-retweet"></i> <span class="x-action-count echo-count">${safeEchoesCount}</span> <span class="x-action-label">Reposts</span></button>
-          <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${safeDropId}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}"><i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i> <span class="x-action-count signal-count">${safeLikesCount}</span> <span class="x-action-label">Likes</span></button>
-          <button type="button" class="x-action-btn x-action-views" data-drop-id="${safeDropId}" title="Views" aria-label="Views: ${safeViewsCount}"><i class="fa-solid fa-chart-simple"></i> <span class="x-action-count">${safeViewsCount}</span> <span class="x-action-label">Views</span></button>
+        <div class="x-action-row x-drop-actions">
+          <button type="button" class="x-action-btn x-action-reply global-drop-action-btn discuss" data-drop-id="${safeDropId}" title="Replies" aria-label="Replies: ${safeRepliesCount}">
+            <div class="x-action-icon-circle"><i class="fa-regular fa-comment"></i></div>
+            <span class="x-action-count reply-count">${safeRepliesCount}</span>
+          </button>
+          <button type="button" class="x-action-btn x-action-echo global-drop-action-btn echo ${isEchoed ? 'active' : ''}" data-drop-id="${safeDropId}" title="Reposts" aria-pressed="${isEchoed ? 'true' : 'false'}" aria-label="Reposts: ${safeEchoesCount}">
+            <div class="x-action-icon-circle"><i class="fa-solid fa-retweet"></i></div>
+            <span class="x-action-count echo-count">${safeEchoesCount}</span>
+          </button>
+          <button type="button" class="x-action-btn x-action-like global-drop-action-btn signal ${isSignaled ? 'active' : ''}" data-drop-id="${safeDropId}" title="Likes" aria-pressed="${isSignaled ? 'true' : 'false'}" aria-label="Likes: ${safeLikesCount}">
+            <div class="x-action-icon-circle"><i class="${isSignaled ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i></div>
+            <span class="x-action-count signal-count">${safeLikesCount}</span>
+          </button>
+          <button type="button" class="x-action-btn x-action-views" data-drop-id="${safeDropId}" title="Views" aria-label="Views: ${safeViewsCount}">
+            <div class="x-action-icon-circle"><i class="fa-solid fa-chart-simple"></i></div>
+            <span class="x-action-count">${safeViewsCount}</span>
+          </button>
         </div>
       </div>
     `;
@@ -5934,6 +5836,10 @@ class GlobalDropEngine {
     card.querySelector('.global-drop-action-btn.signal')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleSignal(drop.id, card);
+    });
+    card.querySelector('.global-drop-card-more-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openDropOptionsMenu(drop);
     });
 
     card.style.cursor = 'pointer';

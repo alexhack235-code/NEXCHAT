@@ -4685,6 +4685,7 @@ body:not(.dark-mode) .whatsapp-updates-container {
 
 .app[data-active-section="updates"] > .top-header,
 .app[data-active-section="status"] > .top-header,
+.app[data-active-section="global-drop"] > .top-header,
 .app[data-active-section="calls"] > .top-header {
   display: none !important;
 }

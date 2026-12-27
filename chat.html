@@ -1077,10 +1077,14 @@
               </div>
               <div class="x-mobile-header-logo">
                 <i class="fa-solid fa-earth-americas"></i>
+                <span class="x-header-brand-title">Global Drop</span>
               </div>
               <div class="x-header-actions-right">
                 <button type="button" class="x-header-icon-btn" id="globalDropSearchToggleBtn" title="Search Usernames &amp; Drops" aria-label="Search Usernames and Drops">
                   <i class="fa-solid fa-magnifying-glass"></i>
+                </button>
+                <button type="button" class="x-header-icon-btn" id="globalDropFilterToggleBtn" title="Filter Drops" aria-label="Filter Drops" aria-expanded="false" aria-controls="globalDropFilterBar">
+                  <i class="fa-solid fa-sliders"></i>
                 </button>
                 <button type="button" class="x-header-icon-btn" id="globalDropRefreshBtn" title="Refresh Timeline" aria-label="Refresh Timeline">
                   <i class="fa-solid fa-arrows-rotate"></i>
@@ -1116,14 +1120,14 @@
               </button>
               <button type="button" class="x-tab-btn" data-mode="local" id="globalDropTabLocal">
                 <div class="x-tab-text-wrap">
-                  <span id="globalDropLocalTabLabel"><i class="fa-solid fa-location-crosshairs"></i> Near you</span>
+                  <span id="globalDropLocalTabLabel"><i class="fa-solid fa-location-crosshairs"></i> Near Lagos</span>
                   <div class="x-tab-active-indicator"></div>
                 </div>
               </button>
             </div>
 
-            <!-- Feed Media Filter Pills (All / Photos / Videos / Polls / Audio) -->
-            <div class="x-feed-filter-bar" id="globalDropFilterBar" role="tablist" aria-label="Filter drops by media type">
+            <!-- Collapsible Feed Media & Topic Filter Drawer (hidden by default, toggled via .is-open) -->
+            <div class="x-feed-filter-bar" id="globalDropFilterBar" role="tablist" aria-label="Filter drops by media type and topic">
               <button type="button" class="x-feed-filter-chip active" id="gdFilterAll" data-media-filter="all" role="tab" aria-selected="true">
                 <i class="fa-solid fa-layer-group"></i>
                 <span>All</span>
@@ -1144,6 +1148,17 @@
                 <i class="fa-solid fa-headphones"></i>
                 <span>Audio</span>
               </button>
+              <select id="globalDropFilterTopicSelect" class="x-feed-filter-topic-select" title="Filter by Topic" aria-label="Filter drops by topic">
+                <option value="all">All Topics</option>
+                <option value="general">#General</option>
+                <option value="tech">#Tech</option>
+                <option value="cybersec">#CyberSec</option>
+                <option value="crypto">#Crypto</option>
+                <option value="ai">#AI</option>
+                <option value="dev">#Dev</option>
+                <option value="gaming">#Gaming</option>
+                <option value="design">#Design</option>
+              </select>
             </div>
           </header>
 
@@ -13446,43 +13461,25 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
       </button>
     </header>
 
+    <!-- 1B. Pinned Video Mini-Player Bar (shown when scrolling past video in focused Drop) -->
+    <div class="x-thread-pinned-video-bar" id="globalDropThreadPinnedVideoBar" style="display: none;" role="region" aria-label="Pinned video player"></div>
+
     <!-- 2. Scrollable Thread Body -->
     <div class="x-thread-scrollable" id="globalDropThreadScrollable">
+      <!-- 2A-0. Ancestor Chain (Root -> ... -> Direct Parent) -->
+      <div class="x-thread-ancestors" id="globalDropThreadAncestors" style="display: none;"></div>
+
       <!-- 2A. Focused Main Parent Drop -->
       <article class="x-thread-parent-drop" id="globalDropThreadParent">
         <!-- Rendered dynamically by globalDropEngine.openRepliesDrawer(drop) -->
       </article>
 
-      <!-- 2B. Dedicated In-Thread Inline Reply Composer -->
-      <div class="x-thread-composer" id="globalDropThreadComposer">
-        <div class="x-thread-replying-to">
-          Replying to <span class="x-replying-handle" id="globalDropThreadReplyingHandle">@user</span>
-        </div>
-        <div class="x-thread-composer-row">
-          <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="You" class="x-thread-composer-avatar" id="globalDropThreadComposerAvatar" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E'" />
-          <div class="x-thread-composer-main">
-            <textarea id="globalDropReplyInput" class="x-thread-composer-textarea" placeholder="Post your reply (type @ to tag friends)" rows="1"></textarea>
-            <div id="globalDropThreadMentionSuggest" class="x-mention-suggest-box" style="display: none;" role="listbox" aria-label="Tag Friend or User"></div>
-            <div class="x-thread-composer-toolbar">
-              <div class="x-thread-composer-tools">
-                <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddMediaBtn" title="Media Attachment">
-                  <i class="fa-regular fa-image"></i>
-                </button>
-                <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddCodeBtn" title="Code Snippet">
-                  <i class="fa-solid fa-code"></i>
-                </button>
-                <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddVoiceBtn" title="Audio Voice Drop">
-                  <i class="fa-solid fa-microphone"></i>
-                </button>
-                <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddMentionBtn" title="Tag @Friend or Username" aria-label="Tag friend or username">
-                  <i class="fa-solid fa-at"></i>
-                </button>
-              </div>
-              <button type="button" id="globalDropReplySendBtn" class="x-thread-reply-btn" disabled>
-                <span>Reply</span>
-              </button>
-            </div>
-          </div>
+      <!-- 2B-Sort. Reply Sort Bar (Relevant vs Recent) -->
+      <div class="x-thread-sort-bar" id="globalDropRepliesSortBar" role="tablist" aria-label="Sort replies">
+        <span class="x-thread-sort-label">Replies</span>
+        <div class="x-thread-sort-pills">
+          <button type="button" class="x-thread-sort-btn active" data-reply-sort="relevant" role="tab" aria-selected="true">Relevant</button>
+          <button type="button" class="x-thread-sort-btn" data-reply-sort="recent" role="tab" aria-selected="false">Recent</button>
         </div>
       </div>
 
@@ -13490,6 +13487,43 @@ const { makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys
       <section class="x-thread-replies-stream" id="globalDropRepliesList">
         <!-- Rendered dynamically with true vertical thread spine connecting parent to replies -->
       </section>
+    </div>
+
+    <!-- 2B. Pinned X Reply Bar Footer (compact by default, expands with .is-expanded) -->
+    <div class="x-thread-composer" id="globalDropThreadComposer">
+      <div class="x-thread-replying-to">
+        <span>Replying to <span class="x-replying-handle" id="globalDropThreadReplyingHandle">@user</span></span>
+        <button type="button" id="globalDropThreadCollapseBtn" class="x-thread-collapse-btn" title="Collapse reply composer" aria-label="Collapse reply composer">
+          <i class="fa-solid fa-chevron-down"></i>
+        </button>
+      </div>
+      <div class="x-thread-composer-row">
+        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231e293b'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%2394a3b8'/%3E%3Cpath d='M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z' fill='%2394a3b8'/%3E%3C/svg%3E" alt="You" class="x-thread-composer-avatar" id="globalDropThreadComposerAvatar" onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 64 64\'%3E%3Ccircle cx=\'32\' cy=\'32\' r=\'32\' fill=\'%231e293b\'/%3E%3Ccircle cx=\'32\' cy=\'24\' r=\'12\' fill=\'%2394a3b8\'/%3E%3Cpath d=\'M16 52c0-8.837 7.163-16 16-16s16 7.163 16 16z\' fill=\'%2394a3b8\'/%3E%3C/svg%3E'" />
+        <div class="x-thread-composer-main">
+          <div id="globalDropThreadComposerAttachments" class="x-thread-composer-attachments" style="display: none;"></div>
+          <textarea id="globalDropReplyInput" class="x-thread-composer-textarea" placeholder="Post your reply" rows="1"></textarea>
+          <div id="globalDropThreadMentionSuggest" class="x-mention-suggest-box" style="display: none;" role="listbox" aria-label="Tag Friend or User"></div>
+          <div class="x-thread-composer-toolbar">
+            <div class="x-thread-composer-tools">
+              <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddMediaBtn" title="Media Attachment" aria-label="Attach Media">
+                <i class="fa-regular fa-image"></i>
+              </button>
+              <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddCodeBtn" title="Code Snippet" aria-label="Attach Code Snippet">
+                <i class="fa-solid fa-code"></i>
+              </button>
+              <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddVoiceBtn" title="Audio Voice Drop" aria-label="Attach Voice Drop">
+                <i class="fa-solid fa-microphone"></i>
+              </button>
+              <button type="button" class="x-thread-tool-btn" id="globalDropThreadAddMentionBtn" title="Tag @Friend or Username" aria-label="Tag friend or username">
+                <i class="fa-solid fa-at"></i>
+              </button>
+            </div>
+            <button type="button" id="globalDropReplySendBtn" class="x-thread-reply-btn" disabled>
+              <span>Reply</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>

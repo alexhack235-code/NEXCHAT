@@ -13126,9 +13126,10 @@ async function checkPublicShareDeepLink() {
           }
           if (targetType === 'drop' && typeof engine.openRepliesDrawer === 'function') {
             try {
+              const replyId = (params.get('reply') || '').trim() || null;
               const snap = await getDoc(doc(db, 'global_drops', targetId));
               if (snap.exists()) {
-                engine.openRepliesDrawer({ id: snap.id, ...snap.data() });
+                engine.openRepliesDrawer({ id: snap.id, ...snap.data() }, replyId);
                 return;
               }
             } catch (_) {}
@@ -13150,6 +13151,7 @@ async function checkPublicShareDeepLink() {
     cleaned.delete('t');
     cleaned.delete('id');
     cleaned.delete('code');
+    cleaned.delete('reply');
     cleaned.delete('channel');
     cleaned.delete('drop');
     cleaned.delete('profile');
