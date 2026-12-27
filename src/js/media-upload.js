@@ -6,9 +6,11 @@ import {
   uploadDocumentToCloudinary,
   getActiveCloudinaryVaults
 } from './cloudinary.js';
+import { auth } from '../../firebase-config.js';
 import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
 import { uploadToImageKit } from './imagekit-vault.js';
 import { storageApiClient, uploadDirectToVercelBlob, buildOwnedBlobPathname } from './storage-api-client.js';
+import { isVideoCandidate, resolveNormalizedVideoFile } from './video-pipeline.js';
 
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
@@ -172,22 +174,39 @@ export async function precompressImageForUpload(file, options = {}) {
 
 async function uploadMediaBlobBinary(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
-  if (file.size > 4 * 1024 * 1024) {
+
+  let uploadFile = file;
+  let isVideo = isVideoCandidate(file);
+  try {
+    const norm = await resolveNormalizedVideoFile(file);
+    if (norm?.isVideo && norm.file) {
+      uploadFile = norm.file;
+      isVideo = true;
+    }
+  } catch (_) {}
+
+  if (uploadFile.size > 4 * 1024 * 1024) {
     throw new Error('File exceeds Vercel Serverless 4MB binary upload limit');
   }
 
-  const folder = options.folder || 'attachments';
-  const resolvedUid = (typeof window !== 'undefined' && (window.auth?.currentUser?.uid || window.myUID)) || options.uid || 'anon';
-  const uid = resolvedUid;
-  const access = options.access || 'public';
-  const cleanName = (file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const filename = buildOwnedBlobPathname(folder, uid, cleanName);
   let authHeaders = { Authorization: '' };
   try {
-    authHeaders = await getFirebaseAuthorizationHeaders();
+    authHeaders = await getFirebaseAuthorizationHeaders(false);
   } catch (authErr) {
     if (__isNexDebug()) console.warn('[MEDIA UPLOAD] Auth notice:', authErr?.message);
   }
+
+  const folder = options.folder || 'attachments';
+  const resolvedUid =
+    auth?.currentUser?.uid ||
+    (typeof window !== 'undefined' && (window.auth?.currentUser?.uid || window.firebaseAuth?.currentUser?.uid || window.myUID)) ||
+    options.uid ||
+    'anon';
+  const uid = resolvedUid;
+  const access = options.access || 'public';
+  const cleanName = (uploadFile.name || (isVideo ? 'video.mp4' : 'file')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const filename = buildOwnedBlobPathname(folder, uid, cleanName);
+  const contentType = String(uploadFile.type || '').trim() || (isVideo ? 'video/mp4' : 'application/octet-stream');
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -208,7 +227,7 @@ async function uploadMediaBlobBinary(file, options = {}) {
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
 
-    const relUrl = `/api/upload?type=media&access=${encodeURIComponent(access)}&filename=${encodeURIComponent(filename)}`;
+    const relUrl = `/api/upload?type=${encodeURIComponent(isVideo ? 'video' : 'media')}&access=${encodeURIComponent(access)}&filename=${encodeURIComponent(filename)}`;
     const url = resolveNexApiEndpoint(relUrl);
 
     if (typeof options.onXHRCreated === 'function') {
@@ -217,13 +236,12 @@ async function uploadMediaBlobBinary(file, options = {}) {
 
     xhr.open('POST', url, true);
     xhr.setRequestHeader('x-filename', filename);
-    xhr.setRequestHeader('x-upload-type', 'media');
+    xhr.setRequestHeader('x-upload-type', isVideo ? 'video' : 'media');
     xhr.setRequestHeader('x-access-mode', access);
-    xhr.setRequestHeader('Authorization', authHeaders.Authorization);
-
-    if (file.type) {
-      xhr.setRequestHeader('Content-Type', file.type);
+    if (authHeaders.Authorization) {
+      xhr.setRequestHeader('Authorization', authHeaders.Authorization);
     }
+    xhr.setRequestHeader('Content-Type', contentType);
 
     if (xhr.upload && options.onProgress) {
       xhr.upload.onprogress = (e) => {
@@ -250,21 +268,19 @@ async function uploadMediaBlobBinary(file, options = {}) {
             url: res.url,
             downloadUrl: res.downloadUrl || res.url,
             pathname: res.pathname,
-            fileName: file.name || cleanName,
-            fileSize: file.size,
-            fileType: file.type || 'application/octet-stream',
+            fileName: uploadFile.name || cleanName,
+            fileSize: uploadFile.size,
+            fileType: contentType,
           });
         } catch (err) {
           reject(new Error('Failed to parse upload response'));
         }
       } else {
-        // Reject so that caller fallback chain (e.g. uploadAnyMedia -> Base64 fallback) can safely take over
         if (__isNexDebug()) console.warn('Vercel Blob endpoint returned non-200 status:', xhr.status);
         reject(new Error(`Vercel Blob upload failed with status ${xhr.status}: ${xhr.statusText || 'Endpoint unavailable'}`));
       }
     };
 
-    const isVideo = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(cleanName));
     xhr.timeout = isVideo ? Math.max(45000, Number(options.timeoutMs) || 60000) : Math.max(20000, Number(options.timeoutMs) || 25000);
     xhr.ontimeout = () => {
       cleanupSignal();
@@ -275,7 +291,7 @@ async function uploadMediaBlobBinary(file, options = {}) {
       reject(new Error("Network error occurred during file upload"));
     };
 
-    xhr.send(file);
+    xhr.send(uploadFile);
   });
 }
 
@@ -351,9 +367,10 @@ async function tryGatewayProvider(file, options) {
     throw new Error('File exceeds Storage Gateway JSON size limit');
   }
   const mime = (file.type || '').toLowerCase();
-  const fileType = mime.startsWith('video/') ? 'video' : (mime.startsWith('audio/') ? 'audio' : (mime.startsWith('image/') ? 'image' : 'auto'));
+  const isVideo = isVideoCandidate(file);
+  const fileType = (isVideo || mime.startsWith('video/')) ? 'video' : (mime.startsWith('audio/') ? 'audio' : (mime.startsWith('image/') ? 'image' : 'auto'));
   const gwRes = await storageApiClient.uploadMedia(file, {
-    fileName: file.name || 'media',
+    fileName: file.name || (isVideo ? 'video.mp4' : 'media'),
     fileType,
     category: options.folder || 'chat_media',
     userId: options.uid || 'anon',
@@ -369,7 +386,7 @@ async function tryGatewayProvider(file, options) {
     public_id: gwRes.publicId,
     fileName: file.name || 'file',
     fileSize: gwRes.bytes || file.size,
-    fileType: file.type || 'application/octet-stream',
+    fileType: file.type || (isVideo ? 'video/mp4' : 'application/octet-stream'),
     vault: gwRes.vaultName || 'NEX-STORAGE-API',
   };
 }
@@ -377,9 +394,19 @@ async function tryGatewayProvider(file, options) {
 export async function uploadAnyMedia(file, options = {}) {
   if (!file) throw new Error('No file provided for upload');
 
-  // Pre-compress raster images BEFORE hitting cloud upload providers
-  const uploadFile = await precompressImageForUpload(file, options);
-  const isVideoFile = Boolean(uploadFile?.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogv)$/i.test(uploadFile?.name || ''));
+  // Detect & normalize Android empty-MIME / extensionless videos BEFORE image compression or timeouts
+  let workingFile = file;
+  let isVideoFile = isVideoCandidate(file);
+  try {
+    const norm = await resolveNormalizedVideoFile(file);
+    if (norm?.isVideo && norm.file) {
+      workingFile = norm.file;
+      isVideoFile = true;
+    }
+  } catch (_) {}
+
+  // Pre-compress raster images BEFORE hitting cloud upload providers (skip for videos)
+  const uploadFile = isVideoFile ? workingFile : await precompressImageForUpload(workingFile, options);
   const resolvedTimeoutMs = Number(options.timeoutMs) || (isVideoFile ? 600000 : 35000);
   const providerTimeoutMs = isVideoFile ? resolvedTimeoutMs : Math.min(14000, resolvedTimeoutMs);
 
@@ -406,7 +433,7 @@ export async function uploadAnyMedia(file, options = {}) {
           ['Cloudinary', () => tryCloudinaryProvider(uploadFile, monotonicOpts)],
           ['ImageKit', () => tryImageKitProvider(uploadFile, monotonicOpts)],
         ]),
-    ['Vercel Blob Direct', () => uploadDirectToVercelBlob(uploadFile, { ...monotonicOpts, folder: options.folder || 'attachments', uploadType: 'media' })],
+    ['Vercel Blob Direct', () => uploadDirectToVercelBlob(uploadFile, { ...monotonicOpts, folder: options.folder || 'attachments', uploadType: isVideoFile ? 'video' : 'media' })],
     ...(uploadFile.size <= 3.1 * 1024 * 1024 ? [['NEX-STORAGE-API', () => tryGatewayProvider(uploadFile, monotonicOpts)]] : []),
     ...(uploadFile.size <= 4 * 1024 * 1024 ? [['Vercel Blob Legacy', () => uploadMediaBlobBinary(uploadFile, monotonicOpts)]] : []),
   ];
@@ -416,6 +443,7 @@ export async function uploadAnyMedia(file, options = {}) {
     ...baseProviders.filter(([label]) => isMediaProviderCoolingDown(label)),
   ];
 
+  const providerErrors = [];
   for (const [label, fn] of providers) {
     if (options.signal?.aborted) {
       throw new DOMException('Upload aborted', 'AbortError');
@@ -430,16 +458,19 @@ export async function uploadAnyMedia(file, options = {}) {
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       _failedMediaProviders.set(label, Date.now() + MEDIA_PROVIDER_COOLDOWN_MS);
-      if (__isNexDebug()) console.warn(`[STORAGE] ${label} upload failed, trying next storage provider:`, err?.message || err);
+      const msg = err?.message || String(err || 'Failed');
+      providerErrors.push(`${label}: ${msg}`);
+      if (__isNexDebug()) console.warn(`[STORAGE] ${label} upload failed, trying next storage provider:`, msg);
     }
   }
 
   // 3. Last Resort Fallback: Compressed Base64 for images or genuinely small non-video assets; never inline videos
+  const errorDetail = providerErrors.length ? ` (${providerErrors[providerErrors.length - 1]})` : '';
   if (isVideoFile) {
-    throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
+    throw new Error(`Cloud video upload failed across all vaults${errorDetail}. Please check your network and retry.`);
   }
   if (!uploadFile?.type?.startsWith('image/') && uploadFile?.size > 700000) {
-    throw new Error('All cloud media vaults failed or are currently unreachable. Please check your connection and retry.');
+    throw new Error(`All cloud media vaults failed${errorDetail}. Please check your connection and retry.`);
   }
   return new Promise((resolve, reject) => {
     if (uploadFile && uploadFile.type && uploadFile.type.startsWith('image/')) {

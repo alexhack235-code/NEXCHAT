@@ -4,9 +4,10 @@
  * Shields the browser client from holding master Cloudinary/Vercel secrets.
  */
 
-import { upload as vercelBlobUpload } from '@vercel/blob/client';
+import { upload as vercelBlobUpload, put as vercelBlobPut, createMultipartUploader } from '@vercel/blob/client';
 import { auth } from '../../firebase-config.js';
 import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
+import { isVideoCandidate, resolveNormalizedVideoFile } from './video-pipeline.js';
 
 const ALLOWED_BLOB_ROOTS = new Set([
   'users',
@@ -75,15 +76,118 @@ export function buildOwnedBlobPathname(folder, uid, fileName) {
  * Uses multipart chunked uploads for files > 4MB, bypassing Vercel serverless body limits
  * so videos of any byte size can upload directly to Blob CDN.
  */
+async function requestBlobClientToken(handleUploadUrl, pathname, clientPayload, multipart, strictAuth = false, forceRefresh = false) {
+  let headers = { 'Content-Type': 'application/json' };
+  try {
+    const authHeaders = await getFirebaseAuthorizationHeaders(strictAuth, { forceRefresh });
+    if (authHeaders?.Authorization) {
+      headers.Authorization = authHeaders.Authorization;
+    }
+  } catch (err) {
+    if (strictAuth) throw err;
+  }
+
+  const res = await fetch(handleUploadUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      type: 'blob.generate-client-token',
+      payload: {
+        pathname,
+        callbackUrl: handleUploadUrl,
+        clientPayload,
+        multipart: Boolean(multipart),
+      },
+    }),
+  });
+
+  if (res.status === 401 && !forceRefresh) {
+    return requestBlobClientToken(handleUploadUrl, pathname, clientPayload, multipart, strictAuth, true);
+  }
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`Blob token request failed (${res.status}): ${errBody || res.statusText || 'Unauthorized'}`);
+  }
+
+  const data = await res.json();
+  if (!data?.clientToken) {
+    throw new Error('Blob token endpoint returned no clientToken');
+  }
+  return data.clientToken;
+}
+
+async function uploadBlobWithoutReadableStream(pathname, file, options, handleUploadUrl, clientPayload, contentType, vaultName) {
+  const totalBytes = Number(file.size) || 0;
+  const useMultipart = totalBytes > 4 * 1024 * 1024;
+  const clientToken = await requestBlobClientToken(handleUploadUrl, pathname, clientPayload, useMultipart, false, false);
+
+  if (!useMultipart) {
+    const buffer = await file.arrayBuffer();
+    if (typeof options.onProgress === 'function') {
+      const totalMb = (totalBytes / (1024 * 1024)).toFixed(2);
+      options.onProgress(55, `Uploading ${totalMb} MB...`, vaultName);
+    }
+    return await vercelBlobPut(pathname, buffer, {
+      access: 'public',
+      token: clientToken,
+      contentType,
+      multipart: false,
+      abortSignal: options.signal || undefined,
+    });
+  }
+
+  const uploader = await createMultipartUploader(pathname, {
+    access: 'public',
+    token: clientToken,
+    contentType,
+    abortSignal: options.signal || undefined,
+  });
+
+  const chunkSize = totalBytes > 400 * 1024 * 1024 ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
+  const parts = [];
+  let partNumber = 1;
+  for (let offset = 0; offset < totalBytes; offset += chunkSize) {
+    if (options.signal?.aborted) {
+      throw new DOMException('Upload aborted', 'AbortError');
+    }
+    const end = Math.min(totalBytes, offset + chunkSize);
+    const chunkBuf = await file.slice(offset, end).arrayBuffer();
+    const partResult = await uploader.uploadPart(partNumber, chunkBuf);
+    parts.push(partResult);
+    partNumber += 1;
+
+    if (typeof options.onProgress === 'function') {
+      const pct = Math.min(94, Math.round((end / totalBytes) * 94));
+      const loadedMb = (end / (1024 * 1024)).toFixed(2);
+      const totalMb = (totalBytes / (1024 * 1024)).toFixed(2);
+      options.onProgress(pct, `${loadedMb} / ${totalMb} MB`, vaultName);
+    }
+  }
+
+  return await uploader.complete(parts);
+}
+
 export async function uploadDirectToVercelBlob(file, options = {}) {
   if (!file) throw new Error('No file provided for Vercel Blob upload');
   if (options.signal?.aborted) {
     throw new DOMException('Upload aborted', 'AbortError');
   }
 
+  // Hydrate Firebase auth BEFORE resolving UID so owned pathname matches token uid
   let authHeaders = { Authorization: '' };
   try {
     authHeaders = await getFirebaseAuthorizationHeaders(false);
+  } catch (_) {}
+
+  let fileToUpload = file;
+  let detectedVideo = options.uploadType === 'video' || isVideoCandidate(file);
+  try {
+    const norm = await resolveNormalizedVideoFile(file);
+    if (norm?.isVideo && norm.file) {
+      fileToUpload = norm.file;
+      detectedVideo = true;
+    }
   } catch (_) {}
 
   const resolvedUid =
@@ -92,10 +196,11 @@ export async function uploadDirectToVercelBlob(file, options = {}) {
     options.uid ||
     'anon';
 
-  const rawFileName = inferDefaultFilename(file);
+  const rawFileName = inferDefaultFilename(fileToUpload);
+  const resolvedContentType = String(fileToUpload.type || '').trim() || (detectedVideo ? 'video/mp4' : 'application/octet-stream');
   const folder = options.folder || options.uploadType || 'attachments';
   const pathname = buildOwnedBlobPathname(folder, resolvedUid, rawFileName);
-  const uploadType = options.uploadType || 'media';
+  const uploadType = options.uploadType || (detectedVideo ? 'video' : 'media');
   const vaultSuffix = options.vaultIndex !== undefined && options.vaultIndex !== null
     ? `&vault=${encodeURIComponent(String(options.vaultIndex))}`
     : '';
@@ -108,29 +213,45 @@ export async function uploadDirectToVercelBlob(file, options = {}) {
     type: uploadType,
     vaultIndex: options.vaultIndex ?? null,
     folder,
-    fileSize: Number(file.size) || 0,
-    contentType: file.type || 'application/octet-stream',
-    fileType: file.type || 'application/octet-stream',
+    fileSize: Number(fileToUpload.size) || 0,
+    contentType: resolvedContentType,
+    fileType: resolvedContentType,
     fileName: rawFileName,
   });
 
-  const blob = await vercelBlobUpload(pathname, file, {
-    access: 'public',
-    handleUploadUrl,
-    headers,
-    clientPayload,
-    ...(file.type ? { contentType: file.type } : {}),
-    multipart: (Number(file.size) || 0) > 4 * 1024 * 1024,
-    abortSignal: options.signal || undefined,
-    onUploadProgress: (evt) => {
-      if (typeof options.onProgress === 'function') {
-        const pct = Math.min(94, Math.round(Number(evt?.percentage) || 0));
-        const loadedMb = ((Number(evt?.loaded) || 0) / (1024 * 1024)).toFixed(2);
-        const totalMb = ((Number(evt?.total) || Number(file.size) || 0) / (1024 * 1024)).toFixed(2);
-        options.onProgress(pct, `${loadedMb} / ${totalMb} MB`, vaultName);
-      }
-    },
-  });
+  let blob = null;
+  try {
+    blob = await vercelBlobUpload(pathname, fileToUpload, {
+      access: 'public',
+      handleUploadUrl,
+      headers,
+      clientPayload,
+      contentType: resolvedContentType,
+      multipart: (Number(fileToUpload.size) || 0) > 4 * 1024 * 1024,
+      abortSignal: options.signal || undefined,
+      onUploadProgress: (evt) => {
+        if (typeof options.onProgress === 'function') {
+          const pct = Math.min(94, Math.round(Number(evt?.percentage) || 0));
+          const loadedMb = ((Number(evt?.loaded) || 0) / (1024 * 1024)).toFixed(2);
+          const totalMb = ((Number(evt?.total) || Number(fileToUpload.size) || 0) / (1024 * 1024)).toFixed(2);
+          options.onProgress(pct, `${loadedMb} / ${totalMb} MB`, vaultName);
+        }
+      },
+    });
+  } catch (streamErr) {
+    if (streamErr && streamErr.name === 'AbortError') throw streamErr;
+    // Android Capacitor WebView frequently rejects ReadableStream + duplex:'half' in fetch().
+    // Fall back to explicit client-token + ArrayBuffer chunks via createMultipartUploader/put.
+    blob = await uploadBlobWithoutReadableStream(
+      pathname,
+      fileToUpload,
+      options,
+      handleUploadUrl,
+      clientPayload,
+      resolvedContentType,
+      vaultName
+    );
+  }
 
   if (!blob || !blob.url) {
     throw new Error('Vercel Blob direct upload returned an empty URL');
@@ -141,13 +262,13 @@ export async function uploadDirectToVercelBlob(file, options = {}) {
     downloadUrl: blob.downloadUrl || blob.url,
     rawBlobUrl: blob.url,
     pathname: blob.pathname || pathname,
-    contentType: blob.contentType || file.type || 'application/octet-stream',
+    contentType: blob.contentType || resolvedContentType,
     vault: vaultName,
     vaultIndex: options.vaultIndex ?? 0,
     access: 'public',
-    fileName: file.name || rawFileName,
-    fileSize: Number(file.size) || 0,
-    fileType: blob.contentType || file.type || 'application/octet-stream',
+    fileName: fileToUpload.name || rawFileName,
+    fileSize: Number(fileToUpload.size) || 0,
+    fileType: blob.contentType || resolvedContentType,
   };
 }
 
@@ -224,21 +345,32 @@ class StorageApiClient {
   }
 
   async uploadMedia(file, options = {}) {
+    let resolvedFile = file;
+    let detectedVideo = options.fileType === 'video' || (typeof file !== 'string' && isVideoCandidate(file));
+    if (typeof file !== 'string' && file) {
+      try {
+        const norm = await resolveNormalizedVideoFile(file);
+        if (norm?.isVideo && norm.file) {
+          resolvedFile = norm.file;
+          detectedVideo = true;
+        }
+      } catch (_) {}
+    }
     const {
-      fileName = 'status_media',
-      fileType = 'image',
+      fileName = (typeof resolvedFile === 'object' && resolvedFile?.name) || 'status_media',
+      fileType = detectedVideo ? 'video' : 'image',
       category = 'status',
       userId = 'anonymous',
       timeoutMs = 12000,
       signal = null,
     } = options;
 
-    if (typeof file !== 'string' && file?.size > 3.2 * 1024 * 1024) {
+    if (typeof resolvedFile !== 'string' && resolvedFile?.size > 3.2 * 1024 * 1024) {
       throw new Error('File exceeds 3.2MB JSON gateway ceiling');
     }
 
     try {
-      const base64Data = await this.fileToBase64(file);
+      const base64Data = await this.fileToBase64(resolvedFile);
       return await this._postJson('/api/storage/media', {
         file: base64Data,
         fileName,

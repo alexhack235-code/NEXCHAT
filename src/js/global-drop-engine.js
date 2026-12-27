@@ -29,7 +29,14 @@ import {
 import { uploadAnyMedia } from './media-upload.js';
 import { buildNexPublicLink } from './nex-public-links.js';
 import { globalDropAlgo } from './global-drop-algo.js';
-import { validateVideoDuration, formatDurationSeconds } from './video-pipeline.js';
+import {
+  validateVideoDuration,
+  formatDurationSeconds,
+  isVideoCandidate,
+  resolveNormalizedVideoFile,
+  isGenericOrEmptyMime,
+  VIDEO_EXTENSIONS_RE
+} from './video-pipeline.js';
 import {
   GlobalDropPhotoStudio,
   GlobalDropLightbox,
@@ -123,6 +130,13 @@ class GlobalDropEngine {
     this._offlineGifCatalog = null;
     this._gifDrawerBound = false;
     this._pollBuilderBound = false;
+    this._codeReaderZoom = 1.0;
+    this._codeReaderWrapped = false;
+    this._activeCodeReaderText = '';
+    this._activeCodeReaderLang = 'code';
+    this._codeReaderPushedHistory = false;
+    this._codeBoxDelegatedBound = false;
+    this._codeReaderListenersBound = false;
     this.photoStudio = new GlobalDropPhotoStudio({
       notify: (msg, type, duration) => {
         if (typeof window.showNotif === 'function') {
@@ -789,12 +803,15 @@ class GlobalDropEngine {
     }
 
     let added = 0;
-    const videoItemsToCheck = [];
+    const videoOrSniffItems = [];
     files.forEach((f) => {
       const isVideo = this._isVideoFile(f);
       const isGif = !isVideo && this._isGifFile(f);
-      if (isVideo) {
-        // Videos are validated strictly by duration in seconds, never byte size
+      const mightBeHeaderlessVideo = !isVideo && !isGif && isGenericOrEmptyMime(f.type) &&
+        !/\.(jpe?g|png|gif|webp|avif|svg|bmp|heic|heif|ico|mp3|wav|m4a|aac|flac|opus)$/i.test(f.name || '');
+
+      if (isVideo || mightBeHeaderlessVideo) {
+        // Videos (and generic-MIME candidates pending 512B header sniff) are validated by duration, never byte size
       } else if (f.size > 25 * 1024 * 1024) {
         if (window.showNotif) window.showNotif(`File ${f.name} exceeds 25MB limit`, 'error');
         return;
@@ -811,7 +828,9 @@ class GlobalDropEngine {
         isEdited: false
       };
       this.selectedMediaItems.push(item);
-      if (isVideo) videoItemsToCheck.push(item);
+      if (isVideo || mightBeHeaderlessVideo) {
+        videoOrSniffItems.push({ item, wasVideo: isVideo });
+      }
       added++;
     });
 
@@ -820,21 +839,51 @@ class GlobalDropEngine {
       this.renderComposerMediaPreviews();
       this._updateTransmitButtonState();
     }
-    if (videoItemsToCheck.length > 0) {
-      videoItemsToCheck.forEach((item) => {
-        validateVideoDuration(item.file, { maxSeconds: 180, label: 'Drop video' }).then((check) => {
-          if (!check.ok) {
-            const idx = this.selectedMediaItems.findIndex((x) => x.id === item.id);
-            if (idx !== -1) {
-              this.selectedMediaItems.splice(idx, 1);
+    if (videoOrSniffItems.length > 0) {
+      videoOrSniffItems.forEach(({ item, wasVideo }) => {
+        const removeInvalidItem = (message) => {
+          const idx = this.selectedMediaItems.findIndex((x) => x.id === item.id);
+          if (idx !== -1) {
+            this.selectedMediaItems.splice(idx, 1);
+            try { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+            this._syncSelectedMediaFiles();
+            this.renderComposerMediaPreviews();
+            this._updateTransmitButtonState();
+          }
+          if (message && window.showNotif) window.showNotif(message, 'error', 4500);
+        };
+
+        Promise.resolve(resolveNormalizedVideoFile(item.file))
+          .then((resolved) => {
+            const isConfirmedVideo = Boolean(wasVideo || resolved?.isVideo);
+            if (!isConfirmedVideo) {
+              if (item.file && item.file.size > 25 * 1024 * 1024) {
+                removeInvalidItem(`File ${item.file.name || 'attachment'} exceeds 25MB limit`);
+              }
+              return null;
+            }
+            if (resolved?.file && resolved.file !== item.file) {
+              item.file = resolved.file;
+              item.originalFile = resolved.file;
               try { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); } catch (_) {}
+              item.previewUrl = URL.createObjectURL(resolved.file);
+            }
+            if (!item.isVideo) {
+              item.isVideo = true;
+              item.isGif = false;
               this._syncSelectedMediaFiles();
               this.renderComposerMediaPreviews();
-              this._updateTransmitButtonState();
+            } else if (resolved?.file) {
+              this._syncSelectedMediaFiles();
             }
-            if (window.showNotif) window.showNotif(check.reason, 'error', 4500);
-          }
-        }).catch(() => {});
+            return validateVideoDuration(item.file, { maxSeconds: 180, label: 'Drop video' });
+          })
+          .then((check) => {
+            if (check && !check.ok) {
+              removeInvalidItem(check.reason);
+            }
+          })
+          .catch(() => {});
       });
     }
     return added > 0;
@@ -1573,12 +1622,25 @@ class GlobalDropEngine {
       const processMediaItem = async (mediaItem, index) => {
         const file = mediaItem?.file;
         if (!file) return;
-        const isVideo = Boolean(mediaItem.isVideo || this._isVideoFile(file));
+        let isVideo = Boolean(mediaItem.isVideo || this._isVideoFile(file));
         const isGif = Boolean(mediaItem.isGif || (!isVideo && this._isGifFile(file)));
         const altText = String(mediaItem.altText || '').trim().slice(0, 400);
 
         // Pre-compress photo client-side before uploading (skip tiny/already-compressed or non-raster images)
         let uploadSourceFile = file;
+        if (isVideo || (!isGif && isGenericOrEmptyMime(file.type))) {
+          try {
+            const resolved = await resolveNormalizedVideoFile(file);
+            if (resolved?.isVideo) {
+              isVideo = true;
+              mediaItem.isVideo = true;
+              if (resolved.file) {
+                uploadSourceFile = resolved.file;
+                mediaItem.file = resolved.file;
+              }
+            }
+          } catch (_) {}
+        }
         let mediaWidth = 0;
         let mediaHeight = 0;
         let mediaDuration = 0;
@@ -1713,7 +1775,7 @@ class GlobalDropEngine {
           uploadedSlots[index] = {
             url,
             type: isVideo ? 'video' : 'image',
-            name: file.name || (isVideo ? 'drop_video.mp4' : (isGif ? 'drop_anim.gif' : 'drop_image.jpg')),
+            name: uploadSourceFile.name || file.name || (isVideo ? 'drop_video.mp4' : (isGif ? 'drop_anim.gif' : 'drop_image.jpg')),
             alt: altText,
             ...(mediaWidth > 0 && mediaHeight > 0 ? { width: mediaWidth, height: mediaHeight } : {}),
             ...(isVideo && mediaDuration > 0 ? { duration: mediaDuration } : {})
@@ -2747,7 +2809,7 @@ class GlobalDropEngine {
 
     card.style.cursor = 'pointer';
     card.addEventListener('click', (e) => {
-      if (e.target.closest('button, a, video, audio, input, textarea, select, .x-action-btn, .x-drop-geo-badge, .global-drop-card-more-btn, .x-drop-code-copy-btn, .x-media-cell, .x-media-grid, .x-poll-card, .x-spoiler-overlay, .x-spoiler-reveal-btn, .x-spoiler-hide-btn, .x-media-error-fallback, .x-video-error-fallback, .x-media-expand-btn, .x-media-alt-badge')) {
+      if (e.target.closest('button, a, video, audio, input, textarea, select, .x-action-btn, .x-drop-geo-badge, .global-drop-card-more-btn, .x-drop-code-box, .x-drop-code-expand-btn, .x-drop-code-copy-btn, .x-media-cell, .x-media-grid, .x-poll-card, .x-spoiler-overlay, .x-spoiler-reveal-btn, .x-spoiler-hide-btn, .x-media-error-fallback, .x-video-error-fallback, .x-media-expand-btn, .x-media-alt-badge')) {
         return;
       }
       this._recordDropHistoryOnce(drop.id);
@@ -2761,9 +2823,15 @@ class GlobalDropEngine {
 
   _isVideoFile(file) {
     if (!file) return false;
+    const mime = String(file.type || '').trim().toLowerCase();
+    const name = String(file.name || '').trim();
     return Boolean(
-      (file.type && file.type.startsWith('video/')) ||
-      /\.(mp4|webm|mov|m4v|mkv|3gp|ogv|ogg)$/i.test(file.name || '')
+      mime.startsWith('video/') ||
+      mime === 'application/mp4' ||
+      mime === 'application/x-mpegurl' ||
+      mime === 'application/vnd.apple.mpegurl' ||
+      VIDEO_EXTENSIONS_RE.test(name) ||
+      isVideoCandidate(file)
     );
   }
 
@@ -3096,7 +3164,7 @@ class GlobalDropEngine {
           durationPill.textContent = formatDurationSeconds(video.duration);
           durationPill.style.display = '';
         }
-        if (!cell.style.aspectRatio && video.videoWidth > 0 && video.videoHeight > 0) {
+        if (!cell.style.aspectRatio && !cell.closest('.grid-2, .grid-3, .grid-4') && video.videoWidth > 0 && video.videoHeight > 0) {
           cell.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
         }
       });
@@ -3167,13 +3235,13 @@ class GlobalDropEngine {
 
       let aspectW = entry.width;
       let aspectH = entry.height;
-      if (!aspectW || !aspectH) {
+      if (count === 2) {
+        aspectW = 4;
+        aspectH = 5;
+      } else if (!aspectW || !aspectH) {
         if (count === 1) {
           aspectW = entry.type === 'video' ? 16 : 4;
           aspectH = entry.type === 'video' ? 9 : 3;
-        } else if (count === 2) {
-          aspectW = 4;
-          aspectH = 5;
         } else {
           aspectW = 16;
           aspectH = 9;
@@ -3563,27 +3631,518 @@ class GlobalDropEngine {
     }
   }
 
+  _decodeCodeUri(encoded) {
+    if (!encoded) return '';
+    try {
+      return decodeURIComponent(encoded);
+    } catch (_) {
+      return String(encoded);
+    }
+  }
+
+  async _copyTextToClipboard(text) {
+    const value = String(text ?? '');
+    if (!value) return false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(value);
+        return true;
+      } catch (_) {}
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', 'true');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const copied = document.execCommand('copy');
+      ta.remove();
+      return Boolean(copied);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _isCodeReaderOpen() {
+    const modal = document.getElementById('globalDropCodeReaderModal');
+    if (!modal || !modal.isConnected) return false;
+    if (modal.hidden || modal.hasAttribute('inert') || modal.getAttribute('aria-hidden') === 'true') return false;
+    if (modal.style.display === 'none') return false;
+    return modal.classList.contains('is-open') || modal.style.display === 'flex';
+  }
+
+  _syncCodeReaderTheme(modal) {
+    if (!modal) return;
+    const container = document.getElementById('globalDropContainer');
+    const isLight = Boolean(
+      document.body.classList.contains('light-mode') ||
+      document.body.classList.contains('light-theme') ||
+      container?.classList.contains('light-mode') ||
+      container?.classList.contains('light-theme')
+    );
+    modal.classList.toggle('light-mode', isLight);
+    modal.classList.toggle('light-theme', isLight);
+    modal.classList.toggle('dark-mode', !isLight);
+    modal.classList.toggle('dark-theme', !isLight);
+  }
+
+  _setCodeReaderZoom(nextZoom) {
+    const clamped = Math.min(2.4, Math.max(0.8, Math.round(Number(nextZoom || 1) * 100) / 100));
+    this._codeReaderZoom = clamped;
+    const surface = document.getElementById('gdCodeReaderSurface');
+    const zoomOutBtn = document.getElementById('gdCodeReaderZoomOutBtn');
+    const zoomInBtn = document.getElementById('gdCodeReaderZoomInBtn');
+    const zoomResetBtn = document.getElementById('gdCodeReaderZoomResetBtn');
+    if (surface) {
+      surface.style.setProperty('--gd-code-zoom', String(clamped));
+    }
+    if (zoomResetBtn) {
+      zoomResetBtn.textContent = `${clamped.toFixed(1)}x`;
+      zoomResetBtn.setAttribute('aria-label', `Reset zoom, currently ${clamped.toFixed(1)}x`);
+    }
+    if (zoomOutBtn) zoomOutBtn.disabled = clamped <= 0.805;
+    if (zoomInBtn) zoomInBtn.disabled = clamped >= 2.395;
+  }
+
+  _toggleCodeReaderWrap(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this._codeReaderWrapped;
+    this._codeReaderWrapped = next;
+    const viewport = document.getElementById('gdCodeReaderViewport');
+    const wrapBtn = document.getElementById('gdCodeReaderWrapBtn');
+    if (viewport) viewport.classList.toggle('is-wrapped', next);
+    if (wrapBtn) {
+      wrapBtn.classList.toggle('active', next);
+      wrapBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+    }
+  }
+
+  _renderCodeReaderLines(codeText) {
+    const surface = document.getElementById('gdCodeReaderSurface');
+    if (!surface) return;
+    const lines = String(codeText || '').replace(/\r\n/g, '\n').split('\n');
+    const digits = Math.max(2, String(lines.length).length);
+    surface.style.setProperty('--gd-ln-width', `${digits + 1.4}ch`);
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < lines.length; i++) {
+      const row = document.createElement('div');
+      row.className = 'x-code-reader-line';
+      const ln = document.createElement('span');
+      ln.className = 'x-code-reader-ln';
+      ln.textContent = String(i + 1);
+      const codeEl = document.createElement('span');
+      codeEl.className = 'x-code-reader-code';
+      codeEl.textContent = lines[i].length ? lines[i] : ' ';
+      row.appendChild(ln);
+      row.appendChild(codeEl);
+      frag.appendChild(row);
+    }
+    surface.textContent = '';
+    surface.appendChild(frag);
+    return lines.length;
+  }
+
+  ensureCodeReaderModal() {
+    let modal = document.getElementById('globalDropCodeReaderModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'globalDropCodeReaderModal';
+      modal.className = 'x-code-reader-overlay';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-labelledby', 'gdCodeReaderTitle');
+      modal.setAttribute('aria-hidden', 'true');
+      modal.style.display = 'none';
+      modal.innerHTML = `
+        <div class="x-code-reader-backdrop" id="gdCodeReaderBackdrop"></div>
+        <div class="x-code-reader-sheet">
+          <div class="x-code-reader-header">
+            <div class="x-code-reader-title-wrap">
+              <div class="x-code-reader-badge-icon" aria-hidden="true">
+                <i class="fa-solid fa-code"></i>
+              </div>
+              <div class="x-code-reader-meta-col">
+                <h3 class="x-code-reader-title" id="gdCodeReaderTitle">Code Reader</h3>
+                <span class="x-code-reader-subtitle" id="gdCodeReaderSubtitle">0 lines</span>
+              </div>
+            </div>
+            <div class="x-code-reader-header-actions">
+              <button type="button" class="x-code-reader-tool-btn" id="gdCodeReaderCopyBtn" title="Copy code snippet" aria-label="Copy code snippet">
+                <i class="fa-regular fa-copy"></i>
+                <span>Copy</span>
+              </button>
+              <button type="button" class="x-code-reader-tool-btn x-code-reader-close-btn" id="gdCodeReaderCloseBtn" title="Close Code Reader" aria-label="Close Code Reader">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+          </div>
+          <div class="x-code-reader-toolbar">
+            <div class="x-code-reader-zoom-group" role="group" aria-label="Code zoom controls">
+              <button type="button" class="x-code-reader-tool-btn" id="gdCodeReaderZoomOutBtn" title="Zoom out" aria-label="Zoom out">
+                <i class="fa-solid fa-minus"></i>
+              </button>
+              <button type="button" class="x-code-reader-tool-btn x-code-reader-zoom-label" id="gdCodeReaderZoomResetBtn" title="Reset zoom to 1.0x" aria-label="Reset zoom, currently 1.0x">1.0x</button>
+              <button type="button" class="x-code-reader-tool-btn" id="gdCodeReaderZoomInBtn" title="Zoom in" aria-label="Zoom in">
+                <i class="fa-solid fa-plus"></i>
+              </button>
+            </div>
+            <span class="x-code-reader-hint">Pinch or double-tap to zoom</span>
+            <button type="button" class="x-code-reader-tool-btn" id="gdCodeReaderWrapBtn" aria-pressed="false" title="Toggle word wrap" aria-label="Toggle word wrap">
+              <i class="fa-solid fa-align-left"></i>
+              <span>Wrap</span>
+            </button>
+          </div>
+          <div class="x-code-reader-viewport" id="gdCodeReaderViewport">
+            <div class="x-code-reader-surface" id="gdCodeReaderSurface"></div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    if (modal.dataset.gdCodeReaderBound !== 'true') {
+      modal.dataset.gdCodeReaderBound = 'true';
+      stopTouchSwipePropagation(modal);
+
+      const backdrop = modal.querySelector('#gdCodeReaderBackdrop');
+      const closeBtn = modal.querySelector('#gdCodeReaderCloseBtn');
+      const copyBtn = modal.querySelector('#gdCodeReaderCopyBtn');
+      const zoomOutBtn = modal.querySelector('#gdCodeReaderZoomOutBtn');
+      const zoomInBtn = modal.querySelector('#gdCodeReaderZoomInBtn');
+      const zoomResetBtn = modal.querySelector('#gdCodeReaderZoomResetBtn');
+      const wrapBtn = modal.querySelector('#gdCodeReaderWrapBtn');
+      const viewport = modal.querySelector('#gdCodeReaderViewport');
+
+      backdrop?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.closeCodeReader();
+      });
+      closeBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeCodeReader();
+      });
+      zoomOutBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._setCodeReaderZoom((this._codeReaderZoom || 1) - 0.2);
+      });
+      zoomInBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._setCodeReaderZoom((this._codeReaderZoom || 1) + 0.2);
+      });
+      zoomResetBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._setCodeReaderZoom(1.0);
+      });
+      wrapBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._toggleCodeReaderWrap();
+      });
+      copyBtn?.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const ok = await this._copyTextToClipboard(this._activeCodeReaderText);
+        if (ok) {
+          copyBtn.classList.add('is-copied');
+          copyBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Copied</span>';
+          if (window.showNotif) window.showNotif('Code snippet copied to clipboard', 'success');
+          setTimeout(() => {
+            if (!copyBtn.isConnected) return;
+            copyBtn.classList.remove('is-copied');
+            copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> <span>Copy</span>';
+          }, 1600);
+        }
+      });
+
+      if (viewport) {
+        let pinchStartDist = 0;
+        let pinchStartZoom = 1;
+        let isPinching = false;
+        let lastTapTime = 0;
+        let lastTapX = 0;
+        let lastTapY = 0;
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchMoved = false;
+
+        viewport.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          const targetZoom = (this._codeReaderZoom || 1) < 1.35 ? 1.6 : 1.0;
+          this._setCodeReaderZoom(targetZoom);
+        });
+
+        viewport.addEventListener('wheel', (e) => {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          const delta = -e.deltaY * 0.0025;
+          this._setCodeReaderZoom((this._codeReaderZoom || 1) + delta);
+        }, { passive: false });
+
+        viewport.addEventListener('touchstart', (e) => {
+          if (e.touches.length === 2) {
+            isPinching = true;
+            touchMoved = true;
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchStartDist = Math.hypot(dx, dy) || 1;
+            pinchStartZoom = this._codeReaderZoom || 1;
+          } else if (e.touches.length === 1) {
+            isPinching = false;
+            touchMoved = false;
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+          }
+        }, { passive: true });
+
+        viewport.addEventListener('touchmove', (e) => {
+          if (e.touches.length === 2 && pinchStartDist > 0) {
+            e.preventDefault();
+            isPinching = true;
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy) || pinchStartDist;
+            this._setCodeReaderZoom(pinchStartZoom * (dist / pinchStartDist));
+          } else if (e.touches.length === 1 && !isPinching) {
+            const dx = Math.abs(e.touches[0].clientX - touchStartX);
+            const dy = Math.abs(e.touches[0].clientY - touchStartY);
+            if (dx > 14 || dy > 14) touchMoved = true;
+          }
+        }, { passive: false });
+
+        viewport.addEventListener('touchend', (e) => {
+          if (e.touches.length < 2) {
+            pinchStartDist = 0;
+          }
+          if (isPinching) {
+            if (e.touches.length === 0) isPinching = false;
+            lastTapTime = 0;
+            return;
+          }
+          if (e.changedTouches.length === 1 && !touchMoved) {
+            const now = Date.now();
+            const tx = e.changedTouches[0].clientX;
+            const ty = e.changedTouches[0].clientY;
+            if (now - lastTapTime < 300 && Math.hypot(tx - lastTapX, ty - lastTapY) < 32) {
+              lastTapTime = 0;
+              const targetZoom = (this._codeReaderZoom || 1) < 1.35 ? 1.6 : 1.0;
+              this._setCodeReaderZoom(targetZoom);
+            } else {
+              lastTapTime = now;
+              lastTapX = tx;
+              lastTapY = ty;
+            }
+          }
+        }, { passive: true });
+
+        viewport.addEventListener('touchcancel', () => {
+          pinchStartDist = 0;
+          isPinching = false;
+          touchMoved = false;
+        }, { passive: true });
+      }
+    }
+
+    return modal;
+  }
+
+  openCodeReader({ code = '', language = 'code' } = {}) {
+    const rawCode = String(code ?? '');
+    if (!rawCode) return;
+    this._bindCodeBoxInteractions();
+    const modal = this.ensureCodeReaderModal();
+    if (!modal) return;
+
+    this._activeCodeReaderText = rawCode;
+    this._activeCodeReaderLang = String(language || 'code').trim() || 'code';
+
+    const titleEl = document.getElementById('gdCodeReaderTitle');
+    const subEl = document.getElementById('gdCodeReaderSubtitle');
+    const viewport = document.getElementById('gdCodeReaderViewport');
+
+    const lineCount = this._renderCodeReaderLines(rawCode) || 1;
+    if (titleEl) titleEl.textContent = `${this._activeCodeReaderLang.toUpperCase()} Snippet`;
+    if (subEl) subEl.textContent = `${lineCount} ${lineCount === 1 ? 'line' : 'lines'} | ${rawCode.length} chars`;
+
+    this._setCodeReaderZoom(1.0);
+    this._toggleCodeReaderWrap(false);
+    this._syncCodeReaderTheme(modal);
+
+    modal.removeAttribute('inert');
+    modal.removeAttribute('hidden');
+    modal.removeAttribute('aria-hidden');
+    delete modal.dataset.nexModalClosed;
+    modal.style.display = 'flex';
+    modal.classList.add('is-open', 'open');
+    if (viewport) {
+      viewport.scrollTop = 0;
+      viewport.scrollLeft = 0;
+    }
+
+    if (typeof window !== 'undefined' && window.history?.pushState && !window.history.state?.nexCodeReader) {
+      try {
+        window.history.pushState({ nexCodeReader: true }, '');
+        this._codeReaderPushedHistory = true;
+      } catch (_) {}
+    }
+  }
+
+  closeCodeReader(options = {}) {
+    const modal = document.getElementById('globalDropCodeReaderModal');
+    if (modal) {
+      modal.dataset.nexModalClosed = 'true';
+      modal.classList.remove('is-open', 'open');
+      modal.setAttribute('aria-hidden', 'true');
+      modal.style.display = 'none';
+    }
+    const shouldPopHistory = Boolean(
+      !options.fromPopstate &&
+      this._codeReaderPushedHistory &&
+      typeof window !== 'undefined' &&
+      window.history?.state?.nexCodeReader
+    );
+    this._codeReaderPushedHistory = false;
+    if (shouldPopHistory) {
+      window._nexIgnoreNextViewerPopstate = (window._nexIgnoreNextViewerPopstate || 0) + 1;
+      window._nexIgnoreNextThreadPopstate = (window._nexIgnoreNextThreadPopstate || 0) + 1;
+      try { window.history.back(); } catch (_) {}
+    }
+  }
+
+  _bindCodeBoxInteractions() {
+    if (!this._codeBoxDelegatedBound && typeof document !== 'undefined') {
+      this._codeBoxDelegatedBound = true;
+
+      document.addEventListener('click', async (e) => {
+        const copyBtn = e.target.closest('.x-drop-code-copy-btn');
+        if (copyBtn) {
+          const box = copyBtn.closest('.x-drop-code-box');
+          if (!box) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const codeText = box.dataset.codeUri
+            ? this._decodeCodeUri(box.dataset.codeUri)
+            : (box.querySelector('.x-drop-code-pre code')?.textContent || '');
+          const ok = await this._copyTextToClipboard(codeText);
+          if (ok) {
+            copyBtn.classList.add('is-copied');
+            copyBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Copied</span>';
+            if (window.showNotif) window.showNotif('Code snippet copied to clipboard', 'success');
+            setTimeout(() => {
+              if (!copyBtn.isConnected) return;
+              copyBtn.classList.remove('is-copied');
+              copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i> <span>Copy</span>';
+            }, 1500);
+          }
+          return;
+        }
+
+        const codeBox = e.target.closest('.x-drop-code-box');
+        if (codeBox) {
+          e.preventDefault();
+          e.stopPropagation();
+          const codeText = codeBox.dataset.codeUri
+            ? this._decodeCodeUri(codeBox.dataset.codeUri)
+            : (codeBox.querySelector('.x-drop-code-pre code')?.textContent || '');
+          const lang = codeBox.dataset.codeLang || codeBox.querySelector('.x-drop-code-lang')?.textContent || 'code';
+          this.openCodeReader({ code: codeText, language: lang });
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (this._isCodeReaderOpen()) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.closeCodeReader();
+            return;
+          }
+          if (e.key === '+' || e.key === '=') {
+            e.preventDefault();
+            this._setCodeReaderZoom((this._codeReaderZoom || 1) + 0.2);
+            return;
+          }
+          if (e.key === '-' || e.key === '_') {
+            e.preventDefault();
+            this._setCodeReaderZoom((this._codeReaderZoom || 1) - 0.2);
+            return;
+          }
+          if (e.key === '0') {
+            e.preventDefault();
+            this._setCodeReaderZoom(1.0);
+            return;
+          }
+        }
+
+        const codeBody = e.target?.closest?.('.x-drop-code-body');
+        if (codeBody && (e.key === 'Enter' || e.key === ' ')) {
+          const box = codeBody.closest('.x-drop-code-box');
+          if (!box) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const codeText = box.dataset.codeUri
+            ? this._decodeCodeUri(box.dataset.codeUri)
+            : (box.querySelector('.x-drop-code-pre code')?.textContent || '');
+          const lang = box.dataset.codeLang || box.querySelector('.x-drop-code-lang')?.textContent || 'code';
+          this.openCodeReader({ code: codeText, language: lang });
+        }
+      });
+    }
+
+    if (!this._codeReaderListenersBound && typeof window !== 'undefined') {
+      this._codeReaderListenersBound = true;
+      window.addEventListener('popstate', () => {
+        if (this._isCodeReaderOpen()) {
+          window._nexIgnoreNextViewerPopstate = (window._nexIgnoreNextViewerPopstate || 0) + 1;
+          window._nexIgnoreNextThreadPopstate = (window._nexIgnoreNextThreadPopstate || 0) + 1;
+          this.closeCodeReader({ fromPopstate: true });
+        }
+      }, true);
+    }
+  }
+
   buildCodeBoxHtml(codeSnippet) {
     if (!codeSnippet || !codeSnippet.code) return '';
-    const safeCode = this.escapeHtml(codeSnippet.code);
-    const lang = this.escapeHtml(codeSnippet.language || 'code');
+    const rawCode = String(codeSnippet.code || '');
+    const normalizedLines = rawCode.replace(/\r\n/g, '\n').split('\n');
+    const lineCount = normalizedLines.length;
+    const previewText = normalizedLines.slice(0, 12).join('\n');
+    const isClamped = lineCount > 5 || rawCode.length > 220;
+    const safeCode = this.escapeHtml(previewText);
+    const rawLang = String(codeSnippet.language || 'code').trim() || 'code';
+    const lang = this.escapeHtml(rawLang);
+    const encodedCode = encodeURIComponent(rawCode).replace(/'/g, '%27');
+    const lineBadge = `${lineCount} ${lineCount === 1 ? 'line' : 'lines'}`;
 
     return `
-      <div class="x-drop-code-box global-drop-code-box">
+      <div class="x-drop-code-box global-drop-code-box${isClamped ? ' is-clamped' : ''}" data-code-lang="${lang}" data-code-uri="${encodedCode}" data-code-lines="${lineCount}" role="region" aria-label="${lang} code snippet (${lineBadge})">
         <div class="x-drop-code-header">
-          <div class="x-drop-code-dots">
-            <span class="x-dot-r"></span>
-            <span class="x-dot-y"></span>
-            <span class="x-dot-g"></span>
+          <div class="x-drop-code-title-group">
+            <div class="x-drop-code-dots" aria-hidden="true">
+              <span class="x-dot-r"></span>
+              <span class="x-dot-y"></span>
+              <span class="x-dot-g"></span>
+            </div>
+            <span class="x-drop-code-lang">${lang}</span>
+            <span class="x-drop-code-lines">${lineBadge}</span>
           </div>
           <div class="x-drop-code-meta">
-            <span class="x-drop-code-lang">${lang}</span>
-            <button type="button" class="x-drop-code-copy-btn" onclick="navigator.clipboard.writeText(decodeURIComponent('${encodeURIComponent(codeSnippet.code)}')).then(() => { if(window.showNotif) window.showNotif('Code snippet copied to clipboard', 'success'); })">
-              <i class="fa-regular fa-copy"></i> Copy
+            <button type="button" class="x-drop-code-expand-btn" title="Expand and zoom code reader" aria-label="Expand and zoom ${lang} code">
+              <i class="fa-solid fa-magnifying-glass-plus"></i>
+              <span>Expand / Zoom</span>
+            </button>
+            <button type="button" class="x-drop-code-copy-btn" title="Copy code snippet" aria-label="Copy ${lang} code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
             </button>
           </div>
         </div>
-        <pre class="x-drop-code-pre"><code>${safeCode}</code></pre>
+        <div class="x-drop-code-body" role="button" tabindex="0" title="Tap to open Zoom Code Reader" aria-label="Open ${lang} code in zoom reader">
+          <pre class="x-drop-code-pre"><code>${safeCode}</code></pre>
+          <div class="x-drop-code-fade" aria-hidden="true"></div>
+        </div>
       </div>
     `;
   }
@@ -3951,6 +4510,10 @@ class GlobalDropEngine {
   }
 
   popThreadLayer() {
+    if (this._isCodeReaderOpen()) {
+      this.closeCodeReader();
+      return true;
+    }
     if (this.threadManager?.isOpen()) {
       this.threadManager.popOrClose();
       return true;
@@ -4205,6 +4768,11 @@ class GlobalDropEngine {
     const drawer = document.getElementById('globalDropDrawer');
     const container = document.getElementById('globalDropContainer');
     const themeBtn = document.getElementById('globalDropDrawerThemeBtn');
+    const codeReaderModal = document.getElementById('globalDropCodeReaderModal');
+
+    if (codeReaderModal) {
+      this._syncCodeReaderTheme(codeReaderModal);
+    }
 
     if (drawer) {
       drawer.classList.toggle('light-theme', isLight);
@@ -4376,6 +4944,7 @@ class GlobalDropEngine {
   bindGlobalEvents() {
     this.mediaLightbox?.bind();
     this.photoStudio?.bind();
+    this._bindCodeBoxInteractions();
   }
 
   // ---------------------------------------------------------------------------
@@ -5844,7 +6413,7 @@ class GlobalDropEngine {
 
     card.style.cursor = 'pointer';
     card.addEventListener('click', (e) => {
-      if (e.target.closest('button, a, video, audio, .x-action-btn, .x-media-cell, .x-media-grid, .x-poll-card, .x-spoiler-overlay, .x-spoiler-reveal-btn, .x-spoiler-hide-btn, .x-media-error-fallback, .x-video-error-fallback, .x-media-expand-btn, .x-media-alt-badge')) return;
+      if (e.target.closest('button, a, video, audio, .x-action-btn, .x-drop-code-box, .x-drop-code-expand-btn, .x-drop-code-copy-btn, .x-media-cell, .x-media-grid, .x-poll-card, .x-spoiler-overlay, .x-spoiler-reveal-btn, .x-spoiler-hide-btn, .x-media-error-fallback, .x-video-error-fallback, .x-media-expand-btn, .x-media-alt-badge')) return;
       this.openRepliesDrawer(drop);
     });
 

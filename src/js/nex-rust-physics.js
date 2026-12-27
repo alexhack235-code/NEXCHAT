@@ -58,7 +58,7 @@ function _jsWindowBounds(total, windowSize, anchorIdx, atBottom, extraBefore, ex
 
 export async function ensureRustPhysicsReady() {
   if (_wasmExports) return _wasmExports;
-  if (!WASM_ARTIFACT_AVAILABLE && !window.__NEX_FORCE_WASM_PHYSICS) return null;
+  if (!WASM_ARTIFACT_AVAILABLE && !(typeof window !== 'undefined' && window.__NEX_FORCE_WASM_PHYSICS)) return null;
   if (_initPromise) return _initPromise;
 
   _initPromise = (async () => {
@@ -120,6 +120,14 @@ export function rubberBandOffset(dx, maxPull = 72, knee = 54) {
   return _jsRubberBand(dx, maxPull, knee);
 }
 
+export function rubberBandSlope(dx, maxPull = 72, knee = 54) {
+  if (maxPull <= 0) return 0;
+  const x = dx > 0 ? dx : 0;
+  const k = knee > 1 ? knee : 54;
+  const denom = x + k;
+  return (maxPull * k) / (denom * denom);
+}
+
 export function velocityEma(prevVel, deltaPx, dtMs) {
   if (_wasmExports?.velocity_ema) {
     return _wasmExports.velocity_ema(prevVel, deltaPx, dtMs);
@@ -170,6 +178,11 @@ export function runSpringAnimation({
   onComplete
 } = {}) {
   cancelSpring(slot);
+  if (Math.abs(to - from) <= posEps && Math.abs(vel) <= velEps) {
+    onUpdate?.(to);
+    onComplete?.(to);
+    return () => {};
+  }
   if (typeof requestAnimationFrame !== 'function' || document.hidden) {
     onUpdate?.(to);
     onComplete?.(to);
@@ -479,6 +492,7 @@ export const nexRustPhysics = {
   ensureReady: ensureRustPhysicsReady,
   getEngineMode,
   rubberBandOffset,
+  rubberBandSlope,
   velocityEma,
   snapSheetTarget,
   computeWindowBounds,

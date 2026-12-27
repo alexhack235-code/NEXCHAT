@@ -525,7 +525,7 @@
   class MoodAuraCanvasRenderer {
     constructor(canvas, initialPalette = 'chill', initialStyle = 'aurora') {
       this.canvas = canvas;
-      this.ctx = canvas ? canvas.getContext('2d', { alpha: false }) : null;
+      this.ctx = canvas ? (canvas.getContext('2d', { alpha: true }) || canvas.getContext('2d')) : null;
       this.style = normalizeStyle(initialStyle);
       this.paletteKey = getPalette(initialPalette).key;
       this.blendPaletteKey = null;
@@ -571,6 +571,9 @@
       this.frameHook = null;
       this.resizeCounter = 0;
       this._staticRendered = false;
+      this._hasBeenConnected = Boolean(canvas && canvas.isConnected);
+      this._preMountWaitFrames = 0;
+      this._needsSizeSync = false;
       this._onVisibilityChange = null;
       this._onLowEndChange = null;
 
@@ -633,13 +636,33 @@
     }
 
     syncCanvasSize() {
-      if (!this.canvas || !this.ctx) return;
-      const cw = this.canvas.clientWidth || this.canvas.width || 360;
-      const ch = this.canvas.clientHeight || this.canvas.height || 480;
+      if (!this.canvas) return false;
+      if (!this.ctx) {
+        this.ctx = this.canvas.getContext('2d', { alpha: true }) || this.canvas.getContext('2d');
+      }
+      if (!this.ctx) return false;
+      let rectW = 0;
+      let rectH = 0;
+      if (this.canvas.isConnected && typeof this.canvas.getBoundingClientRect === 'function') {
+        const rect = this.canvas.getBoundingClientRect();
+        rectW = rect ? rect.width : 0;
+        rectH = rect ? rect.height : 0;
+      }
+      const measuredW = Math.round(
+        this.canvas.clientWidth || rectW || this.canvas.parentElement?.clientWidth || 0
+      );
+      const measuredH = Math.round(
+        this.canvas.clientHeight || rectH || this.canvas.parentElement?.clientHeight || 0
+      );
+      const hasLayoutSize = measuredW > 16 && measuredH > 16;
+      const cw = hasLayoutSize ? measuredW : (this.width > 16 ? this.width : 360);
+      const ch = hasLayoutSize ? measuredH : (this.height > 16 ? this.height : 480);
+      this._needsSizeSync = !hasLayoutSize;
       const dpr = isLowEndMode() ? 1 : Math.min(2, window.devicePixelRatio || 1);
       const targetW = Math.max(120, Math.round(cw * dpr));
       const targetH = Math.max(120, Math.round(ch * dpr));
-      if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      const resized = this.canvas.width !== targetW || this.canvas.height !== targetH;
+      if (resized) {
         this.canvas.width = targetW;
         this.canvas.height = targetH;
       }
@@ -647,6 +670,7 @@
       this.height = ch;
       this.dpr = dpr;
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return resized;
     }
 
     start(frameHook = null) {
@@ -654,20 +678,40 @@
       if (this.running) return;
       this.running = true;
       this._staticRendered = false;
+      this._preMountWaitFrames = 0;
+      this._hasBeenConnected = Boolean(this.canvas && this.canvas.isConnected);
       this.lastNow = performance.now();
       this.syncCanvasSize();
 
       if (!this._resizeObserver && typeof ResizeObserver === 'function' && this.canvas) {
         try {
           this._resizeObserver = new ResizeObserver(() => {
-            try { this.syncCanvasSize(); } catch (_) {}
+            try {
+              const resized = this.syncCanvasSize();
+              if (
+                resized &&
+                this.running &&
+                this.canvas &&
+                this.canvas.isConnected &&
+                !(typeof document !== 'undefined' && document.hidden)
+              ) {
+                this.renderFrame(performance.now());
+              }
+            } catch (_) {}
           });
           this._resizeObserver.observe(this.canvas);
         } catch (_) {}
       }
 
       const scheduleNext = (delayMs = 0) => {
-        if (!this.running || !this.canvas || !this.canvas.isConnected) {
+        if (!this.running || !this.canvas) {
+          this.stop();
+          return;
+        }
+        if (this.canvas.isConnected) {
+          this._hasBeenConnected = true;
+          this._preMountWaitFrames = 0;
+        } else if (this._hasBeenConnected) {
           this.stop();
           return;
         }
@@ -686,9 +730,23 @@
 
       const loop = (now) => {
         this.rafId = 0;
-        if (!this.running || !this.canvas || !this.canvas.isConnected) {
+        if (!this.running || !this.canvas) {
           this.stop();
           return;
+        }
+        if (!this.canvas.isConnected) {
+          if (this._hasBeenConnected || ++this._preMountWaitFrames > 12) {
+            this.stop();
+            return;
+          }
+          scheduleNext(0);
+          return;
+        }
+        if (!this._hasBeenConnected) {
+          this._hasBeenConnected = true;
+          this._preMountWaitFrames = 0;
+          this.lastNow = now;
+          this.syncCanvasSize();
         }
         if (typeof document !== 'undefined' && document.hidden) {
           return;
@@ -741,11 +799,20 @@
         window.addEventListener('nex:low-end:change', this._onLowEndChange);
       }
 
+      if (this.canvas && this.canvas.isConnected && !(typeof document !== 'undefined' && document.hidden)) {
+        this.syncCanvasSize();
+        if (typeof this.frameHook === 'function') {
+          this.frameHook(this.lastNow);
+        }
+        this.renderFrame(this.lastNow);
+      }
+
       scheduleNext(0);
     }
 
     stop() {
       this.running = false;
+      this._preMountWaitFrames = 0;
       if (this.rafId) {
         cancelAnimationFrame(this.rafId);
         this.rafId = 0;
@@ -774,7 +841,7 @@
       this.lastNow = now;
       this.time += dt * (0.85 + this.energy * 1.45);
       this.resizeCounter = (this.resizeCounter + 1) & 15;
-      if (this.resizeCounter === 0) this.syncCanvasSize();
+      if (this._needsSizeSync || this.resizeCounter === 0) this.syncCanvasSize();
 
       // Smoothly interpolate energy, pitch, blend factor, and palette colors
       this.energy += (this.targetEnergy - this.energy) * Math.min(1, dt * 10);
@@ -805,8 +872,10 @@
       }
 
       const ctx = this.ctx;
-      const w = this.width;
-      const h = this.height;
+      const w = Math.max(120, this.width || 360);
+      const h = Math.max(120, this.height || 480);
+      const dpr = this.dpr || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const r1 = this.r1 | 0, g1 = this.g1 | 0, b1 = this.b1 | 0;
       const r2 = this.r2 | 0, g2 = this.g2 | 0, b2 = this.b2 | 0;
       const r3 = this.r3 | 0, g3 = this.g3 | 0, b3 = this.b3 | 0;
@@ -1048,6 +1117,117 @@
     }
   }
 
+  function buildMoodRadialBackground(paletteKey, blendPaletteKey = null) {
+    const pal = getPalette(paletteKey || 'chill');
+    const [r1, g1, b1] = pal.c1;
+    const [r2, g2, b2] = pal.c2;
+    if (blendPaletteKey) {
+      const bp = getPalette(blendPaletteKey);
+      const [br1, bg1, bb1] = bp.c1;
+      return `radial-gradient(circle at 38% 36%, rgba(${r1},${g1},${b1},0.34) 0%, rgba(${br1},${bg1},${bb1},0.22) 48%, #060a14 92%)`;
+    }
+    return `radial-gradient(circle at 50% 42%, rgba(${r1},${g1},${b1},0.36) 0%, rgba(${r2},${g2},${b2},0.18) 48%, #060a14 92%)`;
+  }
+
+  function getMoodDedupeSignature(moodDoc) {
+    if (!moodDoc || typeof moodDoc !== 'object') return null;
+    const userId = String(moodDoc.userId || moodDoc.uid || moodDoc.username || '').trim();
+    const paletteId = String(moodDoc.paletteId || moodDoc.palette || 'chill').trim().toLowerCase();
+    const moodName = String(
+      moodDoc.moodName || moodDoc.particleStyle || getPalette(paletteId).label || ''
+    ).trim().toLowerCase();
+    const durationSec = Math.round(Number(moodDoc.durationSec || 0));
+    const createdAtMs = Number(moodDoc.createdAtMs || 0);
+    const roundedBucket = createdAtMs > 0 ? Math.round(createdAtMs / 5000) : 0;
+    return {
+      baseKey: `${userId}|${paletteId}|${moodName}|${durationSec}`,
+      roundedKey: `${userId}|${paletteId}|${moodName}|${durationSec}|${roundedBucket}`,
+      createdAtMs
+    };
+  }
+
+  function mergeMoodRecord(existing, incoming) {
+    if (!existing) return incoming;
+    if (!incoming) return existing;
+    const existingReplies = Array.isArray(existing.vibeReplies) ? existing.vibeReplies : [];
+    const incomingReplies = Array.isArray(incoming.vibeReplies) ? incoming.vibeReplies : [];
+    const existingTimeline = Array.isArray(existing.moodTimeline) ? existing.moodTimeline : [];
+    const incomingTimeline = Array.isArray(incoming.moodTimeline) ? incoming.moodTimeline : [];
+    return {
+      ...existing,
+      ...incoming,
+      statusId: existing.statusId || incoming.statusId || existing.id || incoming.id,
+      id: existing.id || incoming.id || existing.statusId || incoming.statusId,
+      audioUrl: incoming.audioUrl || existing.audioUrl || '',
+      caption: incoming.caption || existing.caption || '',
+      vibeReplies: incomingReplies.length >= existingReplies.length ? incomingReplies : existingReplies,
+      moodTimeline: incomingTimeline.length >= existingTimeline.length ? incomingTimeline : existingTimeline,
+      createdAtMs: Math.max(Number(existing.createdAtMs || 0), Number(incoming.createdAtMs || 0)) || existing.createdAtMs || incoming.createdAtMs
+    };
+  }
+
+  function dedupeMoodStatuses(list) {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const now = Date.now();
+    const byId = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      if (item.expiresAtMs && item.expiresAtMs <= now) continue;
+      const id = String(item.statusId || item.id || '').trim();
+      if (!id) continue;
+      const normalized = item.statusId && item.id ? item : { ...item, statusId: id, id };
+      byId.set(id, mergeMoodRecord(byId.get(id), normalized));
+    }
+
+    const sorted = Array.from(byId.values()).sort(
+      (a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)
+    );
+
+    const accepted = [];
+    const seenByBaseSig = new Map();
+    const seenRoundedKeys = new Set();
+
+    for (let i = 0; i < sorted.length; i++) {
+      const item = sorted[i];
+      const sig = getMoodDedupeSignature(item);
+      if (!sig) {
+        accepted.push(item);
+        continue;
+      }
+      const bucketList = seenByBaseSig.get(sig.baseKey);
+      let dupIdx = -1;
+      if (seenRoundedKeys.has(sig.roundedKey) && bucketList) {
+        dupIdx = bucketList[0].idx;
+      } else if (bucketList) {
+        for (let j = 0; j < bucketList.length; j++) {
+          const entry = bucketList[j];
+          if (
+            sig.createdAtMs > 0 &&
+            entry.createdAtMs > 0 &&
+            Math.abs(entry.createdAtMs - sig.createdAtMs) <= 5000
+          ) {
+            dupIdx = entry.idx;
+            break;
+          }
+        }
+      }
+      if (dupIdx >= 0) {
+        accepted[dupIdx] = mergeMoodRecord(accepted[dupIdx], item);
+      } else {
+        const idx = accepted.length;
+        accepted.push(item);
+        seenRoundedKeys.add(sig.roundedKey);
+        if (!bucketList) {
+          seenByBaseSig.set(sig.baseKey, [{ idx, createdAtMs: sig.createdAtMs }]);
+        } else {
+          bucketList.push({ idx, createdAtMs: sig.createdAtMs });
+        }
+      }
+    }
+    return accepted;
+  }
+
   // ===========================================================================
   // 3. MOOD RIPPLE ENGINE SINGLETON
   // ===========================================================================
@@ -1078,8 +1258,10 @@
       this.cachedMoods = this.loadLocalCache();
       this.snapshotUnsub = null;
       this.stripContainer = null;
+      this._stripUpdatedBound = false;
 
       this.injectStyles();
+      this.bindStripEventListener();
       this.initRealtimeListener();
     }
 
@@ -1235,6 +1417,7 @@
           position: relative;
           width: 100%;
           max-width: 420px;
+          height: min(680px, calc(100vh - 24px));
           height: min(680px, calc(100dvh - 24px));
           border-radius: 24px;
           overflow: hidden;
@@ -1567,12 +1750,18 @@
           align-items: center;
           justify-content: space-between;
           gap: 10px;
+          min-width: 0;
+        }
+        .nex-mood-player-shell .nex-mood-card-header {
+          padding-right: 48px;
+          box-sizing: border-box;
         }
         .nex-mood-creator-meta {
           display: flex;
           align-items: center;
           gap: 9px;
           min-width: 0;
+          flex: 1 1 auto;
         }
         .nex-mood-creator-avatar {
           width: 38px;
@@ -1601,6 +1790,7 @@
           gap: 6px;
           flex-wrap: wrap;
           justify-content: flex-end;
+          flex-shrink: 0;
         }
         .nex-mood-chip {
           display: inline-flex;
@@ -1748,6 +1938,7 @@
           position: relative;
           width: 100%;
           max-width: 420px;
+          height: min(680px, calc(100vh - 24px));
           height: min(680px, calc(100dvh - 24px));
           border-radius: 24px;
           overflow: hidden;
@@ -1859,6 +2050,36 @@
       document.head.appendChild(style);
     }
 
+    resolveCanonicalStripContainer(preferredContainer = null) {
+      if (typeof document === 'undefined') return null;
+      const canonical = document.getElementById('nexMoodRippleStrip');
+      const legacyFeedStrip = document.getElementById('nexMoodRippleFeedStrip');
+      if (legacyFeedStrip && legacyFeedStrip !== canonical) {
+        legacyFeedStrip.remove();
+      }
+      let resolved = preferredContainer;
+      if (typeof resolved === 'string') {
+        const cleanId = resolved.trim().replace(/^#/, '');
+        resolved = cleanId ? document.getElementById(cleanId) : null;
+      }
+      if (resolved && resolved.nodeType === 1 && resolved.id !== 'nexMoodRippleFeedStrip') {
+        return resolved;
+      }
+      return canonical && canonical.nodeType === 1 ? canonical : null;
+    }
+
+    bindStripEventListener() {
+      if (this._stripUpdatedBound || typeof window === 'undefined') return;
+      this._stripUpdatedBound = true;
+      window.addEventListener(EVENT_UPDATED, () => {
+        const preferred = this.stripContainer && this.stripContainer.isConnected ? this.stripContainer : null;
+        const target = this.resolveCanonicalStripContainer(preferred);
+        if (target && target.isConnected) {
+          this.renderUpdatesStrip(target);
+        }
+      });
+    }
+
     // -------------------------------------------------------------------------
     // LOCAL STORAGE CACHE + FIRESTORE SYNC (`status_moods/{statusId}`)
     // -------------------------------------------------------------------------
@@ -1867,18 +2088,14 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
         if (!Array.isArray(parsed)) return [];
-        const now = Date.now();
-        return parsed.filter((m) => m && m.statusId && (!m.expiresAtMs || m.expiresAtMs > now));
+        return dedupeMoodStatuses(parsed);
       } catch (_) {
         return [];
       }
     }
 
     saveLocalCache(list) {
-      const now = Date.now();
-      const cleaned = (Array.isArray(list) ? list : this.cachedMoods)
-        .filter((m) => m && m.statusId && (!m.expiresAtMs || m.expiresAtMs > now))
-        .slice(0, 24);
+      const cleaned = dedupeMoodStatuses(Array.isArray(list) ? list : this.cachedMoods).slice(0, 24);
       this.cachedMoods = cleaned;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
@@ -1895,23 +2112,14 @@
     }
 
     upsertCachedMood(moodDoc) {
-      if (!moodDoc || !moodDoc.statusId) return;
-      const idx = this.cachedMoods.findIndex(
-        (m) => m.statusId === moodDoc.statusId || m.id === moodDoc.statusId
-      );
-      if (idx >= 0) {
-        this.cachedMoods[idx] = { ...this.cachedMoods[idx], ...moodDoc };
-      } else {
-        this.cachedMoods.unshift(moodDoc);
-      }
-      this.cachedMoods.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-      this.saveLocalCache(this.cachedMoods);
+      if (!moodDoc || !(moodDoc.statusId || moodDoc.id)) return;
+      const merged = dedupeMoodStatuses([moodDoc, ...this.getCachedMoodStatuses()]);
+      this.saveLocalCache(merged);
       window.dispatchEvent(new CustomEvent(EVENT_UPDATED, { detail: { moodDoc } }));
     }
 
     getCachedMoodStatuses() {
-      const now = Date.now();
-      return this.cachedMoods.filter((m) => !m.expiresAtMs || m.expiresAtMs > now);
+      return dedupeMoodStatuses(this.cachedMoods);
     }
 
     initRealtimeListener() {
@@ -1952,21 +2160,12 @@
 
     mergeAndNotify(incomingList) {
       if (!Array.isArray(incomingList)) return;
-      const byId = new Map();
-      this.getCachedMoodStatuses().forEach((m) => {
-        byId.set(m.statusId || m.id, m);
-      });
-      incomingList.forEach((m) => {
-        const key = m.statusId || m.id;
-        if (key) {
-          const prev = byId.get(key);
-          byId.set(key, prev && (!m.audioUrl && prev.audioUrl) ? { ...m, audioUrl: prev.audioUrl } : m);
-        }
-      });
-      const merged = Array.from(byId.values()).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      const merged = dedupeMoodStatuses([...this.getCachedMoodStatuses(), ...incomingList]);
       this.saveLocalCache(merged);
-      if (this.stripContainer && this.stripContainer.isConnected) {
-        this.renderUpdatesStrip(this.stripContainer);
+      const preferred = this.stripContainer && this.stripContainer.isConnected ? this.stripContainer : null;
+      const target = this.resolveCanonicalStripContainer(preferred);
+      if (target && target.isConnected) {
+        this.renderUpdatesStrip(target);
       }
     }
 
@@ -2046,7 +2245,7 @@
       backdrop.style.visibility = 'visible';
       backdrop.style.pointerEvents = 'auto';
       backdrop.innerHTML = `
-        <div class="nex-mood-composer-shell open" role="dialog" aria-modal="true" aria-hidden="false" aria-label="Mood Ripple Composer" style="display:flex;flex-direction:column;visibility:visible;pointer-events:auto;">
+        <div class="nex-mood-composer-shell open" role="dialog" aria-modal="true" aria-hidden="false" aria-label="Mood Ripple Composer" style="display:flex;flex-direction:column;visibility:visible;pointer-events:auto;background:${buildMoodRadialBackground('chill')};">
           <canvas id="nexMoodComposerCanvas" class="nex-mood-bg-canvas"></canvas>
           <div class="nex-mood-ui-layer">
             <div>
@@ -2635,6 +2834,7 @@
       const card = document.createElement('div');
       card.className = `nex-mood-card${inViewer ? ' in-viewer' : ''}`;
       card.dataset.moodStatusId = statusId;
+      card.style.background = buildMoodRadialBackground(basePalette.key, latestReply ? latestReply.palette : null);
 
       const safeAvatar = escapeHtml(data.profilePic || window.NEUTRAL_PERSON_AVATAR || NEUTRAL_AVATAR);
       const safeName = escapeHtml(data.username || 'Operative');
@@ -3016,8 +3216,11 @@
         });
       }
 
+      let isDestroyed = false;
+      let rendererStarted = false;
+
       // Live frame sync for renderer: Vibe recording > Reply playback > Creator playback > Idle
-      renderer.start((now) => {
+      const frameHook = (now) => {
         if (isVibeRecording && vibeAnalyser) {
           const sr = this.activeAudioCtx?.sampleRate || 48000;
           const m = vibeAnalyzer.analyze(vibeAnalyser, sr, now);
@@ -3055,11 +3258,18 @@
           renderer.setPalette(basePalette.key);
           renderer.setVoiceMetrics(0.14, 140, 0);
         }
-      });
+      };
+
+      const startRenderer = () => {
+        if (isDestroyed || rendererStarted) return;
+        rendererStarted = true;
+        renderer.start(frameHook);
+      };
 
       renderReplyChips();
 
       const destroy = () => {
+        isDestroyed = true;
         stopVibeBackRecording();
         renderer.stop();
         try { mainAudio.pause(); mainAudio.removeAttribute('src'); } catch (_) {}
@@ -3068,16 +3278,28 @@
 
       card._nexMoodDestroy = destroy;
       card._nexMoodAudio = mainAudio;
+      card._nexMoodRenderer = renderer;
+      card._nexMoodStart = startRenderer;
       card.destroy = destroy;
 
       if (options.container && options.container instanceof HTMLElement) {
+        options.container.querySelectorAll?.('.nex-mood-card').forEach((prevCard) => {
+          if (prevCard !== card && typeof prevCard.destroy === 'function') {
+            try { prevCard.destroy(); } catch (_) {}
+          }
+        });
         options.container.innerHTML = '';
         options.container.appendChild(card);
+        if (!options.deferStart) {
+          startRenderer();
+        }
+      } else if (!options.deferStart) {
+        startRenderer();
       }
 
       if (options.autoplay && mainAudio.src) {
         setTimeout(() => {
-          if (card.isConnected && mainAudio.paused) {
+          if (!isDestroyed && card.isConnected && mainAudio.paused) {
             mainAudio.play().then(updatePlayUI).catch(() => {});
           }
         }, 60);
@@ -3119,10 +3341,11 @@
       closeBtn.type = 'button';
       closeBtn.className = 'nex-mood-close-btn nex-mood-player-close-float';
       closeBtn.title = 'Close Mood Ripple Player';
+      closeBtn.setAttribute('aria-label', 'Close Mood Ripple Player');
       closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
       closeBtn.addEventListener('click', () => this.closeStatusPlayer());
 
-      const card = this.renderStatusCard(moodData, { autoplay: true });
+      const card = this.renderStatusCard(moodData, { autoplay: true, deferStart: true });
       shell.appendChild(card);
       shell.appendChild(closeBtn);
       backdrop.appendChild(shell);
@@ -3134,6 +3357,13 @@
       document.body.appendChild(backdrop);
       this.playerModal = backdrop;
       this.activePlayerCard = card;
+
+      if (typeof card._nexMoodStart === 'function') {
+        card._nexMoodStart();
+      }
+      requestAnimationFrame(() => {
+        try { card._nexMoodRenderer?.syncCanvasSize(); } catch (_) {}
+      });
     }
 
     closeStatusPlayer() {
@@ -3151,19 +3381,36 @@
     // 6. UPDATES FEED STRIP RENDERER
     // -------------------------------------------------------------------------
     renderUpdatesStrip(container) {
-      if (!container) return;
-      this.stripContainer = container;
-      const moods = this.getCachedMoodStatuses();
+      const target = this.resolveCanonicalStripContainer(container);
+      if (!target) return;
+      this.stripContainer = target;
+      const moods = dedupeMoodStatuses(this.getCachedMoodStatuses());
 
       if (!moods.length) {
-        container.style.display = 'none';
-        container.innerHTML = '';
+        target.style.display = 'none';
+        target.innerHTML = '';
+        delete target.dataset.nexMoodStripSig;
         return;
       }
 
-      container.style.display = 'flex';
+      const visibleMoods = moods.slice(0, 12);
+      const renderSig = visibleMoods
+        .map((m) => {
+          const repliesLen = Array.isArray(m.vibeReplies) ? m.vibeReplies.length : 0;
+          const tlLen = Array.isArray(m.moodTimeline) ? m.moodTimeline.length : 0;
+          return `${m.statusId || m.id}:${m.palette || 'chill'}:${m.particleStyle || 'aurora'}:${m.username || ''}:${repliesLen}:${tlLen}:${m.audioUrl ? 1 : 0}:${m.createdAtMs || 0}`;
+        })
+        .join('|');
+
+      if (target.dataset.nexMoodStripSig === renderSig && target.children.length === visibleMoods.length) {
+        target.style.display = 'flex';
+        return;
+      }
+
+      target.style.display = 'flex';
       const frag = document.createDocumentFragment();
-      moods.slice(0, 12).forEach((m) => {
+      visibleMoods.forEach((m) => {
+        const moodId = m.statusId || m.id || '';
         const pal = getPalette(m.palette);
         const replies = Array.isArray(m.vibeReplies) ? m.vibeReplies : [];
         const latestReply = replies.length ? replies[replies.length - 1] : null;
@@ -3173,6 +3420,7 @@
 
         const card = document.createElement('div');
         card.className = 'nex-mood-strip-card';
+        if (moodId) card.dataset.moodStatusId = moodId;
         card.style.borderColor = pal.hex1;
         card.title = `${m.username || 'Operative'} - ${pal.label} Mood Ripple`;
         card.innerHTML = `
@@ -3187,11 +3435,15 @@
           </div>
         `;
         card.addEventListener('click', () => {
-          this.openStatusPlayer(m);
+          const latest = moodId
+            ? this.getCachedMoodStatuses().find((item) => (item.statusId || item.id) === moodId) || m
+            : m;
+          this.openStatusPlayer(latest);
         });
         frag.appendChild(card);
       });
-      container.replaceChildren(frag);
+      target.replaceChildren(frag);
+      target.dataset.nexMoodStripSig = renderSig;
     }
   }
 

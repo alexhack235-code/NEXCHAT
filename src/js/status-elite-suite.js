@@ -185,34 +185,25 @@
         updatesHeaderRow.appendChild(updatesPill);
       }
 
-      // 3. Updates Mood Ripple Aura Strip
+      // 3. Updates Mood Ripple Aura Strip (yield strictly to canonical #nexMoodRippleStrip)
+      const legacyFeedStrip = document.getElementById('nexMoodRippleFeedStrip');
+      if (legacyFeedStrip) legacyFeedStrip.remove();
       if (updatesSection) {
-        let strip = document.getElementById('nexMoodRippleFeedStrip');
-        if (!strip) {
-          strip = document.createElement('div');
-          strip.id = 'nexMoodRippleFeedStrip';
-          strip.className = 'nex-mood-updates-strip';
-          strip.style.display = 'none';
-          const horizList = document.getElementById('statusHorizontalList');
-          if (horizList && horizList.parentNode === updatesSection) {
-            horizList.insertAdjacentElement('afterend', strip);
-          } else {
-            updatesSection.appendChild(strip);
-          }
-        }
         this.refreshMoodRippleStrip();
       }
 
       if (!window._nexMoodRippleStripBound) {
         window._nexMoodRippleStripBound = true;
         window.addEventListener('nex:mood-ripple-updated', () => {
-          this.refreshMoodRippleStrip();
+          this.refreshMoodRippleStrip({ skipFetch: true });
         });
       }
     }
 
-    async refreshMoodRippleStrip() {
-      const strip = document.getElementById('nexMoodRippleFeedStrip');
+    async refreshMoodRippleStrip(options = {}) {
+      const legacyFeedStrip = document.getElementById('nexMoodRippleFeedStrip');
+      if (legacyFeedStrip) legacyFeedStrip.remove();
+      const strip = document.getElementById('nexMoodRippleStrip');
       if (!strip) return;
       if (!window.NexMoodRipple) {
         try {
@@ -223,7 +214,9 @@
         } catch (_) {}
       }
       if (window.NexMoodRipple) {
-        await window.NexMoodRipple.fetchMoodStatuses?.().catch(() => {});
+        if (!options.skipFetch) {
+          await window.NexMoodRipple.fetchMoodStatuses?.().catch(() => {});
+        }
         window.NexMoodRipple.renderUpdatesStrip?.(strip);
       }
     }
@@ -245,6 +238,11 @@
         mount.id = 'statusViewerMoodRippleMount';
         audioStage.appendChild(mount);
       }
+      mount.querySelectorAll('.nex-mood-card').forEach((prevCard) => {
+        if (typeof prevCard.destroy === 'function') {
+          try { prevCard.destroy(); } catch (_) {}
+        }
+      });
       mount.innerHTML = '';
 
       const engine = await this.ensureMoodRippleLoaded();

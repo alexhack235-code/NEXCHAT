@@ -25,6 +25,12 @@ import {
   arrayUnion,
   arrayRemove
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
+import {
+  validateVideoDuration,
+  isVideoCandidate,
+  resolveNormalizedVideoFile,
+  isGenericOrEmptyMime
+} from './video-pipeline.js';
 
 export function buildReplyTreeIndex(replies = [], rootDropId = '') {
   const byId = new Map();
@@ -386,16 +392,47 @@ export class GlobalDropThreadManager {
       if (!files.length) return;
       files.slice(0, 4).forEach((file) => {
         if (this.attachments.filter((a) => a.kind === 'media').length >= 4) return;
-        const isVideo = this.engine._isVideoFile(file);
+        const isVideo = this.engine._isVideoFile(file) || isVideoCandidate(file);
+        const mightBeHeaderlessVideo = !isVideo && isGenericOrEmptyMime(file.type) &&
+          !/\.(jpe?g|png|gif|webp|avif|svg|bmp|heic|heif|ico|mp3|wav|m4a|aac|flac|opus)$/i.test(file.name || '');
         const previewUrl = URL.createObjectURL(file);
-        this.attachments.push({
+        const att = {
           id: `th_att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           kind: 'media',
           isVideo,
           file,
           previewUrl,
           label: file.name || (isVideo ? 'Video clip' : 'Photo')
-        });
+        };
+        this.attachments.push(att);
+
+        if (isVideo || mightBeHeaderlessVideo) {
+          Promise.resolve(resolveNormalizedVideoFile(file))
+            .then((resolved) => {
+              const confirmedVideo = Boolean(isVideo || resolved?.isVideo);
+              if (!confirmedVideo) return null;
+              if (resolved?.file && resolved.file !== att.file) {
+                att.file = resolved.file;
+                att.label = resolved.file.name || 'Video clip';
+                try { if (att.previewUrl) URL.revokeObjectURL(att.previewUrl); } catch (_) {}
+                att.previewUrl = URL.createObjectURL(resolved.file);
+              }
+              if (!att.isVideo) {
+                att.isVideo = true;
+                this.renderComposerAttachments();
+              }
+              return validateVideoDuration(att.file, { maxSeconds: 180, label: 'Reply video' });
+            })
+            .then((check) => {
+              if (check && !check.ok) {
+                try { if (att.previewUrl) URL.revokeObjectURL(att.previewUrl); } catch (_) {}
+                this.attachments = this.attachments.filter((x) => x.id !== att.id);
+                this.renderComposerAttachments();
+                if (window.showNotif) window.showNotif(check.reason, 'error', 4500);
+              }
+            })
+            .catch(() => {});
+        }
       });
       setThreadComposerExpanded(true);
       this.renderComposerAttachments();
@@ -1471,18 +1508,39 @@ export class GlobalDropThreadManager {
           const url = res?.url || res?.downloadUrl;
           if (url && !url.startsWith('blob:')) voiceUrl = url;
         } else if (att.kind === 'media' && att.file && this.uploadAnyMedia) {
-          const res = await this.uploadAnyMedia(att.file, {
+          let uploadFile = att.file;
+          let isVideo = Boolean(att.isVideo || this.engine._isVideoFile(uploadFile) || isVideoCandidate(uploadFile));
+          if (isVideo || isGenericOrEmptyMime(uploadFile.type)) {
+            try {
+              const resolved = await resolveNormalizedVideoFile(uploadFile);
+              if (resolved?.isVideo) {
+                isVideo = true;
+                att.isVideo = true;
+                if (resolved.file) {
+                  uploadFile = resolved.file;
+                  att.file = resolved.file;
+                }
+              }
+            } catch (_) {}
+          }
+          if (isVideo) {
+            const durCheck = await validateVideoDuration(uploadFile, { maxSeconds: 180, label: 'Reply video' });
+            if (!durCheck.ok) {
+              throw new Error(durCheck.reason);
+            }
+          }
+          const res = await this.uploadAnyMedia(uploadFile, {
             folder: 'global_drops',
             uid,
-            preferImageKit: !att.isVideo,
-            preferCloudinary: Boolean(att.isVideo)
+            preferImageKit: !isVideo,
+            preferCloudinary: Boolean(isVideo)
           });
           const url = res?.url || res?.downloadUrl;
           if (url && !url.startsWith('blob:')) {
             uploadedMedia.push({
               url,
-              type: att.isVideo ? 'video' : 'image',
-              name: String(att.label || 'media').slice(0, 120)
+              type: isVideo ? 'video' : 'image',
+              name: String(uploadFile.name || att.label || 'media').slice(0, 120)
             });
           }
         }

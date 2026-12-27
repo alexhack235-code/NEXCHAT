@@ -564,15 +564,43 @@
     // =========================================================================
     // ACTIVATION & GATEKEEPER
     // =========================================================================
+    _isTrimmerVideoCandidate(file) {
+      if (!file) return false;
+      if (global.NexVideoPipeline?.isVideoCandidate) {
+        return global.NexVideoPipeline.isVideoCandidate(file);
+      }
+      const mime = String(file.type || '').split(';')[0].trim().toLowerCase();
+      if (mime.startsWith('video/') || mime === 'application/mp4' || mime === 'application/x-mpegurl' || mime === 'application/vnd.apple.mpegurl') {
+        return true;
+      }
+      return /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg|mts|m2ts|ts|flv|wmv)$/i.test(String(file.name || '').trim());
+    }
+
     activateTrimmer(file, explicitDuration, targetVideoEl) {
-      if (!file || !file.type.startsWith('video/')) {
+      this._pendingActivateSource = file;
+      const isSyncVideo = this._isTrimmerVideoCandidate(file);
+      if (!file || (!isSyncVideo && !file._nexVideoSniff?.isVideo)) {
+        // Fallback async sniff for extensionless empty-MIME Android URIs
+        if (file && global.NexVideoPipeline?.resolveNormalizedVideoFile) {
+          global.NexVideoPipeline.resolveNormalizedVideoFile(file).then((norm) => {
+            if (norm?.isVideo && norm.file && this._pendingActivateSource === file) {
+              this.activateTrimmer(norm.file, explicitDuration, targetVideoEl);
+            } else if (!norm?.isVideo && this._pendingActivateSource === file) {
+              this.hideTrimmer();
+            }
+          }).catch(() => this.hideTrimmer());
+          return;
+        }
         this.hideTrimmer();
         return;
       }
 
       this.activeFile = file;
       if (this.fileObjectUrl) URL.revokeObjectURL(this.fileObjectUrl);
-      this.fileObjectUrl = URL.createObjectURL(file);
+      const previewBlob = (String(file.type || '').startsWith('video/'))
+        ? file
+        : new Blob([file], { type: global.NexVideoPipeline?.inferVideoMimeFromName?.(file.name) || 'video/mp4' });
+      this.fileObjectUrl = URL.createObjectURL(previewBlob);
 
       const video = targetVideoEl || document.getElementById('statusModalVideoPreview');
       this.videoEl = video;

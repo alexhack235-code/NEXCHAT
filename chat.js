@@ -809,7 +809,7 @@ import { uploadProfilePicture, saveUserProfile } from "./src/js/profile.js";
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadDocumentToCloudinary } from "./src/js/cloudinary.js";
 import { uploadMediaBlob, uploadAnyMedia, uploadStatusMedia, uploadToImageKit, storageApiClient } from "./src/js/media-upload.js";
-import { validateVideoDuration, isVideoCandidate } from "./src/js/video-pipeline.js";
+import { validateVideoDuration, isVideoCandidate, isVideoCandidateAsync, resolveNormalizedVideoFile } from "./src/js/video-pipeline.js";
 import { broadcastTyping, subscribeToChatPresence, unsubscribeChatPresence } from "./src/js/presence.js";
 import { joinCall as joinLiveKitCall, leaveCall as leaveLiveKitCall } from "./src/js/livekit-call.js";
 import {
@@ -821,6 +821,7 @@ import { openWallpaperModal, applyActiveWallpaper, WALLPAPER_PRESETS } from "./s
 import {
   ensureRustPhysicsReady as _ensureRustPhysicsReady,
   rubberBandOffset as _rustRubberBandOffset,
+  rubberBandSlope as _rustRubberBandSlope,
   velocityEma as _rustVelocityEma,
   computeWindowBounds as _rustComputeWindowBounds,
   scoreQueryMatch as _rustScoreQueryMatch,
@@ -8207,7 +8208,7 @@ function initWhatsAppTabSwipeNavigation() {
 
   document.addEventListener('touchstart', (e) => {
     if (!document.body.classList.contains('in-conversation')) return;
-    if (document.body.classList.contains('nex-bubble-swiping')) return;
+    if (window.__nexBubbleSwiping || document.body.classList.contains('nex-bubble-swiping')) return;
     if (window.innerWidth >= 900) return;
     if (e.touches.length === 1 && e.touches[0].clientX < 46) {
       _rustCancelSpring(3);
@@ -8224,7 +8225,7 @@ function initWhatsAppTabSwipeNavigation() {
 
   document.addEventListener('touchmove', (e) => {
     if (!edgeBackDragging || !window._edgeBackStartX || e.touches.length !== 1) return;
-    if (document.body.classList.contains('nex-bubble-swiping')) {
+    if (window.__nexBubbleSwiping || document.body.classList.contains('nex-bubble-swiping')) {
       window._edgeBackStartX = null;
       restoreEdgeSwipe(false);
       return;
@@ -12042,7 +12043,7 @@ container.appendChild(clipWrap);
 return container;
   }
 const isImage = fileType.startsWith("image/") || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp|heic)$/i.test(fileName);
-  const isVideo = (fileType.startsWith("video/") || /\.(mp4|mov|mkv|avi|3gp)$/i.test(fileName) || (/\.webm$/i.test(fileName) && !fileType.startsWith("audio/"))) && !fileType.startsWith("audio/") && !fileName.startsWith("voice_note_");
+  const isVideo = (fileType.startsWith("video/") || /\.(mp4|mov|m4v|mkv|avi|3gp|3g2|ogv|mpeg|mpg|ts)$/i.test(fileName) || (/\.webm$/i.test(fileName) && !fileType.startsWith("audio/"))) && !fileType.startsWith("audio/") && !fileName.startsWith("voice_note_");
   const isAudio = fileType.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(fileName) || fileName.startsWith("voice_note_");
   const isArchive = fileType.includes("zip") || fileType.includes("rar") || fileType.includes("tar") || fileType.includes("compressed") || fileType.includes("7z") || /\.(zip|rar|7z|tar|gz|bz2|tgz)$/i.test(fileName);
 if (isImage) {
@@ -12052,6 +12053,8 @@ if (isImage) {
 imgWrap.className = isGifMedia ? "message-media-wrap is-gif-attachment" : "message-media-wrap";
 imgWrap.style.cssText = "position: relative; border-radius: 10px; overflow: hidden; background: rgba(0,0,0,0.3); max-width: 290px; display: block;";
 const img = document.createElement("img");
+img.decoding = "async";
+img.loading = "lazy";
 const mediaCacheId = `${currentChatUser || 'chat'}_${parentMsg?.docId || parentMsg?.id || parentMsg?.clientMsgId || ''}_${attachment.fileName || 'img'}`;
 img.src = url;
 if (url && /^https?:\/\//i.test(url)) {
@@ -12149,7 +12152,7 @@ if (attachment.isUploading) {
   const inlineRingOverlay = document.createElement('div');
   inlineRingOverlay.id = parentMsg?.id ? `inline-upload-overlay-${parentMsg.id}` : '';
   inlineRingOverlay.className = 'nex-inline-upload-overlay';
-  inlineRingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.42);backdrop-filter:blur(2px);z-index:4;pointer-events:none;border-radius:10px;';
+  inlineRingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.52);z-index:4;pointer-events:none;border-radius:10px;';
   inlineRingOverlay.innerHTML = `<div style="position:relative;width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.78);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.45);"><svg width="44" height="44" viewBox="0 0 40 40" style="transform:rotate(-90deg);"><circle cx="20" cy="20" r="16" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"></circle><circle class="nex-inline-ring-fg" cx="20" cy="20" r="16" fill="none" stroke="#00ff88" stroke-width="3" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="92"></circle></svg><span class="nex-inline-ring-pct" style="position:absolute;font-size:10px;font-weight:700;color:#ffffff;">0%</span></div>`;
   imgWrap.appendChild(inlineRingOverlay);
 }
@@ -12313,7 +12316,7 @@ if (attachment.isUploading && !container.querySelector('.nex-inline-upload-overl
   const inlineRingOverlay = document.createElement('div');
   inlineRingOverlay.id = parentMsg?.id ? `inline-upload-overlay-${parentMsg.id}` : '';
   inlineRingOverlay.className = 'nex-inline-upload-overlay';
-  inlineRingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.42);backdrop-filter:blur(2px);z-index:4;pointer-events:none;border-radius:10px;';
+  inlineRingOverlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.52);z-index:4;pointer-events:none;border-radius:10px;';
   inlineRingOverlay.innerHTML = `<div style="position:relative;width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.78);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.45);"><svg width="44" height="44" viewBox="0 0 40 40" style="transform:rotate(-90deg);"><circle cx="20" cy="20" r="16" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"></circle><circle class="nex-inline-ring-fg" cx="20" cy="20" r="16" fill="none" stroke="#00ff88" stroke-width="3" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="92"></circle></svg><span class="nex-inline-ring-pct" style="position:absolute;font-size:10px;font-weight:700;color:#ffffff;">0%</span></div>`;
   container.appendChild(inlineRingOverlay);
 }
@@ -14733,7 +14736,6 @@ color: ${isOwn ? "#ffffff" : "#e9edef"};
 font-family: inherit;
 font-size: 14px;
 line-height: 1.32;
-transition: transform 0.15s ease;
 box-sizing: border-box;
 `);
 // WhatsApp-Style Swipe to Reply Gesture
@@ -17340,9 +17342,20 @@ if (mainFileInput) {
     if (!rawFiles.length) return;
 
     const validFiles = [];
-    for (const candidate of rawFiles) {
+    for (const rawCandidate of rawFiles) {
+      let candidate = rawCandidate;
+      let candidateIsVideo = isVideoCandidate(candidate);
+      if (!isImageAttachmentFile(candidate)) {
+        try {
+          const normRes = await resolveNormalizedVideoFile(candidate);
+          if (normRes?.isVideo) {
+            candidate = normRes.file || candidate;
+            candidateIsVideo = true;
+          }
+        } catch (_) {}
+      }
       if (!validateCandidateAttachmentFile(candidate)) continue;
-      if (isVideoCandidate(candidate)) {
+      if (candidateIsVideo || await isVideoCandidateAsync(candidate).catch(() => false)) {
         const durCheck = await validateVideoDuration(candidate, { maxSeconds: 300, label: 'Chat video' });
         if (!durCheck.ok) {
           showNotif(durCheck.reason, "error", 4500);
@@ -17374,8 +17387,11 @@ if (mainFileInput) {
     setSelectedFileState(file);
     showAttachmentPreview(file);
     const ext = (file.name.split('.').pop() || '').toLowerCase();
-    const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'tgz'].includes(ext) || file.type?.includes('zip') || file.type?.includes('tar');
-    const notifMsg = isArchive ? `Folder archive selected: ${file.name}` : `Document selected: ${file.name}`;
+    const isVidSel = isVideoCandidate(file);
+    const isArchive = !isVidSel && (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'tgz'].includes(ext) || file.type?.includes('zip') || file.type?.includes('tar'));
+    const notifMsg = isVidSel
+      ? `Video selected: ${file.name}`
+      : (isArchive ? `Folder archive selected: ${file.name}` : `Document selected: ${file.name}`);
     showNotif(notifMsg, "success", 1600);
     try { document.dispatchEvent(new CustomEvent('selectedFileChanged')); } catch (_) {}
   });
@@ -17397,7 +17413,8 @@ if (nameEl) {
     nameEl.innerHTML = `<i class="fa-solid fa-paperclip" style="color: var(--accent-emerald);"></i> ${escape(file.name)}`;
   }
 const isImg = file.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(ext);
-  const isArchive = ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'tgz'].includes(ext) || file.type?.includes('zip') || file.type?.includes('tar');
+  const isVid = !isImg && isVideoCandidate(file);
+  const isArchive = !isVid && (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'tgz'].includes(ext) || file.type?.includes('zip') || file.type?.includes('tar'));
   const isPdf = ext === 'pdf' || file.type?.includes('pdf');
   const isDoc = ['doc', 'docx', 'txt', 'rtf', 'odt'].includes(ext);
   const isSheet = ['xls', 'xlsx', 'csv'].includes(ext);
@@ -17405,6 +17422,9 @@ if (thumbEl) {
     if (isImg) {
       currentAttachmentPreviewUrl = URL.createObjectURL(file);
 thumbEl.innerHTML = `<img src="${currentAttachmentPreviewUrl}" style="width: 38px; height: 38px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(0, 240, 118, 0.4);" alt="Preview">`;
+thumbEl.style.display = "flex";
+    } else if (isVid) {
+      thumbEl.innerHTML = `<div style="width: 38px; height: 38px; border-radius: 8px; background: rgba(0, 242, 255, 0.16); border: 1px solid rgba(0, 242, 255, 0.4); display: flex; align-items: center; justify-content: center;"><i class="fa-solid fa-film" style="color: #00f2ff; font-size: 19px;"></i></div>`;
 thumbEl.style.display = "flex";
     } else if (isArchive) {
       thumbEl.innerHTML = `<div style="width: 38px; height: 38px; border-radius: 8px; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.4); display: flex; align-items: center; justify-content: center;"><i class="fa-solid fa-folder-zipper" style="color: #fbbf24; font-size: 19px;"></i></div>`;
@@ -17420,6 +17440,7 @@ thumbEl.style.display = "flex";
 if (badgeEl) {
     let typeLabel = "Document";
 if (isImg) typeLabel = "Photo";
+else if (isVid) typeLabel = "Video";
 else if (isArchive) typeLabel = "Folder Archive";
 else if (isPdf) typeLabel = "PDF";
 else if (isDoc) typeLabel = "Document";
@@ -17546,10 +17567,12 @@ if (typeof window !== 'undefined') {
   window.clearAttachmentState = () => removeAttachment(false);
 }
 async function uploadFileToStorage(rawFile, chatId, isGroup = false, uploadOptions = {}) {
-  const preIsImg = rawFile && (rawFile.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(((rawFile.name || '').split('.').pop() || '').toLowerCase()));
-  const preIsGif = isGifFileOrAttachment(rawFile);
-  let file = rawFile;
-  if (!uploadOptions.skipAutoCompress && preIsImg && !preIsGif && rawFile && rawFile.size > 900 * 1024) {
+  const normalizedVideo = await resolveNormalizedVideoFile(rawFile).catch(() => ({ isVideo: false, file: rawFile, mime: '' }));
+  let file = (normalizedVideo?.isVideo && normalizedVideo.file) ? normalizedVideo.file : rawFile;
+  const isVideoResolved = Boolean(normalizedVideo?.isVideo || isVideoCandidate(file));
+  const preIsImg = !isVideoResolved && rawFile && (rawFile.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(((rawFile.name || '').split('.').pop() || '').toLowerCase()));
+  const preIsGif = !isVideoResolved && isGifFileOrAttachment(rawFile);
+  if (!isVideoResolved && !uploadOptions.skipAutoCompress && preIsImg && !preIsGif && rawFile && rawFile.size > 900 * 1024) {
     try {
       file = await compressImageBeforeUpload(rawFile, { maxDim: uploadOptions.hd ? 2560 : 1600, quality: uploadOptions.hd ? 0.92 : 0.82 });
     } catch (_) {
@@ -17583,9 +17606,9 @@ const r = circle ? (circle.r?.baseVal?.value || 18) : 18;
         circle.style.strokeDashoffset = `${circumference}`;
       }
 if (modal && !isInlineUpload) modal.style.display = 'flex';
-      const isVideo = file.type?.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv'].includes(fileExt);
-      const isImg = file.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(fileExt);
-      const isGifUpload = isGifFileOrAttachment(file);
+      const isVideo = Boolean(isVideoResolved || isVideoCandidate(file) || file.type?.startsWith('video/') || ['mp4', 'webm', 'mov', 'm4v', 'mkv', '3gp', '3g2', 'avi', 'ogv', 'mpeg', 'mpg', 'ts'].includes(fileExt));
+      const isImg = !isVideo && (file.type?.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(fileExt));
+      const isGifUpload = !isVideo && isGifFileOrAttachment(file);
       const buildAttachmentPayload = (downloadURL, defaultType, extra = {}) => ({
         fileName: file.name,
         fileType: file.type || defaultType,
@@ -25366,38 +25389,46 @@ function initNexDelegatedSwipeReply(containerEl) {
   if (!container || container.dataset.delegatedSwipeBound === 'true') return;
   container.dataset.delegatedSwipeBound = 'true';
 
+  // Single pre-created pooled indicator node (reused across swipes; zero innerHTML/createElement mid-drag)
+  const pooledIndicator = document.createElement('div');
+  pooledIndicator.className = 'nex-reply-swipe-indicator';
+  pooledIndicator.setAttribute('aria-hidden', 'true');
+  const replyIconEl = document.createElement('i');
+  replyIconEl.className = 'fa-solid fa-reply';
+  pooledIndicator.appendChild(replyIconEl);
+  pooledIndicator.style.opacity = '0';
+  pooledIndicator.style.transform = 'translate3d(0, -50%, 0) scale(0.45)';
+
   let activeBubble = null;
   let activeWrapper = null;
   let activeIndicator = null;
+  let springingBubble = null;
   let startX = 0;
   let startY = 0;
+  let lastTouchX = 0;
+  let lastTouchTs = 0;
+  let swipeVel = 0;
   let isSwiping = false;
   let isLockedHorizontal = false;
   let hasTriggered = false;
-  let pendingRaf = false;
+  let rafId = 0;
   let latestDx = 0;
   let cleanupTimer = null;
 
   const HORIZONTAL_THRESHOLD = 66;
   const VERTICAL_CANCEL_THRESHOLD = 28;
+  const HYSTERESIS_RELEASE_PX = 18;
 
-  const ensureIndicator = (wrapper) => {
-    let ind = wrapper.querySelector('.swipe-reply-indicator, .nex-reply-swipe-indicator');
-    if (!ind) {
-      ind = document.createElement('div');
-      ind.className = 'swipe-reply-indicator nex-reply-swipe-indicator';
-      ind.innerHTML = '<i class="fa-solid fa-reply"></i>';
-      ind.style.setProperty('left', '12px', 'important');
-      ind.style.setProperty('right', 'auto', 'important');
-      ind.style.opacity = '0';
-      ind.style.transform = 'translate3d(0, -50%, 0) scale(0.45)';
-      wrapper.appendChild(ind);
-    }
-    return ind;
+  const resetBubbleElement = (bubble) => {
+    if (!bubble) return;
+    bubble.classList.remove('is-swiping');
+    bubble.style.transform = '';
+    bubble.style.willChange = 'auto';
+    bubble.style.transition = '';
   };
 
   const applySwipeFrame = () => {
-    pendingRaf = false;
+    rafId = 0;
     if (!activeBubble || !isLockedHorizontal) return;
     const dampedX = _rustRubberBandOffset(Math.max(0, latestDx), 72, 54);
     activeBubble.style.transform = `translate3d(${dampedX.toFixed(1)}px, 0, 0)`;
@@ -25410,49 +25441,69 @@ function initNexDelegatedSwipeReply(containerEl) {
   };
 
   const snapBack = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     const bubble = activeBubble;
     const indicator = activeIndicator;
     const wasLocked = isLockedHorizontal;
-    const releaseX = wasLocked ? _rustRubberBandOffset(Math.max(0, latestDx), 72, 54) : 0;
+    const releaseRawDx = Math.max(0, latestDx);
+    const releaseX = wasLocked ? _rustRubberBandOffset(releaseRawDx, 72, 54) : 0;
+    const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const idleMs = Math.max(0, nowTs - lastTouchTs);
+    const freshVel = idleMs > 75 ? 0 : (idleMs > 24 ? swipeVel * Math.max(0, 1 - (idleMs - 24) / 51) : swipeVel);
+    const dampedSlope = _rustRubberBandSlope(releaseRawDx, 72, 54);
+    const releaseVel = Math.max(-2200, Math.min(800, freshVel * 1000 * Math.min(1, dampedSlope)));
+
     activeBubble = null;
     activeWrapper = null;
     activeIndicator = null;
     isSwiping = false;
     isLockedHorizontal = false;
+    hasTriggered = false;
     latestDx = 0;
-    document.body?.classList.remove('nex-bubble-swiping');
+    swipeVel = 0;
+    if (typeof window !== 'undefined') window.__nexBubbleSwiping = false;
 
     if (bubble) {
       bubble.classList.remove('is-swiping');
       if (wasLocked && releaseX > 0.5) {
         try { window.gsap?.killTweensOf?.(bubble); } catch (_) {}
         bubble.style.transition = 'none';
+        springingBubble = bubble;
         _rustRunSpring({
           slot: 1,
           from: releaseX,
-          vel: -120,
+          vel: releaseVel,
           to: 0,
-          stiffness: 420,
-          damping: 26,
+          stiffness: 440,
+          damping: 32,
           onUpdate: (pos) => {
-            bubble.style.transform = `translate3d(${pos.toFixed(1)}px, 0, 0)`;
+            bubble.style.transform = `translate3d(${Math.max(-2, pos).toFixed(1)}px, 0, 0)`;
           },
           onComplete: () => {
-            bubble.style.transform = 'translate3d(0px, 0, 0)';
-            bubble.style.willChange = 'auto';
-            bubble.style.transition = '';
+            if (springingBubble === bubble) springingBubble = null;
+            resetBubbleElement(bubble);
           }
         });
       } else {
-        bubble.style.transform = '';
-        bubble.style.willChange = 'auto';
+        if (springingBubble === bubble) springingBubble = null;
+        resetBubbleElement(bubble);
       }
     }
     if (indicator) {
-      indicator.classList.remove('active');
-      indicator.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease';
+      indicator.classList.remove('active', 'ready');
+      indicator.classList.add('is-snapping');
+      indicator.style.transition = '';
       indicator.style.opacity = '0';
       indicator.style.transform = 'translate3d(0, -50%, 0) scale(0.45)';
+      if (cleanupTimer) clearTimeout(cleanupTimer);
+      cleanupTimer = setTimeout(() => {
+        cleanupTimer = null;
+        indicator.classList.remove('is-snapping');
+        indicator.style.willChange = 'auto';
+      }, 200);
     }
   };
 
@@ -25462,14 +25513,39 @@ function initNexDelegatedSwipeReply(containerEl) {
     if (window.innerWidth < 900 && document.body.classList.contains('in-conversation') && e.touches[0].clientX < 46) return;
     const targetBubble = e.target.closest('.message-bubble, .nex-msg-bubble');
     if (!targetBubble || !targetBubble._nexSwipeData) return;
+
     _rustCancelSpring(1);
-    if (cleanupTimer) { clearTimeout(cleanupTimer); cleanupTimer = null; }
+    if (springingBubble && springingBubble !== targetBubble) {
+      resetBubbleElement(springingBubble);
+    }
+    springingBubble = null;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (cleanupTimer) {
+      clearTimeout(cleanupTimer);
+      cleanupTimer = null;
+    }
+
+    const wrapper = targetBubble._nexSwipeData.wrapper;
+    if (wrapper && pooledIndicator.parentNode !== wrapper) {
+      wrapper.appendChild(pooledIndicator);
+    }
+    pooledIndicator.classList.remove('active', 'ready', 'is-snapping');
+    pooledIndicator.style.transition = 'none';
+    pooledIndicator.style.willChange = 'transform, opacity';
+    pooledIndicator.style.opacity = '0';
+    pooledIndicator.style.transform = 'translate3d(0, -50%, 0) scale(0.45)';
 
     activeBubble = targetBubble;
-    activeWrapper = targetBubble._nexSwipeData.wrapper;
-    activeIndicator = null;
+    activeWrapper = wrapper;
+    activeIndicator = pooledIndicator;
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
+    lastTouchX = startX;
+    lastTouchTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    swipeVel = 0;
     isSwiping = true;
     isLockedHorizontal = false;
     hasTriggered = false;
@@ -25478,8 +25554,14 @@ function initNexDelegatedSwipeReply(containerEl) {
 
   container.addEventListener('touchmove', (e) => {
     if (!isSwiping || !activeBubble || !e.touches || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - startX;
-    const dy = e.touches[0].clientY - startY;
+    const touch = e.touches[0];
+    const curX = touch.clientX;
+    const dx = curX - startX;
+    const dy = touch.clientY - startY;
+    const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    swipeVel = _rustVelocityEma(swipeVel, curX - lastTouchX, Math.max(4, nowTs - lastTouchTs));
+    lastTouchX = curX;
+    lastTouchTs = nowTs;
 
     if (!isLockedHorizontal) {
       if (Math.abs(dy) > VERTICAL_CANCEL_THRESHOLD || dx < -12) {
@@ -25488,60 +25570,68 @@ function initNexDelegatedSwipeReply(containerEl) {
       }
       if (dx > 12 && dx > Math.abs(dy) * 1.25) {
         isLockedHorizontal = true;
-        document.body?.classList.add('nex-bubble-swiping');
+        if (typeof window !== 'undefined') window.__nexBubbleSwiping = true;
         try { window.gsap?.killTweensOf?.(activeBubble); } catch (_) {}
         activeBubble.style.transition = 'none';
         activeBubble.style.willChange = 'transform';
         activeBubble.classList.add('is-swiping');
-        activeIndicator = ensureIndicator(activeWrapper);
-        activeIndicator.style.transition = 'none';
       } else {
         return;
       }
     }
 
-    if (isLockedHorizontal && dx > 0) {
-      latestDx = dx;
-      if (!pendingRaf) {
-        pendingRaf = true;
-        requestAnimationFrame(applySwipeFrame);
+    if (isLockedHorizontal) {
+      latestDx = Math.max(0, dx);
+      if (!rafId) {
+        rafId = requestAnimationFrame(applySwipeFrame);
       }
-      if (dx >= HORIZONTAL_THRESHOLD && Math.abs(dy) < VERTICAL_CANCEL_THRESHOLD && !hasTriggered) {
-        hasTriggered = true;
-        if (activeIndicator) activeIndicator.classList.add('active');
-        if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
-        if (typeof playCyberSfx === 'function') playCyberSfx('sonar');
-        const swipeMeta = activeBubble._nexSwipeData;
-        if (swipeMeta) {
-          if (typeof swipeMeta.onReply === 'function') swipeMeta.onReply(swipeMeta.msg);
-          else openReplyForMessage(swipeMeta.msg, swipeMeta.isOwn);
+      if (dx >= HORIZONTAL_THRESHOLD && Math.abs(dy) < VERTICAL_CANCEL_THRESHOLD) {
+        if (!hasTriggered) {
+          hasTriggered = true;
+          if (activeIndicator) activeIndicator.classList.add('active', 'ready');
+          if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
+          if (typeof playCyberSfx === 'function') playCyberSfx('sonar');
         }
+      } else if (hasTriggered && dx < HORIZONTAL_THRESHOLD - HYSTERESIS_RELEASE_PX) {
+        hasTriggered = false;
+        if (activeIndicator) activeIndicator.classList.remove('active', 'ready');
       }
     }
   }, { passive: true });
 
-  const onEndOrCancel = (e) => {
+  const onTouchEnd = (e) => {
     if (!isSwiping && !isLockedHorizontal) return;
-    if (activeBubble) activeBubble.classList.remove('is-swiping');
-    if (activeBubble && !hasTriggered && e && e.changedTouches && e.changedTouches[0]) {
-      const dx = e.changedTouches[0].clientX - startX;
-      if (dx >= HORIZONTAL_THRESHOLD && isLockedHorizontal) {
-        hasTriggered = true;
-        if (activeIndicator) activeIndicator.classList.add('active');
-        if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
-        if (typeof playCyberSfx === 'function') playCyberSfx('sonar');
-        const swipeMeta = activeBubble._nexSwipeData;
-        if (swipeMeta) {
-          if (typeof swipeMeta.onReply === 'function') swipeMeta.onReply(swipeMeta.msg);
-          else openReplyForMessage(swipeMeta.msg, swipeMeta.isOwn);
+    let shouldReply = false;
+    let swipeMeta = null;
+    if (activeBubble && isLockedHorizontal) {
+      const endTouch = e && e.changedTouches && e.changedTouches[0];
+      const dx = endTouch ? (endTouch.clientX - startX) : latestDx;
+      const dy = endTouch ? Math.abs(endTouch.clientY - startY) : 0;
+      if (hasTriggered || (dx >= HORIZONTAL_THRESHOLD && dy < VERTICAL_CANCEL_THRESHOLD * 1.4)) {
+        if (!hasTriggered) {
+          if (activeIndicator) activeIndicator.classList.add('active', 'ready');
+          if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
+          if (typeof playCyberSfx === 'function') playCyberSfx('sonar');
         }
+        shouldReply = true;
+        swipeMeta = activeBubble._nexSwipeData;
       }
     }
     snapBack();
+    if (shouldReply && swipeMeta) {
+      if (typeof swipeMeta.onReply === 'function') swipeMeta.onReply(swipeMeta.msg);
+      else openReplyForMessage(swipeMeta.msg, swipeMeta.isOwn);
+    }
   };
 
-  container.addEventListener('touchend', onEndOrCancel, { passive: true });
-  container.addEventListener('touchcancel', onEndOrCancel, { passive: true });
+  const onTouchCancel = () => {
+    if (!isSwiping && !isLockedHorizontal) return;
+    hasTriggered = false;
+    snapBack();
+  };
+
+  container.addEventListener('touchend', onTouchEnd, { passive: true });
+  container.addEventListener('touchcancel', onTouchCancel, { passive: true });
 }
 if (typeof window !== 'undefined') {
   window.initNexDelegatedSwipeReply = initNexDelegatedSwipeReply;

@@ -3,10 +3,12 @@
  * Manages uploading ephemeral status media (photos & videos) to NEX-STATUS VAULT 1 through 5.
  * All Status Vaults are configured as private blob partitions with proxy streaming.
  */
+import { auth } from '../../firebase-config.js';
 import { uploadVideoToCloudinary, uploadImageToCloudinary, uploadAudioToCloudinary } from './cloudinary.js';
 import { uploadToImageKit } from './imagekit-vault.js';
 import { storageApiClient, uploadDirectToVercelBlob, buildOwnedBlobPathname } from './storage-api-client.js';
 import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
+import { isVideoCandidate, resolveNormalizedVideoFile } from './video-pipeline.js';
 
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
@@ -149,19 +151,33 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
   if (file.size > 4 * 1024 * 1024) {
     throw new Error('Status file exceeds Vercel Serverless 4MB binary upload limit');
   }
+  let uploadFile = file;
+  let isVideoFile = isVideoCandidate(file);
+  try {
+    const norm = await resolveNormalizedVideoFile(file);
+    if (norm?.isVideo && norm.file) {
+      uploadFile = norm.file;
+      isVideoFile = true;
+    }
+  } catch (_) {}
+
   const vault = STATUS_VAULTS.find(v => v.index === vaultIndex) || { name: `NEX-STATUS VAULT ${vaultIndex}` };
-  const cleanName = (file.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const isVideoFile = Boolean(file.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogg|ogv)$/i.test(file.name || cleanName));
-  const isAudioFile = Boolean(file.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name || cleanName));
-  const uid = options.uid || 'anon';
-  const filename = buildOwnedBlobPathname('status', uid, cleanName);
-  const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
+  const cleanName = (uploadFile.name || (isVideoFile ? 'status_video.mp4' : 'status_media')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const isAudioFile = !isVideoFile && Boolean(uploadFile.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i.test(uploadFile.name || cleanName));
+  const fileSizeMb = (uploadFile.size / (1024 * 1024)).toFixed(2);
   let authHeaders = { Authorization: '' };
   try {
-    authHeaders = await getFirebaseAuthorizationHeaders();
+    authHeaders = await getFirebaseAuthorizationHeaders(false);
   } catch (authErr) {
     if (__isNexDebug()) console.warn('[STATUS VAULT] Auth notice:', authErr?.message);
   }
+  const resolvedUid =
+    auth?.currentUser?.uid ||
+    (typeof window !== 'undefined' && (window.auth?.currentUser?.uid || window.firebaseAuth?.currentUser?.uid || window.myUID)) ||
+    options.uid ||
+    'anon';
+  const filename = buildOwnedBlobPathname('status', resolvedUid, cleanName);
+  const resolvedContentType = String(uploadFile.type || '').trim() || (isVideoFile ? 'video/mp4' : (isAudioFile ? 'audio/webm' : 'application/octet-stream'));
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -194,11 +210,10 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
     xhr.setRequestHeader('x-upload-type', 'status');
     xhr.setRequestHeader('x-vault-index', String(vaultIndex));
     xhr.setRequestHeader('x-access-mode', 'public');
-    xhr.setRequestHeader('Authorization', authHeaders.Authorization);
-
-    if (file.type) {
-      xhr.setRequestHeader('Content-Type', file.type);
+    if (authHeaders.Authorization) {
+      xhr.setRequestHeader('Authorization', authHeaders.Authorization);
     }
+    xhr.setRequestHeader('Content-Type', resolvedContentType);
 
     if (xhr.upload && options.onProgress) {
       xhr.upload.onprogress = (e) => {
@@ -233,9 +248,9 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
             vault: res.vault || vault.name,
             vaultIndex: vaultIndex,
             access: 'public',
-            fileName: file.name || cleanName,
-            fileSize: file.size,
-            fileType: isVideoFile ? (file.type || 'video/mp4') : (file.type || 'image/jpeg'),
+            fileName: uploadFile.name || cleanName,
+            fileSize: uploadFile.size,
+            fileType: resolvedContentType,
             mediaType: resolvedMediaType,
           });
         } catch (err) {
@@ -256,7 +271,7 @@ async function uploadToSingleStatusVault(file, vaultIndex, options = {}) {
       reject(new Error(`Network error uploading to ${vault.name}`));
     };
 
-    xhr.send(file);
+    xhr.send(uploadFile);
   });
 }
 
@@ -278,10 +293,20 @@ export async function uploadStatusMedia(file, options = {}) {
     throw new Error('No media file provided for status upload.');
   }
 
-  const uploadFile = await precompressStatusImage(file, options);
-  const cleanName = (uploadFile.name || 'status_media').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const isVideoFile = Boolean(uploadFile.type?.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogg|ogv)$/i.test(uploadFile.name || ''));
-  const isAudioFile = Boolean(uploadFile.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(uploadFile.name || ''));
+  let normalizedInput = file;
+  let detectedVideo = isVideoCandidate(file);
+  try {
+    const norm = await resolveNormalizedVideoFile(file);
+    if (norm?.isVideo && norm.file) {
+      normalizedInput = norm.file;
+      detectedVideo = true;
+    }
+  } catch (_) {}
+
+  const uploadFile = detectedVideo ? normalizedInput : await precompressStatusImage(normalizedInput, options);
+  const cleanName = (uploadFile.name || (detectedVideo ? 'status_video.mp4' : 'status_media')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const isVideoFile = detectedVideo || isVideoCandidate(uploadFile);
+  const isAudioFile = !isVideoFile && Boolean(uploadFile.type?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i.test(uploadFile.name || ''));
   const resolvedCategory = isVideoFile ? 'video' : (isAudioFile ? 'audio' : 'image');
   const fileSizeMb = (uploadFile.size / (1024 * 1024)).toFixed(2);
   const progress = createMonotonicProgress(options.onProgress);
@@ -417,6 +442,7 @@ export async function uploadStatusMedia(file, options = {}) {
     ...fallbackPool.filter(([k]) => k !== _lastFastStatusProvider && isProviderCoolingDown(k)),
   ];
 
+  const providerErrors = [];
   for (const [key, runner] of ordered) {
     try {
       const result = await runner();
@@ -426,16 +452,19 @@ export async function uploadStatusMedia(file, options = {}) {
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       _failedStatusProviders.set(key, Date.now() + PROVIDER_COOLDOWN_MS);
-      if (__isNexDebug()) console.warn(`[NEX-STATUS] Provider "${key}" failed:`, err?.message || err);
+      const msg = err?.message || String(err || 'Failed');
+      providerErrors.push(`${key}: ${msg}`);
+      if (__isNexDebug()) console.warn(`[NEX-STATUS] Provider "${key}" failed:`, msg);
     }
   }
 
   // Reject inline Base64 fallback for videos and large audio (cloud storage is required)
+  const lastErrNote = providerErrors.length ? ` (${providerErrors[providerErrors.length - 1]})` : '';
   if (isVideoFile) {
-    throw new Error('All cloud video vaults failed or are currently unreachable. Please check your connection/storage configuration and retry.');
+    throw new Error(`Cloud status video upload failed across all vaults${lastErrNote}. Please check your network and retry.`);
   }
-  if (!file?.type?.startsWith('image/') && file?.size > 700000) {
-    throw new Error('All cloud audio/media vaults failed or are currently unreachable. Please check your connection and retry.');
+  if (!uploadFile?.type?.startsWith('image/') && uploadFile?.size > 700000) {
+    throw new Error(`All cloud audio/media vaults failed${lastErrNote}. Please check your connection and retry.`);
   }
 
   // Fallback 2: Compressed Base64 (strictly capped to stay safely under Firestore 1MB limit)

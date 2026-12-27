@@ -21234,6 +21234,11 @@ textarea {
   contain: layout style;
 }
 
+.message-bubble,
+.nex-msg-bubble {
+  touch-action: pan-y !important;
+}
+
 /* Low-End Turbo Boost (Zero Blur, Zero Ambient Infinite GPU Loops) + Default Zero-Blur Scroll Protection */
 html.nex-low-end .top-header,
 html.nex-low-end .chat-detail-header,
@@ -23826,30 +23831,154 @@ body.nex-gyro-privacy-shield #contactList {
 }
 
 /* ==========================================================================
-   NEXIUM ENGINE ACTIVE-SCROLL COMPOSITOR LOCK & OFFSCREEN LIST CONTAINMENT
+   SWIPE-TO-REPLY GPU-ONLY TRANSFORM + OPACITY COMPOSITOR OVERRIDES
+   ========================================================================== */
+#messages-area .message-bubble.is-swiping,
+#messages-area .nex-msg-bubble.is-swiping,
+.message-bubble.is-swiping,
+.nex-msg-bubble.is-swiping {
+  transition: none !important;
+  animation: none !important;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  z-index: 8;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) !important;
+}
+
+#messages-area .nex-reply-swipe-indicator,
+.message-wrapper > .nex-reply-swipe-indicator,
+.nex-msg-wrapper > .nex-reply-swipe-indicator {
+  position: absolute !important;
+  left: 12px !important;
+  right: auto !important;
+  top: 50% !important;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(0, 255, 136, 0.16);
+  border: 1.5px solid rgba(0, 255, 136, 0.55);
+  color: #00ff88;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 7;
+  contain: layout style paint;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+#messages-area .nex-reply-swipe-indicator.is-snapping,
+.message-wrapper > .nex-reply-swipe-indicator.is-snapping,
+.nex-msg-wrapper > .nex-reply-swipe-indicator.is-snapping {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease !important;
+}
+
+#messages-area .nex-reply-swipe-indicator.active,
+#messages-area .nex-reply-swipe-indicator.ready,
+.message-wrapper > .nex-reply-swipe-indicator.active,
+.message-wrapper > .nex-reply-swipe-indicator.ready,
+.nex-msg-wrapper > .nex-reply-swipe-indicator.active,
+.nex-msg-wrapper > .nex-reply-swipe-indicator.ready {
+  background: #00ff88 !important;
+  color: #041019 !important;
+  border-color: #00ff88 !important;
+  box-shadow: none !important;
+}
+
+/* ==========================================================================
+   NEXIUM ENGINE ACTIVE-SCROLL COMPOSITOR LOCK & ALL-MODULE LIST CONTAINMENT
    ========================================================================== */
 html.nex-active-scroll #contactList > *,
+html.nex-active-scroll #groupsList > *,
+html.nex-active-scroll #archivedList > *,
 html.nex-active-scroll #messages-area > *,
+html.nex-active-scroll .nex-virtual-scroller-rendered > *,
+html.nex-active-scroll #statusHorizontalFeed > *,
+html.nex-active-scroll #nexMoodRippleStrip > *,
+html.nex-active-scroll #statusRecentList > *,
+html.nex-active-scroll #statusViewedList > *,
 html.nex-active-scroll #status-list > *,
+html.nex-active-scroll #channelsList .updates-channel-item,
+html.nex-active-scroll #channelsList .channel-list-item,
+html.nex-active-scroll .channels-cards-scroll > *,
+html.nex-active-scroll #channelsModalList > *,
+html.nex-active-scroll #callHistoryFeed > *,
 html.nex-active-scroll #calls-list > *,
-html.nex-active-scroll #globalDropStreamList > * {
-  pointer-events: none !important;
+html.nex-active-scroll #globalDropStreamList > *,
+html.nex-active-scroll #globalDropRepliesList > *,
+html.nex-active-scroll #nexHubGrid > *,
+html.nex-active-scroll #stickerGridContainer > *,
+html.nex-active-scroll #settingsMainListView .settings-nav-tab,
+html.nex-active-scroll #settingsPaneContainer .settings-card {
   transition: none !important;
 }
 
 #contactList > li,
+#groupsList > li,
+#archivedList > li,
 #calls-list > div,
-#status-list > div {
+#callHistoryFeed > .call-history-item,
+#callHistoryFeed > .call-log-item,
+#callHistoryFeed > .call-log-card,
+#status-list > div,
+#statusRecentList > .status-row-item,
+#statusViewedList > .status-row-item,
+#channelsList .updates-channel-item,
+#channelsList .channel-list-item,
+#channelsModalList .updates-channel-item,
+#channelsModalList .channel-list-item {
   content-visibility: auto;
   contain-intrinsic-size: auto 74px;
   contain: layout style;
 }
 
+#nexHubGrid > .nex-hub-sticker-tile,
+#nexHubGrid > .nex-hub-emoji-tile,
+#stickerGridContainer > .sticker-tile-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 72px 72px;
+  contain: layout style paint;
+}
+
+#settingsMainListView .settings-list-card,
+#settingsPaneContainer .settings-card {
+  contain: layout style;
+}
+
+.channels-cards-scroll > .channel-spotlight-card,
+#statusHorizontalFeed > .status-story-card,
+#nexMoodRippleStrip > * {
+  contain: layout style;
+}
+
 #contactList,
+#groupsList,
+#archivedList,
 #messages-area,
+.updates-scroll-viewport,
 #status-list,
-#calls-list {
+#callHistoryContainer,
+#callHistoryFeed,
+#calls-list,
+#nexHubGridScroll,
+#settingsMainListView,
+#settingsPaneContainer,
+#globalDropThreadScrollable {
   overscroll-behavior-y: contain;
+}
+
+#statusHorizontalList,
+#nexMoodRippleStrip,
+.channels-cards-scroll,
+#nexHubBottomStrip {
+  overscroll-behavior-x: contain;
 }
 
 /* Offscreen row culling driven by NexFpsEngine IntersectionObserver (keeps DOM refs intact) */
@@ -23861,7 +23990,12 @@ html.nex-active-scroll #globalDropStreamList > * {
   overflow: hidden !important;
 }
 
-/* Zero GPU blur fill-rate overhead & ambient glow pulse kill on low-end devices */
+.nex-row-culled[data-nex-culled-w] {
+  width: var(--nex-row-w) !important;
+  min-width: var(--nex-row-w) !important;
+}
+
+/* Zero GPU blur fill-rate overhead, paint-cheap transitions & background sleep lock */
 html.nex-low-end [style*="backdrop-filter"],
 html.nex-fx-lite [style*="backdrop-filter"] {
   backdrop-filter: none !important;
@@ -23874,6 +24008,36 @@ html.nex-fx-lite .nex-slash-palette-glow,
 html.nex-fx-lite .nex-countdown-glow {
   animation: none !important;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45) !important;
+}
+
+html.nex-low-end .status-story-card,
+html.nex-low-end .channel-list-item,
+html.nex-low-end .updates-channel-item,
+html.nex-low-end .call-history-item,
+html.nex-low-end .reaction-quick-btn,
+html.nex-low-end .status-fab-main.camera-fab-btn,
+html.nex-low-end .mobile-fab,
+html.nex-low-end .chronex-ai-fab,
+html.nex-low-end .message-attachment-container img,
+html.nex-low-end .settings-profile-avatar {
+  transition: transform 0.14s ease, opacity 0.14s ease, background-color 0.14s ease !important;
+}
+
+@media (hover: none) {
+  .status-story-card,
+  .channel-list-item,
+  .updates-channel-item,
+  .call-history-item,
+  .reaction-quick-btn,
+  .message-attachment-container img {
+    transition: transform 0.14s ease, opacity 0.14s ease, background-color 0.14s ease !important;
+  }
+}
+
+html.nex-app-backgrounded *,
+html.nex-app-backgrounded *::before,
+html.nex-app-backgrounded *::after {
+  animation-play-state: paused !important;
 }
 
 .nex-tab-dragging,

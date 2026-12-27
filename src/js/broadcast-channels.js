@@ -3796,9 +3796,101 @@
         document.getElementById('feedCameraInput')?.click();
       });
 
-      const handleMediaSelect = (inputEl) => {
-        const file = inputEl.files && inputEl.files[0];
-        if (!file) return;
+      const readChannelVideoDuration = (fileObj) => new Promise((resolve) => {
+        if (window.NexVideoPipeline?.validateVideoDuration) {
+          window.NexVideoPipeline.validateVideoDuration(fileObj, { maxSeconds: 300, label: 'Channel video' })
+            .then(resolve)
+            .catch(() => resolve({ ok: true, duration: 0 }));
+          return;
+        }
+        const video = document.createElement('video');
+        video.preload = 'metadata';
+        let objUrl = '';
+        let done = false;
+        const finish = (res) => {
+          if (done) return;
+          done = true;
+          try { if (objUrl) URL.revokeObjectURL(objUrl); } catch (_) {}
+          try { video.removeAttribute('src'); video.load(); } catch (_) {}
+          resolve(res);
+        };
+        const timer = setTimeout(() => finish({ ok: true, duration: 0 }), 6000);
+        try {
+          objUrl = URL.createObjectURL(fileObj);
+          video.onloadedmetadata = () => {
+            clearTimeout(timer);
+            const dur = Number(video.duration);
+            if (Number.isFinite(dur) && dur > 300.5) {
+              const m = Math.floor(dur / 60);
+              const s = Math.floor(dur % 60);
+              finish({ ok: false, duration: dur, reason: `Channel video (${m}:${s < 10 ? '0' : ''}${s}) exceeds the 5:00 (300s) limit.` });
+            } else {
+              finish({ ok: true, duration: Number.isFinite(dur) ? dur : 0 });
+            }
+          };
+          video.onerror = () => { clearTimeout(timer); finish({ ok: true, duration: 0 }); };
+          video.src = objUrl;
+        } catch (_) {
+          clearTimeout(timer);
+          finish({ ok: true, duration: 0 });
+        }
+      });
+
+      const handleMediaSelect = async (inputEl) => {
+        const rawFile = inputEl.files && inputEl.files[0];
+        if (!rawFile) return;
+
+        let workingFile = rawFile;
+        let isVideo = Boolean(
+          window.NexVideoPipeline?.isVideoCandidate?.(rawFile) ||
+          (rawFile.type && rawFile.type.startsWith('video/')) ||
+          /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg|mts|m2ts|ts|flv|wmv)$/i.test(rawFile.name || '')
+        );
+
+        if (window.NexVideoPipeline?.resolveNormalizedVideoFile) {
+          try {
+            const norm = await window.NexVideoPipeline.resolveNormalizedVideoFile(rawFile);
+            if (norm?.isVideo && norm.file) {
+              workingFile = norm.file;
+              isVideo = true;
+            }
+          } catch (_) {}
+        }
+
+        if (isVideo) {
+          const durCheck = await readChannelVideoDuration(workingFile);
+          if (!durCheck.ok) {
+            if (window.showNotif) window.showNotif(durCheck.reason || 'Channel video exceeds duration limit.', 'error');
+            inputEl.value = '';
+            return;
+          }
+          this.pendingMediaAttachment = {
+            file: workingFile,
+            mediaType: 'video',
+            name: workingFile.name || 'channel_video.mp4',
+            duration: durCheck.duration || 0
+          };
+          if (window.showNotif) window.showNotif('Video attached to broadcast update', 'success');
+          const icon = document.getElementById('feedActionIcon');
+          if (icon) icon.className = 'fa-solid fa-paper-plane';
+          inputEl.value = '';
+          return;
+        }
+
+        if (typeof window.uploadAnyMedia === 'function') {
+          this.pendingMediaAttachment = {
+            file: workingFile,
+            mediaType: 'image',
+            name: workingFile.name || 'channel_image.jpg',
+            duration: 0
+          };
+          if (window.showNotif) window.showNotif('Media attached to broadcast update', 'success');
+          const icon = document.getElementById('feedActionIcon');
+          if (icon) icon.className = 'fa-solid fa-paper-plane';
+          inputEl.value = '';
+          return;
+        }
+
         const reader = new FileReader();
         reader.onload = (evt) => {
           this.pendingMediaAttachment = evt.target.result;
@@ -3806,12 +3898,12 @@
           const icon = document.getElementById('feedActionIcon');
           if (icon) icon.className = 'fa-solid fa-paper-plane';
         };
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(workingFile);
         inputEl.value = '';
       };
 
-      document.getElementById('feedMediaInput')?.addEventListener('change', (e) => handleMediaSelect(e.target));
-      document.getElementById('feedCameraInput')?.addEventListener('change', (e) => handleMediaSelect(e.target));
+      document.getElementById('feedMediaInput')?.addEventListener('change', (e) => { handleMediaSelect(e.target); });
+      document.getElementById('feedCameraInput')?.addEventListener('change', (e) => { handleMediaSelect(e.target); });
 
       // Dynamic Send / Mic Icon Switching
       const composerInput = document.getElementById('feedComposerInput');
@@ -4891,11 +4983,13 @@
         return `
           <div class="whatsapp-channel-update-row">
             <div class="whatsapp-channel-card" data-post-id="${p.id}">
-              ${p.image ? `
-                <div class="whatsapp-channel-card-media">
-                  <img src="${p.image}" alt="Update media" class="whatsapp-channel-card-img" loading="lazy" decoding="async" />
-                </div>
-              ` : ''}
+              ${(p.mediaUrl || p.image) ? (() => {
+                const rawMedia = p.mediaUrl || p.image;
+                const isVideoPost = p.mediaType === 'video' || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogv|mpeg|mpg)(\?.*)?$/i.test(String(rawMedia || ''));
+                return isVideoPost
+                  ? `<div class="whatsapp-channel-card-media"><video src="${rawMedia}" controls playsinline preload="metadata" class="whatsapp-channel-card-img" style="max-height: 360px; background: #000; width: 100%; border-radius: 10px;"></video></div>`
+                  : `<div class="whatsapp-channel-card-media"><img src="${rawMedia}" alt="Update media" class="whatsapp-channel-card-img" loading="lazy" decoding="async" /></div>`;
+              })() : ''}
               <div class="whatsapp-channel-card-text">${this.escapeAndFormat(p.text || '')}</div>
               <div class="whatsapp-channel-card-meta">
                 <span class="whatsapp-card-views-time" aria-label="${viewsDisplay} views, ${timeDisplay}">
@@ -5012,7 +5106,7 @@
       timeline.scrollTop = timeline.scrollHeight;
     }
 
-    handleBroadcastPost() {
+    async handleBroadcastPost() {
       if (!this.activeFeedChannelId) return;
       const channel = this.channels.find(c => c.id === this.activeFeedChannelId);
       if (!channel) return;
@@ -5023,10 +5117,11 @@
       }
 
       const input = document.getElementById('feedComposerInput');
+      const sendBtn = document.getElementById('feedComposerSendBtn');
       const text = input?.value?.trim() || '';
-      const media = this.pendingMediaAttachment || null;
+      const rawPendingMedia = this.pendingMediaAttachment || null;
 
-      if (!text && !media) {
+      if (!text && !rawPendingMedia) {
         if (window.showNotif) window.showNotif('Tap & hold to record voice broadcast, or type an update', 'info');
         return;
       }
@@ -5037,6 +5132,47 @@
       }
 
       const user = this.getCurrentUser();
+      let media = typeof rawPendingMedia === 'string' ? rawPendingMedia : null;
+      let resolvedMediaType = typeof rawPendingMedia === 'string' ? 'image' : null;
+
+      if (sendBtn?.disabled) return;
+      if (sendBtn) sendBtn.disabled = true;
+
+      try {
+        if (rawPendingMedia && typeof rawPendingMedia === 'object' && rawPendingMedia.file) {
+          resolvedMediaType = rawPendingMedia.mediaType === 'video' ? 'video' : 'image';
+          if (typeof window.uploadAnyMedia !== 'function') {
+            if (resolvedMediaType === 'video') {
+              throw new Error('Cloud video uploader is not ready yet. Please retry.');
+            }
+          } else {
+            if (window.showNotif) {
+              window.showNotif(resolvedMediaType === 'video' ? 'Uploading broadcast video to cloud...' : 'Uploading broadcast media...', 'info');
+            }
+            const upRes = await window.uploadAnyMedia(rawPendingMedia.file, {
+              folder: 'attachments',
+              uid: user?.uid || 'anon',
+              timeoutMs: resolvedMediaType === 'video' ? 600000 : 35000
+            });
+            const uploadedUrl = upRes?.url || upRes?.downloadUrl || '';
+            if (!uploadedUrl) {
+              throw new Error('Cloud storage did not return a valid media URL.');
+            }
+            if (resolvedMediaType === 'video' && uploadedUrl.startsWith('data:')) {
+              throw new Error('Broadcast video requires cloud storage upload. Please check your connection and retry.');
+            }
+            media = uploadedUrl;
+          }
+        }
+      } catch (uploadErr) {
+        if (window.showNotif) {
+          window.showNotif(uploadErr?.message || 'Failed to upload broadcast media. Please retry.', 'error');
+        }
+        return;
+      } finally {
+        if (sendBtn) sendBtn.disabled = false;
+      }
+
       const now = new Date();
       const timeStr = this.formatChannelTimestamp(now);
 
@@ -5045,6 +5181,8 @@
         authorName: channel.name,
         text: text,
         image: media,
+        mediaUrl: media,
+        mediaType: resolvedMediaType || (media ? 'image' : 'text'),
         timestamp: timeStr,
         views: '1',
         likes: 0
@@ -5052,7 +5190,7 @@
 
       if (!channel.posts) channel.posts = [];
       channel.posts.push(newPost);
-      channel.lastPostSnippet = text || 'Photo update';
+      channel.lastPostSnippet = text || (newPost.mediaType === 'video' ? 'Video update' : 'Photo update');
       channel.lastPostTime = timeStr;
       this.saveChannels();
 
@@ -5072,6 +5210,8 @@
               channelId: channel.id,
               text: newPost.text,
               image: newPost.image || null,
+              mediaUrl: newPost.mediaUrl || null,
+              mediaType: newPost.mediaType || 'text',
               authorId: user.uid,
               authorName: newPost.authorName,
               views: 1,

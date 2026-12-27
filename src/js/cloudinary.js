@@ -11,7 +11,8 @@
 /**
  * Retrieves the current dynamic vault target from COLD-VAULT.
  */
-import { resolveNexApiEndpoint } from './firebase-auth-header.js';
+import { getFirebaseAuthorizationHeaders, resolveNexApiEndpoint } from './firebase-auth-header.js';
+import { isVideoCandidate, isVideoCandidateAsync, resolveNormalizedVideoFile } from './video-pipeline.js';
 
 const __isNexDebug = () =>
   typeof window !== 'undefined' &&
@@ -33,42 +34,53 @@ function isVaultTemporarilyDead(vaultId) {
   return true;
 }
 
-async function getAuthHeaders(baseHeaders = {}) {
+function resolveCloudinaryEndpoint(vault, resourceType) {
+  const fallback = `https://api.cloudinary.com/v1_1/${encodeURIComponent(vault.cloudName)}/${resourceType}/upload`;
+  if (!vault?.uploadUrl) return fallback;
+  if (resourceType === 'video') {
+    return String(vault.uploadUrl).replace(/\/(auto|image|raw)\/upload\b/i, '/video/upload');
+  }
+  return vault.uploadUrl;
+}
+
+async function getAuthHeaders(baseHeaders = {}, forceRefresh = false) {
   const headers = { ...baseHeaders };
   try {
-    const authObj = typeof window !== 'undefined' ? (window.auth || window.firebaseAuth) : null;
-    if (authObj) {
-      if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
-        await Promise.race([
-          authObj.authStateReady().catch(() => {}),
-          new Promise((resolve) => setTimeout(resolve, 600))
-        ]);
-      }
-      const token = await authObj.currentUser?.getIdToken?.();
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+    const authHeaders = await getFirebaseAuthorizationHeaders(false, { forceRefresh });
+    if (authHeaders?.Authorization) {
+      headers['Authorization'] = authHeaders.Authorization;
     }
   } catch (_) {}
   return headers;
 }
 
-async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media') {
+async function fetchTargetVault(resourceType = 'auto', folder = 'nexchat-media', diagnostics = null, forceRefresh = false) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 4500);
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
   try {
-    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' }, forceRefresh);
     const res = await fetch(resolveNexApiEndpoint('/api/vault'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ resourceType, folder, action: 'dispatch' }),
       signal: controller.signal
     });
+    if (res.status === 401 && !forceRefresh) {
+      clearTimeout(timeoutId);
+      return fetchTargetVault(resourceType, folder, diagnostics, true);
+    }
     if (res.ok) {
       const data = await res.json();
       if (data && data.success && data.target) {
         return data.target;
       }
+      if (diagnostics) diagnostics.error = data?.error || data?.message || 'Vault dispatch returned no target.';
+    } else if (diagnostics) {
+      const errTxt = await res.text().catch(() => '');
+      diagnostics.error = `Vault dispatch HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 140)}` : ''}`;
     }
   } catch (err) {
+    if (diagnostics) diagnostics.error = err?.name === 'AbortError' ? 'Vault dispatch timed out (10s)' : (err?.message || 'Network error');
     if (__isNexDebug()) console.warn('[COLD-VAULT] Failed to fetch dynamic vault target:', err.message);
   } finally {
     clearTimeout(timeoutId);
@@ -112,11 +124,27 @@ export async function uploadMediaToCloudinary(file, options = {}) {
     throw new Error('No file provided for Cloudinary upload.');
   }
 
+  let uploadFile = file;
+  let detectedVideo = options.resourceType === 'video' || isVideoCandidate(file);
+  if (!options.resourceType || options.resourceType === 'video' || detectedVideo) {
+    try {
+      const norm = await resolveNormalizedVideoFile(file);
+      if (norm?.isVideo && norm.file) {
+        uploadFile = norm.file;
+        detectedVideo = true;
+      }
+    } catch (_) {
+      if (!detectedVideo) {
+        detectedVideo = await isVideoCandidateAsync(file).catch(() => false);
+      }
+    }
+  }
+
   let resourceType = options.resourceType;
   if (!resourceType) {
-    const mime = (file.type || '').toLowerCase();
-    const name = String(file.name || '').toLowerCase();
-    if (mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|avi|ogv)$/i.test(name)) {
+    const mime = (uploadFile.type || '').toLowerCase();
+    const name = String(uploadFile.name || '').toLowerCase();
+    if (detectedVideo || mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg)$/i.test(name)) {
       resourceType = 'video';
     } else if (mime.startsWith('audio/')) {
       resourceType = 'auto';
@@ -125,10 +153,12 @@ export async function uploadMediaToCloudinary(file, options = {}) {
     } else {
       resourceType = 'auto';
     }
+  } else if (detectedVideo && resourceType !== 'raw') {
+    resourceType = 'video';
   }
 
   const folder = options.folder || 'nexchat-media';
-  const fileSizeMb = (file.size / (1024 * 1024)).toFixed(2);
+  const fileSizeMb = (uploadFile.size / (1024 * 1024)).toFixed(2);
 
   // Probe up to 2 active dispatches cleanly with bounded timeout so misconfigured vaults fail fast
   const maxDispatches = 3;
@@ -146,9 +176,10 @@ export async function uploadMediaToCloudinary(file, options = {}) {
     : null;
 
   for (let dispatch = 0; dispatch < maxDispatches && uploadAttempts < maxUploadAttempts; dispatch++) {
-    const target = await fetchTargetVault(resourceType, folder);
+    const dispatchDiag = { error: '' };
+    const target = await fetchTargetVault(resourceType, folder, dispatchDiag);
     if (!target) {
-      lastError = lastError || new Error('COLD-VAULT: Unable to acquire active media upload target.');
+      lastError = lastError || new Error(`COLD-VAULT: ${dispatchDiag.error || 'Unable to acquire active media upload target.'}`);
       break;
     }
 
@@ -160,23 +191,23 @@ export async function uploadMediaToCloudinary(file, options = {}) {
 
     try {
       if (__isNexDebug()) console.log(`[COLD-VAULT] Uploading to ${target.vaultName} (${target.cloudName})...`);
-      const useChunked = resourceType === 'video' && file.size > 8 * 1024 * 1024;
+      const useChunked = resourceType === 'video' && uploadFile.size > 8 * 1024 * 1024;
       let result;
       if (useChunked) {
         try {
-          result = await uploadChunkedToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+          result = await uploadChunkedToSingleCloudinaryVault(uploadFile, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
         } catch (chunkErr) {
           if (chunkErr && chunkErr.name === 'AbortError') throw chunkErr;
           const msg = String(chunkErr?.message || '');
-          const isSizeOrPayloadError = file.size > 95 * 1024 * 1024 || /413|too large|file size|maximum/i.test(msg);
+          const isSizeOrPayloadError = uploadFile.size > 95 * 1024 * 1024 || /413|too large|file size|maximum/i.test(msg);
           if (isSizeOrPayloadError) {
             throw chunkErr;
           }
           if (__isNexDebug()) console.warn(`[COLD-VAULT] Chunked upload fallback to single POST (${target.vaultName}):`, chunkErr?.message);
-          result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+          result = await uploadToSingleCloudinaryVault(uploadFile, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
         }
       } else {
-        result = await uploadToSingleCloudinaryVault(file, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
+        result = await uploadToSingleCloudinaryVault(uploadFile, target, resourceType, folder, fileSizeMb, reportMonotonicProgress, options);
       }
       if (__isNexDebug()) console.log(`[COLD-VAULT] Upload complete via ${target.vaultName}:`, result.secure_url);
       return {
@@ -209,7 +240,7 @@ function resolveCloudinaryTimeoutMs(resourceType, fileSize, options = {}) {
 async function uploadChunkedToSingleCloudinaryVault(file, vault, resourceType, folder, fileSizeMb, onProgress, options = {}) {
   const totalSize = file.size;
   const uploadId = `nx_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  const endpoint = vault.uploadUrl || `https://api.cloudinary.com/v1_1/${encodeURIComponent(vault.cloudName)}/${resourceType}/upload`;
+  const endpoint = resolveCloudinaryEndpoint(vault, resourceType);
   let finalResponse = null;
 
   for (let start = 0; start < totalSize; start += CLOUDINARY_CHUNK_BYTES) {
@@ -370,7 +401,7 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
       cleanupSignal();
       reject(new Error(`Cloudinary upload timed out after ${Math.round(xhr.timeout / 1000)}s`));
     };
-    const endpoint = vault.uploadUrl || `https://api.cloudinary.com/v1_1/${encodeURIComponent(vault.cloudName)}/${resourceType}/upload`;
+    const endpoint = resolveCloudinaryEndpoint(vault, resourceType);
 
     if (typeof options.onXHRCreated === 'function') {
       try {
@@ -381,7 +412,7 @@ function uploadToSingleCloudinaryVault(file, vault, resourceType, folder, fileSi
     }
 
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', file, file.name || (resourceType === 'video' ? 'video.mp4' : 'media'));
     formData.append('upload_preset', vault.uploadPreset);
     if (folder) {
       formData.append('folder', folder);

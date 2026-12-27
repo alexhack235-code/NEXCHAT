@@ -166,8 +166,9 @@
       if (!file) return { ok: false, reason: 'No file selected' };
 
       const isVideoFile = Boolean(
+        window.NexVideoPipeline?.isVideoCandidate?.(file) ||
         (file.type && file.type.startsWith('video/')) ||
-        /\.(mp4|webm|mov|m4v|mkv|3gp|ogv)$/i.test(file.name || '')
+        /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg|mts|m2ts|ts|flv|wmv)$/i.test(file.name || '')
       );
       const tierConfig = this.getUserUploadTierConfig();
       const fileBytes = file.size || 0;

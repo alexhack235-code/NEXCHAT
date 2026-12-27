@@ -42,6 +42,13 @@ import { cleanupAllPollListeners } from "./src/features/group/components/message
 import { buildNexPublicLink } from "./src/js/nex-public-links.js";
 import { isBackgrounded as _isAppBackgrounded } from "./src/js/nex-battery-lifecycle.js";
 import { uploadAnyMedia, uploadStatusMedia } from "./src/js/media-upload.js";
+import {
+  isVideoCandidate,
+  resolveNormalizedVideoFile,
+  isGenericOrEmptyMime,
+  inferVideoMimeFromName,
+  formatDurationSeconds
+} from "./src/js/video-pipeline.js";
 import { unsubscribeChatPresence } from "./src/js/presence.js";
 import { joinCall as joinLiveKitCall, leaveCall as leaveLiveKitCall } from "./src/js/livekit-call.js";
 import { sendSupabaseMessage, subscribeToSupabaseRoom, markSupabaseMessagesRead, isSameSupabaseUid, isSelfSupabaseUid, resolveOriginalUid } from "./src/js/supabase-chat.js";
@@ -13311,7 +13318,16 @@ try {
     const attachedMusic = sanitizeStatusMusicTrackPayload(rawMusic);
     const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
     const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
-    const resolvedType = mediaType ? (mediaType.startsWith('image/') ? 'image' : (mediaType.startsWith('video/') ? 'video' : 'text')) : (imageUrl ? 'image' : 'text');
+    const normalizedMediaMime = String(mediaType || '').toLowerCase();
+    const isVideoStatus = normalizedMediaMime === 'video' ||
+      normalizedMediaMime.startsWith('video/') ||
+      (typeof imageUrl === 'string' && /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg)(\?.*)?$/i.test(imageUrl));
+    const isAudioStatus = !isVideoStatus && (
+      normalizedMediaMime === 'audio' ||
+      normalizedMediaMime.startsWith('audio/') ||
+      (typeof imageUrl === 'string' && /\.(mp3|wav|ogg|m4a|aac|opus|flac)(\?.*)?$/i.test(imageUrl))
+    );
+    const resolvedType = isVideoStatus ? 'video' : (isAudioStatus ? 'audio' : (normalizedMediaMime.startsWith('image/') || imageUrl ? 'image' : 'text'));
     const trimmerPayload = (resolvedType === 'video' && window.NexTransmitterTrimmer) ? window.NexTransmitterTrimmer.getTrimmingPayload() : null;
     const isInlineDataUrl = typeof imageUrl === 'string' && imageUrl.startsWith('data:');
     const statusData = {
@@ -13322,7 +13338,7 @@ try {
       duration: trimmerPayload ? Math.max(1, Math.min(86400, Number(trimmerPayload.duration) || selectedDuration)) : selectedDuration,
       content: String(textContent || '').slice(0, 10000),
       type: resolvedType,
-      mediaType: mediaType ? String(mediaType).slice(0, 100) : (imageUrl ? 'image/jpeg' : null),
+      mediaType: mediaType ? String(mediaType).slice(0, 100) : (imageUrl ? (isVideoStatus ? 'video/mp4' : 'image/jpeg') : null),
       imageUrl: isInlineDataUrl ? null : (imageUrl || null),
       mediaUrl: imageUrl || null,
       musicTrack: attachedMusic || null,
@@ -13413,91 +13429,132 @@ function applyComposerMediaFile(file) {
     _composerPreviewObjectUrl = null;
   }
   selectedStatusMediaFile = file;
-  const fileUrl = URL.createObjectURL(file);
-  _composerPreviewObjectUrl = fileUrl;
 
-  if (dropPlaceholder) dropPlaceholder.style.display = 'none';
-  if (previewBox) previewBox.style.display = 'block';
-  if (dropZone) dropZone.classList.add('has-preview');
+  const renderPreview = (activeFile, isVideo) => {
+    if (_composerPreviewObjectUrl) {
+      try { URL.revokeObjectURL(_composerPreviewObjectUrl); } catch (_) {}
+      _composerPreviewObjectUrl = null;
+    }
+    const previewBlob = (isVideo && !String(activeFile.type || '').startsWith('video/'))
+      ? new Blob([activeFile], { type: inferVideoMimeFromName(activeFile.name) || 'video/mp4' })
+      : activeFile;
+    const fileUrl = URL.createObjectURL(previewBlob);
+    _composerPreviewObjectUrl = fileUrl;
 
-  if (file.type.startsWith('video/')) {
-    if (imgPreview) {
-      imgPreview.style.display = 'none';
-      imgPreview.src = '';
+    if (dropPlaceholder) dropPlaceholder.style.display = 'none';
+    if (previewBox) previewBox.style.display = 'block';
+    if (dropZone) dropZone.classList.add('has-preview');
+
+    if (isVideo) {
+      if (imgPreview) {
+        imgPreview.style.display = 'none';
+        imgPreview.src = '';
+      }
+      if (videoPreview) {
+        videoPreview.style.display = 'block';
+        videoPreview.style.filter = selectedStatusFilter;
+        videoPreview.src = fileUrl;
+      }
+      if (window.NexTransmitterTrimmer) {
+        window.NexTransmitterTrimmer.activateTrimmer(activeFile, undefined, videoPreview);
+      }
+      if (manualTrimBtn) manualTrimBtn.style.display = 'none';
+    } else {
+      if (window.NexTransmitterTrimmer) {
+        window.NexTransmitterTrimmer.hideTrimmer();
+      }
+      if (videoPreview) {
+        videoPreview.pause();
+        videoPreview.style.display = 'none';
+        videoPreview.src = '';
+      }
+      if (imgPreview) {
+        imgPreview.style.display = 'block';
+        imgPreview.style.filter = selectedStatusFilter;
+        imgPreview.src = fileUrl;
+      }
+      if (manualTrimBtn) manualTrimBtn.style.display = 'none';
     }
-    if (videoPreview) {
-      videoPreview.style.display = 'block';
-      videoPreview.style.filter = selectedStatusFilter;
-      videoPreview.src = fileUrl;
+    if (window.statusMusicPickerEngine?.onVideoFrameUpdated) {
+      window.statusMusicPickerEngine.onVideoFrameUpdated();
     }
-    if (window.NexTransmitterTrimmer) {
-      window.NexTransmitterTrimmer.activateTrimmer(file, undefined, videoPreview);
-    }
-    if (manualTrimBtn) manualTrimBtn.style.display = 'none';
-  } else {
-    if (window.NexTransmitterTrimmer) {
-      window.NexTransmitterTrimmer.hideTrimmer();
-    }
-    if (videoPreview) {
-      videoPreview.pause();
-      videoPreview.style.display = 'none';
-      videoPreview.src = '';
-    }
-    if (imgPreview) {
-      imgPreview.style.display = 'block';
-      imgPreview.style.filter = selectedStatusFilter;
-      imgPreview.src = fileUrl;
-    }
-    if (manualTrimBtn) manualTrimBtn.style.display = 'none';
+  };
+
+  const isSyncVideo = isVideoCandidate(file) || Boolean(file._nexVideoSniff?.isVideo);
+  if (isSyncVideo || !isGenericOrEmptyMime(file.type)) {
+    renderPreview(file, isSyncVideo);
+    return;
   }
-  if (window.statusMusicPickerEngine?.onVideoFrameUpdated) {
-    window.statusMusicPickerEngine.onVideoFrameUpdated();
-  }
+
+  renderPreview(file, false);
+  resolveNormalizedVideoFile(file).then((norm) => {
+    if (norm?.isVideo && norm.file && selectedStatusMediaFile === file) {
+      selectedStatusMediaFile = norm.file;
+      renderPreview(norm.file, true);
+    }
+  }).catch(() => {});
 }
 function validateStatusMediaDuration(file, callback) {
   if (!file) return callback(true);
-if (!file.type.startsWith('video/') && !file.type.startsWith('audio/')) {
-    return callback(true);
-  }
-const mediaEl = document.createElement(file.type.startsWith('video/') ? 'video' : 'audio');
-mediaEl.preload = 'metadata';
-  const objectUrl = URL.createObjectURL(file);
-mediaEl.src = objectUrl;
-let hasResponded = false;
-  const finish = (isValid, duration) => {
-    if (hasResponded) return;
-hasResponded = true;
-try {
-      URL.revokeObjectURL(objectUrl);
-mediaEl.removeAttribute('src');
-mediaEl.load();
-    } catch (_) {}
-callback(isValid, duration);
-  };
-mediaEl.onloadedmetadata = () => {
-    const dur = mediaEl.duration;
-if (dur && !isNaN(dur) && isFinite(dur)) {
-      if (window.NexTransmitterTrimmer && file.type.startsWith('video/')) {
-        return finish(true, dur);
-      }
-      if (dur > 120.5) {
-        const m = Math.floor(dur / 60);
-        const s = Math.floor(dur % 60);
-        const formatted = `${m}:${s < 10 ? '0' : ''}${s}`;
-        showNotif(`Status upload limit exceeded: Media is ${formatted}. Status uploads are capped at 2 minutes (120s max). Please trim your file.`, 'error', 5000);
-        return finish(false, dur);
-      }
+  const runValidation = (workingFile, isVideo, isAudio) => {
+    if (!isVideo && !isAudio) {
+      return callback(true);
     }
-return finish(true, dur);
+    const mediaBlob = (isVideo && !String(workingFile.type || '').startsWith('video/'))
+      ? new Blob([workingFile], { type: inferVideoMimeFromName(workingFile.name) || 'video/mp4' })
+      : workingFile;
+    const mediaEl = document.createElement(isVideo ? 'video' : 'audio');
+    mediaEl.preload = 'metadata';
+    const objectUrl = URL.createObjectURL(mediaBlob);
+    mediaEl.src = objectUrl;
+    let hasResponded = false;
+    const finish = (isValid, duration) => {
+      if (hasResponded) return;
+      hasResponded = true;
+      try {
+        URL.revokeObjectURL(objectUrl);
+        mediaEl.removeAttribute('src');
+        mediaEl.load();
+      } catch (_) {}
+      callback(isValid, duration);
+    };
+    mediaEl.onloadedmetadata = () => {
+      const dur = mediaEl.duration;
+      if (dur && !isNaN(dur) && isFinite(dur)) {
+        if (window.NexTransmitterTrimmer && isVideo) {
+          return finish(true, dur);
+        }
+        if (dur > 120.5) {
+          const formatted = formatDurationSeconds(dur);
+          showNotif(`Status upload limit exceeded: Media is ${formatted}. Status uploads are capped at 2 minutes (120s max). Please trim your file.`, 'error', 5000);
+          return finish(false, dur);
+        }
+      }
+      return finish(true, dur);
+    };
+    mediaEl.onerror = () => {
+      // If browser cannot parse metadata, allow upload to proceed gracefully
+      finish(true, 0);
+    };
+    // Timeout guard in case metadata hangs
+    setTimeout(() => {
+      if (!hasResponded) finish(true, 0);
+    }, 6000);
   };
-mediaEl.onerror = () => {
-    // If browser cannot parse metadata, allow upload to proceed gracefully
-finish(true, 0);
-  };
-// Timeout guard in case metadata hangs
-setTimeout(() => {
-    if (!hasResponded) finish(true, 0);
-  }, 3500);
+
+  const mime = String(file.type || '').toLowerCase();
+  const isAudio = mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i.test(file.name || '');
+  if (isVideoCandidate(file) || isAudio || !isGenericOrEmptyMime(file.type)) {
+    runValidation(file, isVideoCandidate(file), isAudio);
+    return;
+  }
+
+  resolveNormalizedVideoFile(file).then((norm) => {
+    const workingFile = norm?.isVideo && norm.file ? norm.file : file;
+    runValidation(workingFile, Boolean(norm?.isVideo), isAudio);
+  }).catch(() => {
+    runValidation(file, isVideoCandidate(file), isAudio);
+  });
 }
 let activeStoriesList = [];
 window.activeStoriesList = activeStoriesList;
@@ -13644,9 +13701,14 @@ if (myDetailsQuick) {
 const fileInput = document.getElementById('statusImageInput');
 if (fileInput && !fileInput.dataset.hasListener) {
       fileInput.dataset.hasListener = 'true';
-      fileInput.addEventListener('change', (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
+      fileInput.addEventListener('change', async (e) => {
+        const rawFile = e.target.files?.[0];
+        if (!rawFile) return;
+        let file = rawFile;
+        try {
+          const norm = await resolveNormalizedVideoFile(rawFile);
+          if (norm?.isVideo && norm.file) file = norm.file;
+        } catch (_) {}
         validateStatusMediaDuration(file, (isValid) => {
           if (!isValid) {
             fileInput.value = '';
@@ -13708,9 +13770,9 @@ userId: d.userId || 'anon',
 userName: d.username || d.userName || '@User',
 avatarUrl: d.profilePic || d.userAvatar || (window.NEUTRAL_PERSON_AVATAR || 'logo.jpg'),
 mediaUrl: d.imageUrl || d.mediaUrl || '',
-mediaType: (d.mediaType === 'video' || (typeof d.mediaType === 'string' && d.mediaType.startsWith('video/')) || d.type === 'video' || /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(d.imageUrl || d.mediaUrl || ''))
+mediaType: (d.mediaType === 'video' || (typeof d.mediaType === 'string' && d.mediaType.startsWith('video/')) || d.type === 'video' || /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg)(\?.*)?$/i.test(d.imageUrl || d.mediaUrl || ''))
               ? 'video'
-              : ((d.mediaType === 'audio' || (typeof d.mediaType === 'string' && d.mediaType.startsWith('audio/')) || d.type === 'audio' || /\.(mp3|wav|ogg|m4a|aac)(\?.*)?$/i.test(d.imageUrl || d.mediaUrl || ''))
+              : ((d.mediaType === 'audio' || (typeof d.mediaType === 'string' && d.mediaType.startsWith('audio/')) || d.type === 'audio' || /\.(mp3|wav|ogg|m4a|aac|opus|flac)(\?.*)?$/i.test(d.imageUrl || d.mediaUrl || ''))
                 ? 'audio'
                 : (d.mediaType === 'code' || d.type === 'code' ? 'code' : ((d.imageUrl || d.mediaUrl) ? 'image' : 'text'))),
 gradient: d.gradient || null,
@@ -14823,7 +14885,7 @@ if (audioStage) audioStage.style.display = 'none';
 if (codeStage && window.NexStatusEliteSuite) {
       window.NexStatusEliteSuite.renderCodeSlide(currentSlide, codeStage);
     }
-  } else if ((currentSlide.mediaType === 'video' || /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(currentSlide.mediaUrl || '')) && currentSlide.mediaUrl) {
+  } else if ((currentSlide.mediaType === 'video' || /\.(mp4|webm|mov|m4v|mkv|3gp|3g2|avi|ogv|mpeg|mpg)(\?.*)?$/i.test(currentSlide.mediaUrl || '')) && currentSlide.mediaUrl) {
     if (audioStage) audioStage.style.display = 'none';
 if (codeStage) codeStage.style.display = 'none';
 if (img) img.style.display = 'none';
@@ -16439,9 +16501,14 @@ if (dropZone && !dropZone.dataset.clickBound) {
       }
     });
   }
-  fileInput?.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  fileInput?.addEventListener('change', async (e) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    let file = rawFile;
+    try {
+      const norm = await resolveNormalizedVideoFile(rawFile);
+      if (norm?.isVideo && norm.file) file = norm.file;
+    } catch (_) {}
     validateStatusMediaDuration(file, (isValid) => {
       if (!isValid) {
         if (_composerPreviewObjectUrl) {
@@ -16536,10 +16603,20 @@ if (!isMedia && !contentText) {
         showNotif('Please select a photo/video or add text', 'error');
 return;
       }
-if (isMedia && selectedStatusMediaFile && (selectedStatusMediaFile.type.startsWith('video/') || selectedStatusMediaFile.type.startsWith('audio/'))) {
-        const isValid = await new Promise((res) => validateStatusMediaDuration(selectedStatusMediaFile, res));
-if (!isValid) {
-          return;
+if (isMedia && selectedStatusMediaFile) {
+        try {
+          const normSelected = await resolveNormalizedVideoFile(selectedStatusMediaFile);
+          if (normSelected?.isVideo && normSelected.file) {
+            selectedStatusMediaFile = normSelected.file;
+          }
+        } catch (_) {}
+        const selMime = String(selectedStatusMediaFile.type || '').toLowerCase();
+        const isAudioSel = selMime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i.test(selectedStatusMediaFile.name || '');
+        if (isVideoCandidate(selectedStatusMediaFile) || isAudioSel) {
+          const isValid = await new Promise((res) => validateStatusMediaDuration(selectedStatusMediaFile, res));
+          if (!isValid) {
+            return;
+          }
         }
       }
     }
@@ -16550,6 +16627,8 @@ const progressBox = document.getElementById('statusUploadProgressContainer');
     const progressBar = document.getElementById('statusUploadProgressBar');
 let uploadedUrl = null;
     let fileType = 'text';
+    let isUploadVideo = false;
+    let resIsVideo = false;
     let maxStatusPct = 0;
     const setStatusUploadProgress = (pct, msg, allowReset = false) => {
       const targetPct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
@@ -16577,19 +16656,33 @@ try {
         if (progressBox) progressBox.style.display = 'block';
         setStatusUploadProgress(0, 'Optimizing & uploading to vault...', true);
         let fileToUpload = selectedStatusMediaFile;
-        if (fileToUpload.type && fileToUpload.type.startsWith('image/')) {
+        try {
+          const normUp = await resolveNormalizedVideoFile(fileToUpload);
+          if (normUp?.isVideo && normUp.file) {
+            fileToUpload = normUp.file;
+          }
+        } catch (_) {}
+        isUploadVideo = isVideoCandidate(fileToUpload);
+        if (!isUploadVideo && fileToUpload.type && fileToUpload.type.startsWith('image/')) {
           if (window.NexStatusEliteSuite?.optimizeImage) {
             try {
               fileToUpload = await window.NexStatusEliteSuite.optimizeImage(fileToUpload);
             } catch (_) {}
           }
         }
-        fileType = fileToUpload.type || 'image/jpeg';
+        fileType = isUploadVideo ? (fileToUpload.type || 'video/mp4') : (fileToUpload.type || 'image/jpeg');
         const res = await uploadStatusMedia(fileToUpload, {
           uid: _c2B().myUID,
           onProgress: (pct, msg) => setStatusUploadProgress(pct, msg)
         });
-        uploadedUrl = res.url || res.downloadUrl;
+        uploadedUrl = res?.url || res?.downloadUrl;
+        if (isUploadVideo && (!uploadedUrl || (typeof uploadedUrl === 'string' && uploadedUrl.startsWith('data:')))) {
+          throw new Error('Status video could not be uploaded to cloud storage. Please check your connection and retry.');
+        }
+        if (res?.fileType && res.fileType !== 'application/octet-stream') {
+          fileType = res.fileType;
+        }
+        resIsVideo = res?.mediaType === 'video' || isUploadVideo || String(fileType || '').startsWith('video/');
       }
       setStatusUploadProgress(100, 'Publishing status update...');
 const now = Date.now();
@@ -16624,7 +16717,7 @@ compImg.src = uploadedUrl;
           });
         } catch (_) {}
       }
-      if (uploadedUrl && typeof uploadedUrl === 'string' && uploadedUrl.startsWith('data:') && uploadedUrl.length > 900000) {
+      if (!isUploadVideo && !resIsVideo && uploadedUrl && typeof uploadedUrl === 'string' && uploadedUrl.startsWith('data:') && uploadedUrl.length > 900000) {
         throw new Error('Status media could not be uploaded to cloud storage and the inline image fallback is too large for a status document. Please retry.');
       }
 if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
@@ -16648,7 +16741,7 @@ const safeProfilePic = (typeof rawProfilePic === 'string' && rawProfilePic.lengt
       const attachedMusic = sanitizeStatusMusicTrackPayload(rawMusic);
       const selectedDuration = Math.max(1, Math.min(86400, parseInt(document.getElementById('statusSlideDurationSelect')?.value || localStorage.getItem('nex_status_default_duration') || '7', 10) || 7));
       const selectedPrivacy = String(document.getElementById('statusPrivacySelect')?.value || localStorage.getItem('nex_status_default_privacy') || 'contacts').slice(0, 50);
-      const resolvedMediaType = activeTab === 'audio' ? 'audio' : (activeTab === 'code' ? 'code' : (isMedia ? (fileType.startsWith('video/') ? 'video' : 'image') : 'text'));
+      const resolvedMediaType = activeTab === 'audio' ? 'audio' : (activeTab === 'code' ? 'code' : (isMedia ? ((resIsVideo || String(fileType || '').startsWith('video/')) ? 'video' : 'image') : 'text'));
       const isInlineUploadedUrl = typeof uploadedUrl === 'string' && uploadedUrl.startsWith('data:');
       const statusDoc = {
         duration: selectedDuration,
