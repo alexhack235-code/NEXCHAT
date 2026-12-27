@@ -821,6 +821,7 @@ import { openWallpaperModal, applyActiveWallpaper, WALLPAPER_PRESETS } from "./s
 import {
   ensureRustPhysicsReady as _ensureRustPhysicsReady,
   rubberBandOffset as _rustRubberBandOffset,
+  velocityEma as _rustVelocityEma,
   computeWindowBounds as _rustComputeWindowBounds,
   scoreQueryMatch as _rustScoreQueryMatch,
   runSpringAnimation as _rustRunSpring,
@@ -7976,6 +7977,9 @@ function initWhatsAppTabSwipeNavigation() {
   let touchStartX = 0;
   let touchStartY = 0;
   let touchStartTime = 0;
+  let lastTouchX = 0;
+  let lastTouchTs = 0;
+  let tabSwipeVel = 0;
   let swipeTracking = false;
   let swipeRaf = 0;
   let pendingSwipeX = 0;
@@ -7994,6 +7998,7 @@ function initWhatsAppTabSwipeNavigation() {
       cancelAnimationFrame(swipeRaf);
       swipeRaf = 0;
     }
+    _rustCancelSpring(2);
     const nav = document.querySelector('.bottom-nav');
     if (nav) {
       nav.classList.remove('is-swiping');
@@ -8001,27 +8006,44 @@ function initWhatsAppTabSwipeNavigation() {
     }
     if (draggedViewEl) {
       const viewRef = draggedViewEl;
+      const startDx = pendingViewDx || 0;
+      const releaseVel = Math.max(-2400, Math.min(2400, tabSwipeVel * 1000));
       draggedViewEl = null;
-      viewRef.classList.remove('nex-tab-dragging');
-      if (springBack && !_isChatMotionReduced()) {
-        viewRef.classList.add('nex-tab-spring-reset');
-        viewRef.style.transform = 'translate3d(0, 0, 0)';
-        viewRef.style.opacity = '1';
-        setTimeout(() => {
-          viewRef.classList.remove('nex-tab-spring-reset');
-          viewRef.style.removeProperty('transform');
-          viewRef.style.removeProperty('opacity');
-        }, 190);
+      pendingViewDx = 0;
+      viewRef.classList.remove('nex-tab-dragging', 'nex-tab-spring-reset');
+      if (springBack && Math.abs(startDx) > 0.5 && !_isChatMotionReduced()) {
+        viewRef.style.transition = 'none';
+        viewRef.style.willChange = 'transform, opacity';
+        _rustRunSpring({
+          slot: 2,
+          from: startDx,
+          vel: releaseVel,
+          to: 0,
+          stiffness: 440,
+          damping: 32,
+          onUpdate: (pos) => {
+            viewRef.style.transform = `translate3d(${pos.toFixed(1)}px, 0, 0)`;
+            viewRef.style.opacity = String(Math.max(0.82, 1 - Math.abs(pos) / 520));
+          },
+          onComplete: () => {
+            viewRef.style.removeProperty('transform');
+            viewRef.style.removeProperty('opacity');
+            viewRef.style.removeProperty('will-change');
+            viewRef.style.removeProperty('transition');
+          }
+        });
       } else {
-        viewRef.classList.remove('nex-tab-spring-reset');
         viewRef.style.removeProperty('transform');
         viewRef.style.removeProperty('opacity');
+        viewRef.style.removeProperty('will-change');
+        viewRef.style.removeProperty('transition');
       }
     }
   };
 
   appEl.addEventListener('touchstart', (e) => {
     touchStartTime = 0;
+    tabSwipeVel = 0;
     swipeTracking = false;
     pendingViewDx = 0;
     resetSwipeIndicator(false);
@@ -8033,14 +8055,21 @@ function initWhatsAppTabSwipeNavigation() {
     if (target.closest('.bottom-nav, .nav-item, .top-header, .chat-fab-cluster, .chatlist-fab-dock, .chat-menu-btn, button, .modal, .settings-modal, .luxury-settings-suite, #settingsModal, .bottom-drawer, .media-lightbox-modal, .status-viewer-modal, #messages-area, input, textarea, select, .settings-sidebar, .settings-nav-tab, .settings-pane-container, .settings-card, .channels-cards-scroll, .status-horizontal-list, .status-horizontal-items, .x-topics-scroll, .groups-container, #groupsContainer, .x-drawer, .x-thread-modal-overlay, .x-profile-modal-overlay, .music-picker-genre-pills')) return;
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
+    lastTouchX = touchStartX;
+    lastTouchTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     touchStartTime = Date.now();
     swipeTracking = true;
   }, { passive: true });
 
   appEl.addEventListener('touchmove', (e) => {
     if (!swipeTracking || !touchStartTime || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - touchStartX;
+    const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const curX = e.touches[0].clientX;
+    const dx = curX - touchStartX;
     const dy = e.touches[0].clientY - touchStartY;
+    tabSwipeVel = _rustVelocityEma(tabSwipeVel, curX - lastTouchX, nowTs - lastTouchTs);
+    lastTouchX = curX;
+    lastTouchTs = nowTs;
     if (Math.abs(dy) > Math.abs(dx) * 1.15 && Math.abs(dy) > 14) {
       swipeTracking = false;
       resetSwipeIndicator(true);
@@ -8051,8 +8080,11 @@ function initWhatsAppTabSwipeNavigation() {
       const currentIdx = tabs.indexOf(curTab);
       const canGoNext = dx < 0 && currentIdx !== -1 && currentIdx < tabs.length - 1;
       const canGoPrev = dx > 0 && currentIdx > 0;
-      pendingSwipeX = (canGoNext || canGoPrev) ? Math.max(-28, Math.min(28, -dx * 0.18)) : Math.max(-8, Math.min(8, -dx * 0.06));
-      pendingViewDx = (canGoNext || canGoPrev) ? Math.max(-95, Math.min(95, dx * 0.44)) : Math.max(-26, Math.min(26, dx * 0.14));
+      const sign = dx >= 0 ? 1 : -1;
+      const maxViewPull = (canGoNext || canGoPrev) ? 95 : 26;
+      const maxNavPull = (canGoNext || canGoPrev) ? 28 : 8;
+      pendingSwipeX = -sign * _rustRubberBandOffset(Math.abs(dx) * 0.36, maxNavPull, 38);
+      pendingViewDx = sign * _rustRubberBandOffset(Math.abs(dx) * 0.72, maxViewPull, 68);
       draggedViewEl = getSectionSlideElement(curTab);
       if (!swipeRaf) {
         swipeRaf = requestAnimationFrame(() => {
@@ -8125,32 +8157,52 @@ function initWhatsAppTabSwipeNavigation() {
   let edgeBackDragging = false;
   let edgeBackStartTime = 0;
   let edgeBackDx = 0;
+  let edgeBackLastX = 0;
+  let edgeBackLastTs = 0;
+  let edgeBackVel = 0;
   let edgeBackRaf = 0;
 
   const restoreEdgeSwipe = (animateBack = true) => {
     if (edgeBackRaf) { cancelAnimationFrame(edgeBackRaf); edgeBackRaf = 0; }
+    _rustCancelSpring(3);
     const detail = document.getElementById('chatDetailView');
     const list = document.getElementById('chatListView');
+    const startDx = edgeBackDx || 0;
+    const releaseVel = Math.max(-2600, Math.min(2600, edgeBackVel * 1000));
+    edgeBackDragging = false;
+    edgeBackDx = 0;
+    edgeBackVel = 0;
     if (detail) {
-      detail.classList.remove('nex-interactive-drag');
-      if (animateBack && !_isChatMotionReduced()) {
-        detail.classList.add('nex-conv-spring-back');
-        detail.style.transform = 'translate3d(0, 0, 0)';
-        setTimeout(() => {
-          detail.classList.remove('nex-conv-spring-back');
-          detail.style.removeProperty('transform');
-          if (list) list.classList.remove('nex-swipe-revealed');
-        }, 185);
+      detail.classList.remove('nex-interactive-drag', 'nex-conv-spring-back');
+      if (animateBack && startDx > 0.5 && !_isChatMotionReduced()) {
+        detail.style.transition = 'none';
+        detail.style.willChange = 'transform';
+        _rustRunSpring({
+          slot: 3,
+          from: startDx,
+          vel: releaseVel,
+          to: 0,
+          stiffness: 430,
+          damping: 32,
+          onUpdate: (pos) => {
+            detail.style.transform = `translate3d(${pos.toFixed(1)}px, 0, 0)`;
+          },
+          onComplete: () => {
+            detail.style.removeProperty('transform');
+            detail.style.removeProperty('transition');
+            detail.style.removeProperty('will-change');
+            if (list) list.classList.remove('nex-swipe-revealed');
+          }
+        });
       } else {
-        detail.classList.remove('nex-conv-spring-back');
         detail.style.removeProperty('transform');
+        detail.style.removeProperty('transition');
+        detail.style.removeProperty('will-change');
         if (list) list.classList.remove('nex-swipe-revealed');
       }
     } else if (list) {
       list.classList.remove('nex-swipe-revealed');
     }
-    edgeBackDragging = false;
-    edgeBackDx = 0;
   };
 
   document.addEventListener('touchstart', (e) => {
@@ -8158,8 +8210,12 @@ function initWhatsAppTabSwipeNavigation() {
     if (document.body.classList.contains('nex-bubble-swiping')) return;
     if (window.innerWidth >= 900) return;
     if (e.touches.length === 1 && e.touches[0].clientX < 46) {
+      _rustCancelSpring(3);
       window._edgeBackStartX = e.touches[0].clientX;
       window._edgeBackStartY = e.touches[0].clientY;
+      edgeBackLastX = e.touches[0].clientX;
+      edgeBackLastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      edgeBackVel = 0;
       edgeBackStartTime = Date.now();
       edgeBackDragging = true;
       edgeBackDx = 0;
@@ -8173,8 +8229,13 @@ function initWhatsAppTabSwipeNavigation() {
       restoreEdgeSwipe(false);
       return;
     }
-    const dx = e.touches[0].clientX - window._edgeBackStartX;
+    const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const curX = e.touches[0].clientX;
+    const dx = curX - window._edgeBackStartX;
     const dy = Math.abs(e.touches[0].clientY - (window._edgeBackStartY || 0));
+    edgeBackVel = _rustVelocityEma(edgeBackVel, curX - edgeBackLastX, nowTs - edgeBackLastTs);
+    edgeBackLastX = curX;
+    edgeBackLastTs = nowTs;
     if (dy > Math.abs(dx) * 1.15 && dy > 14 && edgeBackDx < 12) {
       window._edgeBackStartX = null;
       restoreEdgeSwipe(true);
@@ -8208,25 +8269,40 @@ function initWhatsAppTabSwipeNavigation() {
     const dx = e.changedTouches[0].clientX - window._edgeBackStartX;
     const dy = Math.abs(e.changedTouches[0].clientY - (window._edgeBackStartY || 0));
     const dt = Math.max(1, Date.now() - (edgeBackStartTime || Date.now()));
-    const velocity = dx / dt;
+    const velocity = Math.max(edgeBackVel, dx / dt);
+    const startDx = edgeBackDx || Math.max(0, dx);
     window._edgeBackStartX = null;
     edgeBackDragging = false;
+    edgeBackDx = 0;
     if (edgeBackRaf) { cancelAnimationFrame(edgeBackRaf); edgeBackRaf = 0; }
     const detail = document.getElementById('chatDetailView');
     if ((dx > Math.min(100, window.innerWidth * 0.28) || (dx > 40 && velocity > 0.42)) && dx > dy * 1.45) {
       try { if (navigator.vibrate) navigator.vibrate(10); } catch (_) {}
       if (detail && !_isChatMotionReduced()) {
         detail.classList.remove('nex-interactive-drag');
-        detail.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)';
-        detail.style.transform = 'translate3d(100%, 0, 0)';
-        setTimeout(() => {
-          detail.style.removeProperty('transition');
-          detail.style.removeProperty('transform');
-          document.body.classList.remove('in-conversation');
-          const backBtn = document.getElementById('backToChatListBtn') || document.querySelector('.back-btn');
-          if (backBtn) backBtn.click();
-          else if (typeof showChatListView === 'function') showChatListView();
-        }, 180);
+        detail.style.transition = 'none';
+        detail.style.willChange = 'transform';
+        const targetW = window.innerWidth || 390;
+        _rustRunSpring({
+          slot: 3,
+          from: startDx,
+          vel: Math.max(900, Math.min(3400, velocity * 1000)),
+          to: targetW,
+          stiffness: 460,
+          damping: 36,
+          onUpdate: (pos) => {
+            detail.style.transform = `translate3d(${pos.toFixed(1)}px, 0, 0)`;
+          },
+          onComplete: () => {
+            detail.style.removeProperty('transition');
+            detail.style.removeProperty('transform');
+            detail.style.removeProperty('will-change');
+            document.body.classList.remove('in-conversation');
+            const backBtn = document.getElementById('backToChatListBtn') || document.querySelector('.back-btn');
+            if (backBtn) backBtn.click();
+            else if (typeof showChatListView === 'function') showChatListView();
+          }
+        });
       } else {
         restoreEdgeSwipe(false);
         document.body.classList.remove('in-conversation');

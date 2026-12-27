@@ -1,13 +1,15 @@
 /**
- * NEXIUM Engine FPS & Low-End Frame Pacer Plugin (`nexium-fps-boost`)
+ * NEXIUM Engine FPS, Offscreen Row Culler & Low-End Frame Pacer Plugin (`nexium-fps-boost`)
  * Attached via src/features/registry.js + NexPluginHost without adding code to chat.js/chat2.js.
  *
  * Optimizes perceived smoothness on budget devices by:
  *   1. Pre-warming nexium_physics.wasm after first paint so springs & virtual slicing run native WASM.
  *   2. Locking pointer hover/transitions + deferring passive MutationObserver sweeps during active fling scroll.
- *   3. Throttled native CPU priority boosts (-6) on Android/Desktop during active touch/scroll bursts.
- *   4. Idle-batching async image decode + lazy hints on dynamic list thumbnails.
- *   5. Measuring live rAF frame pacing and thermal adaptation via window.NexFpsEngine.
+ *   3. Culling offscreen DOM rows (`content-visibility: hidden; contain: strict`) & pausing offscreen `<video>` stickers
+ *      via IntersectionObserver (`rootMargin: '900px 0px'`) without unmounting or breaking live references.
+ *   4. Throttled native CPU priority boosts (-6) on Android/Desktop during active touch/scroll bursts.
+ *   5. Idle-batching async image decode + lazy hints on dynamic list thumbnails.
+ *   6. Measuring live rAF frame pacing and cull/boost telemetry via window.NexFpsEngine.
  */
 
 import { ensureRustPhysicsReady, getEngineMode } from '../../js/nex-rust-physics.js';
@@ -15,11 +17,19 @@ import { boostNativeThreadPriority, getCpuHardwareProfile } from '../../js/nex-n
 
 const SCROLL_TARGETS = [
   '#contactList',
+  '.chats-section',
   '#messages-area',
   '#status-list',
   '#calls-list',
   '#globalDropContainer',
   '#globalDropThreadScrollable'
+];
+
+const CULL_CONTAINERS = [
+  { rootSel: '#contactList', rowSel: 'li.chat-list-item, li.group-item, li.contact-item', useViewportRoot: true },
+  { rootSel: '#messages-area', rowSel: '.message-wrapper', useViewportRoot: false },
+  { rootSel: '#calls-list', rowSel: '.call-log-item, .call-log-card', useViewportRoot: true },
+  { rootSel: '#status-list', rowSel: '.status-row-item, .status-story-card', useViewportRoot: true }
 ];
 
 let _installed = false;
@@ -33,6 +43,10 @@ let _totalSamples = 0;
 let _lastFps = 60;
 let _probeRunning = false;
 let _lastCpuTier = 'low';
+let _pausedVideoCount = 0;
+const _cullObservers = new Map();
+const _observedRows = new WeakSet();
+const _culledRows = new Set();
 
 function markActiveScroll() {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -86,6 +100,130 @@ function scheduleImageDecodePass() {
   }
 }
 
+function _toggleRowVideos(row, visible) {
+  const vids = row.querySelectorAll?.('video');
+  if (!vids || !vids.length) return;
+  for (let i = 0; i < vids.length; i++) {
+    const v = vids[i];
+    if (!v) continue;
+    if (!visible) {
+      if (!v.paused) {
+        try { v.pause(); } catch (_) {}
+        v.dataset.nexFpsPaused = '1';
+        _pausedVideoCount++;
+      }
+    } else if (v.dataset.nexFpsPaused === '1') {
+      delete v.dataset.nexFpsPaused;
+      _pausedVideoCount = Math.max(0, _pausedVideoCount - 1);
+      if (v.autoplay || v.classList.contains('message-sticker-video')) {
+        try { v.play().catch(() => {}); } catch (_) {}
+      }
+    }
+  }
+}
+
+function _ensureCullObserverFor(spec) {
+  if (typeof document === 'undefined' || typeof IntersectionObserver !== 'function') return 0;
+  const root = document.querySelector(spec.rootSel);
+  if (!root) return 0;
+
+  let entry = _cullObservers.get(spec.rootSel);
+  if (!entry || entry.root !== root) {
+    if (entry?.io) {
+      try { entry.io.disconnect(); } catch (_) {}
+    }
+    if (entry?.mo) {
+      try { entry.mo.disconnect(); } catch (_) {}
+    }
+
+    const pendingWrites = [];
+    let flushId = 0;
+    const flushCullWrites = () => {
+      flushId = 0;
+      for (let i = 0; i < pendingWrites.length; i++) {
+        const job = pendingWrites[i];
+        const el = job.el;
+        if (!el || !el.isConnected) {
+          _culledRows.delete(el);
+          continue;
+        }
+        if (job.visible) {
+          if (el.classList.contains('nex-row-culled')) {
+            el.classList.remove('nex-row-culled');
+            el.style.removeProperty('--nex-row-h');
+            _culledRows.delete(el);
+          }
+          _toggleRowVideos(el, true);
+        } else {
+          if (job.h > 20 && !el.classList.contains('nex-row-culled')) {
+            el.style.setProperty('--nex-row-h', `${Math.round(job.h)}px`);
+            el.classList.add('nex-row-culled');
+            _culledRows.add(el);
+          }
+          _toggleRowVideos(el, false);
+        }
+      }
+      pendingWrites.length = 0;
+    };
+
+    const io = new IntersectionObserver((obsEntries) => {
+      if (!root.isConnected) return;
+      for (let i = 0; i < obsEntries.length; i++) {
+        const item = obsEntries[i];
+        const el = item.target;
+        if (!el || !el.isConnected) continue;
+        const h = item.boundingClientRect?.height || el.offsetHeight || 74;
+        pendingWrites.push({ el, visible: item.isIntersecting, h });
+      }
+      if (pendingWrites.length && !flushId && typeof requestAnimationFrame === 'function') {
+        flushId = requestAnimationFrame(flushCullWrites);
+      }
+    }, { root: spec.useViewportRoot ? null : root, rootMargin: '750px 0px', threshold: 0 });
+
+    const observeNode = (node) => {
+      if (!node || node.nodeType !== 1) return;
+      if (node.matches && node.matches(spec.rowSel) && !_observedRows.has(node)) {
+        _observedRows.add(node);
+        io.observe(node);
+      }
+    };
+
+    let moTimer = 0;
+    const queuedAdds = [];
+    const drainQueuedAdds = () => {
+      moTimer = 0;
+      for (let i = 0; i < queuedAdds.length; i++) observeNode(queuedAdds[i]);
+      queuedAdds.length = 0;
+    };
+    const mo = new MutationObserver((muts) => {
+      for (let i = 0; i < muts.length; i++) {
+        const added = muts[i].addedNodes;
+        for (let j = 0; j < added.length; j++) queuedAdds.push(added[j]);
+        const removed = muts[i].removedNodes;
+        for (let j = 0; j < removed.length; j++) _culledRows.delete(removed[j]);
+      }
+      if (queuedAdds.length && !moTimer) {
+        moTimer = setTimeout(drainQueuedAdds, 48);
+      }
+    });
+    mo.observe(root, { childList: true });
+    entry = { root, io, mo };
+    _cullObservers.set(spec.rootSel, entry);
+  }
+
+  let observedNow = 0;
+  const rows = root.querySelectorAll(spec.rowSel);
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!_observedRows.has(r)) {
+      _observedRows.add(r);
+      entry.io.observe(r);
+      observedNow++;
+    }
+  }
+  return observedNow;
+}
+
 function bindScrollTargets() {
   if (typeof document === 'undefined') return 0;
   let bound = 0;
@@ -97,6 +235,9 @@ function bindScrollTargets() {
     el.addEventListener('touchstart', markActiveScroll, { passive: true });
     el.addEventListener('wheel', markActiveScroll, { passive: true });
     bound++;
+  }
+  for (let i = 0; i < CULL_CONTAINERS.length; i++) {
+    _ensureCullObserverFor(CULL_CONTAINERS[i]);
   }
   return bound;
 }
@@ -170,7 +311,7 @@ export async function init(host) {
 
   if (typeof window !== 'undefined') {
     window.NexFpsEngine = {
-      version: 1,
+      version: 2,
       markActiveScroll,
       bindScrollTargets,
       sampleFrameWindow,
@@ -183,6 +324,8 @@ export async function init(host) {
           activeScroll: Boolean(document.documentElement?.classList.contains('nex-active-scroll')),
           activeScrollEvents: _activeScrollEvents,
           nativeBoostCalls: _boostCalls,
+          culledRows: _culledRows.size,
+          pausedVideos: _pausedVideoCount,
           lastFps: _lastFps,
           droppedFrames: _droppedFrames,
           boundTargets: bound
